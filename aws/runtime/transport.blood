@@ -1,0 +1,154 @@
+namespace aws.runtime
+
+/// Computes remaining milliseconds before `deadline_ns` (rounding positive sub-ms remainders up
+/// to `1` ms so `http.ClientTimeout` never sees `0`), or `None` once expired.
+pub fn remaining_timeout_ms(now_ns: u64, deadline_ns: u64) -> Option<u64> {
+    if now_ns >= deadline_ns {
+        return .None
+    }
+    let left_ns: u64 = deadline_ns - now_ns
+    let ms: u64 = if left_ns > std.u64.MAX - 999_999u64 {
+        std.u64.MAX / 1_000_000u64
+    } else {
+        (left_ns + 999_999u64) / 1_000_000u64
+    }
+    .Some(if ms == 0u64 { 1u64 } else { ms })
+}
+
+/// Draws a jitter sample from `std.sys.Random`, falling back deterministically if the OS RNG fails.
+priv fn draw_jitter_u64(attempt: u64) -> u64 needs { std.sys.Random, std.sys.Clock } {
+    let raw: Vec<u8> = try {
+        std.sys.Random.bytes(8u64)?
+    } catch {
+        std.os.Errno { .. } => [],
+    }
+    if raw.len() == 8u64 {
+        let acc: u64 = 0u64
+        for i in 0u64..8u64 {
+            acc = acc | (raw[i].to_u64() << (i * 8u64))
+        }
+        return acc
+    }
+    std.rand.splitmix_word(std.sys.Clock.now(), attempt)
+}
+
+/// Outcome of a single signed HTTP exchange attempt, separating retry eligibility from error mapping.
+pub enum AttemptOutcome {
+    Done { response: aws.Response }
+    RetryError { error: aws.Error }
+    FatalError { error: aws.Error }
+}
+
+/// Backends sign and execute one attempt. Retry policy and credentials live above this boundary.
+pub shareable service Attempt {
+    fn execute(cfg: aws.Config, endpoint: aws.Endpoint, req: aws.Request, creds: aws.Credentials, deadline_ns: u64) -> AttemptOutcome
+}
+
+priv fn execute_attempt(cfg: aws.Config, endpoint: aws.Endpoint, req: aws.Request, deadline_ns: u64) -> AttemptOutcome
+    needs { Attempt, aws.CredentialProvider, std.sys.Clock } {
+    if std.tasks.scope_cancelled() {
+        return AttemptOutcome.FatalError { error: aws.Error.Transport { detail: "request cancelled" } }
+    }
+    let .Some(_) = remaining_timeout_ms(std.sys.Clock.now(), deadline_ns) else {
+        return AttemptOutcome.FatalError { error: aws.Error.Transport { detail: "request timed out" } }
+    }
+    let creds: aws.Credentials = try {
+        validate_credentials(move aws.CredentialProvider.resolve()?)?
+    } catch {
+        err => return AttemptOutcome.FatalError { error: err },
+    }
+    defer {
+        std.text.zeroize(mut creds.secret_key)
+        std.text.zeroize(mut creds.session_token)
+    }
+    Attempt.execute(cfg, endpoint, req, creds, deadline_ns)
+}
+
+/// Sleeps for `delay_ms` if the remaining deadline allows another attempt after sleeping.
+/// Returns `true` when another attempt should proceed, or `false` if the deadline would be exceeded
+/// or the task scope was cancelled.
+priv fn sleep_before_retry(delay_ms: u64, deadline_ns: u64) -> bool needs { std.sys.Clock } {
+    if std.tasks.scope_cancelled() {
+        return false
+    }
+    let now_ns: u64 = std.sys.Clock.now()
+    if now_ns >= deadline_ns {
+        return false
+    }
+    let left_ns: u64 = deadline_ns - now_ns
+    let delay_ns: u64 = aws.sat_mul_u64(delay_ms, 1_000_000u64)
+    if delay_ns >= left_ns {
+        return false
+    }
+    if delay_ns > 0u64 {
+        let clamped_ns: u64 = std.num.min<u64>(delay_ns, std.i64.MAX.to_u64())
+        std.sys.Clock.sleep(std.time.Duration { ns: clamped_ns.to_i64() })
+    }
+    !std.tasks.scope_cancelled() && std.sys.Clock.now() < deadline_ns
+}
+
+/// Sends an AWS HTTP request with SigV4 signing, streaming response limits, header lowercasing,
+/// bounded timeouts, and safe retries strictly gated on `req.retryable`.
+priv fn send_request(cfg: aws.Config, req: aws.Request) -> aws.Response
+    needs { Attempt, aws.CredentialProvider, std.sys.Clock, std.sys.Random }
+    fails { aws.Error } {
+    aws.validate_config(cfg)?
+    aws.validate_request(req)?
+    let endpoint: aws.Endpoint = aws.resolve_endpoint(cfg, req.service_name)?
+
+    let policy: aws.RetryPolicy = aws.RetryPolicy.from_max_attempts(if req.retryable { cfg.max_attempts } else { 1u64 })
+    let start_ns: u64 = std.sys.Clock.now()
+    let budget_ns: u64 = aws.sat_mul_u64(cfg.timeout_ms, 1_000_000u64)
+    let deadline_ns: u64 = std.u64.saturating_add(start_ns, budget_ns)
+
+    let attempt: u64 = 0u64
+    loop {
+        match execute_attempt(cfg, endpoint, req, deadline_ns) {
+            AttemptOutcome.FatalError { error } => fail error,
+            AttemptOutcome.Done { response } => {
+                if !req.retryable || !aws.is_retryable_status(response.status) { return response }
+                let ra: Option<u64> = aws.retry_after_ms_from_headers(response.headers.view_of())
+                let rand_u64: u64 = draw_jitter_u64(attempt)
+                match aws.compute_backoff_ms(policy, attempt, rand_u64, ra) {
+                    .None => return response,
+                    .Some(delay_ms) => {
+                        if !sleep_before_retry(delay_ms, deadline_ns) {
+                            return response
+                        }
+                        attempt += 1u64
+                    },
+                }
+            },
+            AttemptOutcome.RetryError { error } => {
+                if !req.retryable { fail error }
+                let rand_u64: u64 = draw_jitter_u64(attempt)
+                match aws.compute_backoff_ms(policy, attempt, rand_u64, .None) {
+                    .None => fail error,
+                    .Some(delay_ms) => {
+                        if !sleep_before_retry(delay_ms, deadline_ns) {
+                            fail error
+                        }
+                        attempt += 1u64
+                    },
+                }
+            },
+        }
+    }
+}
+
+pub layer Live(cfg: aws.Config): aws.Transport needs { Attempt, aws.CredentialProvider, std.sys.Clock, std.sys.Random } {
+    fn send(req: aws.Request) -> aws.Response fails { aws.Error } { send_request(cfg, req)? }
+}
+
+pub shareable service Settings {
+    fn config() -> aws.Config
+}
+
+pub layer Settings.Fixed(cfg: aws.Config, env: std.sys.EnvMap): Settings, CredentialEnv {
+    fn config() -> aws.Config { cfg.clone() }
+    fn var(name: str) -> Option<str> { env.get(name) }
+}
+
+pub layer Configured: aws.Transport needs { Settings, Attempt, aws.CredentialProvider, std.sys.Clock, std.sys.Random } {
+    fn send(req: aws.Request) -> aws.Response fails { aws.Error } { send_request(Settings.config(), req)? }
+}

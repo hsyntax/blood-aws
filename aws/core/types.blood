@@ -1,0 +1,64 @@
+namespace aws
+
+@derive(Eq, Show)
+pub enum Error {
+    Config { detail: str }
+    Credentials { detail: str }
+    Transport { detail: str }
+    InvalidResponse { detail: str }
+    Service { status: u16, code: str, message: str }
+}
+
+@derive(Eq)
+pub struct Header {
+    pub name: str
+    pub value: str
+}
+
+/// Paths and query names/values are raw. The signer escapes them exactly once.
+pub struct Request {
+    pub service_name: str
+    pub method: str
+    pub path: str = "/"
+    pub query: Vec<Header> = []
+    pub headers: Vec<Header> = []
+    pub body: Vec<u8> = []
+    pub retryable: bool = false
+    pub max_response_bytes: u64 = 8388608
+}
+
+pub struct Response {
+    pub status: u16
+    pub headers: Vec<Header> = []
+    pub body: Vec<u8> = []
+}
+
+pub struct Config {
+    pub r#region: str
+    pub s3_endpoint: str = ""
+    pub dynamodb_endpoint: str = ""
+    pub ec2_endpoint: str = ""
+    pub lambda_endpoint: str = ""
+    pub max_attempts: u64 = 3
+    pub timeout_ms: u64 = 30000
+}
+
+pub struct Credentials {
+    pub access_key: str
+    pub secret_key: str
+    pub session_token: str = ""
+}
+
+pub struct SignedRequest {
+    pub target: str
+    pub headers: Vec<Header>
+}
+
+pub shareable service CredentialProvider {
+    fn resolve() -> Credentials fails { Error }
+}
+
+/// Returns all HTTP responses, including service errors, for protocol-specific decoding.
+pub shareable service Transport {
+    fn send(req: Request) -> Response fails { Error }
+}

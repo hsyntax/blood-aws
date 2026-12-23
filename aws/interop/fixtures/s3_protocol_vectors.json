@@ -1,0 +1,654 @@
+{
+  "generator": "aws-sdk-go-v2/service/s3",
+  "cases": [
+    {
+      "name": "s3_put_object_create_only",
+      "operation": "PutObject",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "PUT",
+        "host": "127.0.0.1:9000",
+        "escaped_path": "/example-bucket/projects/sample-1/reports/up-1/0",
+        "raw_query": "x-id=PutObject",
+        "target": "/example-bucket/projects/sample-1/reports/up-1/0?x-id=PutObject",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;if-none-match;x-amz-content-sha256;x-amz-date, Signature=3e4cd1aadfbaa761b3f4093365804409acf5e2b86ce5059945252c308eaf8c17"
+          },
+          {
+            "name": "content-length",
+            "value": "8"
+          },
+          {
+            "name": "content-type",
+            "value": "application/octet-stream"
+          },
+          {
+            "name": "if-none-match",
+            "value": "*"
+          },
+          {
+            "name": "x-amz-content-sha256",
+            "value": "f462a31b7e6c7eae92bfc866e8bcfa3b359e28d002d1c90e4faf1557b62737b7"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "455448430100fffe",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;if-none-match;x-amz-content-sha256;x-amz-date, Signature=3e4cd1aadfbaa761b3f4093365804409acf5e2b86ce5059945252c308eaf8c17",
+        "amz_date": "20231114T221320Z",
+        "content_sha256": "f462a31b7e6c7eae92bfc866e8bcfa3b359e28d002d1c90e4faf1557b62737b7"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          {
+            "name": "ETag",
+            "value": "\"d41d8cd98f00b204e9800998ecf8427e\""
+          }
+        ],
+        "body_hex": ""
+      },
+      "decoded": {
+        "etag": "\"d41d8cd98f00b204e9800998ecf8427e\"",
+        "ok": true
+      }
+    },
+    {
+      "name": "s3_put_object_precondition_failed",
+      "operation": "PutObject",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "PUT",
+        "host": "127.0.0.1:9000",
+        "escaped_path": "/example-bucket/projects/sample-1/reports/up-1/0",
+        "raw_query": "x-id=PutObject",
+        "target": "/example-bucket/projects/sample-1/reports/up-1/0?x-id=PutObject",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;if-none-match;x-amz-content-sha256;x-amz-date, Signature=d87988c89227f14817fa9df3df022f1d2a22efcc2b493a2f191e28cbddb37486"
+          },
+          {
+            "name": "content-length",
+            "value": "3"
+          },
+          {
+            "name": "content-type",
+            "value": "application/octet-stream"
+          },
+          {
+            "name": "if-none-match",
+            "value": "*"
+          },
+          {
+            "name": "x-amz-content-sha256",
+            "value": "9eb6203435cb3e0033f544e3bf6f1b74b138c765fc489a38a092e8f7adbd9638"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "647570",
+        "body_text": "dup",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;if-none-match;x-amz-content-sha256;x-amz-date, Signature=d87988c89227f14817fa9df3df022f1d2a22efcc2b493a2f191e28cbddb37486",
+        "amz_date": "20231114T221320Z",
+        "content_sha256": "9eb6203435cb3e0033f544e3bf6f1b74b138c765fc489a38a092e8f7adbd9638"
+      },
+      "response": {
+        "status": 412,
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "application/xml"
+          }
+        ],
+        "body_hex": "3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d225554462d38223f3e3c4572726f723e3c436f64653e507265636f6e646974696f6e4661696c65643c2f436f64653e3c4d6573736167653e4174206c65617374206f6e65206f6620746865207072652d636f6e646974696f6e7320796f752073706563696669656420646964206e6f7420686f6c643c2f4d6573736167653e3c436f6e646974696f6e3e49662d4e6f6e652d4d617463683c2f436f6e646974696f6e3e3c5265717565737449643e5245513132333c2f5265717565737449643e3c2f4572726f723e",
+        "body_text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>PreconditionFailed</Code><Message>At least one of the pre-conditions you specified did not hold</Message><Condition>If-None-Match</Condition><RequestId>REQ123</RequestId></Error>"
+      },
+      "decoded": {
+        "code": "PreconditionFailed",
+        "message": "At least one of the pre-conditions you specified did not hold",
+        "ok": false,
+        "status": 412
+      }
+    },
+    {
+      "name": "s3_get_object_full_special_key",
+      "operation": "GetObject",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "GET",
+        "host": "127.0.0.1:9000",
+        "escaped_path": "/example-bucket/dir%20with%20spaces/plus%2Bkey/caf%C3%A9.bin",
+        "raw_query": "x-id=GetObject",
+        "target": "/example-bucket/dir%20with%20spaces/plus%2Bkey/caf%C3%A9.bin?x-id=GetObject",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;host;x-amz-content-sha256;x-amz-date, Signature=cb899e3ef612efa6f456e257919e07a3536162f4ab36e3085b093ccfc0790512"
+          },
+          {
+            "name": "x-amz-content-sha256",
+            "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;host;x-amz-content-sha256;x-amz-date, Signature=cb899e3ef612efa6f456e257919e07a3536162f4ab36e3085b093ccfc0790512",
+        "amz_date": "20231114T221320Z",
+        "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          {
+            "name": "Content-Length",
+            "value": "8"
+          },
+          {
+            "name": "ETag",
+            "value": "\"0123456789abcdef\""
+          },
+          {
+            "name": "Content-Type",
+            "value": "application/octet-stream"
+          }
+        ],
+        "body_hex": "00010203deadbeef"
+      },
+      "decoded": {
+        "body_hex": "00010203deadbeef",
+        "content_length": 8,
+        "etag": "\"0123456789abcdef\"",
+        "ok": true
+      }
+    },
+    {
+      "name": "s3_get_object_range_206",
+      "operation": "GetObject",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "GET",
+        "host": "127.0.0.1:9000",
+        "escaped_path": "/example-bucket/projects/sample-1/reports/up-1/0",
+        "raw_query": "x-id=GetObject",
+        "target": "/example-bucket/projects/sample-1/reports/up-1/0?x-id=GetObject",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;host;range;x-amz-content-sha256;x-amz-date, Signature=ee78da35022d92ef7371a85e5380fec67db65f520dbe59c209fb14b21afacab6"
+          },
+          {
+            "name": "range",
+            "value": "bytes=4-11"
+          },
+          {
+            "name": "x-amz-content-sha256",
+            "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;host;range;x-amz-content-sha256;x-amz-date, Signature=ee78da35022d92ef7371a85e5380fec67db65f520dbe59c209fb14b21afacab6",
+        "amz_date": "20231114T221320Z",
+        "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "response": {
+        "status": 206,
+        "headers": [
+          {
+            "name": "Content-Length",
+            "value": "8"
+          },
+          {
+            "name": "Content-Range",
+            "value": "bytes 4-11/20"
+          },
+          {
+            "name": "ETag",
+            "value": "\"rangeetag001\""
+          }
+        ],
+        "body_hex": "3435363738396162",
+        "body_text": "456789ab"
+      },
+      "decoded": {
+        "body_hex": "3435363738396162",
+        "content_length": 8,
+        "content_range": "bytes 4-11/20",
+        "etag": "\"rangeetag001\"",
+        "ok": true
+      }
+    },
+    {
+      "name": "s3_get_object_no_such_key",
+      "operation": "GetObject",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "GET",
+        "host": "127.0.0.1:9000",
+        "escaped_path": "/example-bucket/missing/obj",
+        "raw_query": "x-id=GetObject",
+        "target": "/example-bucket/missing/obj?x-id=GetObject",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;host;x-amz-content-sha256;x-amz-date, Signature=25ef47cb33a903466bf6982f7be799f9207697258c2c04ffd7f4fbce7ff948e0"
+          },
+          {
+            "name": "x-amz-content-sha256",
+            "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;host;x-amz-content-sha256;x-amz-date, Signature=25ef47cb33a903466bf6982f7be799f9207697258c2c04ffd7f4fbce7ff948e0",
+        "amz_date": "20231114T221320Z",
+        "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "response": {
+        "status": 404,
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "application/xml"
+          }
+        ],
+        "body_hex": "3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d225554462d38223f3e3c4572726f723e3c436f64653e4e6f537563684b65793c2f436f64653e3c4d6573736167653e54686520737065636966696564206b657920646f6573206e6f742065786973742e3c2f4d6573736167653e3c4b65793e6d697373696e672f6f626a3c2f4b65793e3c5265717565737449643e5245513430343c2f5265717565737449643e3c2f4572726f723e",
+        "body_text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message><Key>missing/obj</Key><RequestId>REQ404</RequestId></Error>"
+      },
+      "decoded": {
+        "code": "NoSuchKey",
+        "message": "The specified key does not exist.",
+        "ok": false,
+        "status": 404
+      }
+    },
+    {
+      "name": "s3_get_object_invalid_range",
+      "operation": "GetObject",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "GET",
+        "host": "127.0.0.1:9000",
+        "escaped_path": "/example-bucket/projects/sample-1/reports/up-1/0",
+        "raw_query": "x-id=GetObject",
+        "target": "/example-bucket/projects/sample-1/reports/up-1/0?x-id=GetObject",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;host;range;x-amz-content-sha256;x-amz-date, Signature=9696d1c9a8b4853e386152754037828aff8498b3d3708fcf96e2169bd35c7aca"
+          },
+          {
+            "name": "range",
+            "value": "bytes=100-199"
+          },
+          {
+            "name": "x-amz-content-sha256",
+            "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;host;range;x-amz-content-sha256;x-amz-date, Signature=9696d1c9a8b4853e386152754037828aff8498b3d3708fcf96e2169bd35c7aca",
+        "amz_date": "20231114T221320Z",
+        "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "response": {
+        "status": 416,
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "application/xml"
+          }
+        ],
+        "body_hex": "3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d225554462d38223f3e3c4572726f723e3c436f64653e496e76616c696452616e67653c2f436f64653e3c4d6573736167653e546865207265717565737465642072616e6765206973206e6f74207361746973666961626c653c2f4d6573736167653e3c41637475616c4f626a65637453697a653e32303c2f41637475616c4f626a65637453697a653e3c2f4572726f723e",
+        "body_text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>InvalidRange</Code><Message>The requested range is not satisfiable</Message><ActualObjectSize>20</ActualObjectSize></Error>"
+      },
+      "decoded": {
+        "code": "InvalidRange",
+        "message": "The requested range is not satisfiable",
+        "ok": false,
+        "status": 416
+      }
+    },
+    {
+      "name": "s3_list_objects_v2_paginated_xml_entities",
+      "operation": "ListObjectsV2",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "GET",
+        "host": "127.0.0.1:9000",
+        "escaped_path": "/example-bucket",
+        "raw_query": "continuation-token=tok%2Bprev%2F0%3D%3D&list-type=2&max-keys=2&prefix=projects%2Fsample-1%2F",
+        "target": "/example-bucket?continuation-token=tok%2Bprev%2F0%3D%3D&list-type=2&max-keys=2&prefix=projects%2Fsample-1%2F",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;host;x-amz-content-sha256;x-amz-date, Signature=de5d13ed394c00caa979502c4207a9d6ea1210d5061cac5708f978a9611ae22a"
+          },
+          {
+            "name": "x-amz-content-sha256",
+            "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;host;x-amz-content-sha256;x-amz-date, Signature=de5d13ed394c00caa979502c4207a9d6ea1210d5061cac5708f978a9611ae22a",
+        "amz_date": "20231114T221320Z",
+        "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "application/xml"
+          }
+        ],
+        "body_hex": "3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d225554462d38223f3e3c4c6973744275636b6574526573756c7420786d6c6e733d22687474703a2f2f73332e616d617a6f6e6177732e636f6d2f646f632f323030362d30332d30312f223e3c4e616d653e6578616d706c652d6275636b65743c2f4e616d653e3c5072656669783e70726f6a656374732f73616d706c652d312f3c2f5072656669783e3c4b6579436f756e743e323c2f4b6579436f756e743e3c4d61784b6579733e323c2f4d61784b6579733e3c49735472756e63617465643e747275653c2f49735472756e63617465643e3c4e657874436f6e74696e756174696f6e546f6b656e3e746f6b2b6e6578742f313d3d3c2f4e657874436f6e74696e756174696f6e546f6b656e3e3c436f6e74656e74733e3c4b65793e70726f6a656374732f73616d706c652d312f612026616d703b206220266c743b312667743b2e62696e3c2f4b65793e3c4c6173744d6f6469666965643e323032332d31312d31345432323a31333a32302e3030305a3c2f4c6173744d6f6469666965643e3c455461673e2671756f743b65746167312671756f743b3c2f455461673e3c53697a653e343039363c2f53697a653e3c2f436f6e74656e74733e3c436f6e74656e74733e3c4b65793e70726f6a656374732f73616d706c652d312f632e62696e3c2f4b65793e3c4c6173744d6f6469666965643e323032342d30322d32395432333a35393a35392e3530305a3c2f4c6173744d6f6469666965643e3c455461673e2671756f743b65746167322671756f743b3c2f455461673e3c53697a653e3132383c2f53697a653e3c2f436f6e74656e74733e3c2f4c6973744275636b6574526573756c743e",
+        "body_text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Name>example-bucket</Name><Prefix>projects/sample-1/</Prefix><KeyCount>2</KeyCount><MaxKeys>2</MaxKeys><IsTruncated>true</IsTruncated><NextContinuationToken>tok+next/1==</NextContinuationToken><Contents><Key>projects/sample-1/a &amp; b &lt;1&gt;.bin</Key><LastModified>2023-11-14T22:13:20.000Z</LastModified><ETag>&quot;etag1&quot;</ETag><Size>4096</Size></Contents><Contents><Key>projects/sample-1/c.bin</Key><LastModified>2024-02-29T23:59:59.500Z</LastModified><ETag>&quot;etag2&quot;</ETag><Size>128</Size></Contents></ListBucketResult>"
+      },
+      "decoded": {
+        "is_truncated": true,
+        "key_count": 2,
+        "next_continuation_token": "tok+next/1==",
+        "objects": [
+          {
+            "etag": "\"etag1\"",
+            "key": "projects/sample-1/a & b <1>.bin",
+            "last_modified_ms": 1700000000000,
+            "size": 4096
+          },
+          {
+            "etag": "\"etag2\"",
+            "key": "projects/sample-1/c.bin",
+            "last_modified_ms": 1709251199500,
+            "size": 128
+          }
+        ],
+        "ok": true
+      }
+    },
+    {
+      "name": "s3_delete_object_204",
+      "operation": "DeleteObject",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "DELETE",
+        "host": "127.0.0.1:9000",
+        "escaped_path": "/example-bucket/projects/sample-1/reports/up-1/0",
+        "raw_query": "x-id=DeleteObject",
+        "target": "/example-bucket/projects/sample-1/reports/up-1/0?x-id=DeleteObject",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;host;x-amz-content-sha256;x-amz-date, Signature=cc3bb49b753bd93c19bf799dd2bb4f7031f17a1703d7d42bc703350c4ba12639"
+          },
+          {
+            "name": "x-amz-content-sha256",
+            "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;host;x-amz-content-sha256;x-amz-date, Signature=cc3bb49b753bd93c19bf799dd2bb4f7031f17a1703d7d42bc703350c4ba12639",
+        "amz_date": "20231114T221320Z",
+        "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "response": {
+        "status": 204,
+        "headers": [
+          {
+            "name": "x-amz-delete-marker",
+            "value": "true"
+          },
+          {
+            "name": "x-amz-version-id",
+            "value": "v12345"
+          }
+        ],
+        "body_hex": ""
+      },
+      "decoded": {
+        "delete_marker": true,
+        "ok": true,
+        "version_id": "v12345"
+      }
+    },
+    {
+      "name": "s3_delete_objects_partial_error",
+      "operation": "DeleteObjects",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "POST",
+        "host": "127.0.0.1:9000",
+        "escaped_path": "/example-bucket",
+        "raw_query": "delete=",
+        "target": "/example-bucket?delete=",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-checksum-crc32;x-amz-content-sha256;x-amz-date, Signature=faa5f7f719279fdc31030819ead263d5bb021cb0ace800c3df2c0b0ab9f3b547"
+          },
+          {
+            "name": "content-length",
+            "value": "174"
+          },
+          {
+            "name": "content-type",
+            "value": "application/xml"
+          },
+          {
+            "name": "x-amz-checksum-crc32",
+            "value": "xagJrA=="
+          },
+          {
+            "name": "x-amz-content-sha256",
+            "value": "134c644f91a18051599f281f7a52b6ef7a6a9671c5536a9a62716628c2e18769"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "3c44656c65746520786d6c6e733d22687474703a2f2f73332e616d617a6f6e6177732e636f6d2f646f632f323030362d30332d30312f223e3c4f626a6563743e3c4b65793e612f6f6b2e62696e3c2f4b65793e3c2f4f626a6563743e3c4f626a6563743e3c4b65793e612f64656e6965642026616d703b206c6f636b65642e62696e3c2f4b65793e3c2f4f626a6563743e3c51756965743e66616c73653c2f51756965743e3c2f44656c6574653e",
+        "body_text": "<Delete xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Object><Key>a/ok.bin</Key></Object><Object><Key>a/denied &amp; locked.bin</Key></Object><Quiet>false</Quiet></Delete>",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-checksum-crc32;x-amz-content-sha256;x-amz-date, Signature=faa5f7f719279fdc31030819ead263d5bb021cb0ace800c3df2c0b0ab9f3b547",
+        "amz_date": "20231114T221320Z",
+        "content_sha256": "134c644f91a18051599f281f7a52b6ef7a6a9671c5536a9a62716628c2e18769"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "application/xml"
+          }
+        ],
+        "body_hex": "3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d225554462d38223f3e3c44656c657465526573756c7420786d6c6e733d22687474703a2f2f73332e616d617a6f6e6177732e636f6d2f646f632f323030362d30332d30312f223e3c44656c657465643e3c4b65793e612f6f6b2e62696e3c2f4b65793e3c2f44656c657465643e3c4572726f723e3c4b65793e612f64656e6965642026616d703b206c6f636b65642e62696e3c2f4b65793e3c436f64653e41636365737344656e6965643c2f436f64653e3c4d6573736167653e4163636573732044656e6965643c2f4d6573736167653e3c2f4572726f723e3c2f44656c657465526573756c743e",
+        "body_text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><DeleteResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Deleted><Key>a/ok.bin</Key></Deleted><Error><Key>a/denied &amp; locked.bin</Key><Code>AccessDenied</Code><Message>Access Denied</Message></Error></DeleteResult>"
+      },
+      "decoded": {
+        "deleted": [
+          "a/ok.bin"
+        ],
+        "errors": [
+          {
+            "code": "AccessDenied",
+            "key": "a/denied & locked.bin",
+            "message": "Access Denied"
+          }
+        ],
+        "ok": true
+      }
+    }
+  ]
+}

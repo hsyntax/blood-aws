@@ -1,0 +1,488 @@
+namespace dynamodb
+
+priv struct FakeTransportState {
+    requests: Vec<aws.Request> = []
+    responses: Vec<Result<aws.Response, aws.Error>> = []
+    next_idx: u64 = 0
+}
+
+priv fn new_fake_transport() -> Shared<Mutex<FakeTransportState>> {
+    Shared.new_mutex(FakeTransportState {})
+}
+
+priv fn queue_response(state: Shared<Mutex<FakeTransportState>>, move resp: aws.Response) {
+    state.with_mutex { mut st =>
+        st.responses.push(.Ok(move resp))
+    }
+}
+
+priv fn queue_json_response(state: Shared<Mutex<FakeTransportState>>, status: u16, json: str) {
+    let body: Vec<u8> = std.bytes.of_str(json)
+    queue_response(state, aws.Response { status, headers: [], body: move body })
+}
+
+priv fn queue_error(state: Shared<Mutex<FakeTransportState>>, move err: aws.Error) {
+    state.with_mutex { mut st =>
+        st.responses.push(.Err(move err))
+    }
+}
+
+priv fn recorded_requests(state: Shared<Mutex<FakeTransportState>>) -> Vec<aws.Request> {
+    state.with_mutex { st =>
+        st.requests.clone()
+    }
+}
+
+priv layer FakeTransport(move state: Shared<Mutex<FakeTransportState>>): aws.Transport {
+    fn send(req: aws.Request) -> aws.Response fails { aws.Error } {
+        let outcome: Result<aws.Response, aws.Error> = state.with_mutex { mut st =>
+            st.requests.push(req.clone())
+            if st.next_idx >= st.responses.len() {
+                return .Err(aws.Error.Transport { detail: "unexpected request (no queued response)" })
+            }
+            let idx: u64 = st.next_idx
+            st.next_idx += 1
+            st.responses[idx].clone()
+        }
+        match move outcome {
+            .Ok(resp) => resp,
+            .Err(e) => fail e,
+        }
+    }
+}
+
+priv fn req_header(req: aws.Request, name: str) -> Option<str> {
+    for h in req.headers {
+        if aws.ascii_eq_ignore_case(h.name, name) {
+            return .Some(h.value.clone())
+        }
+    }
+    .None
+}
+
+priv fn req_body_str(req: aws.Request) -> str {
+    let body_view: [u8] = req.body.view_of()
+    try {
+        std.text.from_utf8_slice(body_view)?
+    } catch {
+        std.Malformed { .. } => "<invalid-utf8>",
+    }
+}
+
+priv fn assert_wire_envelope(req: aws.Request, op: str, want_retryable: bool) needs { std.test.Asserts } {
+    assert req.service_name == "dynamodb"
+    assert req.method == "POST"
+    assert req.path == "/"
+    assert req.query.len() == 0
+    assert req.retryable == want_retryable
+    assert req_header(req, "content-type") == .Some("application/x-amz-json-1.0")
+    assert req_header(req, "x-amz-target") == .Some("DynamoDB_20120810.$op")
+}
+
+test "GetItem sends AWS JSON 1.0 headers, strongly consistent read, and decodes all AttributeValue types" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+
+    let resp_json: str = "{\"Item\":{\"PK\":{\"S\":\"ORDER#101\"},\"Num\":{\"N\":\"-42.5e2\"},\"Bin\":{\"B\":\"AAEC/w==\"},\"EmptyBin\":{\"B\":\"\"},\"Flag\":{\"BOOL\":true},\"Nothing\":{\"NULL\":true},\"Tags\":{\"SS\":[\"a\",\"b\"]},\"Nums\":{\"NS\":[\"1\",\"2.5\"]},\"Blobs\":{\"BS\":[\"AQ==\",\"Ag==\"]},\"List\":{\"L\":[{\"S\":\"x\"},{\"N\":\"7\"},{\"BOOL\":false},{\"NULL\":true},{\"L\":[]}]},\"Map\":{\"M\":{\"nested\":{\"S\":\"ok\"},\"empty_map\":{\"M\":{}}}}},\"ConsumedCapacity\":{\"TableName\":\"example-items\",\"CapacityUnits\":1.0,\"ReadCapacityUnits\":1.0}}"
+    queue_json_response(state, 200, resp_json)
+
+    let key: Map<str, AttributeValue> = Map.new()
+    key.insert("SK", .S("DETAILS"))
+    key.insert("PK", .S("ORDER#101"))
+    let names: Map<str, str> = Map.new()
+    names.insert("#n", "Num")
+    names.insert("#m", "Map")
+
+    let st_ref = state.share()
+    let out: GetItemOutput = provide { FakeTransport(move st_ref), Live() } {
+        Client.get_item(GetItemInput {
+            table_name: "example-items",
+            key: move key,
+            consistent_read: true,
+            projection_expression: .Some("PK, #n, #m"),
+            expression_attribute_names: move names,
+            return_consumed_capacity: .Some(.Total),
+        })?
+    }
+
+    let reqs: Vec<aws.Request> = recorded_requests(state)
+    assert reqs.len() == 1
+    assert_wire_envelope(reqs[0], "GetItem", true)
+
+    let want_body: str = "{\"TableName\":\"example-items\",\"Key\":{\"PK\":{\"S\":\"ORDER#101\"},\"SK\":{\"S\":\"DETAILS\"}},\"ConsistentRead\":true,\"ProjectionExpression\":\"PK, #n, #m\",\"ExpressionAttributeNames\":{\"#m\":\"Map\",\"#n\":\"Num\"},\"ReturnConsumedCapacity\":\"TOTAL\"}"
+    assert req_body_str(reqs[0]) == want_body
+
+    let .Some(item) = out.item else {
+        std.test.fail_msg("expected Item in GetItemOutput")
+        return
+    }
+    assert item.get_cloned("PK") == .Some(.S("ORDER#101"))
+    assert item.get_cloned("Num") == .Some(.N("-42.5e2"))
+    let want_bin: Vec<u8> = [0, 1, 2, 255]
+    assert item.get_cloned("Bin") == .Some(.B(move want_bin))
+    let empty_bin: Vec<u8> = []
+    assert item.get_cloned("EmptyBin") == .Some(.B(move empty_bin))
+    assert item.get_cloned("Flag") == .Some(.Bool(true))
+    assert item.get_cloned("Nothing") == .Some(.Null)
+    assert item.get_cloned("Tags") == .Some(.Ss(["a", "b"]))
+    assert item.get_cloned("Nums") == .Some(.Ns(["1", "2.5"]))
+    let b1: Vec<u8> = [1]
+    let b2: Vec<u8> = [2]
+    assert item.get_cloned("Blobs") == .Some(.Bs([move b1, move b2]))
+
+    let want_list: Vec<AttributeValue> = [.S("x"), .N("7"), .Bool(false), .Null, .L([])]
+    assert item.get_cloned("List") == .Some(.L(move want_list))
+
+    let want_map: Map<str, AttributeValue> = Map.new()
+    want_map.insert("nested", .S("ok"))
+    want_map.insert("empty_map", .M(Map.new()))
+    assert item.get_cloned("Map") == .Some(.M(move want_map))
+
+    let .Some(cc) = out.consumed_capacity else {
+        std.test.fail_msg("expected ConsumedCapacity")
+        return
+    }
+    assert cc.table_name == .Some("example-items")
+    assert cc.capacity_units == .Some(1.0)
+    assert cc.read_capacity_units == .Some(1.0)
+    assert cc.write_capacity_units is .None
+}
+
+test "GetItem eventual consistency omits ConsistentRead and handles missing item via Client.Live" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+
+    queue_json_response(state, 200, "{}")
+
+    let key: Map<str, AttributeValue> = Map.new()
+    key.insert("PK", .S("missing"))
+
+    let st_ref = state.share()
+    let out: GetItemOutput = provide { FakeTransport(move st_ref), Client.Live() } {
+        Client.get_item(GetItemInput {
+            table_name: "tbl",
+            key: move key,
+        })?
+    }
+
+    assert out.item is .None
+    assert out.consumed_capacity is .None
+
+    let reqs: Vec<aws.Request> = recorded_requests(state)
+    assert reqs.len() == 1
+    assert_wire_envelope(reqs[0], "GetItem", true)
+    assert req_body_str(reqs[0]) == "{\"TableName\":\"tbl\",\"Key\":{\"PK\":{\"S\":\"missing\"}}}"
+}
+
+test "PutItem conditional write sets retryable false and encodes condition expressions" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+
+    queue_json_response(
+        state,
+        200,
+        "{\"Attributes\":{\"PK\":{\"S\":\"ORDER#101\"},\"Revision\":{\"N\":\"4\"}},\"ConsumedCapacity\":{\"TableName\":\"example-items\",\"WriteCapacityUnits\":2.0}}",
+    )
+
+    let item: Map<str, AttributeValue> = Map.new()
+    item.insert("PK", AttributeValue.s("ORDER#101"))
+    item.insert("Revision", AttributeValue.n_u64(5))
+    let names: Map<str, str> = Map.new()
+    names.insert("#rev", "Revision")
+    let vals: Map<str, AttributeValue> = Map.new()
+    vals.insert(":expected", AttributeValue.n_u64(4))
+
+    let st_ref = state.share()
+    let out: PutItemOutput = provide { FakeTransport(move st_ref), Live() } {
+        Client.put_item(PutItemInput {
+            table_name: "example-items",
+            item: move item,
+            condition_expression: .Some("attribute_exists(PK) AND #rev = :expected"),
+            expression_attribute_names: move names,
+            expression_attribute_values: move vals,
+            return_values: .Some(.AllOld),
+            return_consumed_capacity: .Some(.Total),
+            return_item_collection_metrics: .Some(.Size),
+            return_values_on_condition_check_failure: .Some(.AllOld),
+        })?
+    }
+
+    let reqs: Vec<aws.Request> = recorded_requests(state)
+    assert reqs.len() == 1
+    assert_wire_envelope(reqs[0], "PutItem", false)
+
+    let want_body: str = "{\"TableName\":\"example-items\",\"Item\":{\"PK\":{\"S\":\"ORDER#101\"},\"Revision\":{\"N\":\"5\"}},\"ConditionExpression\":\"attribute_exists(PK) AND #rev = :expected\",\"ExpressionAttributeNames\":{\"#rev\":\"Revision\"},\"ExpressionAttributeValues\":{\":expected\":{\"N\":\"4\"}},\"ReturnValues\":\"ALL_OLD\",\"ReturnConsumedCapacity\":\"TOTAL\",\"ReturnItemCollectionMetrics\":\"SIZE\",\"ReturnValuesOnConditionCheckFailure\":\"ALL_OLD\"}"
+    assert req_body_str(reqs[0]) == want_body
+
+    let .Some(attrs) = out.attributes else {
+        std.test.fail_msg("expected Attributes in PutItemOutput")
+        return
+    }
+    assert attrs.get_cloned("Revision") == .Some(.N("4"))
+    let .Some(cc) = out.consumed_capacity else {
+        std.test.fail_msg("expected ConsumedCapacity")
+        return
+    }
+    assert cc.write_capacity_units == .Some(2.0)
+}
+
+test "error normalization handles Coral __type, x-amzn-errortype header, CancellationReasons, and non-JSON" {
+    assert normalize_error_code("com.amazonaws.dynamodb.v20120810#ConditionalCheckFailedException") == ERR_CONDITIONAL_CHECK_FAILED
+    assert normalize_error_code("ConditionalCheckFailedException:http://internal.amazon.com/coral/v20120810/") == ERR_CONDITIONAL_CHECK_FAILED
+    assert normalize_error_code("  com.amazonaws.dynamodb.v20120810#ResourceNotFoundException:detail  ") == ERR_RESOURCE_NOT_FOUND
+    assert normalize_error_code("ThrottlingException") == ERR_THROTTLING
+    assert normalize_error_code("   ") == ""
+
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+
+    // 1. Standard DynamoDB ConditionalCheckFailedException via __type
+    queue_json_response(
+        state,
+        400,
+        "{\"__type\":\"com.amazonaws.dynamodb.v20120810#ConditionalCheckFailedException\",\"message\":\"The conditional request failed\"}",
+    )
+    // 2. Header-only x-amzn-errortype with empty body
+    queue_response(
+        state,
+        aws.Response {
+            status: 400,
+            headers: [aws.Header { name: "X-Amzn-ErrorType", value: "ProvisionedThroughputExceededException:http://internal/" }],
+            body: [],
+        },
+    )
+    // 3. TransactionCanceledException with CancellationReasons and no message field
+    queue_json_response(
+        state,
+        400,
+        "{\"__type\":\"com.amazonaws.dynamodb.v20120810#TransactionCanceledException\",\"CancellationReasons\":[{\"Code\":\"None\"},{\"Code\":\"ConditionalCheckFailed\",\"Message\":\"rev mismatch\"}]}",
+    )
+    // 4. Plain-text 502 error
+    queue_response(
+        state,
+        aws.Response {
+            status: 502,
+            headers: [],
+            body: std.bytes.of_str("Bad Gateway\n"),
+        },
+    )
+    // 5. Underlying Transport failure passes through untouched
+    queue_error(state, aws.Error.Transport { detail: "connection reset" })
+
+    let st_ref = state.share()
+    provide { FakeTransport(move st_ref), Live() } {
+        // Case 1
+        let item1: Map<str, AttributeValue> = Map.new()
+        item1.insert("PK", .S("k"))
+        let err1: Option<aws.Error> = try {
+            let _ = Client.put_item(PutItemInput { table_name: "tbl", item: move item1 })?
+            .None
+        } catch {
+            e => .Some(e),
+        }
+        let .Some(e1) = err1 else {
+            std.test.fail_msg("expected ConditionalCheckFailedException")
+            return
+        }
+        assert e1 == aws.Error.Service {
+            status: 400,
+            code: ERR_CONDITIONAL_CHECK_FAILED,
+            message: "The conditional request failed",
+        }
+        assert is_conditional_check_failed(e1)
+        assert !is_throttled(e1)
+
+        // Case 2
+        let key2: Map<str, AttributeValue> = Map.new()
+        key2.insert("PK", .S("k"))
+        let err2: Option<aws.Error> = try {
+            let _ = Client.get_item(GetItemInput { table_name: "tbl", key: move key2 })?
+            .None
+        } catch {
+            e => .Some(e),
+        }
+        let .Some(e2) = err2 else {
+            std.test.fail_msg("expected ProvisionedThroughputExceededException")
+            return
+        }
+        assert e2 == aws.Error.Service {
+            status: 400,
+            code: ERR_PROVISIONED_THROUGHPUT_EXCEEDED,
+            message: "",
+        }
+        assert is_throttled(e2)
+
+        // Case 3
+        let item3: Map<str, AttributeValue> = Map.new()
+        item3.insert("PK", .S("k"))
+        let err3: Option<aws.Error> = try {
+            let _ = Client.put_item(PutItemInput { table_name: "tbl", item: move item3 })?
+            .None
+        } catch {
+            e => .Some(e),
+        }
+        let .Some(e3) = err3 else {
+            std.test.fail_msg("expected TransactionCanceledException")
+            return
+        }
+        assert is_transaction_canceled(e3)
+        match e3 {
+            aws.Error.Service { status, code, message } => {
+                assert status == 400
+                assert code == ERR_TRANSACTION_CANCELED
+                assert message.contains("ConditionalCheckFailed")
+                assert message.contains("rev mismatch")
+            },
+            _ => std.test.fail_msg("expected aws.Error.Service"),
+        }
+
+        // Case 4
+        let key4: Map<str, AttributeValue> = Map.new()
+        key4.insert("PK", .S("k"))
+        let err4: Option<aws.Error> = try {
+            let _ = Client.get_item(GetItemInput { table_name: "tbl", key: move key4 })?
+            .None
+        } catch {
+            e => .Some(e),
+        }
+        assert err4 == .Some(aws.Error.Service { status: 502, code: "Http502", message: "Bad Gateway" })
+
+        // Case 5
+        let key5: Map<str, AttributeValue> = Map.new()
+        key5.insert("PK", .S("k"))
+        let err5: Option<aws.Error> = try {
+            let _ = Client.get_item(GetItemInput { table_name: "tbl", key: move key5 })?
+            .None
+        } catch {
+            e => .Some(e),
+        }
+        assert err5 == .Some(aws.Error.Transport { detail: "connection reset" })
+    }
+}
+
+test "input validation rejects invalid table, empty key/item, bad numbers, empty and duplicate sets" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+    let st_ref = state.share()
+
+    provide { FakeTransport(move st_ref), Live() } {
+        // Empty table name
+        let k1: Map<str, AttributeValue> = Map.new()
+        k1.insert("PK", .S("a"))
+        let r1: Result<GetItemOutput, aws.Error> = try Client.get_item(GetItemInput {
+            table_name: "",
+            key: move k1,
+        })
+        assert r1 is .Err(aws.Error.Config { .. })
+
+        // Empty key
+        let r2: Result<GetItemOutput, aws.Error> = try Client.get_item(GetItemInput {
+            table_name: "tbl",
+            key: Map.new(),
+        })
+        assert r2 is .Err(aws.Error.Config { .. })
+
+        // Invalid number strings
+        let bad_nums: Vec<str> = ["", "NaN", "Infinity", "+1", "1.", ".5", "1e", "1e+", " 1", "abc"]
+        for bn in bad_nums {
+            let it: Map<str, AttributeValue> = Map.new()
+            it.insert("N", .N(bn.clone()))
+            let res: Result<PutItemOutput, aws.Error> = try Client.put_item(PutItemInput {
+                table_name: "tbl",
+                item: move it,
+            })
+            assert res is .Err(aws.Error.Config { .. })
+        }
+
+        // Empty SS
+        let it_ss: Map<str, AttributeValue> = Map.new()
+        it_ss.insert("T", .Ss([]))
+        let r_ss: Result<PutItemOutput, aws.Error> = try Client.put_item(PutItemInput {
+            table_name: "tbl",
+            item: move it_ss,
+        })
+        assert r_ss is .Err(aws.Error.Config { .. })
+
+        // Duplicate SS
+        let it_dup: Map<str, AttributeValue> = Map.new()
+        it_dup.insert("T", .Ss(["dup", "dup"]))
+        let r_dup: Result<PutItemOutput, aws.Error> = try Client.put_item(PutItemInput {
+            table_name: "tbl",
+            item: move it_dup,
+        })
+        assert r_dup is .Err(aws.Error.Config { .. })
+
+        // Duplicate BS
+        let it_bs: Map<str, AttributeValue> = Map.new()
+        let x1: Vec<u8> = [1, 2]
+        let x2: Vec<u8> = [1, 2]
+        it_bs.insert("B", .Bs([move x1, move x2]))
+        let r_bs: Result<PutItemOutput, aws.Error> = try Client.put_item(PutItemInput {
+            table_name: "tbl",
+            item: move it_bs,
+        })
+        assert r_bs is .Err(aws.Error.Config { .. })
+    }
+
+    // No invalid request should ever reach Transport
+    assert recorded_requests(state).len() == 0
+}
+
+test "malformed 200 responses fail with aws.Error.InvalidResponse" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+
+    let bad_bodies: Vec<str> = [
+        "",
+        "not json",
+        "[]",
+        "{\"Item\":{\"A\":{}}}",
+        "{\"Item\":{\"A\":{\"S\":\"x\",\"N\":\"1\"}}}",
+        "{\"Item\":{\"A\":{\"Z\":\"unknown\"}}}",
+        "{\"Item\":{\"A\":{\"NULL\":false}}}",
+        "{\"Item\":{\"A\":{\"B\":\"!!!not-base64!!!\"}}}",
+        "{\"Item\":{\"A\":{\"N\":\"NaN\"}}}",
+        "{\"Item\":{\"A\":{\"SS\":[]}}}",
+        "{\"Item\":{\"A\":{\"SS\":[\"a\",\"a\"]}}}",
+        "{\"Item\":{\"A\":{\"NS\":[\"1\",\"bad\"]}}}",
+        "{\"Item\":{\"A\":{\"BS\":[\"AQ==\",\"AQ==\"]}}}",
+    ]
+    for b in bad_bodies {
+        queue_json_response(state, 200, b)
+    }
+
+    let st_ref = state.share()
+    provide { FakeTransport(move st_ref), Live() } {
+        for _ in 0..bad_bodies.len() {
+            let key: Map<str, AttributeValue> = Map.new()
+            key.insert("PK", .S("k"))
+            let res: Result<GetItemOutput, aws.Error> = try Client.get_item(GetItemInput {
+                table_name: "tbl",
+                key: move key,
+            })
+            assert res is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+}
+
+test "AttributeValue constructors and typed accessors" {
+    assert AttributeValue.s("hi").as_s() == .Some("hi")
+    assert AttributeValue.s("hi").as_u64() is .None
+    assert AttributeValue.n_u64(18_446_744_073_709_551_615).as_u64() == .Some(std.u64.MAX)
+    assert AttributeValue.n_i64(-9_223_372_036_854_775_808).as_i64() == .Some(std.i64.MIN)
+    assert AttributeValue.n("3.14").as_n() == .Some("3.14")
+    assert AttributeValue.n("3.14").as_u64() is .None
+    assert AttributeValue.bool(true).as_bool() == .Some(true)
+    assert AttributeValue.null().is_null()
+    assert !AttributeValue.bool(false).is_null()
+    let raw: Vec<u8> = [9, 8, 7]
+    assert AttributeValue.b(raw.clone()).as_b() == .Some(move raw)
+    assert AttributeValue.ss(["a", "b"]).as_ss() == .Some(["a", "b"])
+    assert AttributeValue.ns(["1", "2"]).as_ns() == .Some(["1", "2"])
+    let b1: Vec<u8> = [4]
+    assert AttributeValue.bs([b1.clone()]).as_bs() == .Some([move b1])
+    assert AttributeValue.l([.S("x")]).as_l() == .Some([.S("x")])
+    let m: Map<str, AttributeValue> = Map.new()
+    m.insert("k", .N("1"))
+    assert AttributeValue.m(m.clone()).as_m() == .Some(move m)
+}

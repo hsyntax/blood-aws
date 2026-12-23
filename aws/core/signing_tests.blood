@@ -1,0 +1,364 @@
+/// Deterministic SigV4 test vectors (official AWS published vectors, S3 raw path preservation,
+/// DynamoDB JSON, session tokens, error handling, and seeded property tests).
+namespace aws
+
+priv fn find_header(headers: [Header], name: str) -> Option<str> {
+    for h in headers {
+        if ascii_eq_ignore_case(h.name, name) {
+            return .Some(h.value.clone())
+        }
+    }
+    .None
+}
+
+priv fn count_headers(headers: [Header], name: str) -> u64 {
+    let count: u64 = 0
+    for h in headers {
+        if ascii_eq_ignore_case(h.name, name) {
+            count += 1
+        }
+    }
+    count
+}
+
+test "sign matches official AWS IAM ListUsers SigV4 vector" {
+    let req: Request = Request {
+        service_name: "iam",
+        method: "GET",
+        path: "/",
+        query: [
+            Header { name: "Version", value: "2010-05-08" },
+            Header { name: "Action", value: "ListUsers" },
+        ],
+        headers: [
+            Header { name: "Content-Type", value: "application/x-www-form-urlencoded; charset=utf-8" },
+        ],
+    }
+    let creds: Credentials = Credentials {
+        access_key: "AKIDEXAMPLE",
+        secret_key: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+    }
+    let signed: SignedRequest = sign(req, "iam.amazonaws.com", "us-east-1", creds, 1_440_938_160u64)?
+    assert signed.target == "/?Action=ListUsers&Version=2010-05-08"
+    assert find_header(signed.headers.view_of(), "host") == .Some("iam.amazonaws.com")
+    assert find_header(signed.headers.view_of(), "x-amz-date") == .Some("20150830T123600Z")
+    assert find_header(signed.headers.view_of(), "x-amz-content-sha256") == .None
+    assert find_header(signed.headers.view_of(), "x-amz-security-token") == .None
+    assert find_header(signed.headers.view_of(), "authorization")
+        == .Some("AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/iam/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=5d672d79c15b13162d9279b0855cfba6789a8edb4c82c400e06b5924a6f2b5d7")
+}
+
+test "sign matches official AWS S3 GET Object SigV4 vector" {
+    let req: Request = Request {
+        service_name: "s3",
+        method: "GET",
+        path: "/test.txt",
+        headers: [
+            Header { name: "Range", value: "bytes=0-9" },
+        ],
+    }
+    let creds: Credentials = Credentials {
+        access_key: "AKIAIOSFODNN7EXAMPLE",
+        secret_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    }
+    let signed: SignedRequest = sign(req, "examplebucket.s3.amazonaws.com", "us-east-1", creds, 1_369_353_600u64)?
+    assert signed.target == "/test.txt"
+    assert find_header(signed.headers.view_of(), "host") == .Some("examplebucket.s3.amazonaws.com")
+    assert find_header(signed.headers.view_of(), "x-amz-date") == .Some("20130524T000000Z")
+    assert find_header(signed.headers.view_of(), "x-amz-content-sha256")
+        == .Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+    assert find_header(signed.headers.view_of(), "authorization")
+        == .Some("AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41")
+}
+
+test "sign matches official AWS S3 PUT Object SigV4 vector with special path character" {
+    let req: Request = Request {
+        service_name: "s3",
+        method: "PUT",
+        path: "/test$$file.text",
+        headers: [
+            Header { name: "Date", value: "Fri, 24 May 2013 00:00:00 GMT" },
+            Header { name: "x-amz-storage-class", value: "REDUCED_REDUNDANCY" },
+        ],
+        body: std.bytes.of_str("Welcome to Amazon S3."),
+    }
+    let creds: Credentials = Credentials {
+        access_key: "AKIAIOSFODNN7EXAMPLE",
+        secret_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    }
+    let signed: SignedRequest = sign(req, "examplebucket.s3.amazonaws.com", "us-east-1", creds, 1_369_353_600u64)?
+    assert signed.target == "/test%24file.text"
+    assert find_header(signed.headers.view_of(), "x-amz-content-sha256")
+        == .Some("44ce7dd67c959e0d3524ffac1771dfbba87d2b6b4b4e99e42034a8b803f8b072")
+    assert find_header(signed.headers.view_of(), "authorization")
+        == .Some("AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=date;host;x-amz-content-sha256;x-amz-date;x-amz-storage-class, Signature=98ad721746da40c64f1a55b78f14c238d841ea1380cd77a1b5971af0ece108bd")
+}
+
+test "sign matches official AWS S3 ListObjects vector and sorts query parameters" {
+    let req: Request = Request {
+        service_name: "s3",
+        method: "GET",
+        path: "/",
+        query: [
+            Header { name: "prefix", value: "J" },
+            Header { name: "max-keys", value: "2" },
+        ],
+    }
+    let creds: Credentials = Credentials {
+        access_key: "AKIAIOSFODNN7EXAMPLE",
+        secret_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    }
+    let signed: SignedRequest = sign(req, "examplebucket.s3.amazonaws.com", "us-east-1", creds, 1_369_353_600u64)?
+    assert signed.target == "/?max-keys=2&prefix=J"
+    assert find_header(signed.headers.view_of(), "authorization")
+        == .Some("AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7")
+}
+
+test "sign matches official AWS SigV4 test suite get-vanilla vector" {
+    let req: Request = Request {
+        service_name: "service",
+        method: "GET",
+        path: "/",
+    }
+    let creds: Credentials = Credentials {
+        access_key: "AKIDEXAMPLE",
+        secret_key: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+    }
+    let signed: SignedRequest = sign(req, "example.amazonaws.com", "us-east-1", creds, 1_440_938_160u64)?
+    assert signed.target == "/"
+    assert find_header(signed.headers.view_of(), "authorization")
+        == .Some("AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31")
+}
+
+test "sign DynamoDB JSON POST with session token matches reference vector" {
+    let req: Request = Request {
+        service_name: "dynamodb",
+        method: "POST",
+        path: "/",
+        headers: [
+            Header { name: "Content-Type", value: "application/x-amz-json-1.0" },
+            Header { name: "X-Amz-Target", value: "DynamoDB_20120810.GetItem" },
+        ],
+        body: std.bytes.of_str("{\"TableName\":\"example\",\"Key\":{\"PK\":{\"S\":\"ORDER#101\"},\"SK\":{\"S\":\"DETAILS\"}},\"ConsistentRead\":true}"),
+    }
+    let creds: Credentials = Credentials {
+        access_key: "ASIAIOSFODNN7EXAMPLE",
+        secret_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        session_token: "FwoGZXIvYXdzEBYaDTokenExample123",
+    }
+    let signed: SignedRequest = sign(req, "dynamodb.us-west-2.amazonaws.com", "us-west-2", creds, 1_700_000_000u64)?
+    assert signed.target == "/"
+    assert find_header(signed.headers.view_of(), "x-amz-date") == .Some("20231114T221320Z")
+    assert find_header(signed.headers.view_of(), "x-amz-security-token") == .Some("FwoGZXIvYXdzEBYaDTokenExample123")
+    assert find_header(signed.headers.view_of(), "x-amz-content-sha256") == .None
+    assert find_header(signed.headers.view_of(), "Content-Type") == .Some("application/x-amz-json-1.0")
+    assert find_header(signed.headers.view_of(), "X-Amz-Target") == .Some("DynamoDB_20120810.GetItem")
+    assert find_header(signed.headers.view_of(), "authorization")
+        == .Some("AWS4-HMAC-SHA256 Credential=ASIAIOSFODNN7EXAMPLE/20231114/us-west-2/dynamodb/aws4_request, SignedHeaders=content-type;host;x-amz-date;x-amz-security-token;x-amz-target, Signature=06a651f271cc6aaf1e732c58a5d8e64693a03ccaf596b3ed5ba944905b579d85")
+}
+
+test "sign S3 preserves raw slashes, escapes UTF-8 and special bytes once, and sorts query" {
+    let req: Request = Request {
+        service_name: "s3",
+        method: "GET",
+        path: "/my-bucket/dir//file name+1/✓.bin",
+        query: [
+            Header { name: "prefix", value: "projects/sample1/" },
+            Header { name: "list-type", value: "2" },
+            Header { name: "continuation-token", value: "a/b=c" },
+        ],
+    }
+    let creds: Credentials = Credentials {
+        access_key: "ASIAIOSFODNN7EXAMPLE",
+        secret_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        session_token: "tok-abc",
+    }
+    let signed: SignedRequest = sign(req, "s3.eu-central-1.amazonaws.com", "eu-central-1", creds, 1_700_000_000u64)?
+    assert signed.target == "/my-bucket/dir//file%20name%2B1/%E2%9C%93.bin?continuation-token=a%2Fb%3Dc&list-type=2&prefix=projects%2Fsample1%2F"
+    assert find_header(signed.headers.view_of(), "authorization")
+        == .Some("AWS4-HMAC-SHA256 Credential=ASIAIOSFODNN7EXAMPLE/20231114/eu-central-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=bf38322acb4aaebe35270682a4945bb60ad6f3eb295f33da068bd34748803360")
+}
+
+test "sign strips stale signer headers on re-sign and keeps empty query value equals" {
+    let req: Request = Request {
+        service_name: "s3",
+        method: "POST",
+        path: "/my-bucket",
+        query: [
+            Header { name: "delete", value: "" },
+        ],
+        headers: [
+            Header { name: "Host", value: "stale.example.com" },
+            Header { name: "X-Amz-Date", value: "19990101T000000Z" },
+            Header { name: "X-Amz-Security-Token", value: "stale-token" },
+            Header { name: "Authorization", value: "AWS4-HMAC-SHA256 stale" },
+            Header { name: "Content-MD5", value: "1B2M2Y8AsgTpgAmY7PhCfg==" },
+        ],
+    }
+    let creds: Credentials = Credentials {
+        access_key: "AKIAIOSFODNN7EXAMPLE",
+        secret_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    }
+    let signed: SignedRequest = sign(req, "s3.us-east-1.amazonaws.com", "us-east-1", creds, 1_700_000_000u64)?
+    assert signed.target == "/my-bucket?delete="
+    assert count_headers(signed.headers.view_of(), "host") == 1
+    assert count_headers(signed.headers.view_of(), "x-amz-date") == 1
+    assert count_headers(signed.headers.view_of(), "authorization") == 1
+    assert count_headers(signed.headers.view_of(), "x-amz-security-token") == 0
+    assert find_header(signed.headers.view_of(), "host") == .Some("s3.us-east-1.amazonaws.com")
+    assert find_header(signed.headers.view_of(), "x-amz-date") == .Some("20231114T221320Z")
+}
+
+test "sign rejects invalid inputs without leaking secret material in errors" {
+    let secret: str = "SUPER_SECRET_DO_NOT_LEAK_KEY_999"
+    let token: str = "SUPER_SECRET_TOKEN\r\nInjected: yes"
+    let base_req: Request = Request { service_name: "s3", method: "GET", path: "/b/k" }
+
+    let res_empty_secret = try sign(base_req, "s3.us-east-1.amazonaws.com", "us-east-1", Credentials { access_key: "AKIA123", secret_key: "" }, 1_700_000_000u64)
+    assert res_empty_secret is .Err(Error.Credentials { .. })
+
+    let res_bad_tok = try sign(base_req, "s3.us-east-1.amazonaws.com", "us-east-1", Credentials { access_key: "AKIA123", secret_key: secret.clone(), session_token: token }, 1_700_000_000u64)
+    match res_bad_tok {
+        .Err(Error.Credentials { detail }) => {
+            assert !detail.contains("SUPER_SECRET")
+            assert !detail.contains("Injected")
+        }
+        _ => assert false,
+    }
+
+    let bad_hdr_req: Request = Request {
+        service_name: "s3",
+        method: "GET",
+        path: "/b/k",
+        headers: [Header { name: "X-Bad", value: "a\r\nb" }],
+    }
+    let res_bad_hdr = try sign(bad_hdr_req, "s3.us-east-1.amazonaws.com", "us-east-1", Credentials { access_key: "AKIA123", secret_key: secret.clone() }, 1_700_000_000u64)
+    match res_bad_hdr {
+        .Err(Error.Config { detail }) => assert !detail.contains("SUPER_SECRET"),
+        _ => assert false,
+    }
+
+    let res_bad_ts = try sign(base_req, "s3.us-east-1.amazonaws.com", "us-east-1", Credentials { access_key: "AKIA123", secret_key: secret }, 999_999_999_999u64)
+    assert res_bad_ts is .Err(Error.Config { .. })
+}
+
+test "sign merges duplicate headers, normalizes header whitespace, and honors explicit UNSIGNED-PAYLOAD" {
+    let creds: Credentials = Credentials {
+        access_key: "AKIAIOSFODNN7EXAMPLE",
+        secret_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    }
+    let req_dup: Request = Request {
+        service_name: "s3",
+        method: "GET",
+        path: "/bucket/key",
+        headers: [
+            Header { name: "X-Custom", value: "  first   value  " },
+            Header { name: "x-custom", value: "second" },
+            Header { name: "X-Amz-Content-Sha256", value: "UNSIGNED-PAYLOAD" },
+        ],
+    }
+    let req_merged: Request = Request {
+        service_name: "s3",
+        method: "GET",
+        path: "/bucket/key",
+        headers: [
+            Header { name: "x-custom", value: "first value,second" },
+            Header { name: "x-amz-content-sha256", value: "UNSIGNED-PAYLOAD" },
+        ],
+    }
+    let s1: SignedRequest = sign(req_dup, "s3.us-east-1.amazonaws.com", "us-east-1", creds, 1_700_000_000u64)?
+    let s2: SignedRequest = sign(req_merged, "s3.us-east-1.amazonaws.com", "us-east-1", creds, 1_700_000_000u64)?
+    assert find_header(s1.headers.view_of(), "x-amz-content-sha256") == .Some("UNSIGNED-PAYLOAD")
+    assert count_headers(s1.headers.view_of(), "x-amz-content-sha256") == 1
+    assert find_header(s1.headers.view_of(), "authorization") == find_header(s2.headers.view_of(), "authorization")
+}
+
+priv fn gen_raw_bytes_str(mut rng: std.rand.Rng, alphabet: [u8], min_len: u64, max_len: u64) -> str {
+    let span: u64 = max_len - min_len + 1
+    let n: u64 = min_len + rng.below(span)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n)
+    for _ in 0..n {
+        out.push_byte(alphabet[rng.below(alphabet.len())])
+    }
+    out.to_str() ?? "a"
+}
+
+test "property: sign is query-order invariant, deterministic, origin-form, and never leaks secrets" {
+    let rng: std.rand.Rng = std.rand.seeded(0x51a4_2026u64)
+    let path_alpha: [u8; 30] = b"abcABC019/-_.~ +%?#:@!$&'()*=,"
+    let query_alpha: [u8; 21] = b"abc019/-_.~ +%?#:&=!$"
+
+    for _ in 0..120 {
+        let raw_path: str = "/${gen_raw_bytes_str(mut rng, path_alpha, 0, 24)}"
+        let qcount: u64 = rng.below(5)
+        let q1: Vec<Header> = []
+        for _ in 0..qcount {
+            let k: str = gen_raw_bytes_str(mut rng, query_alpha, 1, 8)
+            let v: str = gen_raw_bytes_str(mut rng, query_alpha, 0, 10)
+            q1.push(Header { name: move k, value: move v })
+        }
+        // Build reversed query order to verify complete permutation invariance.
+        let q2: Vec<Header> = []
+        let qi: u64 = q1.len()
+        while qi > 0 {
+            qi -= 1
+            q2.push(Header { name: q1[qi].name.clone(), value: q1[qi].value.clone() })
+        }
+
+        let is_s3: bool = rng.below(2) == 0
+        let svc: str = if is_s3 { "s3" } else { "dynamodb" }
+        let ts: u64 = rng.below(4_000_000_000u64)
+        let has_tok: bool = rng.below(2) == 0
+        let secret: str = "SECRET_VAL_${rng.next()}"
+        let tok: str = if has_tok { "TOK_${rng.next()}" } else { "" }
+        let body: Vec<u8> = std.bytes.of_str("body-${rng.next()}")
+
+        let req1: Request = Request {
+            service_name: svc.clone(),
+            method: if is_s3 { "PUT" } else { "POST" },
+            path: raw_path.clone(),
+            query: move q1,
+            headers: [Header { name: "Content-Type", value: "application/octet-stream" }],
+            body: body.clone(),
+        }
+        let req2: Request = Request {
+            service_name: svc.clone(),
+            method: if is_s3 { "PUT" } else { "POST" },
+            path: raw_path.clone(),
+            query: move q2,
+            headers: [Header { name: "Content-Type", value: "application/octet-stream" }],
+            body: move body,
+        }
+        let creds: Credentials = Credentials {
+            access_key: "AKIAEXAMPLE123",
+            secret_key: secret.clone(),
+            session_token: tok.clone(),
+        }
+        let s1: SignedRequest = sign(req1, "example.amazonaws.com", "us-east-1", creds, ts)?
+        let s2: SignedRequest = sign(req2, "example.amazonaws.com", "us-east-1", creds, ts)?
+
+        assert s1.target == s2.target
+        assert s1.target.starts_with("/")
+        assert !s1.target.contains(" ")
+        assert !s1.target.contains("#")
+        assert !s1.target.contains("\r")
+        assert !s1.target.contains("\n")
+
+        let a1: str = find_header(s1.headers.view_of(), "authorization") ?? ""
+        let a2: str = find_header(s2.headers.view_of(), "authorization") ?? ""
+        assert a1 == a2
+        assert a1.starts_with("AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE123/")
+        assert !a1.contains(secret)
+
+        assert find_header(s1.headers.view_of(), "host") == .Some("example.amazonaws.com")
+        assert count_headers(s1.headers.view_of(), "x-amz-date") == 1
+        if is_s3 {
+            assert count_headers(s1.headers.view_of(), "x-amz-content-sha256") == 1
+        }
+        if has_tok {
+            assert find_header(s1.headers.view_of(), "x-amz-security-token") == .Some(tok)
+        } else {
+            assert find_header(s1.headers.view_of(), "x-amz-security-token") == .None
+        }
+    }
+}

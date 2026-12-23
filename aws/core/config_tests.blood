@@ -1,0 +1,19 @@
+namespace aws
+
+test "property: valid regions always produce well-formed regional HTTPS endpoints" {
+    let rng: std.rand.Rng = std.rand.seeded(0xc0ff_ee42u64)
+    let alnum: [u8; 36] = b"abcdefghijklmnopqrstuvwxyz0123456789"
+    for _ in 0..100 {
+        let seg1: str = gen_raw_bytes_str(mut rng, alnum, 2, 4)
+        let seg2: str = gen_raw_bytes_str(mut rng, alnum, 2, 8)
+        let seg3: u64 = 1 + rng.below(9)
+        let r: str = "$seg1-$seg2-$seg3"
+        assert is_valid_region(r)
+        let cfg: Config = Config.default_for_region(r)?
+        assert cfg.r#region == r
+        assert cfg.s3_endpoint == "https://s3.$r.amazonaws.com"
+        assert cfg.dynamodb_endpoint == "https://dynamodb.$r.amazonaws.com"
+        assert !cfg.s3_endpoint.ends_with("/")
+        assert !cfg.dynamodb_endpoint.ends_with("/")
+    }
+}

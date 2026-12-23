@@ -1,0 +1,20 @@
+namespace nativedemo
+
+pub fn main() fails { aws.Error } {
+    provide { std.sys.Host } {
+        if std.sys.Env.var("SDK_TEST_PORT").is_some() {
+            let cfg = sample.loopback()?
+            let creds = sample.synthetic()
+            let policy = aws.native.client_reactor_config(cfg)?
+            provide { std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(policy), aws.native.Signed, aws.runtime.StaticCredentials(creds), aws.runtime.Live(cfg) } {
+                sample.local()?
+            }
+        } else {
+            let cfg = aws.runtime.from_env()?
+            let env = aws.runtime.capture_credential_env()
+            provide { aws.runtime.Settings.Fixed(cfg, env), aws.native.Backend } {
+                sample.application()?
+            }
+        }
+    }
+}

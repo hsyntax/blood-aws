@@ -1,0 +1,27 @@
+namespace lambda
+
+test "Invoke preserves function errors and opaque payloads, with no unsafe retries" {
+    let reply = aws.Response { status: 200, body: [0, 255], headers: [aws.Header { name: "X-Amz-Function-Error", value: "Unhandled" }] }
+    provide { aws.mock.Backend([.Ok(move reply), aws.mock.text(204, "")]), Live() } {
+        let out = Client.invoke(InvokeInput { function_name: "handler", payload: [123, 125], qualifier: .Some("v1") })?
+        assert out.function_error == .Some("Unhandled") && out.payload.len() == 2
+        let _ = Client.invoke(InvokeInput { function_name: "handler", invocation_type: .DryRun })?
+        let sent = aws.mock.Recorder.requests()
+        assert !sent[0].retryable && sent[1].retryable
+        assert sent[0].path == "/2015-03-31/functions/handler/invocations"
+        assert sent[0].query[0].value == "v1"
+    }
+}
+
+test "ListFunctions pagination and REST JSON service errors" {
+    let page = r#"{"Functions":[{"FunctionName":"f","FunctionArn":"arn:example","Version":"1"}],"NextMarker":"a+b"}"#
+    let err = aws.Response { status: 429, body: std.bytes.of_str(r#"{"message":"slow"}"#),
+        headers: [aws.Header { name: "x-amzn-errortype", value: "TooManyRequestsException:foo" }] }
+    provide { aws.mock.Backend([aws.mock.text(200, page), .Ok(move err), aws.mock.text(200, "{}")]), Live() } {
+        let first = Client.list_functions(ListFunctionsInput { max_items: .Some(1) })?
+        assert first.functions[0].name == "f" && first.next_marker == .Some("a+b")
+        let second = try Client.list_functions(ListFunctionsInput { marker: first.next_marker })
+        assert second is .Err(aws.Error.Service { status: 429, code: "TooManyRequestsException", message: "slow" })
+        assert (try Client.list_functions(ListFunctionsInput {})) is .Err(aws.Error.InvalidResponse { .. })
+    }
+}

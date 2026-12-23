@@ -1,0 +1,36 @@
+namespace aws.native
+
+/// Whether `err` from `http.Client` represents a transient transport failure eligible for
+/// retry when `req.retryable` is `true`.
+///
+/// Configuration errors, invalid URLs/headers, redirects, cancellation, certificate/TLS
+/// verification failures, malformed responses, and oversized bodies are never retried.
+pub fn is_retryable_client_error(err: http.ClientError) -> bool {
+    match err {
+        http.ClientError.Request { kind, .. } => match kind {
+            http.RequestError.Connect { .. }
+                | http.RequestError.Dns { .. }
+                | http.RequestError.Timeout { .. }
+                | http.RequestError.Transport { .. }
+                | http.RequestError.BodyRead { .. } => true,
+            http.RequestError.Tls { kind: tls_kind, .. } => match tls_kind {
+                http.TlsErrorKind.Closed => true,
+                http.TlsErrorKind.Disabled
+                    | http.TlsErrorKind.Handshake
+                    | http.TlsErrorKind.BadCert
+                    | http.TlsErrorKind.UnknownCa
+                    | http.TlsErrorKind.HostnameMismatch
+                    | http.TlsErrorKind.Expired
+                    | http.TlsErrorKind.Protocol => false,
+            },
+            http.RequestError.InvalidUrl { .. }
+                | http.RequestError.InvalidHeader { .. }
+                | http.RequestError.Insecure
+                | http.RequestError.Downgrade { .. }
+                | http.RequestError.BadRedirect { .. }
+                | http.RequestError.TooManyRedirects { .. }
+                | http.RequestError.Cancelled => false,
+        },
+        http.ClientError.Response { .. } => false,
+    }
+}

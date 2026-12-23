@@ -1,0 +1,166 @@
+namespace aws
+
+/// Default initial backoff ceiling in milliseconds for retryable AWS requests.
+pub const DEFAULT_BASE_DELAY_MS: u64 = 100
+
+/// Default maximum exponential backoff ceiling in milliseconds.
+pub const DEFAULT_MAX_DELAY_MS: u64 = 20_000
+
+/// Default maximum `Retry-After` delay accepted in milliseconds.
+pub const DEFAULT_MAX_RETRY_AFTER_MS: u64 = 20_000
+
+/// Bounded exponential backoff and jitter configuration for retryable requests.
+@derive(Copy, Eq, Show)
+pub struct RetryPolicy {
+    pub max_attempts: u64 = 3
+    pub base_delay_ms: u64 = DEFAULT_BASE_DELAY_MS
+    pub max_delay_ms: u64 = DEFAULT_MAX_DELAY_MS
+    pub max_retry_after_ms: u64 = DEFAULT_MAX_RETRY_AFTER_MS
+}
+
+/// Builds a [[RetryPolicy]] using `max_attempts` and default backoff/jitter caps.
+pub fn RetryPolicy.from_max_attempts(max_attempts: u64) -> RetryPolicy {
+    RetryPolicy { max_attempts }
+}
+
+/// Saturating unsigned 64-bit multiplication.
+pub fn sat_mul_u64(a: u64, b: u64) -> u64 {
+    if a == 0u64 || b == 0u64 {
+        return 0u64
+    }
+    if a > std.u64.MAX / b {
+        std.u64.MAX
+    } else {
+        a * b
+    }
+}
+
+/// Whether HTTP `status` is a transient server or throttling status eligible for retry
+/// when the caller explicitly marked the request `retryable`.
+///
+/// Covers `408` (Request Timeout), `429` (Too Many Requests), and transient `5xx`
+/// (`500`, `502`, `503`, `504`). Non-retryable `4xx` and `3xx` statuses are never retried.
+pub fn is_retryable_status(status: u16) -> bool {
+    status == 408u16
+        || status == 429u16
+        || status == 500u16
+        || status == 502u16
+        || status == 503u16
+        || status == 504u16
+}
+
+/// Parses a non-negative integer `Retry-After` delta-seconds header value into milliseconds.
+///
+/// Accepts optional surrounding ASCII spaces/tabs and canonical decimal digits; rejects
+/// empty strings, signs, fractional values, HTTP-date strings, or non-digit bytes.
+pub fn parse_retry_after_ms(raw: str) -> Option<u64> {
+    let trimmed: str = trim_ascii_ows(raw)
+    if trimmed.is_empty() {
+        return .None
+    }
+    let bs: [u8] = trimmed
+    for i in 0..bs.len() {
+        if bs[i] < '0' || bs[i] > '9' {
+            return .None
+        }
+    }
+    let secs: u64 = try {
+        std.num.parse_u64(trimmed)?
+    } catch {
+        std.Malformed { .. } => return .None,
+        std.Overflow { .. } => std.u64.MAX,
+    }
+    .Some(sat_mul_u64(secs, 1_000u64))
+}
+
+/// Looks up and parses the first `retry-after` header from `headers` (ASCII case-insensitive).
+pub fn retry_after_ms_from_headers(headers: [Header]) -> Option<u64> {
+    for h in headers {
+        if ascii_eq_ignore_case(h.name, "retry-after") {
+            return parse_retry_after_ms(h.value)
+        }
+    }
+    .None
+}
+
+/// Computes the uncapped-jitter exponential ceiling `min(base_delay_ms * 2^attempt, max_delay_ms)`
+/// without overflow for any `u64` inputs.
+pub fn backoff_ceiling_ms(policy: RetryPolicy, attempt: u64) -> u64 {
+    if policy.base_delay_ms == 0u64 || policy.max_delay_ms == 0u64 {
+        return 0u64
+    }
+    let exp: u64 = if attempt >= 64u64 {
+        std.u64.MAX
+    } else {
+        sat_mul_u64(policy.base_delay_ms, 1u64 << attempt)
+    }
+    std.num.min<u64>(exp, policy.max_delay_ms)
+}
+
+/// Computes the bounded full-jitter retry delay in milliseconds after 0-based `attempt`,
+/// or `None` when `policy.max_attempts` is exhausted.
+///
+/// Full jitter maps `rand_u64` into `[0, min(base_delay_ms * 2^attempt, max_delay_ms)]`.
+/// When `retry_after_ms` is `Some(ra)`, the delay is raised to at least
+/// `min(ra, policy.max_retry_after_ms)` while never exceeding
+/// `max(policy.max_delay_ms, policy.max_retry_after_ms)`.
+pub fn compute_backoff_ms(
+    policy: RetryPolicy,
+    attempt: u64,
+    rand_u64: u64,
+    retry_after_ms: Option<u64>,
+) -> Option<u64> {
+    if policy.max_attempts <= 1u64 || attempt >= policy.max_attempts - 1u64 {
+        return .None
+    }
+    let ceiling: u64 = backoff_ceiling_ms(policy, attempt)
+    let jittered: u64 = if ceiling == 0u64 {
+        0u64
+    } else if ceiling == std.u64.MAX {
+        rand_u64
+    } else {
+        rand_u64 % (ceiling + 1u64)
+    }
+    let delay: u64 = match retry_after_ms {
+        .None => jittered,
+        .Some(ra) => std.num.max<u64>(jittered, std.num.min<u64>(ra, policy.max_retry_after_ms)),
+    }
+    .Some(delay)
+}
+
+/// Trims leading and trailing HTTP optional whitespace (`SP` and `HTAB`).
+priv fn trim_ascii_ows(s: str) -> str {
+    let bs: [u8] = s
+    let start: u64 = 0u64
+    let end: u64 = bs.len()
+    while start < end && (bs[start] == ' ' || bs[start] == '\t') {
+        start += 1u64
+    }
+    while end > start && (bs[end - 1u64] == ' ' || bs[end - 1u64] == '\t') {
+        end -= 1u64
+    }
+    if start == 0u64 && end == bs.len() {
+        s.clone()
+    } else if start >= end {
+        ""
+    } else {
+        s[start..end].clone()
+    }
+}
+
+/// ASCII case-insensitive equality for short HTTP header names and tokens.
+pub fn ascii_eq_ignore_case(a: str, b: str) -> bool {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    if ab.len() != bb.len() {
+        return false
+    }
+    for i in 0..ab.len() {
+        let ca: u8 = if ab[i] >= 'A' && ab[i] <= 'Z' { ab[i] + 32u8 } else { ab[i] }
+        let cb: u8 = if bb[i] >= 'A' && bb[i] <= 'Z' { bb[i] + 32u8 } else { bb[i] }
+        if ca != cb {
+            return false
+        }
+    }
+    true
+}

@@ -1,0 +1,151 @@
+namespace aws
+
+test "is_retryable_status matches transient AWS HTTP statuses only" {
+    assert is_retryable_status(408u16)
+    assert is_retryable_status(429u16)
+    assert is_retryable_status(500u16)
+    assert is_retryable_status(502u16)
+    assert is_retryable_status(503u16)
+    assert is_retryable_status(504u16)
+
+    assert !is_retryable_status(200u16)
+    assert !is_retryable_status(204u16)
+    assert !is_retryable_status(206u16)
+    assert !is_retryable_status(301u16)
+    assert !is_retryable_status(302u16)
+    assert !is_retryable_status(304u16)
+    assert !is_retryable_status(307u16)
+    assert !is_retryable_status(308u16)
+    assert !is_retryable_status(400u16)
+    assert !is_retryable_status(401u16)
+    assert !is_retryable_status(403u16)
+    assert !is_retryable_status(404u16)
+    assert !is_retryable_status(409u16)
+    assert !is_retryable_status(412u16)
+    assert !is_retryable_status(416u16)
+    assert !is_retryable_status(422u16)
+    assert !is_retryable_status(501u16)
+    assert !is_retryable_status(505u16)
+}
+
+test "parse_retry_after_ms parses decimal delta-seconds and rejects invalid values" {
+    assert parse_retry_after_ms("0") == .Some(0u64)
+    assert parse_retry_after_ms("1") == .Some(1_000u64)
+    assert parse_retry_after_ms("  12\t ") == .Some(12_000u64)
+    assert parse_retry_after_ms("18446744073709551615") == .Some(std.u64.MAX)
+    assert parse_retry_after_ms("99999999999999999999999") == .Some(std.u64.MAX)
+
+    assert parse_retry_after_ms("") is .None
+    assert parse_retry_after_ms("   ") is .None
+    assert parse_retry_after_ms("-1") is .None
+    assert parse_retry_after_ms("+1") is .None
+    assert parse_retry_after_ms("1.5") is .None
+    assert parse_retry_after_ms("Wed, 21 Oct 2015 07:28:00 GMT") is .None
+
+    let headers: Vec<Header> = [
+        Header { name: "x-other", value: "1" },
+        Header { name: "Retry-After", value: "3" },
+    ]
+    assert retry_after_ms_from_headers(headers.view_of()) == .Some(3_000u64)
+}
+
+test "compute_backoff_ms applies bounded exponential full jitter and Retry-After caps" {
+    let disabled: RetryPolicy = RetryPolicy { max_attempts: 1u64 }
+    assert compute_backoff_ms(disabled, 0u64, 42u64, .None) is .None
+
+    let zero_attempts: RetryPolicy = RetryPolicy { max_attempts: 0u64 }
+    assert compute_backoff_ms(zero_attempts, 0u64, 42u64, .None) is .None
+
+    let policy: RetryPolicy = RetryPolicy {
+        max_attempts: 4u64,
+        base_delay_ms: 100u64,
+        max_delay_ms: 350u64,
+        max_retry_after_ms: 500u64,
+    }
+    assert backoff_ceiling_ms(policy, 0u64) == 100u64
+    assert backoff_ceiling_ms(policy, 1u64) == 200u64
+    assert backoff_ceiling_ms(policy, 2u64) == 350u64
+    assert backoff_ceiling_ms(policy, 64u64) == 350u64
+    assert backoff_ceiling_ms(policy, std.u64.MAX) == 350u64
+
+    assert compute_backoff_ms(policy, 0u64, 0u64, .None) == .Some(0u64)
+    assert compute_backoff_ms(policy, 0u64, 100u64, .None) == .Some(100u64)
+    assert compute_backoff_ms(policy, 0u64, 101u64, .None) == .Some(0u64)
+    assert compute_backoff_ms(policy, 1u64, 200u64, .None) == .Some(200u64)
+    assert compute_backoff_ms(policy, 2u64, 350u64, .None) == .Some(350u64)
+    assert compute_backoff_ms(policy, 3u64, 10u64, .None) is .None
+
+    // Retry-After raises the floor up to max_retry_after_ms and clamps oversized hints.
+    assert compute_backoff_ms(policy, 0u64, 0u64, .Some(250u64)) == .Some(250u64)
+    assert compute_backoff_ms(policy, 0u64, 0u64, .Some(9_000u64)) == .Some(500u64)
+    assert compute_backoff_ms(policy, 1u64, 200u64, .Some(50u64)) == .Some(200u64)
+}
+
+test "property: compute_backoff_ms is bounded, monotonic in ceiling, and overflow-free" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let rng: std.rand.Rng = std.rand.seeded(seed)
+    for _ in 0..128 {
+        let max_attempts: u64 = t.uint_span(0u64, 12u64)
+        let base_delay_ms: u64 = if t.bool() { t.uint_span(0u64, 5_000u64) } else { rng.next() }
+        let max_delay_ms: u64 = if t.bool() { t.uint_span(0u64, 60_000u64) } else { rng.next() }
+        let max_ra_ms: u64 = if t.bool() { t.uint_span(0u64, 60_000u64) } else { rng.next() }
+        let policy: RetryPolicy = RetryPolicy {
+            max_attempts,
+            base_delay_ms,
+            max_delay_ms,
+            max_retry_after_ms: max_ra_ms,
+        }
+        let attempt: u64 = if t.bool() { t.uint_span(0u64, 16u64) } else { rng.next() }
+        let rand_u64: u64 = rng.next()
+        let ra: Option<u64> = if t.bool() { .Some(rng.next()) } else { .None }
+
+        let c0: u64 = backoff_ceiling_ms(policy, attempt)
+        assert c0 <= policy.max_delay_ms
+        if attempt < std.u64.MAX {
+            let c1: u64 = backoff_ceiling_ms(policy, attempt + 1u64)
+            assert c1 >= c0
+            assert c1 <= policy.max_delay_ms
+        }
+
+        let got: Option<u64> = compute_backoff_ms(policy, attempt, rand_u64, ra)
+        if max_attempts <= 1u64 || attempt >= max_attempts - 1u64 {
+            assert got is .None
+        } else {
+            let .Some(delay) = got else {
+                assert false
+                return
+            }
+            match ra {
+                .None => assert delay <= c0 && delay <= policy.max_delay_ms,
+                .Some(ra_ms) => {
+                    let eff_ra: u64 = std.num.min<u64>(ra_ms, policy.max_retry_after_ms)
+                    let upper: u64 = std.num.max<u64>(c0, eff_ra)
+                    assert delay >= eff_ra
+                    assert delay <= upper
+                    assert delay <= std.num.max<u64>(policy.max_delay_ms, policy.max_retry_after_ms)
+                },
+            }
+        }
+    }
+}
+
+test "property: parse_retry_after_ms round-trips decimal seconds with OWS" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    for _ in 0..96 {
+        let secs: u64 = t.uint_span(0u64, 1_000_000u64)
+        let pad_left: u64 = t.uint_span(0u64, 3u64)
+        let pad_right: u64 = t.uint_span(0u64, 3u64)
+        let raw: str = ""
+        for _ in 0..pad_left {
+            raw.push(if t.bool() { " " } else { "\t" })
+        }
+        raw.push("$secs")
+        for _ in 0..pad_right {
+            raw.push(if t.bool() { " " } else { "\t" })
+        }
+        assert parse_retry_after_ms(raw) == .Some(secs * 1_000u64)
+
+        let bad_suffix: str = "${raw}s"
+        assert parse_retry_after_ms(bad_suffix) is .None
+    }
+}

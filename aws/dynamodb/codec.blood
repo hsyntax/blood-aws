@@ -1,0 +1,540 @@
+namespace dynamodb
+
+priv const MAX_ATTR_DEPTH: u64 = 64
+
+/// Validates that `s` is a finite DynamoDB decimal number string (no NaN, Infinity,
+/// leading `+`, whitespace, or trailing decimal point).
+priv fn is_valid_ddb_number(s: str) -> bool {
+    let n: u64 = s.len()
+    if n == 0 {
+        return false
+    }
+    let i: u64 = 0
+    if s.byte(i) == '-' {
+        i += 1
+        if i >= n {
+            return false
+        }
+    }
+    let int_digits: u64 = 0
+    while i < n && s.byte(i) >= '0' && s.byte(i) <= '9' {
+        int_digits += 1
+        i += 1
+    }
+    if int_digits == 0 {
+        return false
+    }
+    if i < n && s.byte(i) == '.' {
+        i += 1
+        let frac_digits: u64 = 0
+        while i < n && s.byte(i) >= '0' && s.byte(i) <= '9' {
+            frac_digits += 1
+            i += 1
+        }
+        if frac_digits == 0 {
+            return false
+        }
+    }
+    if i < n && (s.byte(i) == 'e' || s.byte(i) == 'E') {
+        i += 1
+        if i < n && (s.byte(i) == '+' || s.byte(i) == '-') {
+            i += 1
+        }
+        let exp_digits: u64 = 0
+        while i < n && s.byte(i) >= '0' && s.byte(i) <= '9' {
+            exp_digits += 1
+            i += 1
+        }
+        if exp_digits == 0 {
+            return false
+        }
+    }
+    i == n
+}
+
+priv fn sorted_attr_keys(m: Map<str, AttributeValue>) -> Vec<str> {
+    let keys: Vec<str> = Vec.with_capacity<str>(m.len())
+    m.for_each { k, _v =>
+        keys.push(k.clone())
+    }
+    keys.sort()
+    keys
+}
+
+priv fn sorted_str_keys(m: Map<str, str>) -> Vec<str> {
+    let keys: Vec<str> = Vec.with_capacity<str>(m.len())
+    m.for_each { k, _v =>
+        keys.push(k.clone())
+    }
+    keys.sort()
+    keys
+}
+
+priv fn write_attr_value(mut w: std.json.Writer, v: AttributeValue, depth: u64) fails { aws.Error } {
+    if depth > MAX_ATTR_DEPTH {
+        fail aws.Error.Config { detail: "DynamoDB AttributeValue nesting exceeds maximum depth ($MAX_ATTR_DEPTH)" }
+    }
+    w.begin_object()
+    match v {
+        .S(s) => {
+            w.field_str("S", s)
+        },
+        .N(n) => {
+            if !is_valid_ddb_number(n) {
+                fail aws.Error.Config { detail: "invalid DynamoDB number attribute value: '$n'" }
+            }
+            w.field_str("N", n)
+        },
+        .B(bs) => {
+            let bs_view: [u8] = bs.view_of()
+            let encoded: str = std.enc.base64_str(bs_view, std.enc.Base64.Standard)
+            w.field_str("B", encoded)
+        },
+        .Bool(b) => {
+            w.field_bool("BOOL", b)
+        },
+        .Null => {
+            w.field_bool("NULL", true)
+        },
+        .Ss(xs) => {
+            if xs.len() == 0 {
+                fail aws.Error.Config { detail: "DynamoDB string set (SS) cannot be empty" }
+            }
+            let seen: Set<str> = Set.new()
+            w.key("SS")
+            w.begin_array()
+            for x in xs {
+                if !seen.insert(x.clone()) {
+                    fail aws.Error.Config { detail: "DynamoDB string set (SS) contains duplicate element: '$x'" }
+                }
+                w.str(x)
+            }
+            w.end_array()
+        },
+        .Ns(xs) => {
+            if xs.len() == 0 {
+                fail aws.Error.Config { detail: "DynamoDB number set (NS) cannot be empty" }
+            }
+            let seen: Set<str> = Set.new()
+            w.key("NS")
+            w.begin_array()
+            for x in xs {
+                if !is_valid_ddb_number(x) {
+                    fail aws.Error.Config { detail: "invalid DynamoDB number in NS: '$x'" }
+                }
+                if !seen.insert(x.clone()) {
+                    fail aws.Error.Config { detail: "DynamoDB number set (NS) contains duplicate element: '$x'" }
+                }
+                w.str(x)
+            }
+            w.end_array()
+        },
+        .Bs(xs) => {
+            if xs.len() == 0 {
+                fail aws.Error.Config { detail: "DynamoDB binary set (BS) cannot be empty" }
+            }
+            let seen: Set<str> = Set.new()
+            w.key("BS")
+            w.begin_array()
+            for i in 0..xs.len() {
+                let elem_view: [u8] = xs[i].view_of()
+                let encoded: str = std.enc.base64_str(elem_view, std.enc.Base64.Standard)
+                if !seen.insert(encoded.clone()) {
+                    fail aws.Error.Config { detail: "DynamoDB binary set (BS) contains duplicate element" }
+                }
+                w.str(encoded)
+            }
+            w.end_array()
+        },
+        .L(items) => {
+            w.key("L")
+            w.begin_array()
+            for i in 0..items.len() {
+                write_attr_value(mut w, items[i], depth + 1)?
+            }
+            w.end_array()
+        },
+        .M(fields) => {
+            w.key("M")
+            write_attr_map(mut w, fields, depth + 1)?
+        },
+    }
+    w.end_object()
+}
+
+priv fn write_attr_map(mut w: std.json.Writer, m: Map<str, AttributeValue>, depth: u64) fails { aws.Error } {
+    let keys: Vec<str> = sorted_attr_keys(m)
+    w.begin_object()
+    for k in keys {
+        if m.get_view(k) is .Some(v) {
+            w.key(k)
+            write_attr_value(mut w, v, depth)?
+        }
+    }
+    w.end_object()
+}
+
+priv fn write_str_map(mut w: std.json.Writer, m: Map<str, str>) {
+    let keys: Vec<str> = sorted_str_keys(m)
+    w.begin_object()
+    for k in keys {
+        if m.get_view(k) is .Some(v) {
+            w.field_str(k, v)
+        }
+    }
+    w.end_object()
+}
+
+priv fn return_consumed_capacity_wire(rc: ReturnConsumedCapacity) -> str {
+    match rc {
+        .Indexes => "INDEXES",
+        .Total => "TOTAL",
+        .None => "NONE",
+    }
+}
+
+priv fn return_value_wire(rv: ReturnValue) -> str {
+    match rv {
+        .None => "NONE",
+        .AllOld => "ALL_OLD",
+        .UpdatedOld => "UPDATED_OLD",
+        .AllNew => "ALL_NEW",
+        .UpdatedNew => "UPDATED_NEW",
+    }
+}
+
+priv fn return_item_collection_metrics_wire(m: ReturnItemCollectionMetrics) -> str {
+    match m {
+        .Size => "SIZE",
+        .None => "NONE",
+    }
+}
+
+priv fn return_values_on_condition_check_failure_wire(rv: ReturnValuesOnConditionCheckFailure) -> str {
+    match rv {
+        .AllOld => "ALL_OLD",
+        .None => "NONE",
+    }
+}
+
+priv fn decode_base64_strict(encoded: str) -> Vec<u8> fails { aws.Error } {
+    let raw: Vec<u8> = std.bytes.of_str(encoded)
+    let raw_view: [u8] = raw.view_of()
+    try {
+        std.enc.base64_decode_vec_with(raw_view, std.enc.Base64.Standard, std.enc.Base64Mode.Strict)?
+    } catch {
+        std.Malformed { .. } => fail aws.Error.InvalidResponse { detail: "invalid base64 in DynamoDB binary attribute" },
+    }
+}
+
+priv fn decode_attr_value(v: std.json.Value, depth: u64) -> AttributeValue fails { aws.Error } {
+    if depth > MAX_ATTR_DEPTH {
+        fail aws.Error.InvalidResponse { detail: "DynamoDB AttributeValue nesting exceeds maximum depth ($MAX_ATTR_DEPTH)" }
+    }
+    match v {
+        std.json.Value.Object { keys, values } => {
+            if keys.len() != 1 || values.len() != 1 {
+                fail aws.Error.InvalidResponse {
+                    detail: "DynamoDB AttributeValue object must have exactly 1 type key, got ${keys.len()}",
+                }
+            }
+            let tag: str = keys.get(0)
+            let payload = values.get(0)
+            if tag == "S" {
+                match payload {
+                    std.json.Value.Str { value } => .S(value.clone()),
+                    _ => fail aws.Error.InvalidResponse { detail: "DynamoDB 'S' attribute value must be a string" },
+                }
+            } else if tag == "N" {
+                match payload {
+                    std.json.Value.Str { value } => {
+                        if !is_valid_ddb_number(value) {
+                            fail aws.Error.InvalidResponse { detail: "invalid DynamoDB 'N' number value: '$value'" }
+                        }
+                        .N(value.clone())
+                    },
+                    _ => fail aws.Error.InvalidResponse { detail: "DynamoDB 'N' attribute value must be a string" },
+                }
+            } else if tag == "B" {
+                match payload {
+                    std.json.Value.Str { value } => {
+                        let bytes: Vec<u8> = decode_base64_strict(value)?
+                        .B(move bytes)
+                    },
+                    _ => fail aws.Error.InvalidResponse { detail: "DynamoDB 'B' attribute value must be a base64 string" },
+                }
+            } else if tag == "BOOL" {
+                match payload {
+                    std.json.Value.Bool { value } => .Bool(value),
+                    _ => fail aws.Error.InvalidResponse { detail: "DynamoDB 'BOOL' attribute value must be a boolean" },
+                }
+            } else if tag == "NULL" {
+                match payload {
+                    std.json.Value.Bool { value } => {
+                        if !value {
+                            fail aws.Error.InvalidResponse { detail: "DynamoDB 'NULL' attribute value must be true" }
+                        }
+                        .Null
+                    },
+                    _ => fail aws.Error.InvalidResponse { detail: "DynamoDB 'NULL' attribute value must be true" },
+                }
+            } else if tag == "SS" {
+                match payload {
+                    std.json.Value.List { items } => {
+                        if items.len() == 0 {
+                            fail aws.Error.InvalidResponse { detail: "DynamoDB 'SS' attribute cannot be empty" }
+                        }
+                        let out: Vec<str> = Vec.with_capacity<str>(items.len())
+                        let seen: Set<str> = Set.new()
+                        for i in 0..items.len() {
+                            match items.get(i) {
+                                std.json.Value.Str { value } => {
+                                    if !seen.insert(value.clone()) {
+                                        fail aws.Error.InvalidResponse {
+                                            detail: "DynamoDB 'SS' attribute contains duplicate element",
+                                        }
+                                    }
+                                    out.push(value.clone())
+                                },
+                                _ => fail aws.Error.InvalidResponse { detail: "DynamoDB 'SS' elements must be strings" },
+                            }
+                        }
+                        .Ss(move out)
+                    },
+                    _ => fail aws.Error.InvalidResponse { detail: "DynamoDB 'SS' attribute must be a list" },
+                }
+            } else if tag == "NS" {
+                match payload {
+                    std.json.Value.List { items } => {
+                        if items.len() == 0 {
+                            fail aws.Error.InvalidResponse { detail: "DynamoDB 'NS' attribute cannot be empty" }
+                        }
+                        let out: Vec<str> = Vec.with_capacity<str>(items.len())
+                        let seen: Set<str> = Set.new()
+                        for i in 0..items.len() {
+                            match items.get(i) {
+                                std.json.Value.Str { value } => {
+                                    if !is_valid_ddb_number(value) {
+                                        fail aws.Error.InvalidResponse {
+                                            detail: "invalid DynamoDB number in 'NS': '$value'",
+                                        }
+                                    }
+                                    if !seen.insert(value.clone()) {
+                                        fail aws.Error.InvalidResponse {
+                                            detail: "DynamoDB 'NS' attribute contains duplicate element",
+                                        }
+                                    }
+                                    out.push(value.clone())
+                                },
+                                _ => fail aws.Error.InvalidResponse { detail: "DynamoDB 'NS' elements must be strings" },
+                            }
+                        }
+                        .Ns(move out)
+                    },
+                    _ => fail aws.Error.InvalidResponse { detail: "DynamoDB 'NS' attribute must be a list" },
+                }
+            } else if tag == "BS" {
+                match payload {
+                    std.json.Value.List { items } => {
+                        if items.len() == 0 {
+                            fail aws.Error.InvalidResponse { detail: "DynamoDB 'BS' attribute cannot be empty" }
+                        }
+                        let out: Vec<Vec<u8>> = Vec.with_capacity<Vec<u8>>(items.len())
+                        let seen: Set<str> = Set.new()
+                        for i in 0..items.len() {
+                            match items.get(i) {
+                                std.json.Value.Str { value } => {
+                                    let decoded: Vec<u8> = decode_base64_strict(value)?
+                                    let decoded_view: [u8] = decoded.view_of()
+                                    let canonical: str = std.enc.base64_str(decoded_view, std.enc.Base64.Standard)
+                                    if !seen.insert(canonical) {
+                                        fail aws.Error.InvalidResponse {
+                                            detail: "DynamoDB 'BS' attribute contains duplicate element",
+                                        }
+                                    }
+                                    out.push(move decoded)
+                                },
+                                _ => fail aws.Error.InvalidResponse { detail: "DynamoDB 'BS' elements must be base64 strings" },
+                            }
+                        }
+                        .Bs(move out)
+                    },
+                    _ => fail aws.Error.InvalidResponse { detail: "DynamoDB 'BS' attribute must be a list" },
+                }
+            } else if tag == "L" {
+                match payload {
+                    std.json.Value.List { items } => {
+                        let out: Vec<AttributeValue> = Vec.with_capacity<AttributeValue>(items.len())
+                        for i in 0..items.len() {
+                            let elem: AttributeValue = decode_attr_value(items.get(i), depth + 1)?
+                            out.push(move elem)
+                        }
+                        .L(move out)
+                    },
+                    _ => fail aws.Error.InvalidResponse { detail: "DynamoDB 'L' attribute must be a list" },
+                }
+            } else if tag == "M" {
+                let inner: Map<str, AttributeValue> = decode_attr_map(payload, depth + 1)?
+                .M(move inner)
+            } else {
+                fail aws.Error.InvalidResponse { detail: "unknown DynamoDB AttributeValue type tag: '$tag'" }
+            }
+        },
+        _ => fail aws.Error.InvalidResponse { detail: "DynamoDB AttributeValue must be a JSON object" },
+    }
+}
+
+priv fn decode_attr_map(v: std.json.Value, depth: u64) -> Map<str, AttributeValue> fails { aws.Error } {
+    match v {
+        std.json.Value.Object { keys, values } => {
+            let out: Map<str, AttributeValue> = Map.new()
+            for i in 0..keys.len() {
+                let k: str = keys.get(i)
+                let av: AttributeValue = decode_attr_value(values.get(i), depth)?
+                out.insert(k.clone(), move av)
+            }
+            out
+        },
+        _ => fail aws.Error.InvalidResponse { detail: "expected JSON object for DynamoDB attribute map" },
+    }
+}
+
+priv fn decode_opt_attr_map(doc: std.json.Value, field: str) -> Option<Map<str, AttributeValue>> fails { aws.Error } {
+    let .Some(v) = doc.get_view(field) else {
+        return .None
+    }
+    if v is std.json.Value.Null {
+        return .None
+    }
+    let m: Map<str, AttributeValue> = decode_attr_map(v, 0)?
+    .Some(move m)
+}
+
+priv fn decode_opt_f64_field(obj: std.json.Value, key: str) -> Option<f64> fails { aws.Error } {
+    let .Some(v) = obj.get_view(key) else {
+        return .None
+    }
+    if v is std.json.Value.Null {
+        return .None
+    }
+    match v.as_f64() {
+        .Some(n) => .Some(n),
+        .None => fail aws.Error.InvalidResponse { detail: "expected number for DynamoDB field '$key'" },
+    }
+}
+
+priv fn decode_consumed_capacity(v: std.json.Value) -> ConsumedCapacity fails { aws.Error } {
+    if !(v is std.json.Value.Object { .. }) {
+        fail aws.Error.InvalidResponse { detail: "ConsumedCapacity must be a JSON object" }
+    }
+    let table_name: Option<str> = match v.get_view("TableName") {
+        .None => .None,
+        .Some(std.json.Value.Null) => .None,
+        .Some(std.json.Value.Str { value }) => .Some(value.clone()),
+        .Some(_) => fail aws.Error.InvalidResponse { detail: "ConsumedCapacity.TableName must be a string" },
+    }
+    let capacity_units: Option<f64> = decode_opt_f64_field(v, "CapacityUnits")?
+    let read_capacity_units: Option<f64> = decode_opt_f64_field(v, "ReadCapacityUnits")?
+    let write_capacity_units: Option<f64> = decode_opt_f64_field(v, "WriteCapacityUnits")?
+    ConsumedCapacity {
+        table_name,
+        capacity_units,
+        read_capacity_units,
+        write_capacity_units,
+    }
+}
+
+priv fn decode_opt_consumed_capacity(doc: std.json.Value) -> Option<ConsumedCapacity> fails { aws.Error } {
+    let .Some(v) = doc.get_view("ConsumedCapacity") else {
+        return .None
+    }
+    if v is std.json.Value.Null {
+        return .None
+    }
+    .Some(decode_consumed_capacity(v)?)
+}
+
+priv fn encode_get_item_input(input: GetItemInput) -> Vec<u8> fails { aws.Error } {
+    if input.table_name.len() == 0 {
+        fail aws.Error.Config { detail: "GetItem requires a non-empty table_name" }
+    }
+    if input.key.len() == 0 {
+        fail aws.Error.Config { detail: "GetItem requires a non-empty key" }
+    }
+    let w: std.json.Writer = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("TableName", input.table_name)
+    w.key("Key")
+    write_attr_map(mut w, input.key, 0)?
+    if input.consistent_read {
+        w.field_bool("ConsistentRead", true)
+    }
+    if input.projection_expression is .Some(proj) && proj.len() > 0 {
+        w.field_str("ProjectionExpression", proj)
+    }
+    if input.expression_attribute_names.len() > 0 {
+        w.key("ExpressionAttributeNames")
+        write_str_map(mut w, input.expression_attribute_names)
+    }
+    if input.return_consumed_capacity is .Some(rc) {
+        w.field_str("ReturnConsumedCapacity", return_consumed_capacity_wire(rc))
+    }
+    w.end_object()
+    let bytes: std.bytes.Bytes = std.json.Writer.finish_bytes(move w)
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+priv fn decode_get_item_output(doc: std.json.Value) -> GetItemOutput fails { aws.Error } {
+    let item: Option<Map<str, AttributeValue>> = decode_opt_attr_map(doc, "Item")?
+    let consumed_capacity: Option<ConsumedCapacity> = decode_opt_consumed_capacity(doc)?
+    GetItemOutput { item, consumed_capacity }
+}
+
+priv fn encode_put_item_input(input: PutItemInput) -> Vec<u8> fails { aws.Error } {
+    if input.table_name.len() == 0 {
+        fail aws.Error.Config { detail: "PutItem requires a non-empty table_name" }
+    }
+    if input.item.len() == 0 {
+        fail aws.Error.Config { detail: "PutItem requires a non-empty item" }
+    }
+    let w: std.json.Writer = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("TableName", input.table_name)
+    w.key("Item")
+    write_attr_map(mut w, input.item, 0)?
+    if input.condition_expression is .Some(cond) && cond.len() > 0 {
+        w.field_str("ConditionExpression", cond)
+    }
+    if input.expression_attribute_names.len() > 0 {
+        w.key("ExpressionAttributeNames")
+        write_str_map(mut w, input.expression_attribute_names)
+    }
+    if input.expression_attribute_values.len() > 0 {
+        w.key("ExpressionAttributeValues")
+        write_attr_map(mut w, input.expression_attribute_values, 0)?
+    }
+    if input.return_values is .Some(rv) {
+        w.field_str("ReturnValues", return_value_wire(rv))
+    }
+    if input.return_consumed_capacity is .Some(rc) {
+        w.field_str("ReturnConsumedCapacity", return_consumed_capacity_wire(rc))
+    }
+    if input.return_item_collection_metrics is .Some(m) {
+        w.field_str("ReturnItemCollectionMetrics", return_item_collection_metrics_wire(m))
+    }
+    if input.return_values_on_condition_check_failure is .Some(rv) {
+        w.field_str(
+            "ReturnValuesOnConditionCheckFailure",
+            return_values_on_condition_check_failure_wire(rv),
+        )
+    }
+    w.end_object()
+    let bytes: std.bytes.Bytes = std.json.Writer.finish_bytes(move w)
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+priv fn decode_put_item_output(doc: std.json.Value) -> PutItemOutput fails { aws.Error } {
+    let attributes: Option<Map<str, AttributeValue>> = decode_opt_attr_map(doc, "Attributes")?
+    let consumed_capacity: Option<ConsumedCapacity> = decode_opt_consumed_capacity(doc)?
+    PutItemOutput { attributes, consumed_capacity }
+}

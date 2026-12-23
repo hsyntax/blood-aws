@@ -1,0 +1,5 @@
+Package {
+    name: "aws.runtime"
+    version: "0.1.0"
+    deps: [Dep { name: "aws" }]
+}

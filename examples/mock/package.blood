@@ -1,0 +1,9 @@
+Package {
+    name: "mockdemo"
+    entry: "mockdemo.main"
+    deps: [
+        Dep { name: "sample" }
+        Dep { name: "aws" }
+        Dep { name: "aws.mock" }
+    ]
+}

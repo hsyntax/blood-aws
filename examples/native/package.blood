@@ -1,0 +1,11 @@
+Package {
+    name: "nativedemo"
+    entry: "nativedemo.main"
+    deps: [
+        Dep { name: "sample" }
+        Dep { name: "aws" }
+        Dep { name: "aws.runtime", caps: [.Env, .Clock, .Random, .Scheduler] }
+        Dep { name: "aws.native", caps: [.Env, .Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Git { url: "https://github.com/anomalyco/blood.git", rev: "4bcfbb9f7e1eaea47efcce33644e4165ad98a589", path: "pkg/http" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

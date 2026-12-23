@@ -1,0 +1,25 @@
+namespace aws.curl
+
+test "interim headers are discarded and duplicates in the final response stay ordered" {
+    let headers = parse_headers("HTTP/1.1 100 Continue\r\nETag: old\r\n\r\nHTTP/1.1 200 OK\r\nETag: a\r\nETag: b\r\n\r\n")?
+    assert headers.len() == 2
+    assert headers[0].name == "etag" && headers[0].value == "a"
+    assert headers[1].value == "b"
+    assert (try parse_headers("HTTP/1.1 200 OK\r\nbad\r\n")) is .Err(aws.Error.InvalidResponse { .. })
+}
+
+test "IMDS rejects invalid tokens, role paths and TTL before any I/O" {
+    provide { Raw, std.sys.Clock.Fixed, Metadata } {
+        assert (try aws.runtime.MetadataTransport.put_token(0)) is .Err(aws.Error.Credentials { .. })
+        assert (try aws.runtime.MetadataTransport.get_metadata("/latest/user-data", "test", 1024)) is .Err(aws.Error.Credentials { .. })
+        assert (try aws.runtime.MetadataTransport.get_metadata(aws.runtime.IMDS_SECURITY_CREDENTIALS_PREFIX, "bad\nvalue", 1024)) is .Err(aws.Error.Credentials { .. })
+    }
+}
+
+test "curl rejects invalid credentials before attempting I/O" {
+    provide { Raw, std.sys.Clock.Fixed, std.sys.Random.Fixed, Signed,
+        aws.runtime.StaticCredentials(aws.Credentials { access_key: "", secret_key: "" }),
+        aws.runtime.Live(aws.Config { r#region: "us-east-1" }) } {
+        assert (try aws.Transport.send(aws.Request { service_name: "s3", method: "GET" })) is .Err(aws.Error.Credentials { .. })
+    }
+}

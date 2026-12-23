@@ -1,0 +1,197 @@
+namespace dynamodb
+
+/// Total attempts for one transaction, including the first.
+pub const MAX_TRANSACTION_ATTEMPTS: u64 = 7
+
+/// Jittered backoff ceiling after the first failed attempt. It doubles on each retry up to 640 ms.
+priv const TRANSACTION_BASE_DELAY_MS: u64 = 20
+
+/// Normalized error code for a request whose token is still being processed.
+pub const ERR_TRANSACTION_IN_PROGRESS: str = "TransactionInProgressException"
+
+/// Why DynamoDB refused one operation of a canceled transaction.
+@derive(Eq)
+pub struct CancellationReason {
+    /// `"None"` when this operation did not contribute to the cancellation.
+    pub code: str
+    pub message: str
+    /// The stored item, when the operation asked for `AllOld` and its condition failed.
+    pub item: Option<Map<str, AttributeValue>>
+}
+
+/// DynamoDB canceled the transaction and applied none of its writes.
+///
+/// `reasons[i]` describes `transact_items[i]` of the request.
+@derive(Eq)
+pub struct Canceled {
+    pub reasons: Vec<CancellationReason>
+}
+
+/// Transactional writes with structured cancellations.
+pub shareable service Transactions {
+    /// Applies every operation or none.
+    ///
+    /// Transaction conflicts and throttling are retried with the same request and token, up to
+    /// [[MAX_TRANSACTION_ATTEMPTS]]. A request without a token gets a random one. The last failure
+    /// is returned once attempts run out: see [[Canceled.is_transient]]. An `aws.Error.Transport` or
+    /// a 5xx service error leaves the outcome unknown.
+    fn write(input: TransactWriteItemsInput) -> TransactWriteItemsOutput fails { aws.Error, Canceled }
+}
+
+/// Whether contention or throttling alone canceled the transaction, so an unchanged request
+/// may succeed later. Failed conditions beside a transient reason do not count against it,
+/// because a retry evaluates them again.
+pub fn Canceled.is_transient(c: Canceled) -> bool {
+    let transient: bool = false
+    for reason in c.reasons {
+        match reason.code {
+            "TransactionConflict" | "TransactionInProgress" | "ThrottlingError" | "ProvisionedThroughputExceeded" => {
+                transient = true
+            },
+            "None" | "ConditionalCheckFailed" => {},
+            _ => return false,
+        }
+    }
+    transient
+}
+
+/// Whether a refused request had no effect and may be sent again with the same token.
+priv fn is_transient_error(err: aws.Error) -> bool {
+    match err {
+        aws.Error.Service { code, .. } => is_throttled(err)
+            || code == ERR_TRANSACTION_CONFLICT
+            || code == ERR_TRANSACTION_IN_PROGRESS,
+        _ => false,
+    }
+}
+
+priv enum WriteOutcome {
+    Written(TransactWriteItemsOutput)
+    Refused(aws.Error)
+    Canceled(Canceled)
+}
+
+priv fn decode_reason_text(reason: std.json.Value, field: str, absent: str) -> str fails { aws.Error } {
+    let .Some(v) = reason.get_view(field) else {
+        return absent.clone()
+    }
+    match v {
+        std.json.Value.Str { value } => value.clone(),
+        std.json.Value.Null => absent.clone(),
+        _ => fail aws.Error.InvalidResponse { detail: "CancellationReasons $field must be a string" },
+    }
+}
+
+/// Decodes the reasons of a canceled transaction. Each must line up with one of the `count`
+/// operations sent, otherwise a caller could blame the wrong write.
+priv fn decode_cancellation(doc: std.json.Value, count: u64) -> Canceled fails { aws.Error } {
+    let .Some(std.json.Value.List { items }) = doc.get_view("CancellationReasons") else {
+        fail aws.Error.InvalidResponse { detail: "TransactionCanceledException has no CancellationReasons array" }
+    }
+    if items.len() != count {
+        fail aws.Error.InvalidResponse {
+            detail: "TransactionCanceledException has ${items.len()} reasons for $count operations",
+        }
+    }
+    let reasons: Vec<CancellationReason> = Vec.with_capacity(count)
+    for i in 0..count {
+        let entry = items.get(i)
+        if !(entry is std.json.Value.Object { .. }) {
+            fail aws.Error.InvalidResponse { detail: "CancellationReasons entry must be an object" }
+        }
+        reasons.push(CancellationReason {
+            code: decode_reason_text(entry, "Code", "None")?,
+            message: decode_reason_text(entry, "Message", "")?,
+            item: decode_opt_attr_map(entry, "Item")?,
+        })
+    }
+    Canceled { reasons: move reasons }
+}
+
+priv fn decode_write_response(resp: aws.Response, count: u64) -> WriteOutcome fails { aws.Error } {
+    if resp.status >= 200 && resp.status < 300 {
+        let doc: std.json.Value = decode_rpc("TransactWriteItems", resp)?
+        return .Written(decode_transact_write_items_output(doc)?)
+    }
+    let err: aws.Error = decode_service_error(resp)
+    if !is_transaction_canceled(err) {
+        return .Refused(err)
+    }
+    let doc: std.json.Value = try {
+        std.json.Value.parse_bytes(resp.body.view_of())?
+    } catch {
+        std.json.Bad { .. } => fail err,
+    }
+    .Canceled(decode_cancellation(doc, count)?)
+}
+
+/// 128 random bits as 32 hex digits, within DynamoDB's 36-character token limit.
+priv fn new_request_token() -> str needs { std.sys.Random } fails { aws.Error } {
+    let raw: Vec<u8> = try {
+        std.sys.Random.bytes(16)?
+    } catch {
+        std.os.Errno { .. } => fail aws.Error.Config { detail: "no randomness for a transaction token" },
+    }
+    std.text.to_hex(raw)
+}
+
+priv fn random_word() -> u64 needs { std.sys.Random, std.sys.Clock } {
+    let raw: Vec<u8> = try {
+        std.sys.Random.bytes(8)?
+    } catch {
+        // Only jitter depends on this value.
+        std.os.Errno { .. } => return std.sys.Clock.now(),
+    }
+    std.bytes.load_u64_le(raw.view_of(), 0)
+}
+
+/// Waits before the retry after 0-based `attempt`. Returns `false` when no retry should follow.
+priv fn wait_to_retry(attempt: u64) -> bool needs { std.sys.Clock, std.sys.Random } {
+    let policy = aws.RetryPolicy {
+        max_attempts: MAX_TRANSACTION_ATTEMPTS,
+        base_delay_ms: TRANSACTION_BASE_DELAY_MS,
+    }
+    let .Some(delay_ms) = aws.compute_backoff_ms(policy, attempt, random_word(), .None) else {
+        return false
+    }
+    if std.tasks.scope_cancelled() {
+        return false
+    }
+    std.sys.Clock.sleep(std.time.millis(delay_ms.to_i64()))
+    !std.tasks.scope_cancelled()
+}
+
+priv fn exec_transaction(input: TransactWriteItemsInput) -> TransactWriteItemsOutput
+    needs { aws.Transport, std.sys.Clock, std.sys.Random } fails { aws.Error, Canceled } {
+    let request: TransactWriteItemsInput = input.clone()
+    if request.client_request_token is .None {
+        request.client_request_token = .Some(new_request_token()?)
+    }
+    // Every attempt sends these bytes, so DynamoDB applies the transaction at most once.
+    let payload: Vec<u8> = encode_transact_write_items_input(request)?
+    loop (attempt: u64 = 0) {
+        // The transport must not retry: it would also resend after ambiguous failures.
+        let resp: aws.Response = send_rpc("TransactWriteItems", payload.clone(), false)?
+        match decode_write_response(resp, request.transact_items.len())? {
+            .Written(out) => return out,
+            .Refused(err) => {
+                if !is_transient_error(err) || !wait_to_retry(attempt) {
+                    fail err
+                }
+            },
+            .Canceled(canceled) => {
+                if !canceled.is_transient() || !wait_to_retry(attempt) {
+                    fail canceled
+                }
+            },
+        }
+        continue(attempt + 1)
+    }
+}
+
+/// Production [[Transactions]] layer backed by [[aws.Transport]].
+pub layer TransactionsLive(): Transactions needs { aws.Transport, std.sys.Clock, std.sys.Random } {
+    fn write(input: TransactWriteItemsInput) -> TransactWriteItemsOutput fails { aws.Error, Canceled } {
+        exec_transaction(input)?
+    }
+}

@@ -1,0 +1,25 @@
+namespace mockdemo
+
+pub fn main() fails { aws.Error } {
+    provide { std.sys.Host, aws.mock.Backend([aws.mock.text(200, r#"{"Functions":[]}"#)]) } {
+        sample.run()?
+    }
+}
+
+test "shared protocol conformance without network or credentials" {
+    let script: Vec<Result<aws.Response, aws.Error>> = [
+        aws.mock.text(200, "{}"),
+        aws.mock.text(200, "hello"),
+        .Ok(aws.Response { status: 200, headers: [aws.Header { name: "ETag", value: "test" }] }),
+        aws.mock.text(200, "<DescribeInstancesResponse/>"),
+        aws.mock.text(200, r#"{"Functions":[],"NextMarker":"x/y+z"}"#),
+        aws.mock.text(200, r#"{"Functions":[]}"#),
+        aws.mock.text(503, r#"{"__type":"ServiceException"}"#),
+        aws.mock.text(307, ""),
+        aws.mock.text(200, "abc"),
+    ]
+    provide { aws.mock.Backend(move script) } {
+        sample.conformance()?
+        assert aws.mock.Recorder.remaining() == 0
+    }
+}

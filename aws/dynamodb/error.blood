@@ -1,0 +1,172 @@
+namespace dynamodb
+
+/// Normalizes a raw AWS JSON 1.0 error type string to the canonical DynamoDB exception code.
+///
+/// Handles:
+/// - Coral/Smithy qualified names: `"com.amazonaws.dynamodb.v20120810#ConditionalCheckFailedException"`
+/// - Colon-suffixed header forms: `"ConditionalCheckFailedException:http://internal.amazon.com/..."`
+/// - Combined forms: `"com.amazonaws.dynamodb.v20120810#ResourceNotFoundException:details"`
+/// - Bare codes with optional surrounding whitespace.
+pub fn normalize_error_code(raw: str) -> str {
+    let trimmed: str = raw.trim()
+    if trimmed.len() == 0 {
+        return ""
+    }
+    // Per AWS JSON 1.0 protocol spec: strip from the first ':' onward first.
+    let before_colon: str = try {
+        let colon_idx: u64 = trimmed.find(":")?
+        let head: view str = trimmed[0..colon_idx]
+        head.to_owned()
+    } catch {
+        NotFound { .. } => trimmed,
+    }
+    // Then strip any namespace prefix up through the last '#'.
+    let last_hash: Option<u64> = .None
+    for i in 0..before_colon.len() {
+        if before_colon.byte(i) == '#' {
+            last_hash = .Some(i)
+        }
+    }
+    let stripped: str = match last_hash {
+        .Some(idx) => {
+            let tail: view str = before_colon[(idx + 1)..before_colon.len()]
+            tail.to_owned()
+        },
+        .None => before_colon,
+    }
+    stripped.trim()
+}
+
+/// Returns `true` when `err` is a DynamoDB `ConditionalCheckFailedException`.
+pub fn is_conditional_check_failed(err: aws.Error) -> bool {
+    match err {
+        aws.Error.Service { code, .. } => code == ERR_CONDITIONAL_CHECK_FAILED,
+        _ => false,
+    }
+}
+
+/// Returns `true` when `err` is a DynamoDB `TransactionCanceledException`.
+pub fn is_transaction_canceled(err: aws.Error) -> bool {
+    match err {
+        aws.Error.Service { code, .. } => code == ERR_TRANSACTION_CANCELED,
+        _ => false,
+    }
+}
+
+/// Returns `true` when `err` is a DynamoDB `ResourceNotFoundException`.
+pub fn is_resource_not_found(err: aws.Error) -> bool {
+    match err {
+        aws.Error.Service { code, .. } => code == ERR_RESOURCE_NOT_FOUND,
+        _ => false,
+    }
+}
+
+/// Returns `true` when `err` is a DynamoDB throttling / throughput-exceeded service error.
+pub fn is_throttled(err: aws.Error) -> bool {
+    match err {
+        aws.Error.Service { code, .. } => {
+            code == ERR_PROVISIONED_THROUGHPUT_EXCEEDED
+                || code == ERR_REQUEST_LIMIT_EXCEEDED
+                || code == ERR_THROTTLING
+        },
+        _ => false,
+    }
+}
+
+priv fn json_opt_str_field(obj: std.json.Value, key: str) -> Option<str> {
+    let .Some(v) = obj.get_view(key) else {
+        return .None
+    }
+    match v {
+        std.json.Value.Str { value } => .Some(value.clone()),
+        _ => .None,
+    }
+}
+
+priv fn format_cancellation_reasons(obj: std.json.Value) -> Option<str> {
+    let .Some(v) = obj.get_view("CancellationReasons") else {
+        return .None
+    }
+    match v {
+        std.json.Value.List { items } if items.len() > 0 => {
+            let out: str = "Transaction canceled: "
+            let emitted: u64 = 0
+            for i in 0..items.len() {
+                let entry = items.get(i)
+                let code: str = json_opt_str_field(entry, "Code") ?? "None"
+                let msg: Option<str> = json_opt_str_field(entry, "Message")
+                if emitted > 0 {
+                    out.push("; ")
+                }
+                out.push("[$i] ")
+                out.push(code)
+                if msg is .Some(m) && m.len() > 0 {
+                    out.push(": ")
+                    out.push(m)
+                }
+                emitted += 1
+            }
+            .Some(out)
+        },
+        _ => .None,
+    }
+}
+
+/// Decodes a non-2xx DynamoDB AWS JSON 1.0 HTTP response into a normalized `aws.Error.Service`.
+priv fn decode_service_error(resp: aws.Response) -> aws.Error {
+    let raw_code: str = ""
+    let message: str = ""
+
+    let parsed: Option<std.json.Value> = if resp.body.len() > 0 {
+        let body_view: [u8] = resp.body.view_of()
+        try {
+            .Some(std.json.Value.parse_bytes(body_view)?)
+        } catch {
+            std.json.Bad { .. } => .None,
+        }
+    } else {
+        .None
+    }
+
+    if parsed is .Some(doc) {
+        if json_opt_str_field(doc, "__type") is .Some(t) && t.len() > 0 {
+            raw_code = t
+        } else if json_opt_str_field(doc, "code") is .Some(c) && c.len() > 0 {
+            raw_code = c
+        } else if json_opt_str_field(doc, "Code") is .Some(c) && c.len() > 0 {
+            raw_code = c
+        }
+
+        if json_opt_str_field(doc, "message") is .Some(m) && m.len() > 0 {
+            message = m
+        } else if json_opt_str_field(doc, "Message") is .Some(m) && m.len() > 0 {
+            message = m
+        } else if json_opt_str_field(doc, "errorMessage") is .Some(m) && m.len() > 0 {
+            message = m
+        } else if json_opt_str_field(doc, "ErrorMessage") is .Some(m) && m.len() > 0 {
+            message = m
+        } else if format_cancellation_reasons(doc) is .Some(summary) {
+            message = summary
+        }
+    }
+
+    if raw_code.len() == 0 {
+        if aws.header_value(resp.headers.view_of(), "x-amzn-errortype") is .Some(h) {
+            raw_code = h
+        }
+    }
+
+    let code: str = normalize_error_code(raw_code)
+    if code.len() == 0 {
+        code = "Http${resp.status}"
+    }
+
+    if message.len() == 0 && resp.body.len() > 0 && parsed is .None {
+        let body_view: [u8] = resp.body.view_of()
+        if (try std.text.from_utf8_slice(body_view)) is .Ok(text) {
+            message = text.trim()
+        }
+    }
+
+    aws.Error.Service { status: resp.status, code, message }
+}

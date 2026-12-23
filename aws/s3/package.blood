@@ -1,0 +1,8 @@
+Package {
+    name: "s3"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "aws" }
+        Dep { name: "xml", source: .Blood }
+    ]
+}

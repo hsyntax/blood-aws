@@ -1,0 +1,141 @@
+/// Deterministic tests and property checks for AWS from_env and endpoint validation.
+namespace aws.runtime
+
+priv fn env_map_of(pairs: [(str, str)]) -> std.sys.EnvMap {
+    let m: std.sys.EnvMap = std.sys.EnvMap.empty()
+    for p in pairs {
+        m = try {
+            m.clone().set(p.0, p.1)?
+        } catch {
+            std.Malformed { .. } => m,
+        }
+    }
+    m
+}
+
+test "from_env uses AWS_REGION and defaults to regional HTTPS endpoints (S3 path style)" {
+    let env: std.sys.EnvMap = env_map_of([
+        ("AWS_REGION", "us-west-2"),
+        ("AWS_DEFAULT_REGION", "eu-central-1"),
+    ])
+    provide { std.sys.Env.Fixed(move env) } {
+        let cfg: aws.Config = from_env()?
+        assert cfg.r#region == "us-west-2"
+        assert cfg.s3_endpoint == "https://s3.us-west-2.amazonaws.com"
+        assert cfg.dynamodb_endpoint == "https://dynamodb.us-west-2.amazonaws.com"
+        assert cfg.max_attempts == 3u64
+        assert cfg.timeout_ms == 30_000u64
+    }
+}
+
+test "from_env falls back to AWS_DEFAULT_REGION when AWS_REGION is unset or empty" {
+    let env: std.sys.EnvMap = env_map_of([
+        ("AWS_REGION", ""),
+        ("AWS_DEFAULT_REGION", "ap-southeast-1"),
+    ])
+    provide { std.sys.Env.Fixed(move env) } {
+        let cfg: aws.Config = from_env()?
+        assert cfg.r#region == "ap-southeast-1"
+        assert cfg.s3_endpoint == "https://s3.ap-southeast-1.amazonaws.com"
+        assert cfg.dynamodb_endpoint == "https://dynamodb.ap-southeast-1.amazonaws.com"
+    }
+}
+
+test "from_env supports explicit local benchmark overrides for S3 and DynamoDB" {
+    let env: std.sys.EnvMap = env_map_of([
+        ("AWS_REGION", "us-east-1"),
+        ("AWS_ENDPOINT_URL_S3", "http://127.0.0.1:4566/"),
+        ("AWS_ENDPOINT_URL_DYNAMODB", "http://127.0.0.1:8000"),
+    ])
+    provide { std.sys.Env.Fixed(move env) } {
+        let cfg: aws.Config = from_env()?
+        assert cfg.r#region == "us-east-1"
+        assert cfg.s3_endpoint == "http://127.0.0.1:4566"
+        assert cfg.dynamodb_endpoint == "http://127.0.0.1:8000"
+    }
+}
+
+test "from_env allows overriding only one service endpoint while keeping regional HTTPS for the other" {
+    let env: std.sys.EnvMap = env_map_of([
+        ("AWS_REGION", "eu-west-1"),
+        ("AWS_ENDPOINT_URL_DYNAMODB", "http://[::1]:8000/"),
+    ])
+    provide { std.sys.Env.Fixed(move env) } {
+        let cfg: aws.Config = from_env()?
+        assert cfg.s3_endpoint == "https://s3.eu-west-1.amazonaws.com"
+        assert cfg.dynamodb_endpoint == "http://[::1]:8000"
+    }
+}
+
+test "from_env fails closed when region is missing or invalid" {
+    provide { std.sys.Env.Empty } {
+        let res = try from_env()
+        assert res is .Err(aws.Error.Config { .. })
+    }
+
+    let bad_regions: [str; 7] = [
+        "US-EAST-1",
+        "-us-east-1",
+        "us-east-1-",
+        "us--east-1",
+        "us-east-1/evil",
+        "us east 1",
+        "us.east.1",
+    ]
+    for bad in bad_regions {
+        let env: std.sys.EnvMap = env_map_of([("AWS_REGION", bad.clone())])
+        provide { std.sys.Env.Fixed(move env) } {
+            let res = try from_env()
+            assert res is .Err(aws.Error.Config { .. })
+        }
+    }
+}
+
+test "from_env rejects malformed and non-loopback cleartext endpoint overrides" {
+    let bad_endpoints: [str; 10] = [
+        "ftp://127.0.0.1:4566",
+        "http://user:pass@127.0.0.1:4566",
+        "http://127.0.0.1:4566/prefix",
+        "http://127.0.0.1:4566?foo=bar",
+        "http://127.0.0.1:4566#frag",
+        "https://example.com:0",
+        "not-a-url",
+        "http://s3.us-east-1.amazonaws.com",
+        "http://example.com:4566",
+        "http://169.254.169.254",
+    ]
+    for bad in bad_endpoints {
+        let env_s3: std.sys.EnvMap = env_map_of([
+            ("AWS_REGION", "us-east-1"),
+            ("AWS_ENDPOINT_URL_S3", bad.clone()),
+        ])
+        provide { std.sys.Env.Fixed(move env_s3) } {
+            assert (try from_env()) is .Err(aws.Error.Config { .. })
+        }
+
+        let env_ddb: std.sys.EnvMap = env_map_of([
+            ("AWS_REGION", "us-east-1"),
+            ("AWS_ENDPOINT_URL_DYNAMODB", bad.clone()),
+        ])
+        provide { std.sys.Env.Fixed(move env_ddb) } {
+            assert (try from_env()) is .Err(aws.Error.Config { .. })
+        }
+    }
+}
+
+test "EC2 and Lambda support independent validated overrides" {
+    let env = env_map_of([
+        ("AWS_REGION", "us-east-2"),
+        ("AWS_ENDPOINT_URL_EC2", "https://EC2.example.org:443"),
+        ("AWS_ENDPOINT_URL_LAMBDA", "http://127.0.0.1:7070/"),
+    ])
+    provide { std.sys.Env.Fixed(move env) } {
+        let cfg = from_env()?
+        assert aws.resolve_endpoint(cfg, "ec2")?.origin == "https://ec2.example.org"
+        assert aws.resolve_endpoint(cfg, "lambda")?.origin == "http://127.0.0.1:7070"
+    }
+    let bad = env_map_of([("AWS_REGION", "us-west-1"), ("AWS_ENDPOINT_URL_LAMBDA", "http://example.com")])
+    provide { std.sys.Env.Fixed(move bad) } {
+        assert (try from_env()) is .Err(aws.Error.Config { .. })
+    }
+}

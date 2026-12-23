@@ -1,0 +1,9 @@
+Package {
+    name: "aws.native"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "aws" }
+        Dep { name: "aws.runtime", caps: [.Env, .Clock, .Random, .Scheduler] }
+        Dep { name: "http", source: .Git { url: "https://github.com/anomalyco/blood.git", rev: "4bcfbb9f7e1eaea47efcce33644e4165ad98a589", path: "pkg/http" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

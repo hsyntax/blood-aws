@@ -1,0 +1,34 @@
+namespace ec2
+
+test "DescribeInstances escapes filters and reads only direct instance fields" {
+    let xml_body = "<DescribeInstancesResponse><reservationSet><item><instancesSet><item><instanceId>i-123</instanceId><networkInterfaceSet><item><instanceId>i-wrong</instanceId></item></networkInterfaceSet><instanceState><name>running</name></instanceState></item></instancesSet></item></reservationSet><nextToken>a&amp;b</nextToken></DescribeInstancesResponse>"
+    provide { aws.mock.Backend([aws.mock.text(200, xml_body), aws.mock.text(200, xml_body)]), Live() } {
+        let out = Client.describe_instances(DescribeInstancesInput {
+            filters: [Filter { name: "tag:Name", values: ["a &b"] }], max_results: .Some(5),
+        })?
+        assert out.instances.len() == 1 && out.instances[0].id == "i-123"
+        assert out.instances[0].state == "running" && out.next_token == .Some("a&b")
+        let second = try Client.describe_instances(DescribeInstancesInput { next_token: out.next_token })
+        assert second is .Err(aws.Error.InvalidResponse { .. })
+        let sent = aws.mock.Recorder.requests()
+        assert sent[0].retryable
+        assert std.text.from_utf8(sent[0].body)?.contains("Filter.1.Name=tag%3AName&Filter.1.Value.1=a%20%26b")
+        assert std.text.from_utf8(sent[1].body)?.ends_with("&NextToken=a%26b")
+    }
+}
+
+test "launch requires a token for retries and terminate returns structured errors" {
+    let reply = "<RunInstancesResponse><instancesSet><item><instanceId>i-abc</instanceId></item></instancesSet></RunInstancesResponse>"
+    let err = "<Response><Errors><Error><Code>UnauthorizedOperation</Code><Message>denied</Message></Error></Errors></Response>"
+    provide { aws.mock.Backend([aws.mock.text(200, reply), aws.mock.text(200, reply), aws.mock.text(403, err)]), Live() } {
+        let input = RunInstancesInput { launch_template_id: "lt-abc", subnet_id: .Some("subnet-1"), associate_public_ip: .Some(false) }
+        assert Client.run_instances(input)?.instances[0].id == "i-abc"
+        input.client_token = .Some("a+b")
+        let _ = Client.run_instances(input)?
+        let res = try Client.terminate_instances(TerminateInstancesInput { instance_ids: ["i-abc"] })
+        assert res is .Err(aws.Error.Service { code: "UnauthorizedOperation", status: 403, .. })
+        let requests = aws.mock.Recorder.requests()
+        assert !requests[0].retryable && requests[1].retryable && requests[2].retryable
+        assert std.text.from_utf8(requests[1].body)?.contains("ClientToken=a%2Bb")
+    }
+}

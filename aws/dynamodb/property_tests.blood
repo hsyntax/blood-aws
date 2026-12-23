@@ -1,0 +1,436 @@
+namespace dynamodb
+
+priv fn draw_ascii_str(mut t: std.Tape, max_len: u64) -> str {
+    let alphabet: str = "abcXYZ0129_-:/#\"\\ \t\n{}[]"
+    let len: u64 = t.uint_span(0, max_len)
+    let out = std.bytes.Bytes.with_capacity(len)
+    for _ in 0..len {
+        out.push_byte(alphabet.byte(t.pick(alphabet.len())))
+    }
+    try {
+        out.to_str()?
+    } catch {
+        std.Malformed { .. } => "x",
+    }
+}
+
+priv fn draw_key_name(mut t: std.Tape) -> str {
+    let alphabet: str = "abcdef0123_-"
+    let len: u64 = t.uint_span(1, 8)
+    let out = std.bytes.Bytes.with_capacity(len)
+    for _ in 0..len {
+        out.push_byte(alphabet.byte(t.pick(alphabet.len())))
+    }
+    try {
+        out.to_str()?
+    } catch {
+        std.Malformed { .. } => "k",
+    }
+}
+
+priv fn draw_ddb_number(mut t: std.Tape) -> str {
+    let out: str = ""
+    if t.bool() {
+        out.push("-")
+    }
+    let digits: str = "0123456789"
+    let int_len: u64 = t.uint_span(1, 12)
+    for _ in 0..int_len {
+        let d: u8 = digits.byte(t.pick(10))
+        let b = std.bytes.Bytes.with_capacity(1)
+        b.push_byte(d)
+        let ch: str = try {
+            b.to_str()?
+        } catch {
+            std.Malformed { .. } => "0",
+        }
+        out.push(ch)
+    }
+    if t.bool() {
+        out.push(".")
+        let frac_len: u64 = t.uint_span(1, 6)
+        for _ in 0..frac_len {
+            let d: u8 = digits.byte(t.pick(10))
+            let b = std.bytes.Bytes.with_capacity(1)
+            b.push_byte(d)
+            let ch: str = try {
+                b.to_str()?
+            } catch {
+                std.Malformed { .. } => "0",
+            }
+            out.push(ch)
+        }
+    }
+    if t.pick(3) == 0 {
+        out.push(if t.bool() { "e" } else { "E" })
+        let sign_kind: u64 = t.pick(3)
+        if sign_kind == 1 {
+            out.push("+")
+        } else if sign_kind == 2 {
+            out.push("-")
+        }
+        let exp_val: u64 = t.uint_span(0, 38)
+        std.text.push_u64(mut out, exp_val)
+    }
+    out
+}
+
+priv fn draw_attr_value(mut t: std.Tape, depth: u64) -> AttributeValue {
+    let max_kind: u64 = if depth >= 3 { 8 } else { 10 }
+    let kind: u64 = t.pick(max_kind)
+    if kind == 0 {
+        .S(draw_ascii_str(mut t, 20))
+    } else if kind == 1 {
+        .N(draw_ddb_number(mut t))
+    } else if kind == 2 {
+        let n: u64 = t.uint_span(0, 24)
+        .B(t.bytes(n))
+    } else if kind == 3 {
+        .Bool(t.bool())
+    } else if kind == 4 {
+        .Null
+    } else if kind == 5 {
+        let count: u64 = t.uint_span(1, 5)
+        let out: Vec<str> = []
+        let seen: Set<str> = Set.new()
+        for i in 0..count {
+            let s: str = "${draw_ascii_str(mut t, 8)}#$i"
+            if seen.insert(s.clone()) {
+                out.push(s)
+            }
+        }
+        .Ss(move out)
+    } else if kind == 6 {
+        let count: u64 = t.uint_span(1, 5)
+        let out: Vec<str> = []
+        let seen: Set<str> = Set.new()
+        for _ in 0..count {
+            let n: str = draw_ddb_number(mut t)
+            if seen.insert(n.clone()) {
+                out.push(n)
+            }
+        }
+        if out.len() == 0 {
+            out.push("0")
+        }
+        .Ns(move out)
+    } else if kind == 7 {
+        let count: u64 = t.uint_span(1, 4)
+        let out: Vec<Vec<u8>> = []
+        let seen: Set<str> = Set.new()
+        for i in 0..count {
+            let bs: Vec<u8> = t.bytes(t.uint_span(0, 12))
+            bs.push(i.to_u8())
+            let bs_view: [u8] = bs.view_of()
+            let key: str = std.enc.base64_str(bs_view, std.enc.Base64.Standard)
+            if seen.insert(key) {
+                out.push(move bs)
+            }
+        }
+        .Bs(move out)
+    } else if kind == 8 {
+        let count: u64 = t.uint_span(0, 4)
+        let out: Vec<AttributeValue> = []
+        for _ in 0..count {
+            out.push(draw_attr_value(mut t, depth + 1))
+        }
+        .L(move out)
+    } else {
+        let count: u64 = t.uint_span(0, 4)
+        let m: Map<str, AttributeValue> = Map.new()
+        for _ in 0..count {
+            let k: str = draw_key_name(mut t)
+            let v: AttributeValue = draw_attr_value(mut t, depth + 1)
+            m.insert(k, move v)
+        }
+        .M(move m)
+    }
+}
+
+priv fn draw_item(mut t: std.Tape) -> Map<str, AttributeValue> {
+    let m: Map<str, AttributeValue> = Map.new()
+    m.insert("PK", .S(draw_key_name(mut t)))
+    let extra: u64 = t.uint_span(0, 5)
+    for _ in 0..extra {
+        let k: str = draw_key_name(mut t)
+        let v: AttributeValue = draw_attr_value(mut t, 0)
+        m.insert(k, move v)
+    }
+    m
+}
+
+test "property: AttributeValue trees round-trip losslessly and deterministically over wire JSON" (
+    seed: u64,
+) {
+    let t: std.Tape = std.tape.fresh(seed)
+    for _ in 0..24 {
+        let item: Map<str, AttributeValue> = draw_item(mut t)
+        let bytes1: Vec<u8> = encode_put_item_input(PutItemInput {
+            table_name: "prop-table",
+            item: item.clone(),
+        })?
+        let bytes2: Vec<u8> = encode_put_item_input(PutItemInput {
+            table_name: "prop-table",
+            item: item.clone(),
+        })?
+        // Canonical deterministic wire serialization
+        assert bytes1 == bytes2
+
+        let view1: [u8] = bytes1.view_of()
+        let parsed: std.json.Value = std.json.Value.parse_bytes(view1)?
+        let out: GetItemOutput = decode_get_item_output(parsed)?
+        assert out.item == .Some(item)
+    }
+}
+
+test "property: normalize_error_code is idempotent and strips namespace prefixes and colon suffixes" (
+    seed: u64,
+) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let codes: [str; 6] = [
+        ERR_CONDITIONAL_CHECK_FAILED,
+        ERR_TRANSACTION_CANCELED,
+        ERR_RESOURCE_NOT_FOUND,
+        ERR_PROVISIONED_THROUGHPUT_EXCEEDED,
+        ERR_THROTTLING,
+        ERR_VALIDATION,
+    ]
+    let prefixes: [str; 4] = [
+        "",
+        "com.amazonaws.dynamodb.v20120810#",
+        "com.amazon.coral.service#v1#",
+        "  org.example#nested#",
+    ]
+    let suffixes: [str; 4] = [
+        "",
+        ":http://internal.amazon.com/coral/com.amazonaws.dynamodb.v20120810/",
+        ":extra:colon:data",
+        "   ",
+    ]
+    for _ in 0..40 {
+        let bare: str = codes[t.pick(6)]
+        let raw: str = "${prefixes[t.pick(4)]}$bare${suffixes[t.pick(4)]}"
+        let norm: str = normalize_error_code(raw)
+        assert norm == bare
+        assert normalize_error_code(norm) == norm
+        assert !norm.contains("#")
+        assert !norm.contains(":")
+    }
+}
+
+priv struct FakeCasState {
+    items: Map<str, Map<str, AttributeValue>> = Map.new()
+    requests: Vec<aws.Request> = []
+}
+
+priv fn fake_cas_key(item: Map<str, AttributeValue>) -> Option<str> {
+    match item.get_view("PK") {
+        .Some(.S(pk)) => .Some(pk.clone()),
+        _ => .None,
+    }
+}
+
+priv fn fake_cas_rev(item: Map<str, AttributeValue>) -> Option<u64> {
+    match item.get_view("Revision") {
+        .Some(v) => v.as_u64(),
+        _ => .None,
+    }
+}
+
+priv layer FakeCasTransport(move state: Shared<Mutex<FakeCasState>>): aws.Transport {
+    fn send(req: aws.Request) -> aws.Response fails { aws.Error } {
+        let target: str = req_header(req, "x-amz-target") ?? ""
+        let body_view: [u8] = req.body.view_of()
+        let doc: std.json.Value = try {
+            std.json.Value.parse_bytes(body_view)?
+        } catch {
+            std.json.Bad { .. } => {
+                return aws.Response {
+                    status: 400,
+                    headers: [],
+                    body: std.bytes.of_str("{\"__type\":\"SerializationException\",\"message\":\"bad json\"}"),
+                }
+            },
+        }
+        state.with_mutex { mut st =>
+            st.requests.push(req.clone())
+            if target == "DynamoDB_20120810.GetItem" {
+                let key_res: Result<Option<Map<str, AttributeValue>>, aws.Error> = try decode_opt_attr_map(doc, "Key")
+                let key_map: Map<str, AttributeValue> = match move key_res {
+                    .Ok(.Some(k)) => k,
+                    .Ok(.None) | .Err(_) => {
+                        return aws.Response {
+                            status: 400,
+                            headers: [],
+                            body: std.bytes.of_str("{\"__type\":\"ValidationException\",\"message\":\"bad Key\"}"),
+                        }
+                    },
+                }
+                let .Some(pk) = fake_cas_key(key_map) else {
+                    return aws.Response {
+                        status: 400,
+                        headers: [],
+                        body: std.bytes.of_str("{\"__type\":\"ValidationException\",\"message\":\"missing PK\"}"),
+                    }
+                }
+                match st.items.get_view(pk) {
+                    .None => aws.Response { status: 200, headers: [], body: std.bytes.of_str("{}") },
+                    .Some(stored) => {
+                        let w: std.json.Writer = std.json.Writer.new()
+                        w.begin_object()
+                        w.key("Item")
+                        let encoded_res: Result<(), aws.Error> = try write_attr_map(mut w, stored, 0)
+                        if encoded_res.is_err() {
+                            return aws.Response { status: 500, headers: [], body: [] }
+                        }
+                        w.end_object()
+                        let b: std.bytes.Bytes = std.json.Writer.finish_bytes(move w)
+                        aws.Response { status: 200, headers: [], body: std.bytes.Bytes.into_vec(move b) }
+                    },
+                }
+            } else if target == "DynamoDB_20120810.PutItem" {
+                let item_res: Result<Option<Map<str, AttributeValue>>, aws.Error> = try decode_opt_attr_map(doc, "Item")
+                let item_map: Map<str, AttributeValue> = match move item_res {
+                    .Ok(.Some(it)) => it,
+                    .Ok(.None) | .Err(_) => {
+                        return aws.Response {
+                            status: 400,
+                            headers: [],
+                            body: std.bytes.of_str("{\"__type\":\"ValidationException\",\"message\":\"bad Item\"}"),
+                        }
+                    },
+                }
+                let .Some(pk) = fake_cas_key(item_map) else {
+                    return aws.Response {
+                        status: 400,
+                        headers: [],
+                        body: std.bytes.of_str("{\"__type\":\"ValidationException\",\"message\":\"missing PK\"}"),
+                    }
+                }
+                let vals_res: Result<Option<Map<str, AttributeValue>>, aws.Error> = try decode_opt_attr_map(
+                    doc,
+                    "ExpressionAttributeValues",
+                )
+                let expected: Option<u64> = match move vals_res {
+                    .Ok(.Some(vals)) => {
+                        match vals.get_view(":expected") {
+                            .Some(v) => v.as_u64(),
+                            .None => .None,
+                        }
+                    },
+                    .Ok(.None) | .Err(_) => .None,
+                }
+                let cond_ok: bool = match expected {
+                    .None => true,
+                    .Some(exp) => {
+                        match st.items.get_view(pk) {
+                            .None => exp == 0,
+                            .Some(existing) => fake_cas_rev(existing) == .Some(exp),
+                        }
+                    },
+                }
+                if !cond_ok {
+                    return aws.Response {
+                        status: 400,
+                        headers: [],
+                        body: std.bytes.of_str(
+                            "{\"__type\":\"com.amazonaws.dynamodb.v20120810#ConditionalCheckFailedException\",\"message\":\"The conditional request failed\"}",
+                        ),
+                    }
+                }
+                st.items.insert(pk, move item_map)
+                aws.Response { status: 200, headers: [], body: std.bytes.of_str("{}") }
+            } else {
+                aws.Response {
+                    status: 400,
+                    headers: [],
+                    body: std.bytes.of_str("{\"__type\":\"UnknownOperationException\",\"message\":\"unsupported\"}"),
+                }
+            }
+        }
+    }
+}
+
+test "property: strongly-consistent GetItem and conditional PutItem match reference CAS model" (
+    seed: u64,
+) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let state = Shared.new_mutex(FakeCasState {})
+    defer Shared.release_mutex(move state)
+
+    let model: Map<str, Map<str, AttributeValue>> = Map.new()
+    let keys: [str; 4] = ["doc#a", "doc#b", "doc#c", "doc#d"]
+
+    let steps: u64 = t.uint_span(12, 32)
+    let st_ref = state.share()
+    provide { FakeCasTransport(move st_ref), Live() } {
+        for _ in 0..steps {
+            let pk: str = keys[t.pick(4)].clone()
+            if t.bool() {
+                // Strongly consistent GetItem
+                let key: Map<str, AttributeValue> = Map.new()
+                key.insert("PK", .S(pk.clone()))
+                let out: GetItemOutput = Client.get_item(GetItemInput {
+                    table_name: "cas-tbl",
+                    key: move key,
+                    consistent_read: true,
+                })?
+                let want: Option<Map<str, AttributeValue>> = model.get_cloned(pk)
+                assert out.item == want
+            } else {
+                // Conditional PutItem with either matching or intentionally stale revision
+                let current_rev: u64 = match model.get_view(pk) {
+                    .Some(existing) => fake_cas_rev(existing) ?? 0,
+                    .None => 0,
+                }
+                let expected_rev: u64 = if t.pick(3) == 0 {
+                    current_rev + 1
+                } else {
+                    current_rev
+                }
+                let next_rev: u64 = expected_rev + 1
+                let item: Map<str, AttributeValue> = Map.new()
+                item.insert("PK", .S(pk.clone()))
+                item.insert("Revision", AttributeValue.n_u64(next_rev))
+                item.insert("Payload", draw_attr_value(mut t, 1))
+                let vals: Map<str, AttributeValue> = Map.new()
+                vals.insert(":expected", AttributeValue.n_u64(expected_rev))
+                let cond: str = if expected_rev == 0 {
+                    "attribute_not_exists(PK) OR Revision = :expected"
+                } else {
+                    "attribute_exists(PK) AND Revision = :expected"
+                }
+
+                let res: Result<PutItemOutput, aws.Error> = try Client.put_item(PutItemInput {
+                    table_name: "cas-tbl",
+                    item: item.clone(),
+                    condition_expression: .Some(cond),
+                    expression_attribute_values: move vals,
+                })
+                if expected_rev == current_rev {
+                    assert res.is_ok()
+                    model.insert(pk, move item)
+                } else {
+                    match res {
+                        .Err(e) => assert is_conditional_check_failed(e),
+                        .Ok(_) => std.test.fail_msg("expected ConditionalCheckFailedException on stale revision"),
+                    }
+                }
+            }
+        }
+    }
+
+    // Verify retryable flag invariants and request count across all recorded requests
+    let total_reqs: u64 = state.with_mutex { st =>
+        for req in st.requests {
+            let target: str = req_header(req, "x-amz-target") ?? ""
+            if target == "DynamoDB_20120810.GetItem" {
+                assert req.retryable
+            } else {
+                assert !req.retryable
+            }
+        }
+        st.requests.len()
+    }
+    assert total_reqs == steps
+}

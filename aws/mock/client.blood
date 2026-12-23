@@ -1,0 +1,64 @@
+namespace aws.mock
+
+pub shareable service Recorder {
+    fn requests() -> Vec<aws.Request>
+    fn remaining() -> u64
+}
+
+priv struct Script {
+    replies: Vec<Result<aws.Response, aws.Error>>
+    sent: Vec<aws.Request> = []
+}
+
+priv fn new_script(move replies: Vec<Result<aws.Response, aws.Error>>) -> Mutex<Script> {
+    Mutex.new(Script { replies: move replies })
+}
+
+priv fn release(move state: Mutex<Script>) {
+    let _ = Mutex.into_inner(move state)
+}
+
+pub fn text(status: u16, body: str) -> Result<aws.Response, aws.Error> {
+    .Ok(aws.Response { status, body: std.bytes.of_str(body) })
+}
+
+/// Script logical calls in order. Exhaustion is an error, including after a scripted failure.
+pub layer Backend(move replies: Vec<Result<aws.Response, aws.Error>>): aws.Transport, Recorder {
+    let state: Mutex<Script> = new_script(move replies)
+    defer release(move state)
+
+    fn send(req: aws.Request) -> aws.Response fails { aws.Error } {
+        aws.validate_request(req)?
+        let result: Result<aws.Response, aws.Error> = Mutex.with(state) { mut s =>
+            let i = s.sent.len()
+            s.sent.push(req.clone())
+            s.replies.get_cloned(i) ?? .Err(aws.Error.Transport { detail: "mock script exhausted" })
+        }
+        match move result {
+            .Err(err) => fail err,
+            .Ok(resp) => {
+                if resp.body.len() > req.max_response_bytes {
+                    fail aws.Error.InvalidResponse { detail: "response exceeds byte limit" }
+                }
+                move resp
+            },
+        }
+    }
+    fn requests() -> Vec<aws.Request> {
+        Mutex.with(state) { mut s => s.sent.clone() }
+    }
+    fn remaining() -> u64 {
+        Mutex.with(state) { mut s => std.u64.saturating_sub(s.replies.len(), s.sent.len()) }
+    }
+}
+
+test "scripted failures and size limits consume exactly one call" {
+    provide { Backend([.Err(aws.Error.Transport { detail: "reset" }), text(200, "ab")]) } {
+        let req = aws.Request { service_name: "s3", method: "GET", max_response_bytes: 1 }
+        assert (try aws.Transport.send(req)) is .Err(aws.Error.Transport { .. })
+        assert (try aws.Transport.send(req)) is .Err(aws.Error.InvalidResponse { .. })
+        assert Recorder.remaining() == 0
+        assert (try aws.Transport.send(req)) is .Err(aws.Error.Transport { .. })
+        assert Recorder.requests().len() == 3
+    }
+}

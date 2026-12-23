@@ -1,0 +1,37 @@
+namespace aws.native
+
+test "HttpMetadata pins requests to 169.254.169.254 and rejects disallowed paths" {
+    let stub_cfg: http.ClientStubConfig = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(
+            http.Method.Put,
+            http.StubMatch.Url { url: "http://169.254.169.254/latest/api/token" },
+            200u16,
+            "AQAA-stub-imds-v2-token",
+        ))
+        .with_route(http.StubRoute.text(
+            http.Method.Get,
+            http.StubMatch.Url { url: "http://169.254.169.254/latest/meta-data/iam/security-credentials/" },
+            200u16,
+            "example-instance-role\n",
+        ))
+        .with_route(http.StubRoute.text(
+            http.Method.Get,
+            http.StubMatch.Url { url: "http://169.254.169.254/latest/meta-data/iam/security-credentials/example-instance-role" },
+            200u16,
+            "{}",
+        ))
+
+    provide {
+        http.Client.Stub(move stub_cfg),
+        HttpMetadata,
+    } {
+        let token = aws.runtime.MetadataTransport.put_token(60)?
+        assert aws.runtime.MetadataTransport.get_metadata("/latest/meta-data/iam/security-credentials/", token, 4096)? == "example-instance-role\n"
+        // Disallowed IMDS paths (traversal / non-IAM paths) must fail closed before HTTP send.
+        let bad_path_res = try aws.runtime.MetadataTransport.get_metadata("/latest/user-data", "AQAA-stub-imds-v2-token", 4096)
+        assert bad_path_res is .Err(aws.Error.Credentials { .. })
+
+        let trav_res = try aws.runtime.MetadataTransport.get_metadata("/latest/meta-data/iam/security-credentials/../hostname", "AQAA-stub-imds-v2-token", 4096)
+        assert trav_res is .Err(aws.Error.Credentials { .. })
+    }
+}

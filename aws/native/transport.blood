@@ -1,0 +1,335 @@
+namespace aws.native
+
+/// Chunk size requested per `http.Client.read_body` call (16 KiB).
+pub const READ_CHUNK_BYTES: u64 = http.CLIENT_READ_CHUNK_BYTES
+
+/// Upper bound for per-attempt connect timeout when the remaining call budget is larger (10 s).
+priv const MAX_CONNECT_TIMEOUT_MS: u64 = 10_000
+
+/// Hard guard against buggy `http.Client` implementations yielding infinite empty non-EOF chunks.
+priv const MAX_EMPTY_READ_CHUNKS: u64 = 64
+
+/// Fail-closed `http.ClientReactorConfig` for live AWS HTTPS endpoints
+/// (`allow_http: false`, `allow_private_ips: false`).
+pub fn aws_client_reactor_config() -> http.ClientReactorConfig {
+    http.ClientReactorConfig.default()
+}
+
+/// `http.ClientReactorConfig` for explicit loopback test endpoints
+/// (`allow_http: true`, `allow_private_ips: true`).
+pub fn loopback_client_reactor_config() -> http.ClientReactorConfig {
+    http.ClientReactorConfig.default()
+        .with_allow_http(true)
+        .with_allow_private_ips(true)
+}
+
+/// Derives an `http.ClientReactorConfig` from `cfg` after validating its configured endpoints:
+/// enables `allow_private_ips` only when a configured endpoint targets a loopback host, and
+/// `allow_http` only when a configured endpoint uses loopback `http://`. Non-loopback endpoints
+/// keep fail-closed AWS HTTPS defaults.
+pub fn client_reactor_config(cfg: aws.Config) -> http.ClientReactorConfig fails { aws.Error } {
+    aws.validate_config(cfg)?
+    let need_http: bool = false
+    let need_private: bool = false
+    for origin in [cfg.s3_endpoint.clone(), cfg.dynamodb_endpoint.clone(), cfg.lambda_endpoint.clone(), cfg.ec2_endpoint.clone()] {
+        if origin.is_empty() { continue }
+        let ep = aws.parse_endpoint(origin)?
+        if ep.loopback {
+            need_private = true
+            if ep.scheme is .Http { need_http = true }
+        }
+    }
+    http.ClientReactorConfig.default()
+        .with_allow_http(need_http)
+        .with_allow_private_ips(need_private)
+}
+
+/// Parses an uppercase AWS HTTP method string into `http.Method`.
+priv fn parse_method(method: str) -> http.Method fails { aws.Error } {
+    if method == "GET" {
+        http.Method.Get
+    } else if method == "HEAD" {
+        http.Method.Head
+    } else if method == "POST" {
+        http.Method.Post
+    } else if method == "PUT" {
+        http.Method.Put
+    } else if method == "DELETE" {
+        http.Method.Delete
+    } else if method == "PATCH" {
+        http.Method.Patch
+    } else if method == "OPTIONS" {
+        http.Method.Options
+    } else {
+        fail aws.Error.Config { detail: "unsupported HTTP method: $method" }
+    }
+}
+
+/// Validates that `target` returned by the signer is a clean origin-form path + optional query.
+priv fn validate_signed_target(target: str) fails { aws.Error } {
+    let bs: [u8] = target
+    if bs.len() == 0u64 || bs[0u64] != '/' {
+        fail aws.Error.Config { detail: "signed request target must start with '/'" }
+    }
+    for i in 0..bs.len() {
+        let c: u8 = bs[i]
+        if c <= 32u8 || c >= 127u8 || c == '#' {
+            fail aws.Error.Config { detail: "signed request target contains forbidden byte" }
+        }
+    }
+}
+
+/// Builds bounded per-phase `http.ClientTimeout` values from the remaining call budget.
+priv fn build_attempt_timeout(remaining_ms: u64) -> http.ClientTimeout {
+    let eff: u64 = if remaining_ms == 0u64 { 1u64 } else { remaining_ms }
+    let connect_ms: u64 = std.num.min<u64>(eff, MAX_CONNECT_TIMEOUT_MS)
+    http.ClientTimeout {
+        connect_ms,
+        headers_ms: eff,
+        total_ms: eff,
+        idle_ms: eff,
+    }
+}
+
+/// Reads current UTC wall time as Unix seconds for SigV4 signing.
+priv fn current_unix_seconds() -> u64 needs { std.sys.Clock } fails { aws.Error } {
+    let ns: i64 = std.sys.Clock.wall().ns
+    if ns < 0i64 {
+        fail aws.Error.Transport { detail: "wall clock precedes Unix epoch" }
+    }
+    (ns / 1_000_000_000i64).to_u64()
+}
+
+/// Zeroizes owned header value strings before dropping a `aws.SignedRequest`.
+priv fn zeroize_headers(mut headers: Vec<aws.Header>) {
+    for h in mut headers {
+        std.text.zeroize(mut h.value)
+    }
+}
+
+/// Builds the single-hop `http.ClientRequest` from `req`, `endpoint`, `signed`, and `timeout`.
+///
+/// Omits implicit `Host` and `Content-Length` headers because `http.Client` synthesizes them
+/// from the URL and body length and rejects duplicate explicit framing headers.
+priv fn build_client_request(
+    method: http.Method,
+    req: aws.Request,
+    endpoint: aws.Endpoint,
+    signed: aws.SignedRequest,
+    timeout: http.ClientTimeout,
+) -> http.ClientRequest fails { aws.Error } {
+    validate_signed_target(signed.target)?
+    let url: str = "${endpoint.origin}${signed.target}"
+    let client_req: http.ClientRequest = http.ClientRequest.new(method, url)
+        .with_timeout(timeout)
+        .with_max_response_bytes(req.max_response_bytes)
+    let expected_len: str = "${req.body.len()}"
+    for h in signed.headers {
+        if aws.ascii_eq_ignore_case(h.name, "host") {
+            if !aws.ascii_eq_ignore_case(h.value, endpoint.host_header) {
+                fail aws.Error.Config { detail: "signed Host header does not match endpoint host" }
+            }
+            continue
+        }
+        if aws.ascii_eq_ignore_case(h.name, "content-length") {
+            if h.value != expected_len {
+                fail aws.Error.Config { detail: "signed Content-Length header does not match body length" }
+            }
+            continue
+        }
+        if aws.ascii_eq_ignore_case(h.name, "transfer-encoding") {
+            fail aws.Error.Config { detail: "Transfer-Encoding header is not supported on AWS requests" }
+        }
+        client_req = try {
+            client_req.with_added_header(h.name, h.value)?
+        } catch {
+            http.InvalidHeader.EmptyName => fail aws.Error.Config { detail: "invalid HTTP header: empty name" },
+            http.InvalidHeader.BadNameByte { .. } => fail aws.Error.Config { detail: "invalid HTTP header name" },
+            http.InvalidHeader.BadValueByte { .. } => fail aws.Error.Config { detail: "invalid HTTP header value" },
+            http.InvalidHeader.EmptyBearerToken => fail aws.Error.Config { detail: "invalid HTTP authorization header" },
+        }
+    }
+    if req.body.len() > 0u64 {
+        client_req = client_req.with_bytes_body(req.body.clone())
+    }
+    client_req
+}
+
+/// Converts `http.ClientHeaders` into lowercased `Vec<aws.Header>`, preserving order and duplicates.
+priv fn capture_response_headers(raw: http.ClientHeaders) -> Vec<aws.Header> fails { aws.Error } {
+    let entries: [http.ClientHeader] = raw.entries()
+    let out: Vec<aws.Header> = Vec.with_capacity<aws.Header>(entries.len())
+    for i in 0..entries.len() {
+        let lower_name: str = aws.ascii_lower(entries[i].name)
+        let val: str = try {
+            std.text.from_utf8_slice(entries[i].value.view_of())?
+        } catch {
+            std.Malformed { .. } => fail aws.Error.InvalidResponse { detail: "response header value is not valid UTF-8" },
+        }
+        out.push(aws.Header { name: lower_name, value: val })
+    }
+    out
+}
+
+/// Maps `http.ClientError` to `aws.Error` without echoing URLs, query parameters, header values,
+/// or credentials.
+priv fn map_client_error(err: http.ClientError) -> aws.Error {
+    match err {
+        http.ClientError.Request { kind, .. } => match kind {
+            http.RequestError.InvalidUrl { .. } => aws.Error.Config { detail: "invalid HTTP request URL" },
+            http.RequestError.InvalidHeader { .. } => aws.Error.Config { detail: "invalid HTTP request header" },
+            http.RequestError.Insecure => aws.Error.Config { detail: "cleartext HTTP blocked by HTTP client policy" },
+            http.RequestError.Downgrade { .. } => aws.Error.Config { detail: "HTTPS downgrade blocked by HTTP client policy" },
+            http.RequestError.BadRedirect { .. } => aws.Error.InvalidResponse { detail: "unexpected redirect error" },
+            http.RequestError.TooManyRedirects { .. } => aws.Error.InvalidResponse { detail: "unexpected redirect limit error" },
+            http.RequestError.Connect { detail } => aws.Error.Transport { detail: "connect failed: $detail" },
+            http.RequestError.Dns { host, detail } => aws.Error.Transport { detail: "DNS lookup failed for $host: $detail" },
+            http.RequestError.Tls { kind: tls_kind, detail } => {
+                let kind_str: str = std.text.show<http.TlsErrorKind>(tls_kind)
+                aws.Error.Transport { detail: "TLS $kind_str error: $detail" }
+            },
+            http.RequestError.Timeout { phase } => {
+                let phase_str: str = std.text.show<http.TimeoutPhase>(phase)
+                aws.Error.Transport { detail: "request timed out during $phase_str" }
+            },
+            http.RequestError.Cancelled => aws.Error.Transport { detail: "request cancelled" },
+            http.RequestError.Transport { detail } => aws.Error.Transport { detail: "transport error: $detail" },
+            http.RequestError.BodyRead { detail } => aws.Error.Transport { detail: "response body read error: $detail" },
+        },
+        http.ClientError.Response { status, kind, .. } => match kind {
+            http.ResponseError.BodyTooLarge { seen, max } => aws.Error.InvalidResponse {
+                detail: "response body of $seen bytes exceeded limit of $max bytes",
+            },
+            http.ResponseError.Decode { detail } => aws.Error.InvalidResponse {
+                detail: "response decode error (HTTP $status): $detail",
+            },
+            http.ResponseError.Malformed { detail } => aws.Error.InvalidResponse {
+                detail: "malformed HTTP response: $detail",
+            },
+            http.ResponseError.Status => aws.Error.InvalidResponse {
+                detail: "unexpected HTTP status error (HTTP $status)",
+            },
+        },
+    }
+}
+
+/// Streams and buffers an `OpenedResponse` body up to `max_bytes`, closing `body_handle` on every path.
+priv fn read_opened_response(
+    move opened: http.OpenedResponse,
+    max_bytes: u64,
+    deadline_ns: u64,
+) -> aws.runtime.AttemptOutcome needs { http.Client, std.sys.Clock } {
+    let (status, raw_headers, body_handle): (u16, http.ClientHeaders, http.BodyHandle) =
+        http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move body_handle)
+
+    let headers: Vec<aws.Header> = try {
+        capture_response_headers(raw_headers)?
+    } catch {
+        err => return aws.runtime.AttemptOutcome.FatalError { error: err },
+    }
+
+    let body: Vec<u8> = []
+    let empty_reads: u64 = 0u64
+    loop {
+        if std.tasks.scope_cancelled() {
+            return aws.runtime.AttemptOutcome.FatalError { error: aws.Error.Transport { detail: "request cancelled" } }
+        }
+        if std.sys.Clock.now() >= deadline_ns {
+            let err: aws.Error = aws.Error.Transport { detail: "request timed out while reading response body" }
+            return aws.runtime.AttemptOutcome.FatalError { error: err }
+        }
+        let have: u64 = body.len()
+        let left: u64 = std.u64.saturating_sub(max_bytes, have)
+        let ask: u64 = if left < READ_CHUNK_BYTES {
+            std.u64.saturating_add(left, 1u64)
+        } else {
+            READ_CHUNK_BYTES
+        }
+        let chunk_res: Result<http.ClientBodyChunk, http.ClientError> =
+            try http.Client.read_body(mut body_handle, ask)
+        let chunk: http.ClientBodyChunk = match move chunk_res {
+            .Ok(c) => move c,
+            .Err(err) => {
+                let mapped: aws.Error = map_client_error(err)
+                if is_retryable_client_error(err) {
+                    return aws.runtime.AttemptOutcome.RetryError { error: mapped }
+                }
+                return aws.runtime.AttemptOutcome.FatalError { error: mapped }
+            },
+        }
+        let http.ClientBodyChunk { data, done } = move chunk
+        if data.len() > left {
+            return aws.runtime.AttemptOutcome.FatalError {
+                error: aws.Error.InvalidResponse {
+                    detail: "response body exceeded limit of $max_bytes bytes",
+                },
+            }
+        }
+        if data.len() > 0u64 {
+            body.push_bytes(data.view_of())
+            empty_reads = 0u64
+        } else if !done {
+            empty_reads += 1u64
+            if empty_reads > MAX_EMPTY_READ_CHUNKS {
+                return aws.runtime.AttemptOutcome.FatalError {
+                    error: aws.Error.InvalidResponse {
+                        detail: "HTTP client yielded too many empty response chunks",
+                    },
+                }
+            }
+        }
+        if done {
+            break
+        }
+    }
+
+    let response: aws.Response = aws.Response {
+        status,
+        headers,
+        body,
+    }
+    aws.runtime.AttemptOutcome.Done { response }
+}
+
+pub layer Signed: aws.runtime.Attempt needs { http.Client, std.sys.Clock } {
+    fn execute(cfg: aws.Config, endpoint: aws.Endpoint, req: aws.Request, creds: aws.Credentials, deadline_ns: u64) -> aws.runtime.AttemptOutcome {
+        let method = parse_method(req.method) catch { err => return aws.runtime.AttemptOutcome.FatalError { error: err } }
+        let unix_seconds: u64 = try {
+            current_unix_seconds()?
+        } catch {
+            err => return aws.runtime.AttemptOutcome.FatalError { error: err },
+        }
+        let signed: aws.SignedRequest = try {
+            aws.sign(req, endpoint.host_header, cfg.r#region, creds, unix_seconds)?
+        } catch {
+            err => return aws.runtime.AttemptOutcome.FatalError { error: err },
+        }
+        defer zeroize_headers(mut signed.headers)
+        let .Some(rem_ms) = aws.runtime.remaining_timeout_ms(std.sys.Clock.now(), deadline_ns) else {
+            return aws.runtime.AttemptOutcome.FatalError { error: aws.Error.Transport { detail: "request timed out" } }
+        }
+
+        let timeout: http.ClientTimeout = build_attempt_timeout(rem_ms)
+        let client_req: http.ClientRequest = try {
+            build_client_request(method, req, endpoint, signed, timeout)?
+        } catch {
+            err => return aws.runtime.AttemptOutcome.FatalError { error: err },
+        }
+
+        let opened_res: Result<http.OpenedResponse, http.ClientError> = try http.Client.open(client_req)
+        let opened: http.OpenedResponse = match move opened_res {
+            .Ok(o) => move o,
+            .Err(err) => {
+                let mapped: aws.Error = map_client_error(err)
+                if is_retryable_client_error(err) {
+                    return aws.runtime.AttemptOutcome.RetryError { error: mapped }
+                }
+                return aws.runtime.AttemptOutcome.FatalError { error: mapped }
+            },
+        }
+        read_opened_response(move opened, req.max_response_bytes, deadline_ns)
+    }
+}
+
+pub bundle Backend = { std.tasks.PoolTasks, http.DnsLookup, http.Client.Live, Metadata, aws.runtime.DefaultCredentials, Signed, aws.runtime.Configured }

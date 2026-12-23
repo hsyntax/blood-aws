@@ -1,0 +1,206 @@
+namespace s3
+
+/// Maximum decimal digits in an unsigned 64-bit integer (`18446744073709551615`).
+priv const MAX_U64_DIGITS: u64 = 20
+
+/// Parses a canonical non-negative decimal `u64` (`"0"` or `[1-9][0-9]*`).
+/// Rejects empty strings, leading zeros on multi-digit numbers, whitespace, signs, and overflow.
+priv fn parse_canonical_u64(raw: str) -> Option<u64> {
+    let n: u64 = raw.len()
+    if n == 0 || n > MAX_U64_DIGITS {
+        return .None
+    }
+    if n > 1 && raw.byte(0) == '0' {
+        return .None
+    }
+    for i in 0..n {
+        let b: u8 = raw.byte(i)
+        if b < '0' || b > '9' {
+            return .None
+        }
+    }
+    try {
+        .Some(std.num.parse_u64(raw)?)
+    } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+}
+
+/// Validates a caller-supplied [[ByteRange]] and returns the inclusive end byte offset
+/// `offset + length - 1`. Rejects zero length and `u64` arithmetic overflow.
+priv fn validate_byte_range(r: ByteRange) -> u64 fails { aws.Error } {
+    if r.length == 0 {
+        fail aws.Error.Config { detail: "S3 ByteRange length must be positive" }
+    }
+    let delta: u64 = r.length - 1
+    if r.offset > std.u64.MAX - delta {
+        fail aws.Error.Config { detail: "S3 ByteRange overflow: offset=${r.offset}, length=${r.length}" }
+    }
+    r.offset + delta
+}
+
+/// Strictly parses an RFC 9110 / S3 `content-range` header of the form
+/// `bytes <start>-<end>/<total>` with canonical decimal integers and `start <= end < total`.
+/// Rejects unsatisfied ranges (`bytes */total`), unknown totals (`bytes a-b/*`), non-canonical
+/// digits, leading/trailing whitespace, or invalid bounds.
+priv fn parse_content_range(raw: str) -> ContentRange fails { aws.Error } {
+    if !raw.starts_with("bytes ") {
+        fail aws.Error.InvalidResponse { detail: "malformed S3 Content-Range: '$raw'" }
+    }
+    let rest: str = raw[6..]
+    let dash: u64 = try {
+        rest.find("-")?
+    } catch {
+        NotFound { .. } => fail aws.Error.InvalidResponse { detail: "malformed S3 Content-Range: '$raw'" },
+    }
+    let slash: u64 = try {
+        rest.find_from("/", dash + 1)?
+    } catch {
+        NotFound { .. } => fail aws.Error.InvalidResponse { detail: "malformed S3 Content-Range: '$raw'" },
+    }
+    let start_str: str = rest[0..dash]
+    let end_str: str = rest[(dash + 1)..slash]
+    let total_str: str = rest[(slash + 1)..rest.len()]
+    let .Some(start) = parse_canonical_u64(start_str) else {
+        fail aws.Error.InvalidResponse { detail: "malformed S3 Content-Range start: '$raw'" }
+    }
+    let .Some(end) = parse_canonical_u64(end_str) else {
+        fail aws.Error.InvalidResponse { detail: "malformed S3 Content-Range end: '$raw'" }
+    }
+    let .Some(total) = parse_canonical_u64(total_str) else {
+        fail aws.Error.InvalidResponse { detail: "malformed S3 Content-Range total: '$raw'" }
+    }
+    if start > end || end >= total {
+        fail aws.Error.InvalidResponse { detail: "invalid S3 Content-Range bounds: '$raw'" }
+    }
+    ContentRange { start, end, total }
+}
+
+/// Finds a response header matching `lower_name` (expecting lowercase names from `aws.Transport`,
+/// matched ASCII case-insensitively). Fails `InvalidResponse` on conflicting duplicate values.
+priv fn find_unique_header(headers: [aws.Header], lower_name: str) -> Option<str> fails { aws.Error } {
+    let found: Option<str> = .None
+    for i in 0..headers.len {
+        let h = headers[i]
+        if aws.ascii_eq_ignore_case(h.name, lower_name) {
+            match found {
+                .None => {
+                    found = .Some(h.value.clone())
+                },
+                .Some(prev) => {
+                    if prev != h.value {
+                        fail aws.Error.InvalidResponse {
+                            detail: "conflicting duplicate S3 response header '$lower_name'",
+                        }
+                    }
+                },
+            }
+        }
+    }
+    found
+}
+
+/// Parses an optional `content-length` header strictly as a canonical decimal `u64`.
+priv fn parse_content_length_header(headers: [aws.Header]) -> Option<u64> fails { aws.Error } {
+    let .Some(raw) = find_unique_header(headers, "content-length")? else {
+        return .None
+    }
+    let .Some(v) = parse_canonical_u64(raw) else {
+        fail aws.Error.InvalidResponse { detail: "malformed S3 Content-Length: '$raw'" }
+    }
+    .Some(v)
+}
+
+/// Validates a `206 Partial Content` response against the requested `ByteRange` (`[offset, end_inclusive]`).
+///
+/// Validation order is deliberate:
+/// 1. Require and strictly parse `content-range` and `content-length`.
+/// 2. Verify `content-length == (cr.end - cr.start) + 1 == body.len()` so truncated/oversized
+///    bodies and inconsistent metadata ALWAYS fail `InvalidResponse` (even near EOF).
+/// 3. Verify `cr.start == offset` and `cr.end <= end_inclusive`.
+/// 4. If `cr.end < end_inclusive` and `cr.end + 1 == cr.total`, fail `aws.Error.Service` with
+///    `status: 416, code: "InvalidRange"` so callers like `storage` map out-of-bounds reads cleanly.
+/// 5. Any shorter range that did not reach EOF fails `InvalidResponse`.
+priv fn validate_ranged_get_response(
+    resp: aws.Response,
+    req_range: ByteRange,
+    end_inclusive: u64,
+) -> (ContentRange, u64) fails { aws.Error } {
+    if resp.status != 206 {
+        fail aws.Error.InvalidResponse {
+            detail: "ranged S3 GetObject expected HTTP 206 Partial Content, got ${resp.status}",
+        }
+    }
+    let .Some(cr_raw) = find_unique_header(resp.headers.view_of(), "content-range")? else {
+        fail aws.Error.InvalidResponse { detail: "missing Content-Range header on ranged S3 GetObject 206" }
+    }
+    let cr: ContentRange = parse_content_range(cr_raw)?
+    let .Some(cl) = parse_content_length_header(resp.headers.view_of())? else {
+        fail aws.Error.InvalidResponse { detail: "missing Content-Length header on ranged S3 GetObject 206" }
+    }
+    let span_len: u64 = (cr.end - cr.start) + 1
+    if cl != span_len {
+        fail aws.Error.InvalidResponse {
+            detail: "S3 Content-Length ($cl) disagrees with Content-Range '$cr_raw' (span $span_len)",
+        }
+    }
+    let body_len: u64 = resp.body.len()
+    if body_len != cl {
+        fail aws.Error.InvalidResponse {
+            detail: "S3 ranged GetObject body size ($body_len) disagrees with Content-Length ($cl)",
+        }
+    }
+    if cr.start != req_range.offset {
+        fail aws.Error.InvalidResponse {
+            detail: "S3 Content-Range '$cr_raw' start (${cr.start}) does not match requested offset ${req_range.offset}",
+        }
+    }
+    if cr.end > end_inclusive {
+        fail aws.Error.InvalidResponse {
+            detail: "S3 Content-Range '$cr_raw' end (${cr.end}) exceeds requested end $end_inclusive",
+        }
+    }
+    if cr.end < end_inclusive {
+        if cr.end + 1 == cr.total {
+            fail aws.Error.Service {
+                status: 416,
+                code: "InvalidRange",
+                message: "requested range bytes=${req_range.offset}-$end_inclusive exceeds object size ${cr.total}",
+            }
+        }
+        fail aws.Error.InvalidResponse {
+            detail: "S3 Content-Range '$cr_raw' ended early before requested end $end_inclusive and EOF ${cr.total}",
+        }
+    }
+    if cl != req_range.length {
+        fail aws.Error.InvalidResponse {
+            detail: "S3 ranged GetObject length ($cl) does not match requested length ${req_range.length}",
+        }
+    }
+    (cr, cl)
+}
+
+/// Validates a `200 OK` response for an unranged `GetObject` request and returns the verified length.
+priv fn validate_full_get_response(resp: aws.Response) -> u64 fails { aws.Error } {
+    if resp.status != 200 {
+        fail aws.Error.InvalidResponse {
+            detail: "full S3 GetObject expected HTTP 200 OK, got ${resp.status}",
+        }
+    }
+    if find_unique_header(resp.headers.view_of(), "content-range")? is .Some(cr_raw) {
+        fail aws.Error.InvalidResponse {
+            detail: "unexpected Content-Range header '$cr_raw' on unranged S3 GetObject 200",
+        }
+    }
+    let body_len: u64 = resp.body.len()
+    if parse_content_length_header(resp.headers.view_of())? is .Some(cl) {
+        if body_len != cl {
+            fail aws.Error.InvalidResponse {
+                detail: "S3 GetObject body size ($body_len) disagrees with Content-Length ($cl)",
+            }
+        }
+        return cl
+    }
+    body_len
+}

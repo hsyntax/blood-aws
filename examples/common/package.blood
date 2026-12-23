@@ -1,0 +1,10 @@
+Package {
+    name: "sample"
+    deps: [
+        Dep { name: "aws" }
+        Dep { name: "lambda" }
+        Dep { name: "ec2" }
+        Dep { name: "s3" }
+        Dep { name: "dynamodb" }
+    ]
+}

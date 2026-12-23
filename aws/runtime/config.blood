@@ -1,0 +1,22 @@
+namespace aws.runtime
+
+priv fn endpoint(name: str, fallback: str) -> str needs { std.sys.Env } fails { aws.Error } {
+    match std.sys.Env.var(name) {
+        .Some(ep) if !ep.is_empty() => aws.validate_endpoint_override(name, ep)?,
+        _ => fallback.clone(),
+    }
+}
+
+/// Prefer AWS_REGION over AWS_DEFAULT_REGION. Refuse invalid origins even for unused services.
+pub fn from_env() -> aws.Config needs { std.sys.Env } fails { aws.Error } {
+    let selected = match std.sys.Env.var("AWS_REGION") {
+        .Some(r) if !r.is_empty() => r.clone(),
+        _ => std.sys.Env.var("AWS_DEFAULT_REGION") ?? fail aws.Error.Config { detail: "missing AWS region" },
+    }
+    let cfg = aws.Config.default_for_region(selected)?
+    cfg.s3_endpoint = endpoint("AWS_ENDPOINT_URL_S3", cfg.s3_endpoint)?
+    cfg.dynamodb_endpoint = endpoint("AWS_ENDPOINT_URL_DYNAMODB", cfg.dynamodb_endpoint)?
+    cfg.lambda_endpoint = endpoint("AWS_ENDPOINT_URL_LAMBDA", cfg.lambda_endpoint)?
+    cfg.ec2_endpoint = endpoint("AWS_ENDPOINT_URL_EC2", cfg.ec2_endpoint)?
+    cfg
+}

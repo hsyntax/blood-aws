@@ -1,0 +1,302 @@
+namespace dynamodb
+
+priv layer NoRandom(): std.sys.Random {
+    fn bytes(_n: u64) -> Vec<u8> fails { std.os.Errno } {
+        fail std.os.Errno { code: 5 }
+    }
+}
+
+/// `n` unconditional deletes. `token` is empty for a request without one.
+priv fn deletes(n: u64, token: str) -> TransactWriteItemsInput {
+    let items: Vec<TransactWriteItem> = []
+    for i in 0..n {
+        let key: Map<str, AttributeValue> = Map.new()
+        key.insert("PK", .S("row#$i"))
+        items.push(.Delete(TransactDelete { table_name: "rows", key: move key }))
+    }
+    TransactWriteItemsInput {
+        transact_items: move items,
+        client_request_token: if token.len() == 0 { .None } else { .Some(token.clone()) },
+    }
+}
+
+priv fn canceled_json(codes: [str]) -> str {
+    let out: str = "{\"__type\":\"com.amazonaws.dynamodb.v20120810#TransactionCanceledException\",\"Message\":\"Transaction cancelled\",\"CancellationReasons\":["
+    for i in 0..codes.len() {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push("{\"Code\":\"${codes[i]}\"}")
+    }
+    out.push("]}")
+    out
+}
+
+priv fn error_json(code: str) -> str {
+    "{\"__type\":\"com.amazonaws.dynamodb.v20120810#$code\",\"message\":\"no\"}"
+}
+
+/// Every attempt must be the same bytes, sent without transport retries.
+priv fn assert_identical_attempts(state: Shared<Mutex<FakeTransportState>>, want: u64) needs { std.test.Asserts } {
+    let reqs: Vec<aws.Request> = recorded_requests(state)
+    assert reqs.len() == want
+    for req in reqs {
+        assert_wire_envelope(req, "TransactWriteItems", false)
+        assert req.body == reqs[0].body
+    }
+}
+
+test "Transactions.write mints one token and keeps the caller's token" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+    queue_json_response(state, 200, "{\"ConsumedCapacity\":[{\"TableName\":\"rows\",\"WriteCapacityUnits\":2.0}]}")
+    queue_json_response(state, 200, "{}")
+
+    let st_ref = state.share()
+    provide { FakeTransport(move st_ref), std.sys.Clock.Test, std.sys.Random.Fixed, TransactionsLive() } {
+        let out: TransactWriteItemsOutput = Transactions.write(deletes(1, ""))?
+        assert out.consumed_capacity.len() == 1
+        assert out.consumed_capacity[0].write_capacity_units == .Some(2.0)
+        assert Transactions.write(deletes(1, "mine"))? == TransactWriteItemsOutput {}
+    }
+
+    let reqs: Vec<aws.Request> = recorded_requests(state)
+    assert reqs.len() == 2
+    let minted: std.json.Value = std.json.Value.parse_bytes(reqs[0].body.view_of())?
+    let token: str = json_opt_str_field(minted, "ClientRequestToken") ?? ""
+    assert token.len() == 32
+    for i in 0..token.len() {
+        let c: u8 = token.byte(i)
+        assert (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+    }
+    assert req_body_str(reqs[1]).contains("\"ClientRequestToken\":\"mine\"")
+}
+
+test "Transactions.write sends nothing when it cannot mint a token" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+    let st_ref = state.share()
+    provide { FakeTransport(move st_ref), std.sys.Clock.Test, NoRandom(), TransactionsLive() } {
+        let refused: bool = try {
+            let _ = Transactions.write(deletes(1, ""))?
+            false
+        } catch {
+            aws.Error.Config { .. } => true,
+            _ => ?,
+        }
+        assert refused
+    }
+    assert recorded_requests(state).len() == 0
+}
+
+test "Transactions.write preserves ordered reasons and returned items without retrying conditions" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+    queue_json_response(
+        state,
+        400,
+        "{\"__type\":\"com.amazonaws.dynamodb.v20120810#TransactionCanceledException\",\"Message\":\"Transaction cancelled\",\"CancellationReasons\":[{\"Code\":\"None\"},{\"Code\":\"ConditionalCheckFailed\",\"Message\":\"The conditional request failed\",\"Item\":{\"PK\":{\"S\":\"row#1\"},\"Revision\":{\"N\":\"7\"}}},{\"Code\":\"ConditionalCheckFailed\",\"Message\":null},{}]}",
+    )
+
+    let st_ref = state.share()
+    provide { FakeTransport(move st_ref), std.sys.Clock.Test, std.sys.Random.Fixed, TransactionsLive() } {
+        try {
+            let _ = Transactions.write(deletes(4, "t"))?
+            std.test.fail_msg("expected a cancellation")
+        } catch {
+            Canceled { reasons } => {
+                let item: Map<str, AttributeValue> = Map.new()
+                item.insert("PK", .S("row#1"))
+                item.insert("Revision", .N("7"))
+                let none = CancellationReason { code: "None", message: "", item: .None }
+                assert reasons.len() == 4
+                assert reasons[0] == none
+                assert reasons[1] == CancellationReason {
+                    code: "ConditionalCheckFailed",
+                    message: "The conditional request failed",
+                    item: .Some(move item),
+                }
+                // An insert can fail on a row that asked for no snapshot.
+                assert reasons[2] == CancellationReason { code: "ConditionalCheckFailed", message: "", item: .None }
+                assert reasons[3] == none
+            },
+            _ => ?,
+        }
+        assert std.sys.Clock.Test.reading() == 0
+    }
+    assert_identical_attempts(state, 1)
+}
+
+test "Transactions.write resends the exact request through conflicts and throttling" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+    queue_json_response(state, 400, canceled_json(["ConditionalCheckFailed", "TransactionConflict"]))
+    queue_json_response(state, 400, error_json("TransactionInProgressException"))
+    queue_json_response(state, 400, error_json("TransactionConflictException"))
+    queue_json_response(state, 400, error_json("ProvisionedThroughputExceededException"))
+    queue_json_response(state, 400, error_json("ThrottlingException"))
+    queue_json_response(state, 400, error_json("RequestLimitExceeded"))
+    queue_json_response(state, 200, "{}")
+
+    let st_ref = state.share()
+    provide { FakeTransport(move st_ref), std.sys.Clock.Test, std.sys.Random.Fixed, TransactionsLive() } {
+        let _ = Transactions.write(deletes(2, ""))?
+    }
+    assert_identical_attempts(state, 7)
+}
+
+test "Transactions.write returns the last cancellation after bounded attempts and backoff" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+    for _ in 0..(MAX_TRANSACTION_ATTEMPTS + 1) {
+        queue_json_response(state, 400, canceled_json(["None", "ThrottlingError"]))
+    }
+
+    let st_ref = state.share()
+    provide { FakeTransport(move st_ref), std.sys.Clock.Test, std.sys.Random.Fixed, TransactionsLive() } {
+        try {
+            let _ = Transactions.write(deletes(2, "t"))?
+            std.test.fail_msg("expected a cancellation")
+        } catch {
+            Canceled { reasons } => assert Canceled { reasons: reasons.clone() }.is_transient(),
+            _ => ?,
+        }
+        // 20 + 40 + .. + 640 ms.
+        assert std.sys.Clock.Test.reading() <= 1_260_000_000
+    }
+    assert_identical_attempts(state, MAX_TRANSACTION_ATTEMPTS)
+}
+
+test "Transactions.write surfaces permanent and ambiguous failures after one attempt" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+    let codes: Vec<str> = ["ValidationException", "IdempotentParameterMismatchException", "InternalServerError"]
+    queue_json_response(state, 400, error_json(codes[0]))
+    queue_json_response(state, 400, error_json(codes[1]))
+    queue_json_response(state, 500, error_json(codes[2]))
+    queue_error(state, aws.Error.Transport { detail: "lost response" })
+    queue_json_response(state, 400, canceled_json(["TransactionConflict", "ValidationError"]))
+
+    let st_ref = state.share()
+    provide { FakeTransport(move st_ref), std.sys.Clock.Test, std.sys.Random.Fixed, TransactionsLive() } {
+        for i in 0..5 {
+            try {
+                let _ = Transactions.write(deletes(2, "t"))?
+                std.test.fail_msg("expected failure $i")
+            } catch {
+                aws.Error.Service { code, .. } => assert i < 3 && code == codes[i],
+                aws.Error.Transport { .. } => assert i == 3,
+                Canceled { reasons } => {
+                    assert i == 4
+                    assert reasons[1].code == "ValidationError"
+                },
+                _ => ?,
+            }
+        }
+        assert std.sys.Clock.Test.reading() == 0
+    }
+    assert_identical_attempts(state, 5)
+}
+
+test "Transactions.write rejects cancellations it cannot attribute" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+    let prefix: str = "{\"__type\":\"TransactionCanceledException\""
+    let bodies: Vec<str> = [
+        "$prefix}",
+        "$prefix,\"CancellationReasons\":{}}",
+        "$prefix,\"CancellationReasons\":[]}",
+        canceled_json(["ConditionalCheckFailed"]),
+        canceled_json(["None", "None", "ConditionalCheckFailed"]),
+        "$prefix,\"CancellationReasons\":[{},1]}",
+        "$prefix,\"CancellationReasons\":[{},{\"Code\":3}]}",
+        "$prefix,\"CancellationReasons\":[{},{\"Item\":{\"PK\":{\"S\":1}}}]}",
+    ]
+    for body in bodies {
+        queue_json_response(state, 400, body)
+    }
+
+    let st_ref = state.share()
+    provide { FakeTransport(move st_ref), std.sys.Clock.Test, std.sys.Random.Fixed, TransactionsLive() } {
+        for i in 0..bodies.len() {
+            let refused: bool = try {
+                let _ = Transactions.write(deletes(2, "t"))?
+                false
+            } catch {
+                aws.Error.InvalidResponse { .. } => true,
+                _ => ?,
+            }
+            assert refused
+        }
+    }
+    assert_identical_attempts(state, bodies.len())
+}
+
+/// Reason codes a fake cancellation can draw. The first four are transient.
+priv const REASON_CODES: [str; 8] = [
+    "TransactionConflict", "TransactionInProgress", "ThrottlingError", "ProvisionedThroughputExceeded",
+    "None", "ConditionalCheckFailed", "ValidationError", "ItemCollectionSizeLimitExceeded",
+]
+
+test "property: cancellations round-trip in order and retry exactly while transient" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+
+    let count: u64 = t.uint_span(1, 6)
+    let want: Vec<CancellationReason> = []
+    let sent: u64 = 0
+    let transient: bool = true
+    while transient && sent < MAX_TRANSACTION_ATTEMPTS {
+        want.clear()
+        let throttled: bool = false
+        let permanent: bool = false
+        // Permanent codes are rare so that most runs reach a second attempt.
+        let codes: u64 = if t.pick(4) == 0 { 8 } else { 6 }
+        let w: std.json.Writer = std.json.Writer.new()
+        w.begin_object()
+        w.field_str("__type", "TransactionCanceledException")
+        w.key("CancellationReasons")
+        w.begin_array()
+        for _ in 0..count {
+            let pick: u64 = t.pick(codes)
+            throttled = throttled || pick < 4
+            permanent = permanent || pick >= 6
+            let message: str = draw_ascii_str(mut t, 12)
+            let item: Option<Map<str, AttributeValue>> = .None
+            w.begin_object()
+            w.field_str("Code", REASON_CODES[pick])
+            w.field_str("Message", message)
+            if pick == 5 && t.bool() {
+                let stored: Map<str, AttributeValue> = Map.new()
+                stored.insert("PK", draw_attr_value(mut t, 1))
+                w.key("Item")
+                write_attr_map(mut w, stored, 0)?
+                item = .Some(move stored)
+            }
+            w.end_object()
+            want.push(CancellationReason { code: REASON_CODES[pick].clone(), message, item: move item })
+        }
+        w.end_array()
+        w.end_object()
+        let body: std.bytes.Bytes = std.json.Writer.finish_bytes(move w)
+        queue_response(state, aws.Response { status: 400, body: std.bytes.Bytes.into_vec(move body) })
+        sent += 1
+        transient = throttled && !permanent
+    }
+
+    let st_ref = state.share()
+    provide { FakeTransport(move st_ref), std.sys.Clock.Test, std.sys.Random.Fixed, TransactionsLive() } {
+        try {
+            let _ = Transactions.write(deletes(count, ""))?
+            std.test.fail_msg("expected a cancellation")
+        } catch {
+            Canceled { reasons } => {
+                assert reasons == want
+                assert Canceled { reasons: reasons.clone() }.is_transient() == transient
+            },
+            _ => ?,
+        }
+    }
+    assert_identical_attempts(state, sent)
+}

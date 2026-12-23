@@ -1,0 +1,386 @@
+/// Offline differential protocol tests comparing Blood `s3.Client` wire requests and
+/// response/error decoding against fixtures generated from the official AWS SDK for Go v2
+/// `service/s3` client (`aws/interop/go.mod`).
+///
+/// Regenerate fixtures with `python3 aws/interop/regen.py`.
+namespace s3
+
+priv struct InteropTransportState {
+    captured: Option<aws.Request> = .None
+    response: aws.Response
+}
+
+priv layer InteropS3Transport(move state: std.sync.Shared<std.sync.Mutex<InteropTransportState>>): aws.Transport {
+    fn send(req: aws.Request) -> aws.Response fails { aws.Error } {
+        state.with_mutex { mut st =>
+            st.captured = .Some(req.clone())
+            st.response.clone()
+        }
+    }
+}
+
+priv fn interop_read_s3_fixture() -> std.json.Value needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let candidates: Vec<str> = [
+        "aws/interop/fixtures/s3_protocol_vectors.json",
+        "../interop/fixtures/s3_protocol_vectors.json",
+    ]
+    for path in candidates {
+        if std.sys.Fs.exists(path)? {
+            let text: str = std.sys.Fs.read_text(path)?
+            return std.json.Value.parse(text)?
+        }
+    }
+    let text: str = std.sys.Fs.read_text("aws/interop/fixtures/s3_protocol_vectors.json")?
+    std.json.Value.parse(text)?
+}
+
+priv fn interop_hex_decode(hex_str: str) -> Vec<u8> fails { aws.Error } {
+    let n: u64 = hex_str.len()
+    if (n % 2) != 0 {
+        fail aws.Error.InvalidResponse { detail: "odd hex length: $n" }
+    }
+    let out: Vec<u8> = Vec.with_capacity(n / 2)
+    let i: u64 = 0
+    while i < n {
+        let hi: u8 = std.enc.hex_nibble(hex_str.byte(i)) ?? 255u8
+        let lo: u8 = std.enc.hex_nibble(hex_str.byte(i + 1)) ?? 255u8
+        if hi == 255u8 || lo == 255u8 {
+            fail aws.Error.InvalidResponse { detail: "invalid hex at $i" }
+        }
+        out.push((hi << 4u8) | lo)
+        i += 2
+    }
+    out
+}
+
+priv fn interop_json_str(obj: std.json.Value, key: str) -> str fails { aws.Error } {
+    let .Some(v) = obj.get_view(key) else {
+        fail aws.Error.InvalidResponse { detail: "missing string field '$key'" }
+    }
+    match v {
+        std.json.Value.Str { value } => value.clone(),
+        _ => fail aws.Error.InvalidResponse { detail: "field '$key' is not string" },
+    }
+}
+
+priv fn interop_json_u64(obj: std.json.Value, key: str) -> u64 fails { aws.Error } {
+    let .Some(v) = obj.get_view(key) else {
+        fail aws.Error.InvalidResponse { detail: "missing u64 field '$key'" }
+    }
+    match v.as_u64() {
+        .Some(n) => n,
+        .None => fail aws.Error.InvalidResponse { detail: "field '$key' is not a u64 number" },
+    }
+}
+
+priv fn interop_json_bool(obj: std.json.Value, key: str) -> bool fails { aws.Error } {
+    let .Some(v) = obj.get_view(key) else {
+        fail aws.Error.InvalidResponse { detail: "missing bool field '$key'" }
+    }
+    match v {
+        std.json.Value.Bool { value } => value,
+        _ => fail aws.Error.InvalidResponse { detail: "field '$key' is not bool" },
+    }
+}
+
+priv fn interop_find_case(doc: std.json.Value, case_name: str) -> std.json.Value fails { aws.Error } {
+    let .Some(std.json.Value.List { items }) = doc.get_view("cases") else {
+        fail aws.Error.InvalidResponse { detail: "missing 'cases' list" }
+    }
+    for i in 0..items.len() {
+        let c: std.json.Value = items.get(i)
+        if interop_json_str(c, "name")? == case_name {
+            return c.clone()
+        }
+    }
+    fail aws.Error.InvalidResponse { detail: "missing S3 fixture case '$case_name'" }
+}
+
+priv fn interop_wire_response(c: std.json.Value) -> aws.Response fails { aws.Error } {
+    let .Some(resp_val) = c.get_view("response") else {
+        fail aws.Error.InvalidResponse { detail: "missing 'response' object" }
+    }
+    let status: u16 = interop_json_u64(resp_val, "status")?.to_u16()
+    let headers: Vec<aws.Header> = []
+    if resp_val.get_view("headers") is .Some(std.json.Value.List { items }) {
+        for i in 0..items.len() {
+            let h: std.json.Value = items.get(i)
+            headers.push(aws.Header {
+                name: interop_json_str(h, "name")?,
+                value: interop_json_str(h, "value")?,
+            })
+        }
+    }
+    let body: Vec<u8> = interop_hex_decode(interop_json_str(resp_val, "body_hex")?)?
+    aws.Response { status, headers: move headers, body: move body }
+}
+
+priv fn interop_header(headers: [aws.Header], lower_name: str) -> Option<str> {
+    for i in 0..headers.len {
+        if aws.ascii_eq_ignore_case(headers[i].name, lower_name) {
+            return .Some(headers[i].value.clone())
+        }
+    }
+    .None
+}
+
+priv fn interop_sign_captured(c: std.json.Value, req: aws.Request) -> aws.SignedRequest fails { aws.Error } {
+    let .Some(req_val) = c.get_view("request") else {
+        fail aws.Error.InvalidResponse { detail: "missing 'request' object" }
+    }
+    let creds = aws.Credentials {
+        access_key: interop_json_str(c, "access_key")?,
+        secret_key: interop_json_str(c, "secret_key")?,
+        session_token: interop_json_str(c, "session_token")?,
+    }
+    aws.sign(
+        req,
+        interop_json_str(req_val, "host")?,
+        interop_json_str(c, "region")?,
+        creds,
+        interop_json_u64(req_val, "unix_seconds")?,
+    )?
+}
+
+test "s3.Client PutObject matches AWS Go SDK v2 request wire contract and decodes 200 and 412" {
+    let doc: std.json.Value = provide { std.sys.Host } { interop_read_s3_fixture()? }
+
+    // 1. Create-only PutObject with If-None-Match: * and binary payload
+    let c_ok: std.json.Value = interop_find_case(doc, "s3_put_object_create_only")?
+    let .Some(req_ok) = c_ok.get_view("request") else { std.test.fail_msg("missing request"); return }
+    let .Some(dec_ok) = c_ok.get_view("decoded") else { std.test.fail_msg("missing decoded"); return }
+    let body_ok: Vec<u8> = interop_hex_decode(interop_json_str(req_ok, "body_hex")?)?
+
+    let st_ok = std.sync.Shared.new_mutex(InteropTransportState { response: interop_wire_response(c_ok)? })
+    defer std.sync.Shared.release_mutex(move st_ok)
+
+    let out: PutObjectOutput = provide { InteropS3Transport(st_ok.share()), Live() } {
+        Client.put_object(PutObjectInput {
+            bucket: "example-bucket",
+            key: "projects/sample-1/reports/up-1/0",
+            body: body_ok.clone(),
+            if_none_match: .Some("*"),
+            content_type: .Some("application/octet-stream"),
+        })?
+    }
+    let .Some(sent_ok) = st_ok.with_mutex { st => st.captured.clone() } else {
+        std.test.fail_msg("expected captured PutObject request")
+        return
+    }
+    let signed_ok: aws.SignedRequest = interop_sign_captured(c_ok, sent_ok.clone())?
+    assert sent_ok.method == interop_json_str(req_ok, "method")?
+    assert signed_ok.target == interop_json_str(req_ok, "escaped_path")?
+    assert interop_header(sent_ok.headers.view_of(), "if-none-match") == .Some("*")
+    assert interop_header(sent_ok.headers.view_of(), "content-type") == .Some("application/octet-stream")
+    assert sent_ok.body == body_ok
+    assert interop_header(signed_ok.headers.view_of(), "x-amz-content-sha256")
+        == .Some(interop_json_str(req_ok, "content_sha256")?)
+    assert out.etag == .Some(interop_json_str(dec_ok, "etag")?)
+
+    // 2. 412 PreconditionFailed XML error decoding
+    let c_412: std.json.Value = interop_find_case(doc, "s3_put_object_precondition_failed")?
+    let .Some(dec_412) = c_412.get_view("decoded") else { std.test.fail_msg("missing decoded"); return }
+    let st_412 = std.sync.Shared.new_mutex(InteropTransportState { response: interop_wire_response(c_412)? })
+    defer std.sync.Shared.release_mutex(move st_412)
+
+    let res_412: Result<PutObjectOutput, aws.Error> = provide { InteropS3Transport(st_412.share()), Live() } {
+        try Client.put_object(PutObjectInput {
+            bucket: "example-bucket",
+            key: "projects/sample-1/reports/up-1/0",
+            body: std.bytes.of_str("dup"),
+            if_none_match: .Some("*"),
+        })
+    }
+    match res_412 {
+        .Err(aws.Error.Service { status, code, message }) => {
+            assert status == interop_json_u64(dec_412, "status")?.to_u16()
+            assert code == interop_json_str(dec_412, "code")?
+            assert message == interop_json_str(dec_412, "message")?
+        },
+        _ => std.test.fail_msg("expected aws.Error.Service for 412 PreconditionFailed"),
+    }
+}
+
+test "s3.Client GetObject matches AWS Go SDK v2 full, ranged 206, 404, and 416 cases" {
+    let doc: std.json.Value = provide { std.sys.Host } { interop_read_s3_fixture()? }
+
+    // 1. Full GET with special characters in key (spaces, '+', UTF-8)
+    let c_full: std.json.Value = interop_find_case(doc, "s3_get_object_full_special_key")?
+    let .Some(req_full) = c_full.get_view("request") else { std.test.fail_msg("missing request"); return }
+    let .Some(dec_full) = c_full.get_view("decoded") else { std.test.fail_msg("missing decoded"); return }
+    let st_full = std.sync.Shared.new_mutex(InteropTransportState { response: interop_wire_response(c_full)? })
+    defer std.sync.Shared.release_mutex(move st_full)
+
+    let out_full: GetObjectOutput = provide { InteropS3Transport(st_full.share()), Live() } {
+        Client.get_object(GetObjectInput {
+            bucket: "example-bucket",
+            key: "dir with spaces/plus+key/café.bin",
+        })?
+    }
+    let .Some(sent_full) = st_full.with_mutex { st => st.captured.clone() } else {
+        std.test.fail_msg("expected captured GetObject request")
+        return
+    }
+    let signed_full: aws.SignedRequest = interop_sign_captured(c_full, sent_full.clone())?
+    assert sent_full.method == interop_json_str(req_full, "method")?
+    std.test.assert_eq("special key escaped path", signed_full.target, interop_json_str(req_full, "escaped_path")?)
+    assert out_full.body == interop_hex_decode(interop_json_str(dec_full, "body_hex")?)?
+    assert out_full.content_length == interop_json_u64(dec_full, "content_length")?
+    assert out_full.etag == .Some(interop_json_str(dec_full, "etag")?)
+
+    // 2. Ranged 206 Partial Content
+    let c_rng: std.json.Value = interop_find_case(doc, "s3_get_object_range_206")?
+    let .Some(dec_rng) = c_rng.get_view("decoded") else { std.test.fail_msg("missing decoded"); return }
+    let st_rng = std.sync.Shared.new_mutex(InteropTransportState { response: interop_wire_response(c_rng)? })
+    defer std.sync.Shared.release_mutex(move st_rng)
+
+    let out_rng: GetObjectOutput = provide { InteropS3Transport(st_rng.share()), Live() } {
+        Client.get_object(GetObjectInput {
+            bucket: "example-bucket",
+            key: "projects/sample-1/reports/up-1/0",
+            range: .Some(ByteRange { offset: 4, length: 8 }),
+        })?
+    }
+    let .Some(sent_rng) = st_rng.with_mutex { st => st.captured.clone() } else {
+        std.test.fail_msg("expected captured ranged GetObject request")
+        return
+    }
+    assert interop_header(sent_rng.headers.view_of(), "range") == .Some("bytes=4-11")
+    assert out_rng.body == interop_hex_decode(interop_json_str(dec_rng, "body_hex")?)?
+    assert out_rng.content_length == interop_json_u64(dec_rng, "content_length")?
+    assert out_rng.content_range == .Some(ContentRange { start: 4, end: 11, total: 20 })
+    assert out_rng.etag == .Some(interop_json_str(dec_rng, "etag")?)
+
+    // 3. 404 NoSuchKey and 416 InvalidRange error decoding
+    let err_cases: Vec<(str, str, Option<ByteRange>)> = [
+        ("s3_get_object_no_such_key", "missing/obj", .None),
+        ("s3_get_object_invalid_range", "projects/sample-1/reports/up-1/0", .Some(ByteRange { offset: 100, length: 100 })),
+    ]
+    for ec in err_cases {
+        let (case_name, obj_key, rng) = ec
+        let c_err: std.json.Value = interop_find_case(doc, case_name)?
+        let .Some(dec_err) = c_err.get_view("decoded") else { std.test.fail_msg("missing decoded"); return }
+        let st_err = std.sync.Shared.new_mutex(InteropTransportState { response: interop_wire_response(c_err)? })
+        defer std.sync.Shared.release_mutex(move st_err)
+
+        let res: Result<GetObjectOutput, aws.Error> = provide { InteropS3Transport(st_err.share()), Live() } {
+            try Client.get_object(GetObjectInput {
+                bucket: "example-bucket",
+                key: obj_key.clone(),
+                range: rng,
+            })
+        }
+        match res {
+            .Err(aws.Error.Service { status, code, message }) => {
+                assert status == interop_json_u64(dec_err, "status")?.to_u16()
+                assert code == interop_json_str(dec_err, "code")?
+                assert message == interop_json_str(dec_err, "message")?
+            },
+            _ => std.test.fail_msg("expected aws.Error.Service for $case_name"),
+        }
+    }
+}
+
+test "s3.Client ListObjectsV2, DeleteObject, and DeleteObjects match AWS Go SDK v2 wire protocol" {
+    let doc: std.json.Value = provide { std.sys.Host } { interop_read_s3_fixture()? }
+
+    // 1. ListObjectsV2 paginated + XML entity unescaping + RFC 3339 timestamps
+    let c_list: std.json.Value = interop_find_case(doc, "s3_list_objects_v2_paginated_xml_entities")?
+    let .Some(req_list) = c_list.get_view("request") else { std.test.fail_msg("missing request"); return }
+    let .Some(dec_list) = c_list.get_view("decoded") else { std.test.fail_msg("missing decoded"); return }
+    let st_list = std.sync.Shared.new_mutex(InteropTransportState { response: interop_wire_response(c_list)? })
+    defer std.sync.Shared.release_mutex(move st_list)
+
+    let out_list: ListObjectsV2Output = provide { InteropS3Transport(st_list.share()), Live() } {
+        Client.list_objects_v2(ListObjectsV2Input {
+            bucket: "example-bucket",
+            prefix: .Some("projects/sample-1/"),
+            continuation_token: .Some("tok+prev/0=="),
+            max_keys: .Some(2),
+        })?
+    }
+    let .Some(sent_list) = st_list.with_mutex { st => st.captured.clone() } else {
+        std.test.fail_msg("expected captured ListObjectsV2 request")
+        return
+    }
+    let signed_list: aws.SignedRequest = interop_sign_captured(c_list, sent_list.clone())?
+    std.test.assert_eq("ListObjectsV2 target", signed_list.target, interop_json_str(req_list, "target")?)
+    assert out_list.is_truncated == interop_json_bool(dec_list, "is_truncated")?
+    assert out_list.next_continuation_token == .Some(interop_json_str(dec_list, "next_continuation_token")?)
+    assert out_list.key_count == .Some(interop_json_u64(dec_list, "key_count")?)
+
+    let .Some(std.json.Value.List { items: want_objs }) = dec_list.get_view("objects") else {
+        std.test.fail_msg("missing decoded objects array")
+        return
+    }
+    assert out_list.objects.len() == want_objs.len()
+    for i in 0..want_objs.len() {
+        let w: std.json.Value = want_objs.get(i)
+        assert out_list.objects[i].key == interop_json_str(w, "key")?
+        assert out_list.objects[i].size == interop_json_u64(w, "size")?
+        assert out_list.objects[i].last_modified_ms == interop_json_u64(w, "last_modified_ms")?
+        assert out_list.objects[i].etag == .Some(interop_json_str(w, "etag")?)
+    }
+
+    // 2. DeleteObject 204
+    let c_del: std.json.Value = interop_find_case(doc, "s3_delete_object_204")?
+    let .Some(req_del) = c_del.get_view("request") else { std.test.fail_msg("missing request"); return }
+    let .Some(dec_del) = c_del.get_view("decoded") else { std.test.fail_msg("missing decoded"); return }
+    let st_del = std.sync.Shared.new_mutex(InteropTransportState { response: interop_wire_response(c_del)? })
+    defer std.sync.Shared.release_mutex(move st_del)
+
+    let out_del: DeleteObjectOutput = provide { InteropS3Transport(st_del.share()), Live() } {
+        Client.delete_object(DeleteObjectInput {
+            bucket: "example-bucket",
+            key: "projects/sample-1/reports/up-1/0",
+        })?
+    }
+    let .Some(sent_del) = st_del.with_mutex { st => st.captured.clone() } else {
+        std.test.fail_msg("expected captured DeleteObject request")
+        return
+    }
+    let signed_del: aws.SignedRequest = interop_sign_captured(c_del, sent_del.clone())?
+    assert sent_del.method == interop_json_str(req_del, "method")?
+    assert signed_del.target == interop_json_str(req_del, "escaped_path")?
+    assert out_del.delete_marker == interop_json_bool(dec_del, "delete_marker")?
+    assert out_del.version_id == .Some(interop_json_str(dec_del, "version_id")?)
+
+    // 3. DeleteObjects batch delete with partial per-key errors
+    let c_batch: std.json.Value = interop_find_case(doc, "s3_delete_objects_partial_error")?
+    let .Some(req_batch) = c_batch.get_view("request") else { std.test.fail_msg("missing request"); return }
+    let .Some(dec_batch) = c_batch.get_view("decoded") else { std.test.fail_msg("missing decoded"); return }
+    let st_batch = std.sync.Shared.new_mutex(InteropTransportState { response: interop_wire_response(c_batch)? })
+    defer std.sync.Shared.release_mutex(move st_batch)
+
+    let out_batch: DeleteObjectsOutput = provide { InteropS3Transport(st_batch.share()), Live() } {
+        Client.delete_objects(DeleteObjectsInput {
+            bucket: "example-bucket",
+            keys: ["a/ok.bin", "a/denied & locked.bin"],
+            quiet: false,
+        })?
+    }
+    let .Some(sent_batch) = st_batch.with_mutex { st => st.captured.clone() } else {
+        std.test.fail_msg("expected captured DeleteObjects request")
+        return
+    }
+    let signed_batch: aws.SignedRequest = interop_sign_captured(c_batch, sent_batch.clone())?
+    assert sent_batch.method == interop_json_str(req_batch, "method")?
+    std.test.assert_eq("DeleteObjects target", signed_batch.target, interop_json_str(req_batch, "target")?)
+    assert interop_header(sent_batch.headers.view_of(), "content-type") == .Some("application/xml")
+    assert interop_header(sent_batch.headers.view_of(), "content-md5") is .Some(_)
+    let req_xml: str = std.text.from_utf8_slice(sent_batch.body.view_of())?
+    assert req_xml.contains("<Key>a/ok.bin</Key>")
+    assert req_xml.contains("<Key>a/denied &amp; locked.bin</Key>")
+
+    assert out_batch.deleted.len() == 1
+    assert out_batch.deleted[0] == "a/ok.bin"
+    assert out_batch.errors.len() == 1
+    let .Some(std.json.Value.List { items: want_errs }) = dec_batch.get_view("errors") else {
+        std.test.fail_msg("missing decoded errors array")
+        return
+    }
+    let we0: std.json.Value = want_errs.get(0)
+    assert out_batch.errors[0].key == interop_json_str(we0, "key")?
+    assert out_batch.errors[0].code == interop_json_str(we0, "code")?
+    assert out_batch.errors[0].message == interop_json_str(we0, "message")?
+}

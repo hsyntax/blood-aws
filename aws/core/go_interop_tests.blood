@@ -1,0 +1,396 @@
+/// Offline differential SigV4 tests comparing Blood `aws.sign` against golden fixtures
+/// generated from the official AWS SDK for Go v2 (`aws/interop/go.mod`).
+///
+/// Regenerate fixtures with `python3 aws/interop/regen.py`.
+namespace aws
+
+priv fn interop_read_fixture(filename: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let candidates: Vec<str> = [
+        "aws/interop/fixtures/$filename",
+        "../interop/fixtures/$filename",
+    ]
+    for path in candidates {
+        if std.sys.Fs.exists(path)? {
+            return std.sys.Fs.read_text(path)?
+        }
+    }
+    std.sys.Fs.read_text("aws/interop/fixtures/$filename")?
+}
+
+priv fn interop_hex_decode(hex_str: str) -> Vec<u8> fails { Error } {
+    let n: u64 = hex_str.len()
+    if (n % 2) != 0 {
+        fail Error.InvalidResponse { detail: "odd hex length in fixture: $n" }
+    }
+    let out: Vec<u8> = Vec.with_capacity(n / 2)
+    let i: u64 = 0
+    while i < n {
+        let hi: u8 = std.enc.hex_nibble(hex_str.byte(i)) ?? 255u8
+        let lo: u8 = std.enc.hex_nibble(hex_str.byte(i + 1)) ?? 255u8
+        if hi == 255u8 || lo == 255u8 {
+            fail Error.InvalidResponse { detail: "invalid hex byte at offset $i" }
+        }
+        out.push((hi << 4u8) | lo)
+        i += 2
+    }
+    out
+}
+
+priv fn interop_percent_decode(encoded: str) -> str fails { Error } {
+    let bs: [u8] = encoded
+    let n: u64 = bs.len()
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n)
+    let i: u64 = 0
+    while i < n {
+        if bs[i] == '%' {
+            if i + 2 >= n {
+                fail Error.InvalidResponse { detail: "truncated percent-escape in fixture: $encoded" }
+            }
+            let hi: u8 = std.enc.hex_nibble(bs[i + 1]) ?? 255u8
+            let lo: u8 = std.enc.hex_nibble(bs[i + 2]) ?? 255u8
+            if hi == 255u8 || lo == 255u8 {
+                fail Error.InvalidResponse { detail: "invalid percent-escape in fixture: $encoded" }
+            }
+            out.push_byte((hi << 4u8) | lo)
+            i += 3
+        } else {
+            out.push_byte(bs[i])
+            i += 1
+        }
+    }
+    try {
+        out.to_str()?
+    } catch {
+        std.Malformed { .. } => fail Error.InvalidResponse { detail: "invalid UTF-8 after percent decode" },
+    }
+}
+
+priv fn interop_parse_raw_query(raw_query: str) -> Vec<Header> fails { Error } {
+    let out: Vec<Header> = []
+    if raw_query.is_empty() {
+        return out
+    }
+    let parts: Vec<str> = raw_query.split("&")
+    for part in parts {
+        if part.is_empty() {
+            continue
+        }
+        let eq_opt: Option<u64> = try {
+            .Some(part.find("=")?)
+        } catch {
+            NotFound { .. } => .None,
+        }
+        match eq_opt {
+            .Some(eq_idx) => {
+                let raw_k: str = part[0..eq_idx].clone()
+                let raw_v: str = part[(eq_idx + 1)..part.len()].clone()
+                out.push(Header {
+                    name: interop_percent_decode(raw_k)?,
+                    value: interop_percent_decode(raw_v)?,
+                })
+            },
+            .None => {
+                out.push(Header {
+                    name: interop_percent_decode(part)?,
+                    value: "",
+                })
+            },
+        }
+    }
+    out
+}
+
+priv fn interop_json_str(obj: std.json.Value, key: str) -> str fails { Error } {
+    let .Some(v) = obj.get_view(key) else {
+        fail Error.InvalidResponse { detail: "missing string field '$key' in fixture" }
+    }
+    match v {
+        std.json.Value.Str { value } => value.clone(),
+        _ => fail Error.InvalidResponse { detail: "field '$key' is not a JSON string" },
+    }
+}
+
+priv fn interop_json_u64(obj: std.json.Value, key: str) -> u64 fails { Error } {
+    let .Some(v) = obj.get_view(key) else {
+        fail Error.InvalidResponse { detail: "missing u64 field '$key' in fixture" }
+    }
+    match v.as_u64() {
+        .Some(n) => n,
+        .None => fail Error.InvalidResponse { detail: "field '$key' is not a u64 JSON number" },
+    }
+}
+
+priv fn interop_json_pairs(obj: std.json.Value, key: str) -> Vec<Header> fails { Error } {
+    let .Some(v) = obj.get_view(key) else {
+        fail Error.InvalidResponse { detail: "missing array field '$key' in fixture" }
+    }
+    let out: Vec<Header> = []
+    match v {
+        std.json.Value.List { items } => {
+            for i in 0..items.len() {
+                let item: std.json.Value = items.get(i)
+                out.push(Header {
+                    name: interop_json_str(item, "name")?,
+                    value: interop_json_str(item, "value")?,
+                })
+            }
+        },
+        _ => fail Error.InvalidResponse { detail: "field '$key' is not a JSON array" },
+    }
+    out
+}
+
+priv fn interop_find_header(headers: [Header], name: str) -> Option<str> {
+    for h in headers {
+        if ascii_eq_ignore_case(h.name, name) {
+            return .Some(h.value.clone())
+        }
+    }
+    .None
+}
+
+priv fn interop_has_header_ignore_case(headers: [Header], name: str) -> bool {
+    interop_find_header(headers, name) is .Some(_)
+}
+
+priv fn interop_assert_signed_case(
+    label: str,
+    service_name: str,
+    method: str,
+    host: str,
+    r#region: str,
+    creds: Credentials,
+    unix_seconds: u64,
+    path: str,
+    move query: Vec<Header>,
+    move headers: Vec<Header>,
+    move body: Vec<u8>,
+    want_target: str,
+    want_host: str,
+    want_amz_date: str,
+    want_payload_sha256: str,
+    want_security_token: str,
+    want_authorization: str,
+) needs { std.test.Asserts } fails { Error } {
+    let caller_supplied_sha256: bool = interop_has_header_ignore_case(headers.view_of(), "x-amz-content-sha256")
+    let req: Request = Request {
+        service_name: service_name.clone(),
+        method: method.clone(),
+        path: path.clone(),
+        query: move query,
+        headers: move headers,
+        body: move body,
+    }
+    let signed: SignedRequest = sign(req, host, r#region, creds, unix_seconds)?
+    std.test.assert_eq("$label: target", signed.target, want_target)
+    std.test.assert_eq("$label: host", interop_find_header(signed.headers.view_of(), "host") ?? "", want_host)
+    std.test.assert_eq("$label: x-amz-date", interop_find_header(signed.headers.view_of(), "x-amz-date") ?? "", want_amz_date)
+    if service_name == "s3" || caller_supplied_sha256 {
+        std.test.assert_eq(
+            "$label: x-amz-content-sha256",
+            interop_find_header(signed.headers.view_of(), "x-amz-content-sha256") ?? "",
+            want_payload_sha256,
+        )
+    } else {
+        assert interop_find_header(signed.headers.view_of(), "x-amz-content-sha256") == .None
+    }
+    if want_security_token.is_empty() {
+        assert interop_find_header(signed.headers.view_of(), "x-amz-security-token") == .None
+    } else {
+        std.test.assert_eq(
+            "$label: x-amz-security-token",
+            interop_find_header(signed.headers.view_of(), "x-amz-security-token") ?? "",
+            want_security_token,
+        )
+    }
+    std.test.assert_eq(
+        "$label: authorization",
+        interop_find_header(signed.headers.view_of(), "authorization") ?? "",
+        want_authorization,
+    )
+}
+
+test "aws.sign matches official AWS Go SDK v2 SigV4 differential vectors" {
+    let raw: str = provide { std.sys.Host } {
+        interop_read_fixture("sigv4_vectors.json")?
+    }
+    let doc: std.json.Value = std.json.Value.parse(raw)?
+    let .Some(vectors_val) = doc.get_view("vectors") else {
+        std.test.fail_msg("sigv4_vectors.json missing 'vectors' array")
+        return
+    }
+    match vectors_val {
+        std.json.Value.List { items } => {
+            assert items.len() >= 20
+            for i in 0..items.len() {
+                let v: std.json.Value = items.get(i)
+                let name: str = interop_json_str(v, "name")?
+                let service_name: str = interop_json_str(v, "service")?
+                let method: str = interop_json_str(v, "method")?
+                let host: str = interop_json_str(v, "host")?
+                let r#region: str = interop_json_str(v, "region")?
+                let unix_seconds: u64 = interop_json_u64(v, "unix_seconds")?
+                let creds: Credentials = Credentials {
+                    access_key: interop_json_str(v, "access_key")?,
+                    secret_key: interop_json_str(v, "secret_key")?,
+                    session_token: interop_json_str(v, "session_token")?,
+                }
+                let path: str = interop_json_str(v, "path")?
+                let query: Vec<Header> = interop_json_pairs(v, "query")?
+                let headers: Vec<Header> = interop_json_pairs(v, "headers")?
+                let body: Vec<u8> = interop_hex_decode(interop_json_str(v, "body_hex")?)?
+
+                interop_assert_signed_case(
+                    name,
+                    service_name,
+                    method,
+                    host,
+                    r#region,
+                    creds,
+                    unix_seconds,
+                    path,
+                    move query,
+                    move headers,
+                    move body,
+                    interop_json_str(v, "expected_target")?,
+                    interop_json_str(v, "expected_host")?,
+                    interop_json_str(v, "expected_amz_date")?,
+                    interop_json_str(v, "expected_payload_sha256")?,
+                    interop_json_str(v, "expected_security_token")?,
+                    interop_json_str(v, "expected_authorization")?,
+                )?
+            }
+        },
+        _ => std.test.fail_msg("sigv4_vectors.json 'vectors' is not a JSON array"),
+    }
+}
+
+test "aws.sign reproduces exact AWS Go SDK v2 signatures on real S3 and DynamoDB client requests" {
+    let fixture_specs: Vec<(str, str)> = [
+        ("s3_protocol_vectors.json", "s3"),
+        ("dynamodb_protocol_vectors.json", "dynamodb"),
+    ]
+    for spec in fixture_specs {
+        let (filename, service_name) = spec
+        let raw: str = provide { std.sys.Host } {
+            interop_read_fixture(filename)?
+        }
+        let doc: std.json.Value = std.json.Value.parse(raw)?
+        let .Some(cases_val) = doc.get_view("cases") else {
+            std.test.fail_msg("$filename missing 'cases' array")
+            return
+        }
+        match cases_val {
+            std.json.Value.List { items } => {
+                assert items.len() >= 9
+                for i in 0..items.len() {
+                    let c: std.json.Value = items.get(i)
+                    let name: str = interop_json_str(c, "name")?
+                    let r#region: str = interop_json_str(c, "region")?
+                    let creds: Credentials = Credentials {
+                        access_key: interop_json_str(c, "access_key")?,
+                        secret_key: interop_json_str(c, "secret_key")?,
+                        session_token: interop_json_str(c, "session_token")?,
+                    }
+                    let .Some(req_val) = c.get_view("request") else {
+                        std.test.fail_msg("$name missing 'request' object")
+                        return
+                    }
+                    let method: str = interop_json_str(req_val, "method")?
+                    let host: str = interop_json_str(req_val, "host")?
+                    let escaped_path: str = interop_json_str(req_val, "escaped_path")?
+                    let raw_query: str = interop_json_str(req_val, "raw_query")?
+                    let want_target: str = interop_json_str(req_val, "target")?
+                    let unix_seconds: u64 = interop_json_u64(req_val, "unix_seconds")?
+                    let want_auth: str = interop_json_str(req_val, "authorization")?
+                    let want_amz_date: str = interop_json_str(req_val, "amz_date")?
+                    let body: Vec<u8> = interop_hex_decode(interop_json_str(req_val, "body_hex")?)?
+
+                    let captured_headers: Vec<Header> = interop_json_pairs(req_val, "headers")?
+                    let input_headers: Vec<Header> = []
+                    for h in captured_headers {
+                        if ascii_eq_ignore_case(h.name, "authorization")
+                            || ascii_eq_ignore_case(h.name, "x-amz-date")
+                            || ascii_eq_ignore_case(h.name, "x-amz-security-token")
+                            || ascii_eq_ignore_case(h.name, "host")
+                        {
+                            continue
+                        }
+                        input_headers.push(h.clone())
+                    }
+
+                    let req: Request = Request {
+                        service_name: service_name.clone(),
+                        method: method.clone(),
+                        path: interop_percent_decode(escaped_path)?,
+                        query: interop_parse_raw_query(raw_query)?,
+                        headers: move input_headers,
+                        body: move body,
+                    }
+                    let signed: SignedRequest = sign(req, host, r#region, creds, unix_seconds)?
+                    std.test.assert_eq("$name: target", signed.target, want_target)
+                    std.test.assert_eq(
+                        "$name: x-amz-date",
+                        interop_find_header(signed.headers.view_of(), "x-amz-date") ?? "",
+                        want_amz_date,
+                    )
+                    std.test.assert_eq(
+                        "$name: authorization",
+                        interop_find_header(signed.headers.view_of(), "authorization") ?? "",
+                        want_auth,
+                    )
+                }
+            },
+            _ => std.test.fail_msg("$filename 'cases' is not a JSON array"),
+        }
+    }
+}
+
+test "aws.sign strips stale managed headers and matches AWS Go SDK v2 signature" {
+    let raw: str = provide { std.sys.Host } {
+        interop_read_fixture("sigv4_vectors.json")?
+    }
+    let doc: std.json.Value = std.json.Value.parse(raw)?
+    let .Some(std.json.Value.List { items }) = doc.get_view("vectors") else {
+        std.test.fail_msg("sigv4_vectors.json missing 'vectors' array")
+        return
+    }
+    // Re-sign the session-token S3 vector with stale Authorization/Host/Date/Token headers present.
+    for i in 0..items.len() {
+        let v: std.json.Value = items.get(i)
+        if interop_json_str(v, "name")? != "s3_delete_with_session_token" {
+            continue
+        }
+        let creds: Credentials = Credentials {
+            access_key: interop_json_str(v, "access_key")?,
+            secret_key: interop_json_str(v, "secret_key")?,
+            session_token: interop_json_str(v, "session_token")?,
+        }
+        let req: Request = Request {
+            service_name: interop_json_str(v, "service")?,
+            method: interop_json_str(v, "method")?,
+            path: interop_json_str(v, "path")?,
+            headers: [
+                Header { name: "Host", value: "stale.invalid" },
+                Header { name: "X-Amz-Date", value: "19990101T000000Z" },
+                Header { name: "X-Amz-Security-Token", value: "stale-token" },
+                Header { name: "Authorization", value: "AWS4-HMAC-SHA256 stale" },
+            ],
+            body: interop_hex_decode(interop_json_str(v, "body_hex")?)?,
+        }
+        let signed: SignedRequest = sign(
+            req,
+            interop_json_str(v, "host")?,
+            interop_json_str(v, "region")?,
+            creds,
+            interop_json_u64(v, "unix_seconds")?,
+        )?
+        std.test.assert_eq(
+            "resign authorization",
+            interop_find_header(signed.headers.view_of(), "authorization") ?? "",
+            interop_json_str(v, "expected_authorization")?,
+        )
+        return
+    }
+    std.test.fail_msg("s3_delete_with_session_token vector not found")
+}

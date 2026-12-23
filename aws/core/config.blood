@@ -1,0 +1,63 @@
+/// Pure configuration and regional endpoint validation.
+namespace aws
+
+priv const MAX_REGION_LEN: u64 = 63u64
+
+@inline
+priv fn is_region_alnum(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
+}
+
+/// Validates an AWS region label (`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$` without `--`).
+pub fn is_valid_region(r#region: str) -> bool {
+    let bs: [u8] = r#region
+    let n: u64 = bs.len()
+    if n == 0 || n > MAX_REGION_LEN {
+        return false
+    }
+    if !is_region_alnum(bs[0]) || !is_region_alnum(bs[n - 1]) {
+        return false
+    }
+    for i in 0..n {
+        let b: u8 = bs[i]
+        if !is_region_alnum(b) && b != '-' {
+            return false
+        }
+        if b == '-' && i > 0 && bs[i - 1] == '-' {
+            return false
+        }
+    }
+    true
+}
+
+/// Validates and normalizes an explicit service endpoint override via [[parse_endpoint]],
+/// allowing `https://` origins and explicit loopback `http://` benchmark overrides while
+/// rejecting non-loopback cleartext `http://`, paths, queries, fragments, and userinfo.
+pub fn validate_endpoint_override(env_name: str, raw: str) -> str fails { Error } {
+    let normalized_raw: str = if raw.len() > 1 && raw.ends_with("/") && !raw.ends_with("//") {
+        raw[0..(raw.len() - 1)].clone()
+    } else {
+        raw.clone()
+    }
+    let ep: Endpoint = try {
+        parse_endpoint(normalized_raw)?
+    } catch {
+        Error.Config { detail } => fail Error.Config { detail: "invalid $env_name: $detail" },
+        _ => ?,
+    }
+    ep.origin
+}
+
+/// Constructs default regional HTTPS [[Config]] for `r#region` (path-style S3).
+pub fn Config.default_for_region(r#region: str) -> Config fails { Error } {
+    if !is_valid_region(r#region) {
+        fail Error.Config { detail: "invalid AWS region" }
+    }
+    Config {
+        r#region: r#region.clone(),
+        s3_endpoint: default_endpoint("s3", r#region)?,
+        dynamodb_endpoint: default_endpoint("dynamodb", r#region)?,
+        lambda_endpoint: default_endpoint("lambda", r#region)?,
+        ec2_endpoint: default_endpoint("ec2", r#region)?,
+    }
+}

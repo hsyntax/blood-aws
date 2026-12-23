@@ -1,0 +1,41 @@
+namespace aws.native
+
+priv fn make_req_err(move kind: http.RequestError) -> http.ClientError {
+    http.ClientError.Request { method: http.Method.Get, url: "https://example.com/", kind }
+}
+
+test "is_retryable_client_error classifies transient vs fatal errors" {
+    assert is_retryable_client_error(make_req_err(http.RequestError.Connect { detail: "refused" }))
+    assert is_retryable_client_error(make_req_err(http.RequestError.Dns { host: "example.com", detail: "temp" }))
+    assert is_retryable_client_error(make_req_err(http.RequestError.Timeout { phase: http.TimeoutPhase.Connect }))
+    assert is_retryable_client_error(make_req_err(http.RequestError.Timeout { phase: http.TimeoutPhase.Header }))
+    assert is_retryable_client_error(make_req_err(http.RequestError.Timeout { phase: http.TimeoutPhase.Idle }))
+    assert is_retryable_client_error(make_req_err(http.RequestError.Timeout { phase: http.TimeoutPhase.Total }))
+    assert is_retryable_client_error(make_req_err(http.RequestError.Transport { detail: "reset" }))
+    assert is_retryable_client_error(make_req_err(http.RequestError.BodyRead { detail: "eof" }))
+    assert is_retryable_client_error(make_req_err(http.RequestError.Tls { kind: http.TlsErrorKind.Closed, detail: "eof" }))
+
+    assert !is_retryable_client_error(make_req_err(http.RequestError.Cancelled))
+    assert !is_retryable_client_error(make_req_err(http.RequestError.InvalidUrl { detail: "bad" }))
+    assert !is_retryable_client_error(make_req_err(http.RequestError.InvalidHeader { err: http.InvalidHeader.EmptyName }))
+    assert !is_retryable_client_error(make_req_err(http.RequestError.Insecure))
+    assert !is_retryable_client_error(make_req_err(http.RequestError.Downgrade { target: "http://example.com/" }))
+    assert !is_retryable_client_error(make_req_err(http.RequestError.BadRedirect { detail: "no" }))
+    assert !is_retryable_client_error(make_req_err(http.RequestError.TooManyRedirects { max: 1u8 }))
+    assert !is_retryable_client_error(make_req_err(http.RequestError.Tls { kind: http.TlsErrorKind.BadCert, detail: "bad" }))
+    assert !is_retryable_client_error(make_req_err(http.RequestError.Tls { kind: http.TlsErrorKind.UnknownCa, detail: "ca" }))
+    assert !is_retryable_client_error(make_req_err(http.RequestError.Tls { kind: http.TlsErrorKind.HostnameMismatch, detail: "host" }))
+    assert !is_retryable_client_error(make_req_err(http.RequestError.Tls { kind: http.TlsErrorKind.Expired, detail: "exp" }))
+    assert !is_retryable_client_error(make_req_err(http.RequestError.Tls { kind: http.TlsErrorKind.Protocol, detail: "proto" }))
+    assert !is_retryable_client_error(make_req_err(http.RequestError.Tls { kind: http.TlsErrorKind.Disabled, detail: "off" }))
+
+    let resp_err: http.ClientError = http.ClientError.Response {
+        method: http.Method.Get,
+        url: "https://example.com/",
+        status: 503u16,
+        headers: http.ClientHeaders.new(),
+        body: [],
+        kind: http.ResponseError.BodyTooLarge { seen: 10u64, max: 5u64 },
+    }
+    assert !is_retryable_client_error(resp_err)
+}

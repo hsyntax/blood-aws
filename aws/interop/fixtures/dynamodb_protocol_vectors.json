@@ -1,0 +1,800 @@
+{
+  "generator": "aws-sdk-go-v2/service/dynamodb",
+  "cases": [
+    {
+      "name": "ddb_get_item_all_attribute_types",
+      "operation": "GetItem",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "POST",
+        "host": "127.0.0.1:8000",
+        "escaped_path": "/",
+        "raw_query": "",
+        "target": "/",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/dynamodb/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=7c5e5f815d8558c3072f401be150b1f52acacb3d3c4e8dc0bb7b830866ea37b4"
+          },
+          {
+            "name": "content-length",
+            "value": "136"
+          },
+          {
+            "name": "content-type",
+            "value": "application/x-amz-json-1.0"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          },
+          {
+            "name": "x-amz-target",
+            "value": "DynamoDB_20120810.GetItem"
+          }
+        ],
+        "body_hex": "7b22436f6e73697374656e7452656164223a747275652c224b6579223a7b22504b223a7b2253223a224f5244455223313031227d2c22534b223a7b2253223a2244455441494c53227d7d2c2252657475726e436f6e73756d65644361706163697479223a22544f54414c222c225461626c654e616d65223a226578616d706c652d6974656d73227d",
+        "body_text": "{\"ConsistentRead\":true,\"Key\":{\"PK\":{\"S\":\"ORDER#101\"},\"SK\":{\"S\":\"DETAILS\"}},\"ReturnConsumedCapacity\":\"TOTAL\",\"TableName\":\"example-items\"}",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/dynamodb/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=7c5e5f815d8558c3072f401be150b1f52acacb3d3c4e8dc0bb7b830866ea37b4",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "application/x-amz-json-1.0"
+          }
+        ],
+        "body_hex": "7b224974656d223a7b22504b223a7b2253223a224f5244455223313031227d2c22534b223a7b2253223a2244455441494c53227d2c2256657273696f6e223a7b224e223a223432227d2c225261774279746573223a7b2242223a22414145432f773d3d227d2c22416374697665223a7b22424f4f4c223a747275657d2c2244656c657465644174223a7b224e554c4c223a747275657d2c2254616773223a7b225353223a5b22616c706861222c2262657461225d7d2c2253636f726573223a7b224e53223a5b2231222c22322e35222c222d39225d7d2c22426c6f6273223a7b224253223a5b2241514944222c2242415547225d7d2c224c697374223a7b224c223a5b7b2253223a226e6573746564227d2c7b224e223a2237227d2c7b22424f4f4c223a66616c73657d2c7b224e554c4c223a747275657d5d7d2c224d657461223a7b224d223a7b224f776e6572223a7b2253223a227531227d2c2253697a65223a7b224e223a2231303234227d7d7d7d2c22436f6e73756d65644361706163697479223a7b225461626c654e616d65223a226578616d706c652d6974656d73222c224361706163697479556e697473223a312e307d7d",
+        "body_text": "{\"Item\":{\"PK\":{\"S\":\"ORDER#101\"},\"SK\":{\"S\":\"DETAILS\"},\"Version\":{\"N\":\"42\"},\"RawBytes\":{\"B\":\"AAEC/w==\"},\"Active\":{\"BOOL\":true},\"DeletedAt\":{\"NULL\":true},\"Tags\":{\"SS\":[\"alpha\",\"beta\"]},\"Scores\":{\"NS\":[\"1\",\"2.5\",\"-9\"]},\"Blobs\":{\"BS\":[\"AQID\",\"BAUG\"]},\"List\":{\"L\":[{\"S\":\"nested\"},{\"N\":\"7\"},{\"BOOL\":false},{\"NULL\":true}]},\"Meta\":{\"M\":{\"Owner\":{\"S\":\"u1\"},\"Size\":{\"N\":\"1024\"}}}},\"ConsumedCapacity\":{\"TableName\":\"example-items\",\"CapacityUnits\":1.0}}"
+      },
+      "decoded": {
+        "consumed_capacity": 1,
+        "item": {
+          "Active": {
+            "BOOL": true
+          },
+          "Blobs": {
+            "BS": [
+              "AQID",
+              "BAUG"
+            ]
+          },
+          "DeletedAt": {
+            "NULL": true
+          },
+          "List": {
+            "L": [
+              {
+                "S": "nested"
+              },
+              {
+                "N": "7"
+              },
+              {
+                "BOOL": false
+              },
+              {
+                "NULL": true
+              }
+            ]
+          },
+          "Meta": {
+            "M": {
+              "Owner": {
+                "S": "u1"
+              },
+              "Size": {
+                "N": "1024"
+              }
+            }
+          },
+          "PK": {
+            "S": "ORDER#101"
+          },
+          "RawBytes": {
+            "B": "AAEC/w=="
+          },
+          "SK": {
+            "S": "DETAILS"
+          },
+          "Scores": {
+            "NS": [
+              "1",
+              "2.5",
+              "-9"
+            ]
+          },
+          "Tags": {
+            "SS": [
+              "alpha",
+              "beta"
+            ]
+          },
+          "Version": {
+            "N": "42"
+          }
+        },
+        "ok": true
+      }
+    },
+    {
+      "name": "ddb_get_item_missing",
+      "operation": "GetItem",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "POST",
+        "host": "127.0.0.1:8000",
+        "escaped_path": "/",
+        "raw_query": "",
+        "target": "/",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/dynamodb/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=3cf659845048dc9159293c65fae972f3abada48365beb5936983f1ba0b1b08bc"
+          },
+          {
+            "name": "content-length",
+            "value": "76"
+          },
+          {
+            "name": "content-type",
+            "value": "application/x-amz-json-1.0"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          },
+          {
+            "name": "x-amz-target",
+            "value": "DynamoDB_20120810.GetItem"
+          }
+        ],
+        "body_hex": "7b224b6579223a7b22504b223a7b2253223a224d495353494e47227d2c22534b223a7b2253223a224e4f4e45227d7d2c225461626c654e616d65223a226578616d706c652d6974656d73227d",
+        "body_text": "{\"Key\":{\"PK\":{\"S\":\"MISSING\"},\"SK\":{\"S\":\"NONE\"}},\"TableName\":\"example-items\"}",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/dynamodb/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=3cf659845048dc9159293c65fae972f3abada48365beb5936983f1ba0b1b08bc",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "application/x-amz-json-1.0"
+          }
+        ],
+        "body_hex": "7b7d",
+        "body_text": "{}"
+      },
+      "decoded": {
+        "found": false,
+        "ok": true
+      }
+    },
+    {
+      "name": "ddb_put_item_conditional",
+      "operation": "PutItem",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "POST",
+        "host": "127.0.0.1:8000",
+        "escaped_path": "/",
+        "raw_query": "",
+        "target": "/",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/dynamodb/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=d9b6257800dc99e4dbe4b1216cca4ca43d60daef79cfede2ea71bb9243b155bc"
+          },
+          {
+            "name": "content-length",
+            "value": "335"
+          },
+          {
+            "name": "content-type",
+            "value": "application/x-amz-json-1.0"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          },
+          {
+            "name": "x-amz-target",
+            "value": "DynamoDB_20120810.PutItem"
+          }
+        ],
+        "body_hex": "7b22436f6e646974696f6e45787072657373696f6e223a226174747269627574655f6e6f745f65786973747328504b29204f522023736571203d203a6578706563746564222c2245787072657373696f6e4174747269627574654e616d6573223a7b2223736571223a22536571227d2c2245787072657373696f6e41747472696275746556616c756573223a7b223a6578706563746564223a7b224e223a2239227d7d2c224974656d223a7b22416374697665223a7b22424f4f4c223a747275657d2c2244656c65746564223a7b224e554c4c223a747275657d2c22446967657374223a7b2242223a22414145432f773d3d227d2c22504b223a7b2253223a224f5244455223313031227d2c22534b223a7b2253223a2244455441494c53227d2c22536571223a7b224e223a223130227d7d2c225461626c654e616d65223a226578616d706c652d6974656d73227d",
+        "body_text": "{\"ConditionExpression\":\"attribute_not_exists(PK) OR #seq = :expected\",\"ExpressionAttributeNames\":{\"#seq\":\"Seq\"},\"ExpressionAttributeValues\":{\":expected\":{\"N\":\"9\"}},\"Item\":{\"Active\":{\"BOOL\":true},\"Deleted\":{\"NULL\":true},\"Digest\":{\"B\":\"AAEC/w==\"},\"PK\":{\"S\":\"ORDER#101\"},\"SK\":{\"S\":\"DETAILS\"},\"Seq\":{\"N\":\"10\"}},\"TableName\":\"example-items\"}",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/dynamodb/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=d9b6257800dc99e4dbe4b1216cca4ca43d60daef79cfede2ea71bb9243b155bc",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "application/x-amz-json-1.0"
+          }
+        ],
+        "body_hex": "7b7d",
+        "body_text": "{}"
+      },
+      "decoded": {
+        "ok": true
+      }
+    },
+    {
+      "name": "ddb_put_item_conditional_check_failed",
+      "operation": "PutItem",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "POST",
+        "host": "127.0.0.1:8000",
+        "escaped_path": "/",
+        "raw_query": "",
+        "target": "/",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/dynamodb/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=0429b13ad9d0de30f3661ccd496c66bd1e82ae1f5ae7c14f423d298db9d5ace1"
+          },
+          {
+            "name": "content-length",
+            "value": "131"
+          },
+          {
+            "name": "content-type",
+            "value": "application/x-amz-json-1.0"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          },
+          {
+            "name": "x-amz-target",
+            "value": "DynamoDB_20120810.PutItem"
+          }
+        ],
+        "body_hex": "7b22436f6e646974696f6e45787072657373696f6e223a226174747269627574655f6e6f745f65786973747328504b29222c224974656d223a7b22504b223a7b2253223a224f5244455223313031227d2c22534b223a7b2253223a2244455441494c53227d7d2c225461626c654e616d65223a226578616d706c652d6974656d73227d",
+        "body_text": "{\"ConditionExpression\":\"attribute_not_exists(PK)\",\"Item\":{\"PK\":{\"S\":\"ORDER#101\"},\"SK\":{\"S\":\"DETAILS\"}},\"TableName\":\"example-items\"}",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/dynamodb/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=0429b13ad9d0de30f3661ccd496c66bd1e82ae1f5ae7c14f423d298db9d5ace1",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 400,
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "application/x-amz-json-1.0"
+          }
+        ],
+        "body_hex": "7b225f5f74797065223a22636f6d2e616d617a6f6e6177732e64796e616d6f64622e76323031323038313023436f6e646974696f6e616c436865636b4661696c6564457863657074696f6e222c226d657373616765223a2254686520636f6e646974696f6e616c2072657175657374206661696c6564227d",
+        "body_text": "{\"__type\":\"com.amazonaws.dynamodb.v20120810#ConditionalCheckFailedException\",\"message\":\"The conditional request failed\"}"
+      },
+      "decoded": {
+        "code": "ConditionalCheckFailedException",
+        "message": "The conditional request failed",
+        "ok": false,
+        "status": 400
+      }
+    },
+    {
+      "name": "ddb_update_item_return_all_new",
+      "operation": "UpdateItem",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "POST",
+        "host": "127.0.0.1:8000",
+        "escaped_path": "/",
+        "raw_query": "",
+        "target": "/",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/dynamodb/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=90c398c030e6158e70d0b2b553670c19ad35bddb2342262a67b15e2dc788e625"
+          },
+          {
+            "name": "content-length",
+            "value": "259"
+          },
+          {
+            "name": "content-type",
+            "value": "application/x-amz-json-1.0"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          },
+          {
+            "name": "x-amz-target",
+            "value": "DynamoDB_20120810.UpdateItem"
+          }
+        ],
+        "body_hex": "7b22436f6e646974696f6e45787072657373696f6e223a225265766973696f6e203d203a637572222c2245787072657373696f6e41747472696275746556616c756573223a7b223a637572223a7b224e223a2232227d2c223a696e63223a7b224e223a2231227d7d2c224b6579223a7b22504b223a7b2253223a2250524f4a4543542331227d2c22534b223a7b2253223a2248454144227d7d2c2252657475726e56616c756573223a22414c4c5f4e4557222c225461626c654e616d65223a226578616d706c652d6974656d73222c2255706461746545787072657373696f6e223a22534554205265766973696f6e203d205265766973696f6e202b203a696e63227d",
+        "body_text": "{\"ConditionExpression\":\"Revision = :cur\",\"ExpressionAttributeValues\":{\":cur\":{\"N\":\"2\"},\":inc\":{\"N\":\"1\"}},\"Key\":{\"PK\":{\"S\":\"PROJECT#1\"},\"SK\":{\"S\":\"HEAD\"}},\"ReturnValues\":\"ALL_NEW\",\"TableName\":\"example-items\",\"UpdateExpression\":\"SET Revision = Revision + :inc\"}",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/dynamodb/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=90c398c030e6158e70d0b2b553670c19ad35bddb2342262a67b15e2dc788e625",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "application/x-amz-json-1.0"
+          }
+        ],
+        "body_hex": "7b2241747472696275746573223a7b22504b223a7b2253223a2250524f4a4543542331227d2c22534b223a7b2253223a2248454144227d2c225265766973696f6e223a7b224e223a2233227d7d7d",
+        "body_text": "{\"Attributes\":{\"PK\":{\"S\":\"PROJECT#1\"},\"SK\":{\"S\":\"HEAD\"},\"Revision\":{\"N\":\"3\"}}}"
+      },
+      "decoded": {
+        "attributes": {
+          "PK": {
+            "S": "PROJECT#1"
+          },
+          "Revision": {
+            "N": "3"
+          },
+          "SK": {
+            "S": "HEAD"
+          }
+        },
+        "ok": true
+      }
+    },
+    {
+      "name": "ddb_delete_item_conditional",
+      "operation": "DeleteItem",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "POST",
+        "host": "127.0.0.1:8000",
+        "escaped_path": "/",
+        "raw_query": "",
+        "target": "/",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/dynamodb/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=d1dd0135b0e5faa52fe7e4db136dd1700edc87377c0e7bf56a13b66b4fbfe99b"
+          },
+          {
+            "name": "content-length",
+            "value": "124"
+          },
+          {
+            "name": "content-type",
+            "value": "application/x-amz-json-1.0"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          },
+          {
+            "name": "x-amz-target",
+            "value": "DynamoDB_20120810.DeleteItem"
+          }
+        ],
+        "body_hex": "7b22436f6e646974696f6e45787072657373696f6e223a226174747269627574655f65786973747328504b29222c224b6579223a7b22504b223a7b2253223a2250524f4a4543542331227d2c22534b223a7b2253223a22544d502339227d7d2c225461626c654e616d65223a226578616d706c652d6974656d73227d",
+        "body_text": "{\"ConditionExpression\":\"attribute_exists(PK)\",\"Key\":{\"PK\":{\"S\":\"PROJECT#1\"},\"SK\":{\"S\":\"TMP#9\"}},\"TableName\":\"example-items\"}",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/dynamodb/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=d1dd0135b0e5faa52fe7e4db136dd1700edc87377c0e7bf56a13b66b4fbfe99b",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "application/x-amz-json-1.0"
+          }
+        ],
+        "body_hex": "7b7d",
+        "body_text": "{}"
+      },
+      "decoded": {
+        "ok": true
+      }
+    },
+    {
+      "name": "ddb_query_gsi_paginated",
+      "operation": "Query",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "POST",
+        "host": "127.0.0.1:8000",
+        "escaped_path": "/",
+        "raw_query": "",
+        "target": "/",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/dynamodb/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=617fc0c0daa6a6c258cb65e3b65819a145a6f2a739889a83453a654eefacd652"
+          },
+          {
+            "name": "content-length",
+            "value": "275"
+          },
+          {
+            "name": "content-type",
+            "value": "application/x-amz-json-1.0"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          },
+          {
+            "name": "x-amz-target",
+            "value": "DynamoDB_20120810.Query"
+          }
+        ],
+        "body_hex": "7b224578636c757369766553746172744b6579223a7b22504b223a7b2253223a2250524f4a4543542330227d2c22534b223a7b2253223a225441534b2330227d7d2c2245787072657373696f6e4174747269627574654e616d6573223a7b222377223a22576f726b227d2c2245787072657373696f6e41747472696275746556616c756573223a7b223a77223a7b2253223a226576656e7473227d7d2c22496e6465784e616d65223a22576f726b222c224b6579436f6e646974696f6e45787072657373696f6e223a222377203d203a77222c224c696d6974223a31302c225363616e496e646578466f7277617264223a66616c73652c225461626c654e616d65223a226578616d706c652d6974656d73227d",
+        "body_text": "{\"ExclusiveStartKey\":{\"PK\":{\"S\":\"PROJECT#0\"},\"SK\":{\"S\":\"TASK#0\"}},\"ExpressionAttributeNames\":{\"#w\":\"Work\"},\"ExpressionAttributeValues\":{\":w\":{\"S\":\"events\"}},\"IndexName\":\"Work\",\"KeyConditionExpression\":\"#w = :w\",\"Limit\":10,\"ScanIndexForward\":false,\"TableName\":\"example-items\"}",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/dynamodb/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=617fc0c0daa6a6c258cb65e3b65819a145a6f2a739889a83453a654eefacd652",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "application/x-amz-json-1.0"
+          }
+        ],
+        "body_hex": "7b224974656d73223a5b7b22504b223a7b2253223a2250524f4a4543542331227d2c22534b223a7b2253223a225441534b2361227d2c22576f726b223a7b2253223a226576656e7473227d7d5d2c22436f756e74223a312c225363616e6e6564436f756e74223a312c224c6173744576616c75617465644b6579223a7b22504b223a7b2253223a2250524f4a4543542331227d2c22534b223a7b2253223a225441534b2361227d7d7d",
+        "body_text": "{\"Items\":[{\"PK\":{\"S\":\"PROJECT#1\"},\"SK\":{\"S\":\"TASK#a\"},\"Work\":{\"S\":\"events\"}}],\"Count\":1,\"ScannedCount\":1,\"LastEvaluatedKey\":{\"PK\":{\"S\":\"PROJECT#1\"},\"SK\":{\"S\":\"TASK#a\"}}}"
+      },
+      "decoded": {
+        "count": 1,
+        "items": [
+          {
+            "PK": {
+              "S": "PROJECT#1"
+            },
+            "SK": {
+              "S": "TASK#a"
+            },
+            "Work": {
+              "S": "events"
+            }
+          }
+        ],
+        "last_evaluated_key": {
+          "PK": {
+            "S": "PROJECT#1"
+          },
+          "SK": {
+            "S": "TASK#a"
+          }
+        },
+        "ok": true,
+        "scanned_count": 1
+      }
+    },
+    {
+      "name": "ddb_batch_write_item_unprocessed",
+      "operation": "BatchWriteItem",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "POST",
+        "host": "127.0.0.1:8000",
+        "escaped_path": "/",
+        "raw_query": "",
+        "target": "/",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/dynamodb/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=f9d25166112652d305977e5ba18d0180ef5218583310b7ad431a93ac22b33dc2"
+          },
+          {
+            "name": "content-length",
+            "value": "174"
+          },
+          {
+            "name": "content-type",
+            "value": "application/x-amz-json-1.0"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          },
+          {
+            "name": "x-amz-target",
+            "value": "DynamoDB_20120810.BatchWriteItem"
+          }
+        ],
+        "body_hex": "7b22526571756573744974656d73223a7b226578616d706c652d6974656d73223a5b7b2250757452657175657374223a7b224974656d223a7b22504b223a7b2253223a2250524f4a4543542331227d2c22534b223a7b2253223a225055542331227d7d7d7d2c7b2244656c65746552657175657374223a7b224b6579223a7b22504b223a7b2253223a2250524f4a4543542331227d2c22534b223a7b2253223a2244454c2332227d7d7d7d5d7d7d",
+        "body_text": "{\"RequestItems\":{\"example-items\":[{\"PutRequest\":{\"Item\":{\"PK\":{\"S\":\"PROJECT#1\"},\"SK\":{\"S\":\"PUT#1\"}}}},{\"DeleteRequest\":{\"Key\":{\"PK\":{\"S\":\"PROJECT#1\"},\"SK\":{\"S\":\"DEL#2\"}}}}]}}",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/dynamodb/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=f9d25166112652d305977e5ba18d0180ef5218583310b7ad431a93ac22b33dc2",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "application/x-amz-json-1.0"
+          }
+        ],
+        "body_hex": "7b22556e70726f6365737365644974656d73223a7b226578616d706c652d6974656d73223a5b7b2244656c65746552657175657374223a7b224b6579223a7b22504b223a7b2253223a2250524f4a4543542331227d2c22534b223a7b2253223a2244454c2332227d7d7d7d5d7d7d",
+        "body_text": "{\"UnprocessedItems\":{\"example-items\":[{\"DeleteRequest\":{\"Key\":{\"PK\":{\"S\":\"PROJECT#1\"},\"SK\":{\"S\":\"DEL#2\"}}}}]}}"
+      },
+      "decoded": {
+        "ok": true,
+        "unprocessed_table_count": 1
+      }
+    },
+    {
+      "name": "ddb_transact_write_items_canceled",
+      "operation": "TransactWriteItems",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "POST",
+        "host": "127.0.0.1:8000",
+        "escaped_path": "/",
+        "raw_query": "",
+        "target": "/",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/dynamodb/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=1404067f6adeac9ec40107d9cbb901d168c1d81785c55339988360fb7fe96ec8"
+          },
+          {
+            "name": "content-length",
+            "value": "380"
+          },
+          {
+            "name": "content-type",
+            "value": "application/x-amz-json-1.0"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          },
+          {
+            "name": "x-amz-target",
+            "value": "DynamoDB_20120810.TransactWriteItems"
+          }
+        ],
+        "body_hex": "7b22436c69656e7452657175657374546f6b656e223a227265712d746f6b656e2d303031222c225472616e736163744974656d73223a5b7b22507574223a7b22436f6e646974696f6e45787072657373696f6e223a226174747269627574655f6e6f745f65786973747328504b29222c224974656d223a7b22504b223a7b2253223a2250524f4a4543542331227d2c22534b223a7b2253223a224954454d2331227d7d2c225461626c654e616d65223a226578616d706c652d6974656d73227d7d2c7b22436f6e646974696f6e436865636b223a7b22436f6e646974696f6e45787072657373696f6e223a225265766973696f6e203d203a726576222c2245787072657373696f6e41747472696275746556616c756573223a7b223a726576223a7b224e223a2235227d7d2c224b6579223a7b22504b223a7b2253223a2250524f4a4543542331227d2c22534b223a7b2253223a2248454144227d7d2c225461626c654e616d65223a226578616d706c652d6974656d73227d7d5d7d",
+        "body_text": "{\"ClientRequestToken\":\"req-token-001\",\"TransactItems\":[{\"Put\":{\"ConditionExpression\":\"attribute_not_exists(PK)\",\"Item\":{\"PK\":{\"S\":\"PROJECT#1\"},\"SK\":{\"S\":\"ITEM#1\"}},\"TableName\":\"example-items\"}},{\"ConditionCheck\":{\"ConditionExpression\":\"Revision = :rev\",\"ExpressionAttributeValues\":{\":rev\":{\"N\":\"5\"}},\"Key\":{\"PK\":{\"S\":\"PROJECT#1\"},\"SK\":{\"S\":\"HEAD\"}},\"TableName\":\"example-items\"}}]}",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/dynamodb/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=1404067f6adeac9ec40107d9cbb901d168c1d81785c55339988360fb7fe96ec8",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 400,
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "application/x-amz-json-1.0"
+          }
+        ],
+        "body_hex": "7b225f5f74797065223a22636f6d2e616d617a6f6e6177732e64796e616d6f64622e763230313230383130235472616e73616374696f6e43616e63656c6564457863657074696f6e222c224d657373616765223a225472616e73616374696f6e2063616e63656c6c65642c20706c656173652072656665722063616e63656c6c6174696f6e20726561736f6e7320666f7220737065636966696320726561736f6e73205b4e6f6e652c20436f6e646974696f6e616c436865636b4661696c65645d222c2243616e63656c6c6174696f6e526561736f6e73223a5b7b22436f6465223a224e6f6e65227d2c7b22436f6465223a22436f6e646974696f6e616c436865636b4661696c6564222c224d657373616765223a2254686520636f6e646974696f6e616c2072657175657374206661696c6564227d5d7d",
+        "body_text": "{\"__type\":\"com.amazonaws.dynamodb.v20120810#TransactionCanceledException\",\"Message\":\"Transaction cancelled, please refer cancellation reasons for specific reasons [None, ConditionalCheckFailed]\",\"CancellationReasons\":[{\"Code\":\"None\"},{\"Code\":\"ConditionalCheckFailed\",\"Message\":\"The conditional request failed\"}]}"
+      },
+      "decoded": {
+        "cancellation_reasons": [
+          "None",
+          "ConditionalCheckFailed"
+        ],
+        "code": "TransactionCanceledException",
+        "message": "Transaction cancelled, please refer cancellation reasons for specific reasons [None, ConditionalCheckFailed]",
+        "ok": false,
+        "status": 400
+      }
+    },
+    {
+      "name": "ddb_get_item_resource_not_found",
+      "operation": "GetItem",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "POST",
+        "host": "127.0.0.1:8000",
+        "escaped_path": "/",
+        "raw_query": "",
+        "target": "/",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/dynamodb/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=e4e118aff53a5896e12706af286da4d9d31e7d65c27b2cdacb6dc23aceca0663"
+          },
+          {
+            "name": "content-length",
+            "value": "52"
+          },
+          {
+            "name": "content-type",
+            "value": "application/x-amz-json-1.0"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          },
+          {
+            "name": "x-amz-target",
+            "value": "DynamoDB_20120810.GetItem"
+          }
+        ],
+        "body_hex": "7b224b6579223a7b22504b223a7b2253223a224b227d7d2c225461626c654e616d65223a226d697373696e672d7461626c65227d",
+        "body_text": "{\"Key\":{\"PK\":{\"S\":\"K\"}},\"TableName\":\"missing-table\"}",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/dynamodb/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=e4e118aff53a5896e12706af286da4d9d31e7d65c27b2cdacb6dc23aceca0663",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 400,
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "application/x-amz-json-1.0"
+          }
+        ],
+        "body_hex": "7b225f5f74797065223a22636f6d2e616d617a6f6e6177732e64796e616d6f64622e763230313230383130235265736f757263654e6f74466f756e64457863657074696f6e222c224d657373616765223a22526571756573746564207265736f75726365206e6f7420666f756e643a205461626c653a206d697373696e672d7461626c65206e6f7420666f756e64227d",
+        "body_text": "{\"__type\":\"com.amazonaws.dynamodb.v20120810#ResourceNotFoundException\",\"Message\":\"Requested resource not found: Table: missing-table not found\"}"
+      },
+      "decoded": {
+        "code": "ResourceNotFoundException",
+        "message": "Requested resource not found: Table: missing-table not found",
+        "ok": false,
+        "status": 400
+      }
+    }
+  ]
+}

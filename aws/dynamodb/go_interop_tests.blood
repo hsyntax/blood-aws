@@ -1,0 +1,573 @@
+/// Offline differential protocol tests comparing Blood `dynamodb.Client` wire requests,
+/// AttributeValue codecs, and AWS JSON 1.0 error decoding against fixtures generated from
+/// the official AWS SDK for Go v2 `service/dynamodb` client (`aws/interop/go.mod`).
+///
+/// Regenerate fixtures with `python3 aws/interop/regen.py`.
+namespace dynamodb
+
+priv struct InteropDdbTransportState {
+    captured: Option<aws.Request> = .None
+    response: aws.Response
+}
+
+priv layer InteropDdbTransport(move state: Shared<Mutex<InteropDdbTransportState>>): aws.Transport {
+    fn send(req: aws.Request) -> aws.Response fails { aws.Error } {
+        state.with_mutex { mut st =>
+            st.captured = .Some(req.clone())
+            st.response.clone()
+        }
+    }
+}
+
+priv fn interop_read_ddb_fixture() -> std.json.Value needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let candidates: Vec<str> = [
+        "aws/interop/fixtures/dynamodb_protocol_vectors.json",
+        "../interop/fixtures/dynamodb_protocol_vectors.json",
+    ]
+    for path in candidates {
+        if std.sys.Fs.exists(path)? {
+            let text: str = std.sys.Fs.read_text(path)?
+            return std.json.Value.parse(text)?
+        }
+    }
+    let text: str = std.sys.Fs.read_text("aws/interop/fixtures/dynamodb_protocol_vectors.json")?
+    std.json.Value.parse(text)?
+}
+
+priv fn interop_hex_decode(hex_str: str) -> Vec<u8> fails { aws.Error } {
+    let n: u64 = hex_str.len()
+    if (n % 2) != 0 {
+        fail aws.Error.InvalidResponse { detail: "odd hex length: $n" }
+    }
+    let out: Vec<u8> = Vec.with_capacity(n / 2)
+    let i: u64 = 0
+    while i < n {
+        let hi: u8 = std.enc.hex_nibble(hex_str.byte(i)) ?? 255u8
+        let lo: u8 = std.enc.hex_nibble(hex_str.byte(i + 1)) ?? 255u8
+        if hi == 255u8 || lo == 255u8 {
+            fail aws.Error.InvalidResponse { detail: "invalid hex at $i" }
+        }
+        out.push((hi << 4u8) | lo)
+        i += 2
+    }
+    out
+}
+
+priv fn interop_json_str(obj: std.json.Value, key: str) -> str fails { aws.Error } {
+    let .Some(v) = obj.get_view(key) else {
+        fail aws.Error.InvalidResponse { detail: "missing string field '$key'" }
+    }
+    match v {
+        std.json.Value.Str { value } => value.clone(),
+        _ => fail aws.Error.InvalidResponse { detail: "field '$key' is not string" },
+    }
+}
+
+priv fn interop_json_u64(obj: std.json.Value, key: str) -> u64 fails { aws.Error } {
+    let .Some(v) = obj.get_view(key) else {
+        fail aws.Error.InvalidResponse { detail: "missing u64 field '$key'" }
+    }
+    match v.as_u64() {
+        .Some(n) => n,
+        .None => fail aws.Error.InvalidResponse { detail: "field '$key' is not a u64 number" },
+    }
+}
+
+priv fn interop_find_case(doc: std.json.Value, case_name: str) -> std.json.Value fails { aws.Error } {
+    let .Some(std.json.Value.List { items }) = doc.get_view("cases") else {
+        fail aws.Error.InvalidResponse { detail: "missing 'cases' list" }
+    }
+    for i in 0..items.len() {
+        let c: std.json.Value = items.get(i)
+        if interop_json_str(c, "name")? == case_name {
+            return c.clone()
+        }
+    }
+    fail aws.Error.InvalidResponse { detail: "missing DynamoDB fixture case '$case_name'" }
+}
+
+priv fn interop_wire_response(c: std.json.Value) -> aws.Response fails { aws.Error } {
+    let .Some(resp_val) = c.get_view("response") else {
+        fail aws.Error.InvalidResponse { detail: "missing 'response' object" }
+    }
+    let status: u16 = interop_json_u64(resp_val, "status")?.to_u16()
+    let headers: Vec<aws.Header> = []
+    if resp_val.get_view("headers") is .Some(std.json.Value.List { items }) {
+        for i in 0..items.len() {
+            let h: std.json.Value = items.get(i)
+            headers.push(aws.Header {
+                name: interop_json_str(h, "name")?,
+                value: interop_json_str(h, "value")?,
+            })
+        }
+    }
+    let body: Vec<u8> = interop_hex_decode(interop_json_str(resp_val, "body_hex")?)?
+    aws.Response { status, headers: move headers, body: move body }
+}
+
+priv fn interop_find_req_header(headers: [aws.Header], target: str) -> Option<str> {
+    for h in headers {
+        if aws.ascii_eq_ignore_case(h.name, target) {
+            return .Some(h.value.clone())
+        }
+    }
+    .None
+}
+
+/// Order-independent RFC 8259 JSON structural equality (ignoring object key insertion order).
+priv fn interop_json_eq(a: std.json.Value, b: std.json.Value) -> bool {
+    match a {
+        std.json.Value.Null => b is std.json.Value.Null,
+        std.json.Value.Bool { value: av } => {
+            match b {
+                std.json.Value.Bool { value: bv } => av == bv,
+                _ => false,
+            }
+        },
+        std.json.Value.Str { value: av } => {
+            match b {
+                std.json.Value.Str { value: bv } => av == bv,
+                _ => false,
+            }
+        },
+        std.json.Value.Number { .. } => {
+            if !(b is std.json.Value.Number { .. }) {
+                return false
+            }
+            a.as_f64() == b.as_f64()
+        },
+        std.json.Value.List { items: ai } => {
+            match b {
+                std.json.Value.List { items: bi } => {
+                    if ai.len() != bi.len() {
+                        return false
+                    }
+                    for i in 0..ai.len() {
+                        if !interop_json_eq(ai.get(i), bi.get(i)) {
+                            return false
+                        }
+                    }
+                    true
+                },
+                _ => false,
+            }
+        },
+        std.json.Value.Object { keys: ak, values: av } => {
+            match b {
+                std.json.Value.Object { keys: bk, .. } => {
+                    if ak.len() != bk.len() {
+                        return false
+                    }
+                    for i in 0..ak.len() {
+                        let k: str = ak.get(i)
+                        let .Some(bv) = b.get_view(k) else {
+                            return false
+                        }
+                        if !interop_json_eq(av.get(i), bv) {
+                            return false
+                        }
+                    }
+                    true
+                },
+                _ => false,
+            }
+        },
+    }
+}
+
+test "dynamodb.Client GetItem matches AWS Go SDK v2 request JSON and decodes all 10 AttributeValue types" {
+    let doc: std.json.Value = provide { std.sys.Host } { interop_read_ddb_fixture()? }
+
+    // 1. GetItem with ConsistentRead, ReturnConsumedCapacity, and all 10 AttributeValue wire types
+    let c_all: std.json.Value = interop_find_case(doc, "ddb_get_item_all_attribute_types")?
+    let .Some(req_all) = c_all.get_view("request") else { std.test.fail_msg("missing request"); return }
+    let .Some(dec_all) = c_all.get_view("decoded") else { std.test.fail_msg("missing decoded"); return }
+    let go_req_doc: std.json.Value = std.json.Value.parse(interop_json_str(req_all, "body_text")?)?
+
+    let st_all = Shared.new_mutex(InteropDdbTransportState { response: interop_wire_response(c_all)? })
+    defer Shared.release_mutex(move st_all)
+
+    let key: Map<str, AttributeValue> = Map.new()
+    key.insert("PK", .S("ORDER#101"))
+    key.insert("SK", .S("DETAILS"))
+
+    let out: GetItemOutput = provide { InteropDdbTransport(st_all.share()), Live() } {
+        Client.get_item(GetItemInput {
+            table_name: "example-items",
+            key: move key,
+            consistent_read: true,
+            return_consumed_capacity: .Some(.Total),
+        })?
+    }
+    let .Some(sent) = st_all.with_mutex { st => st.captured.clone() } else {
+        std.test.fail_msg("expected captured GetItem request")
+        return
+    }
+    assert sent.method == interop_json_str(req_all, "method")?
+    assert sent.path == interop_json_str(req_all, "escaped_path")?
+    assert interop_find_req_header(sent.headers.view_of(), "content-type") == .Some("application/x-amz-json-1.0")
+    assert interop_find_req_header(sent.headers.view_of(), "x-amz-target") == .Some("DynamoDB_20120810.GetItem")
+
+    // Request JSON structure matches Go SDK v2 serialized GetItem body exactly.
+    let blood_req_doc: std.json.Value = std.json.Value.parse_bytes(sent.body.view_of())?
+    assert interop_json_eq(blood_req_doc, go_req_doc)
+
+    // Decoded item matches every single AttributeValue variant decoded by Go SDK v2.
+    let .Some(item) = out.item else {
+        std.test.fail_msg("expected decoded item")
+        return
+    }
+    assert item.get("PK")? == .S("ORDER#101")
+    assert item.get("SK")? == .S("DETAILS")
+    assert item.get("Version")? == .N("42")
+    assert item.get("RawBytes")? == .B([0x00u8, 0x01u8, 0x02u8, 0xffu8])
+    assert item.get("Active")? == .Bool(true)
+    assert item.get("DeletedAt")? == .Null
+    assert item.get("Tags")? == .Ss(["alpha", "beta"])
+    assert item.get("Scores")? == .Ns(["1", "2.5", "-9"])
+    assert item.get("Blobs")? == .Bs([[0x01u8, 0x02u8, 0x03u8], [0x04u8, 0x05u8, 0x06u8]])
+    assert item.get("List")? == .L([.S("nested"), .N("7"), .Bool(false), .Null])
+    let want_meta: Map<str, AttributeValue> = Map.new()
+    want_meta.insert("Owner", .S("u1"))
+    want_meta.insert("Size", .N("1024"))
+    assert item.get("Meta")? == .M(move want_meta)
+
+    // Verify Go's decoded summary agrees with Blood's decoded item round-tripped back to JSON.
+    let .Some(go_item_summary) = dec_all.get_view("item") else {
+        std.test.fail_msg("missing decoded item summary")
+        return
+    }
+    let roundtrip_item_doc: std.json.Value = encode_attr_map_json_for_check(item)?
+    assert interop_json_eq(roundtrip_item_doc, go_item_summary)
+
+    let .Some(cc) = out.consumed_capacity else {
+        std.test.fail_msg("expected ConsumedCapacity")
+        return
+    }
+    assert cc.table_name == .Some("example-items")
+    assert cc.capacity_units == .Some(1.0)
+
+    // 2. Missing item returns .None (matching Go's found=false)
+    let c_miss: std.json.Value = interop_find_case(doc, "ddb_get_item_missing")?
+    let st_miss = Shared.new_mutex(InteropDdbTransportState { response: interop_wire_response(c_miss)? })
+    defer Shared.release_mutex(move st_miss)
+
+    let miss_key: Map<str, AttributeValue> = Map.new()
+    miss_key.insert("PK", .S("MISSING"))
+    miss_key.insert("SK", .S("NONE"))
+    let out_miss: GetItemOutput = provide { InteropDdbTransport(st_miss.share()), Live() } {
+        Client.get_item(GetItemInput {
+            table_name: "example-items",
+            key: move miss_key,
+        })?
+    }
+    assert out_miss.item == .None
+}
+
+priv fn encode_attr_map_json_for_check(m: Map<str, AttributeValue>) -> std.json.Value fails { aws.Error } {
+    let payload: Vec<u8> = encode_put_item_input(PutItemInput {
+        table_name: "check",
+        item: m.clone(),
+    })?
+    let doc: std.json.Value = try {
+        std.json.Value.parse_bytes(payload.view_of())?
+    } catch {
+        e => fail aws.Error.InvalidResponse { detail: std.text.show<std.json.Bad>(e) },
+    }
+    let .Some(item_val) = doc.get_view("Item") else {
+        fail aws.Error.InvalidResponse { detail: "missing Item in encoded PutItemInput" }
+    }
+    item_val.to_owned()
+}
+
+test "dynamodb.Client PutItem matches AWS Go SDK v2 conditional request JSON and error codes" {
+    let doc: std.json.Value = provide { std.sys.Host } { interop_read_ddb_fixture()? }
+
+    // 1. Conditional PutItem request JSON matches Go SDK v2 exactly
+    let c_put: std.json.Value = interop_find_case(doc, "ddb_put_item_conditional")?
+    let .Some(req_put) = c_put.get_view("request") else { std.test.fail_msg("missing request"); return }
+    let go_put_doc: std.json.Value = std.json.Value.parse(interop_json_str(req_put, "body_text")?)?
+
+    let st_put = Shared.new_mutex(InteropDdbTransportState { response: interop_wire_response(c_put)? })
+    defer Shared.release_mutex(move st_put)
+
+    let item: Map<str, AttributeValue> = Map.new()
+    item.insert("PK", .S("ORDER#101"))
+    item.insert("SK", .S("DETAILS"))
+    item.insert("Seq", .N("10"))
+    item.insert("Digest", .B([0x00u8, 0x01u8, 0x02u8, 0xffu8]))
+    item.insert("Active", .Bool(true))
+    item.insert("Deleted", .Null)
+
+    let names: Map<str, str> = Map.new()
+    names.insert("#seq", "Seq")
+
+    let values: Map<str, AttributeValue> = Map.new()
+    values.insert(":expected", .N("9"))
+
+    let _out: PutItemOutput = provide { InteropDdbTransport(st_put.share()), Live() } {
+        Client.put_item(PutItemInput {
+            table_name: "example-items",
+            item: move item,
+            condition_expression: .Some("attribute_not_exists(PK) OR #seq = :expected"),
+            expression_attribute_names: move names,
+            expression_attribute_values: move values,
+        })?
+    }
+    let .Some(sent_put) = st_put.with_mutex { st => st.captured.clone() } else {
+        std.test.fail_msg("expected captured PutItem request")
+        return
+    }
+    assert interop_find_req_header(sent_put.headers.view_of(), "x-amz-target") == .Some("DynamoDB_20120810.PutItem")
+    let blood_put_doc: std.json.Value = std.json.Value.parse_bytes(sent_put.body.view_of())?
+    assert interop_json_eq(blood_put_doc, go_put_doc)
+
+    // 2. ConditionalCheckFailedException (400)
+    let c_ccf: std.json.Value = interop_find_case(doc, "ddb_put_item_conditional_check_failed")?
+    let .Some(dec_ccf) = c_ccf.get_view("decoded") else { std.test.fail_msg("missing decoded"); return }
+    let st_ccf = Shared.new_mutex(InteropDdbTransportState { response: interop_wire_response(c_ccf)? })
+    defer Shared.release_mutex(move st_ccf)
+
+    let ccf_item: Map<str, AttributeValue> = Map.new()
+    ccf_item.insert("PK", .S("ORDER#101"))
+    ccf_item.insert("SK", .S("DETAILS"))
+    let res_ccf: Result<PutItemOutput, aws.Error> = provide { InteropDdbTransport(st_ccf.share()), Live() } {
+        try Client.put_item(PutItemInput {
+            table_name: "example-items",
+            item: move ccf_item,
+            condition_expression: .Some("attribute_not_exists(PK)"),
+        })
+    }
+    match res_ccf {
+        .Err(aws.Error.Service { status, code, message }) => {
+            assert status == interop_json_u64(dec_ccf, "status")?.to_u16()
+            assert code == interop_json_str(dec_ccf, "code")?
+            assert message == interop_json_str(dec_ccf, "message")?
+        },
+        _ => std.test.fail_msg("expected ConditionalCheckFailedException"),
+    }
+
+    // 3. ResourceNotFoundException (400)
+    let c_rnf: std.json.Value = interop_find_case(doc, "ddb_get_item_resource_not_found")?
+    let .Some(dec_rnf) = c_rnf.get_view("decoded") else { std.test.fail_msg("missing decoded"); return }
+    let st_rnf = Shared.new_mutex(InteropDdbTransportState { response: interop_wire_response(c_rnf)? })
+    defer Shared.release_mutex(move st_rnf)
+
+    let rnf_key: Map<str, AttributeValue> = Map.new()
+    rnf_key.insert("PK", .S("K"))
+    let res_rnf: Result<GetItemOutput, aws.Error> = provide { InteropDdbTransport(st_rnf.share()), Live() } {
+        try Client.get_item(GetItemInput {
+            table_name: "missing-table",
+            key: move rnf_key,
+        })
+    }
+    match res_rnf {
+        .Err(aws.Error.Service { status, code, message }) => {
+            assert status == interop_json_u64(dec_rnf, "status")?.to_u16()
+            assert code == interop_json_str(dec_rnf, "code")?
+            assert message == interop_json_str(dec_rnf, "message")?
+        },
+        _ => std.test.fail_msg("expected ResourceNotFoundException"),
+    }
+
+    // 4. TransactionCanceledException (400) error normalization matches Go SDK v2
+    let c_tx: std.json.Value = interop_find_case(doc, "ddb_transact_write_items_canceled")?
+    let .Some(dec_tx) = c_tx.get_view("decoded") else { std.test.fail_msg("missing decoded"); return }
+    let tx_err: aws.Error = decode_service_error(interop_wire_response(c_tx)?)
+    assert is_transaction_canceled(tx_err)
+    match tx_err {
+        aws.Error.Service { status, code, message } => {
+            assert status == interop_json_u64(dec_tx, "status")?.to_u16()
+            assert code == interop_json_str(dec_tx, "code")?
+            assert message.contains("ConditionalCheckFailed")
+        },
+        _ => std.test.fail_msg("expected TransactionCanceledException"),
+    }
+}
+
+test "dynamodb.ExtendedClient UpdateItem, DeleteItem, Query, BatchWriteItem, and TransactWriteItems match AWS Go SDK v2" {
+    let doc: std.json.Value = provide { std.sys.Host } { interop_read_ddb_fixture()? }
+
+    // 1. UpdateItem with ReturnValues ALL_NEW
+    let c_upd: std.json.Value = interop_find_case(doc, "ddb_update_item_return_all_new")?
+    let .Some(req_upd) = c_upd.get_view("request") else { std.test.fail_msg("missing request"); return }
+    let go_upd_doc: std.json.Value = std.json.Value.parse(interop_json_str(req_upd, "body_text")?)?
+    let st_upd = Shared.new_mutex(InteropDdbTransportState { response: interop_wire_response(c_upd)? })
+    defer Shared.release_mutex(move st_upd)
+
+    let upd_key: Map<str, AttributeValue> = Map.new()
+    upd_key.insert("PK", .S("PROJECT#1"))
+    upd_key.insert("SK", .S("HEAD"))
+    let upd_vals: Map<str, AttributeValue> = Map.new()
+    upd_vals.insert(":inc", .N("1"))
+    upd_vals.insert(":cur", .N("2"))
+
+    let upd_out: UpdateItemOutput = provide { InteropDdbTransport(st_upd.share()), ExtendedLive() } {
+        ExtendedClient.update_item(UpdateItemInput {
+            table_name: "example-items",
+            key: move upd_key,
+            update_expression: .Some("SET Revision = Revision + :inc"),
+            condition_expression: .Some("Revision = :cur"),
+            expression_attribute_values: move upd_vals,
+            return_values: .Some(.AllNew),
+        })?
+    }
+    let .Some(sent_upd) = st_upd.with_mutex { st => st.captured.clone() } else {
+        std.test.fail_msg("expected captured UpdateItem request")
+        return
+    }
+    assert interop_find_req_header(sent_upd.headers.view_of(), "x-amz-target") == .Some("DynamoDB_20120810.UpdateItem")
+    assert interop_json_eq(std.json.Value.parse_bytes(sent_upd.body.view_of())?, go_upd_doc)
+    let .Some(upd_attrs) = upd_out.attributes else { std.test.fail_msg("missing UpdateItem attributes"); return }
+    assert upd_attrs.get("Revision")? == .N("3")
+
+    // 2. DeleteItem conditional
+    let c_del: std.json.Value = interop_find_case(doc, "ddb_delete_item_conditional")?
+    let .Some(req_del) = c_del.get_view("request") else { std.test.fail_msg("missing request"); return }
+    let go_del_doc: std.json.Value = std.json.Value.parse(interop_json_str(req_del, "body_text")?)?
+    let st_del = Shared.new_mutex(InteropDdbTransportState { response: interop_wire_response(c_del)? })
+    defer Shared.release_mutex(move st_del)
+
+    let del_key: Map<str, AttributeValue> = Map.new()
+    del_key.insert("PK", .S("PROJECT#1"))
+    del_key.insert("SK", .S("TMP#9"))
+    let _del_out: DeleteItemOutput = provide { InteropDdbTransport(st_del.share()), ExtendedLive() } {
+        ExtendedClient.delete_item(DeleteItemInput {
+            table_name: "example-items",
+            key: move del_key,
+            condition_expression: .Some("attribute_exists(PK)"),
+        })?
+    }
+    let .Some(sent_del) = st_del.with_mutex { st => st.captured.clone() } else {
+        std.test.fail_msg("expected captured DeleteItem request")
+        return
+    }
+    assert interop_find_req_header(sent_del.headers.view_of(), "x-amz-target") == .Some("DynamoDB_20120810.DeleteItem")
+    assert interop_json_eq(std.json.Value.parse_bytes(sent_del.body.view_of())?, go_del_doc)
+
+    // 3. Query GSI paginated
+    let c_qry: std.json.Value = interop_find_case(doc, "ddb_query_gsi_paginated")?
+    let .Some(req_qry) = c_qry.get_view("request") else { std.test.fail_msg("missing request"); return }
+    let .Some(dec_qry) = c_qry.get_view("decoded") else { std.test.fail_msg("missing decoded"); return }
+    let go_qry_doc: std.json.Value = std.json.Value.parse(interop_json_str(req_qry, "body_text")?)?
+    let st_qry = Shared.new_mutex(InteropDdbTransportState { response: interop_wire_response(c_qry)? })
+    defer Shared.release_mutex(move st_qry)
+
+    let qry_names: Map<str, str> = Map.new()
+    qry_names.insert("#w", "Work")
+    let qry_vals: Map<str, AttributeValue> = Map.new()
+    qry_vals.insert(":w", .S("events"))
+    let start_key: Map<str, AttributeValue> = Map.new()
+    start_key.insert("PK", .S("PROJECT#0"))
+    start_key.insert("SK", .S("TASK#0"))
+
+    let qry_out: QueryOutput = provide { InteropDdbTransport(st_qry.share()), ExtendedLive() } {
+        ExtendedClient.query(QueryInput {
+            table_name: "example-items",
+            index_name: .Some("Work"),
+            key_condition_expression: .Some("#w = :w"),
+            expression_attribute_names: move qry_names,
+            expression_attribute_values: move qry_vals,
+            scan_index_forward: .Some(false),
+            limit: .Some(10),
+            exclusive_start_key: .Some(move start_key),
+        })?
+    }
+    let .Some(sent_qry) = st_qry.with_mutex { st => st.captured.clone() } else {
+        std.test.fail_msg("expected captured Query request")
+        return
+    }
+    assert interop_find_req_header(sent_qry.headers.view_of(), "x-amz-target") == .Some("DynamoDB_20120810.Query")
+    assert interop_json_eq(std.json.Value.parse_bytes(sent_qry.body.view_of())?, go_qry_doc)
+    assert qry_out.count == interop_json_u64(dec_qry, "count")?
+    assert qry_out.scanned_count == interop_json_u64(dec_qry, "scanned_count")?
+    assert qry_out.items.len() == 1
+    assert qry_out.items[0].get("SK")? == .S("TASK#a")
+    let .Some(lek) = qry_out.last_evaluated_key else { std.test.fail_msg("missing LastEvaluatedKey"); return }
+    assert lek.get("PK")? == .S("PROJECT#1")
+    assert lek.get("SK")? == .S("TASK#a")
+
+    // 4. BatchWriteItem with UnprocessedItems
+    let c_bw: std.json.Value = interop_find_case(doc, "ddb_batch_write_item_unprocessed")?
+    let .Some(req_bw) = c_bw.get_view("request") else { std.test.fail_msg("missing request"); return }
+    let .Some(dec_bw) = c_bw.get_view("decoded") else { std.test.fail_msg("missing decoded"); return }
+    let go_bw_doc: std.json.Value = std.json.Value.parse(interop_json_str(req_bw, "body_text")?)?
+    let st_bw = Shared.new_mutex(InteropDdbTransportState { response: interop_wire_response(c_bw)? })
+    defer Shared.release_mutex(move st_bw)
+
+    let bw_put_item: Map<str, AttributeValue> = Map.new()
+    bw_put_item.insert("PK", .S("PROJECT#1"))
+    bw_put_item.insert("SK", .S("PUT#1"))
+    let bw_del_key: Map<str, AttributeValue> = Map.new()
+    bw_del_key.insert("PK", .S("PROJECT#1"))
+    bw_del_key.insert("SK", .S("DEL#2"))
+    let bw_reqs: Map<str, Vec<WriteRequest>> = Map.new()
+    bw_reqs.insert("example-items", [
+        .Put { item: move bw_put_item },
+        .Delete { key: move bw_del_key },
+    ])
+
+    let bw_out: BatchWriteItemOutput = provide { InteropDdbTransport(st_bw.share()), ExtendedLive() } {
+        ExtendedClient.batch_write_item(BatchWriteItemInput {
+            request_items: move bw_reqs,
+        })?
+    }
+    let .Some(sent_bw) = st_bw.with_mutex { st => st.captured.clone() } else {
+        std.test.fail_msg("expected captured BatchWriteItem request")
+        return
+    }
+    assert interop_find_req_header(sent_bw.headers.view_of(), "x-amz-target") == .Some("DynamoDB_20120810.BatchWriteItem")
+    assert interop_json_eq(std.json.Value.parse_bytes(sent_bw.body.view_of())?, go_bw_doc)
+    let unprocessed: Vec<WriteRequest> = bw_out.unprocessed_items.get("example-items")?
+    assert unprocessed.len() == interop_json_u64(dec_bw, "unprocessed_table_count")?
+
+    // 5. TransactWriteItems request JSON + 400 TransactionCanceledException
+    let c_tx: std.json.Value = interop_find_case(doc, "ddb_transact_write_items_canceled")?
+    let .Some(req_tx) = c_tx.get_view("request") else { std.test.fail_msg("missing request"); return }
+    let .Some(dec_tx) = c_tx.get_view("decoded") else { std.test.fail_msg("missing decoded"); return }
+    let go_tx_doc: std.json.Value = std.json.Value.parse(interop_json_str(req_tx, "body_text")?)?
+    let st_tx = Shared.new_mutex(InteropDdbTransportState { response: interop_wire_response(c_tx)? })
+    defer Shared.release_mutex(move st_tx)
+
+    let tx_put_item: Map<str, AttributeValue> = Map.new()
+    tx_put_item.insert("PK", .S("PROJECT#1"))
+    tx_put_item.insert("SK", .S("ITEM#1"))
+    let tx_cc_key: Map<str, AttributeValue> = Map.new()
+    tx_cc_key.insert("PK", .S("PROJECT#1"))
+    tx_cc_key.insert("SK", .S("HEAD"))
+    let tx_cc_vals: Map<str, AttributeValue> = Map.new()
+    tx_cc_vals.insert(":rev", .N("5"))
+
+    let res_tx: Result<TransactWriteItemsOutput, aws.Error> = provide { InteropDdbTransport(st_tx.share()), ExtendedLive() } {
+        try ExtendedClient.transact_write_items(TransactWriteItemsInput {
+            client_request_token: .Some("req-token-001"),
+            transact_items: [
+                .Put(TransactPut {
+                    table_name: "example-items",
+                    item: move tx_put_item,
+                    condition_expression: .Some("attribute_not_exists(PK)"),
+                }),
+                .ConditionCheck(ConditionCheck {
+                    table_name: "example-items",
+                    key: move tx_cc_key,
+                    condition_expression: "Revision = :rev",
+                    expression_attribute_values: move tx_cc_vals,
+                }),
+            ],
+        })
+    }
+    let .Some(sent_tx) = st_tx.with_mutex { st => st.captured.clone() } else {
+        std.test.fail_msg("expected captured TransactWriteItems request")
+        return
+    }
+    assert interop_find_req_header(sent_tx.headers.view_of(), "x-amz-target") == .Some("DynamoDB_20120810.TransactWriteItems")
+    assert interop_json_eq(std.json.Value.parse_bytes(sent_tx.body.view_of())?, go_tx_doc)
+    match res_tx {
+        .Err(aws.Error.Service { status, code, message }) => {
+            assert status == interop_json_u64(dec_tx, "status")?.to_u16()
+            assert code == interop_json_str(dec_tx, "code")?
+            assert message.contains("ConditionalCheckFailed")
+        },
+        _ => std.test.fail_msg("expected TransactionCanceledException from TransactWriteItems"),
+    }
+}

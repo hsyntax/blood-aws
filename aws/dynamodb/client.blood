@@ -1,0 +1,85 @@
+namespace dynamodb
+
+/// Sends a single DynamoDB AWS JSON 1.0 RPC over `aws.Transport` and returns the raw HTTP response,
+/// including service errors.
+priv fn send_rpc(op: str, move payload: Vec<u8>, retryable: bool) -> aws.Response
+    needs { aws.Transport } fails { aws.Error } {
+    let target: str = "${TARGET_PREFIX}$op"
+    let headers: Vec<aws.Header> = [
+        aws.Header { name: "content-type", value: CONTENT_TYPE },
+        aws.Header { name: "x-amz-target", value: target },
+    ]
+    let req = aws.Request {
+        service_name: SERVICE_NAME,
+        method: "POST",
+        path: "/",
+        query: [],
+        headers: move headers,
+        body: move payload,
+        retryable,
+    }
+    aws.Transport.send(req)?
+}
+
+/// Decodes the JSON object from a successful response, or fails with its service error.
+priv fn decode_rpc(op: str, resp: aws.Response) -> std.json.Value fails { aws.Error } {
+    if resp.status < 200 || resp.status >= 300 {
+        fail decode_service_error(resp)
+    }
+    if resp.body.len() == 0 {
+        fail aws.Error.InvalidResponse { detail: "DynamoDB $op returned an empty response body" }
+    }
+    let body_view: [u8] = resp.body.view_of()
+    let doc: std.json.Value = try {
+        std.json.Value.parse_bytes(body_view)?
+    } catch {
+        e => {
+            let msg: str = std.text.show<std.json.Bad>(e)
+            fail aws.Error.InvalidResponse { detail: "malformed DynamoDB $op JSON response: $msg" }
+        },
+    }
+    if !(doc is std.json.Value.Object { .. }) {
+        fail aws.Error.InvalidResponse { detail: "DynamoDB $op response must be a JSON object" }
+    }
+    doc
+}
+
+priv fn send_operation(op: str, move payload: Vec<u8>, retryable: bool) -> std.json.Value
+    needs { aws.Transport } fails { aws.Error } {
+    let resp: aws.Response = send_rpc(op, move payload, retryable)?
+    decode_rpc(op, resp)?
+}
+
+priv fn exec_get_item(input: GetItemInput) -> GetItemOutput needs { aws.Transport } fails { aws.Error } {
+    let payload: Vec<u8> = encode_get_item_input(input)?
+    // GetItem is read-only and safe to retry at the transport layer.
+    let doc: std.json.Value = send_operation("GetItem", move payload, true)?
+    decode_get_item_output(doc)?
+}
+
+priv fn exec_put_item(input: PutItemInput) -> PutItemOutput needs { aws.Transport } fails { aws.Error } {
+    let payload: Vec<u8> = encode_put_item_input(input)?
+    // PutItem mutates state (including conditional writes) and must not be blindly retried.
+    let doc: std.json.Value = send_operation("PutItem", move payload, false)?
+    decode_put_item_output(doc)?
+}
+
+/// Production DynamoDB [[Client]] layer backed by [[aws.Transport]].
+pub layer Live(): Client needs { aws.Transport } {
+    fn get_item(input: GetItemInput) -> GetItemOutput fails { aws.Error } {
+        exec_get_item(input)?
+    }
+    fn put_item(input: PutItemInput) -> PutItemOutput fails { aws.Error } {
+        exec_put_item(input)?
+    }
+}
+
+/// Idiomatic service-qualified alias for [[Live]].
+pub layer Client.Live(): Client needs { aws.Transport } {
+    fn get_item(input: GetItemInput) -> GetItemOutput fails { aws.Error } {
+        exec_get_item(input)?
+    }
+    fn put_item(input: PutItemInput) -> PutItemOutput fails { aws.Error } {
+        exec_put_item(input)?
+    }
+}

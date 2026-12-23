@@ -1,0 +1,1260 @@
+namespace s3
+
+/// Recorded request metadata captured by [[FakeTransport]] for strict wire assertions.
+priv struct RecordedRequest {
+    service_name: str
+    method: str
+    path: str
+    query: Vec<aws.Header>
+    headers: Vec<aws.Header>
+    body: Vec<u8>
+    retryable: bool
+    max_response_bytes: u64
+}
+
+/// One stored object inside [[FakeS3State]].
+priv struct FakeObject {
+    body: Vec<u8>
+    last_modified_rfc3339: str
+    etag: str
+}
+
+/// Programmable fake S3 transport state for unit, fault, and property tests.
+priv struct FakeS3State {
+    objects: Map<str, FakeObject> = Map.new()
+    calls: Vec<RecordedRequest> = []
+    next_response: Option<aws.Response> = .None
+    next_error: Option<aws.Error> = .None
+    list_page_size: u64 = 1_000
+    delete_error_keys: Map<str, (str, str)> = Map.new()
+    verify_delete_md5: bool = true
+}
+
+priv fn new_fake_s3() -> std.sync.Shared<std.sync.Mutex<FakeS3State>> {
+    std.sync.Shared.new_mutex(FakeS3State {})
+}
+
+priv fn fake_query_get(query: [aws.Header], name: str) -> Option<str> {
+    for i in 0..query.len {
+        if query[i].name == name {
+            return .Some(query[i].value.clone())
+        }
+    }
+    .None
+}
+
+priv fn fake_query_has(query: [aws.Header], name: str) -> bool {
+    for i in 0..query.len {
+        if query[i].name == name {
+            return true
+        }
+    }
+    false
+}
+
+priv fn fake_header_get(headers: [aws.Header], lower_name: str) -> Option<str> {
+    for i in 0..headers.len {
+        if aws.ascii_eq_ignore_case(headers[i].name, lower_name) {
+            return .Some(headers[i].value.clone())
+        }
+    }
+    .None
+}
+
+priv fn fake_error_xml(status: u16, code: str, message: str) -> aws.Response {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>")
+    xml.escape_text(mut out, code)
+    out.push_str("</Code><Message>")
+    xml.escape_text(mut out, message)
+    out.push_str("</Message></Error>")
+    aws.Response {
+        status,
+        headers: [aws.Header { name: "content-type", value: "application/xml" }],
+        body: std.bytes.Bytes.into_vec(move out),
+    }
+}
+
+/// Splits path-style `/<bucket>` or `/<bucket>/<key>` into `(bucket, Option<key>)`.
+priv fn split_path_style(path: str) -> (str, Option<str>) {
+    if path.len() <= 1 || path.byte(0) != '/' {
+        return ("", .None)
+    }
+    let rest: str = path[1..]
+    let slash_opt: Option<u64> = try {
+        .Some(rest.find("/")?)
+    } catch {
+        NotFound { .. } => .None,
+    }
+    match slash_opt {
+        .None => (rest.clone(), .None),
+        .Some(idx) => {
+            let bkt: str = rest[0..idx].clone()
+            let key: str = rest[(idx + 1)..].clone()
+            (bkt, .Some(key))
+        },
+    }
+}
+
+priv fn fake_parse_request_range(raw: str) -> Option<(u64, u64)> {
+    if !raw.starts_with("bytes=") {
+        return .None
+    }
+    let rest: str = raw[6..]
+    let dash: u64 = try {
+        rest.find("-")?
+    } catch {
+        NotFound { .. } => return .None,
+    }
+    let .Some(start) = parse_canonical_u64(rest[0..dash]) else {
+        return .None
+    }
+    let .Some(end) = parse_canonical_u64(rest[(dash + 1)..]) else {
+        return .None
+    }
+    if start > end {
+        return .None
+    }
+    .Some((start, end))
+}
+
+/// Parses `<Delete><Quiet>...</Quiet><Object><Key>...</Key></Object>...</Delete>` in the fake S3 server.
+priv fn fake_parse_delete_request_xml(body: [u8]) -> Option<(bool, Vec<str>)> {
+    let scanner: xml.Scanner = xml.Scanner.new()
+    scanner.push(body)
+    scanner.finish()
+    let keys: Vec<str> = []
+    let quiet: bool = false
+    let in_key: bool = false
+    let in_quiet: bool = false
+    let buf_text: std.bytes.Bytes = std.bytes.Bytes.new()
+    loop {
+        let step: xml.Step = try {
+            scanner.next()?
+        } catch {
+            xml.Error.Malformed { .. }
+            | xml.Error.Truncated { .. }
+            | xml.Error.TooLarge { .. }
+            | xml.Error.TooManyAttributes { .. }
+            | xml.Error.WrongState { .. } => return .None,
+        }
+        match step {
+            .Eof | .NeedMore => break,
+            .Token { token } => {
+                let buf: [u8] = scanner.buffer()
+                match token.kind {
+                    .StartTag => {
+                        if token.named(buf, "Key") {
+                            buf_text.clear()
+                            in_key = true
+                        } else if token.named(buf, "Quiet") {
+                            buf_text.clear()
+                            in_quiet = true
+                        }
+                    },
+                    .Text => {
+                        if in_key || in_quiet {
+                            xml.decode_into(token.content(buf), mut buf_text)
+                        }
+                    },
+                    .EndTag => {
+                        if token.named(buf, "Key") && in_key {
+                            let s: str = try {
+                                std.text.from_utf8_slice(buf_text.view_of())?
+                            } catch {
+                                std.Malformed { .. } => return .None,
+                            }
+                            keys.push(s)
+                            buf_text.clear()
+                            in_key = false
+                        } else if token.named(buf, "Quiet") && in_quiet {
+                            let s: str = try {
+                                std.text.from_utf8_slice(buf_text.view_of())?
+                            } catch {
+                                std.Malformed { .. } => return .None,
+                            }
+                            quiet = s.trim() == "true"
+                            buf_text.clear()
+                            in_quiet = false
+                        }
+                    },
+                    _ => {},
+                }
+            },
+        }
+    }
+    .Some((quiet, keys))
+}
+
+priv fn fake_handle_request(mut st: FakeS3State, req: aws.Request) -> aws.Response fails { aws.Error } {
+    st.calls.push(RecordedRequest {
+        service_name: req.service_name.clone(),
+        method: req.method.clone(),
+        path: req.path.clone(),
+        query: req.query.clone(),
+        headers: req.headers.clone(),
+        body: req.body.clone(),
+        retryable: req.retryable,
+        max_response_bytes: req.max_response_bytes,
+    })
+
+    if std.mem.replace(mut st.next_error, .None) is .Some(err) {
+        fail err
+    }
+    if std.mem.replace(mut st.next_response, .None) is .Some(resp) {
+        return resp
+    }
+
+    let (bucket, key_opt) = split_path_style(req.path)
+    if bucket.len() == 0 {
+        return fake_error_xml(400, "InvalidBucketName", "missing bucket")
+    }
+
+    // ListObjectsV2: GET /<bucket>?list-type=2
+    if req.method == "GET" && key_opt is .None && fake_query_get(req.query.view_of(), "list-type") == .Some("2") {
+        let prefix: str = fake_query_get(req.query.view_of(), "prefix") ?? ""
+        let start_idx: u64 = match fake_query_get(req.query.view_of(), "continuation-token") {
+            .None => 0,
+            .Some(tok) => {
+                if !tok.starts_with("tok:") {
+                    return fake_error_xml(400, "InvalidArgument", "bad continuation token")
+                }
+                let .Some(n) = parse_canonical_u64(tok[4..]) else {
+                    return fake_error_xml(400, "InvalidArgument", "bad continuation token index")
+                }
+                n
+            },
+        }
+        let max_keys: u64 = match fake_query_get(req.query.view_of(), "max-keys") {
+            .Some(mk_str) => parse_canonical_u64(mk_str) ?? st.list_page_size,
+            .None => st.list_page_size,
+        }
+        let page_cap: u64 = if max_keys < st.list_page_size { max_keys } else { st.list_page_size }
+
+        let full_prefix: str = "$bucket/$prefix"
+        let matched: Vec<str> = []
+        let all_keys: [str] = st.objects.keys_view()
+        for i in 0..all_keys.len {
+            let k: str = all_keys[i]
+            if k.starts_with(full_prefix) {
+                matched.push(k.clone())
+            }
+        }
+        matched.sort_by { a, b => a.cmp(b) }
+
+        let total: u64 = matched.len()
+        let end_idx: u64 = if start_idx >= total {
+            start_idx
+        } else if total - start_idx > page_cap {
+            start_idx + page_cap
+        } else {
+            total
+        }
+        let truncated: bool = end_idx < total
+        let key_count: u64 = if end_idx > start_idx { end_idx - start_idx } else { 0 }
+
+        let out: std.bytes.Bytes = std.bytes.Bytes.new()
+        out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+        out.push_str("<ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">")
+        out.push_str("<Name>")
+        xml.escape_text(mut out, bucket)
+        out.push_str("</Name><Prefix>")
+        xml.escape_text(mut out, prefix)
+        out.push_str("</Prefix><KeyCount>$key_count</KeyCount>")
+        if truncated {
+            out.push_str("<IsTruncated>true</IsTruncated>")
+            out.push_str("<NextContinuationToken>tok:$end_idx</NextContinuationToken>")
+        } else {
+            out.push_str("<IsTruncated>false</IsTruncated>")
+        }
+        let bprefix_len: u64 = bucket.len() + 1
+        for i in start_idx..end_idx {
+            let full_k: str = matched[i]
+            let obj_key: str = full_k[bprefix_len..]
+            if st.objects.get_view(full_k) is .Some(obj) {
+                out.push_str("<Contents><Key>")
+                xml.escape_text(mut out, obj_key)
+                out.push_str("</Key><LastModified>")
+                xml.escape_text(mut out, obj.last_modified_rfc3339)
+                out.push_str("</LastModified><ETag>")
+                xml.escape_text(mut out, obj.etag)
+                out.push_str("</ETag><Size>${obj.body.len()}</Size></Contents>")
+            }
+        }
+        out.push_str("</ListBucketResult>")
+        return aws.Response {
+            status: 200,
+            headers: [aws.Header { name: "content-type", value: "application/xml" }],
+            body: std.bytes.Bytes.into_vec(move out),
+        }
+    }
+
+    // DeleteObjects: POST /<bucket>?delete
+    if req.method == "POST" && key_opt is .None && fake_query_has(req.query.view_of(), "delete") {
+        if st.verify_delete_md5 {
+            let .Some(md5_hdr) = fake_header_get(req.headers.view_of(), "content-md5") else {
+                return fake_error_xml(400, "MissingContentMD5", "Content-MD5 header is required")
+            }
+            let expected_md5: str = content_md5_base64(req.body.view_of())
+            if md5_hdr != expected_md5 {
+                return fake_error_xml(400, "BadDigest", "Content-MD5 did not match body")
+            }
+        }
+        let .Some((quiet, keys)) = fake_parse_delete_request_xml(req.body.view_of()) else {
+            return fake_error_xml(400, "MalformedXML", "invalid Delete XML")
+        }
+        let out: std.bytes.Bytes = std.bytes.Bytes.new()
+        out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+        out.push_str("<DeleteResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">")
+        for k in keys {
+            if st.delete_error_keys.lookup(k) is .Some((code, msg)) {
+                out.push_str("<Error><Key>")
+                xml.escape_text(mut out, k)
+                out.push_str("</Key><Code>")
+                xml.escape_text(mut out, code)
+                out.push_str("</Code><Message>")
+                xml.escape_text(mut out, msg)
+                out.push_str("</Message></Error>")
+            } else {
+                let full_k: str = "$bucket/$k"
+                let _ = st.objects.remove(full_k)
+                if !quiet {
+                    out.push_str("<Deleted><Key>")
+                    xml.escape_text(mut out, k)
+                    out.push_str("</Key></Deleted>")
+                }
+            }
+        }
+        out.push_str("</DeleteResult>")
+        return aws.Response {
+            status: 200,
+            headers: [aws.Header { name: "content-type", value: "application/xml" }],
+            body: std.bytes.Bytes.into_vec(move out),
+        }
+    }
+
+    let .Some(key) = key_opt else {
+        return fake_error_xml(400, "InvalidRequest", "missing object key")
+    }
+    let full_k: str = "$bucket/$key"
+
+    if req.method == "PUT" {
+        if fake_header_get(req.headers.view_of(), "if-none-match") == .Some("*") && st.objects.contains(full_k) {
+            return fake_error_xml(412, "PreconditionFailed", "At least one of the pre-conditions you specified did not hold")
+        }
+        let etag_hash: [u8; 16] = std.crypto.md5(req.body.view_of())
+        let etag: str = "\"${std.enc.hex_str(etag_hash)}\""
+        st.objects.insert(full_k, FakeObject {
+            body: req.body.clone(),
+            last_modified_rfc3339: "2026-01-15T12:34:56.789Z",
+            etag: etag.clone(),
+        })
+        return aws.Response {
+            status: 200,
+            headers: [aws.Header { name: "etag", value: etag }],
+            body: [],
+        }
+    }
+
+    if req.method == "GET" {
+        let .Some(obj) = st.objects.get_view(full_k) else {
+            return fake_error_xml(404, "NoSuchKey", "The specified key does not exist.")
+        }
+        let total: u64 = obj.body.len()
+        if fake_header_get(req.headers.view_of(), "range") is .Some(range_hdr) {
+            let .Some((start, req_end)) = fake_parse_request_range(range_hdr) else {
+                return fake_error_xml(416, "InvalidRange", "Invalid range header")
+            }
+            if total == 0 || start >= total {
+                return fake_error_xml(416, "InvalidRange", "The requested range is not satisfiable")
+            }
+            let clamped_end: u64 = if req_end >= total { total - 1 } else { req_end }
+            let slice_body: Vec<u8> = obj.body.slice(start, clamped_end + 1)
+            return aws.Response {
+                status: 206,
+                headers: [
+                    aws.Header { name: "content-range", value: "bytes $start-$clamped_end/$total" },
+                    aws.Header { name: "content-length", value: "${slice_body.len()}" },
+                    aws.Header { name: "etag", value: obj.etag.clone() },
+                ],
+                body: slice_body,
+            }
+        }
+        return aws.Response {
+            status: 200,
+            headers: [
+                aws.Header { name: "content-length", value: "$total" },
+                aws.Header { name: "etag", value: obj.etag.clone() },
+            ],
+            body: obj.body.clone(),
+        }
+    }
+
+    if req.method == "DELETE" {
+        let _ = st.objects.remove(full_k)
+        return aws.Response {
+            status: 204,
+            headers: [
+                aws.Header { name: "x-amz-delete-marker", value: "false" },
+            ],
+            body: [],
+        }
+    }
+
+    fake_error_xml(405, "MethodNotAllowed", "unsupported method ${req.method}")
+}
+
+/// Shareable fake [[aws.Transport]] layer for deterministic tests.
+priv layer FakeTransport(state: std.sync.Shared<std.sync.Mutex<FakeS3State>>): aws.Transport {
+    fn send(req: aws.Request) -> aws.Response fails { aws.Error } {
+        let res: Result<aws.Response, aws.Error> = std.sync.Shared.with_mutex(state) { mut s =>
+            try fake_handle_request(mut s, req)
+        }
+        res?
+    }
+}
+
+test "s3 PutObject and GetObject full & ranged with raw path-style, retryable flags, and explicit caps" {
+    let st = new_fake_s3()
+    defer std.sync.Shared.release_mutex(move st)
+
+    let tricky_key: str = "projects/sample 1/reports/a&b+c%20<d>/0"
+    let payload: Vec<u8> = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8]
+
+    provide { FakeTransport(st), Live() } {
+        // Conditional PutObject (create-only) succeeds first time.
+        let put_out = Client.put_object(PutObjectInput {
+            bucket: "example-bkt",
+            key: tricky_key.clone(),
+            body: payload.clone(),
+            if_none_match: .Some("*"),
+            content_type: .Some("application/octet-stream"),
+        })?
+        assert put_out.etag is .Some(_)
+
+        // Second conditional PutObject collides with 412 PreconditionFailed.
+        let dup_res = try Client.put_object(PutObjectInput {
+            bucket: "example-bkt",
+            key: tricky_key.clone(),
+            body: payload.clone(),
+            if_none_match: .Some("*"),
+        })
+        assert dup_res is .Err(aws.Error.Service { status: 412, code: "PreconditionFailed", .. })
+
+        // Unconditional PutObject overwrites cleanly.
+        let _ = Client.put_object(PutObjectInput {
+            bucket: "example-bkt",
+            key: tricky_key.clone(),
+            body: payload.clone(),
+        })?
+
+        // Full GetObject.
+        let full = Client.get_object(GetObjectInput {
+            bucket: "example-bkt",
+            key: tricky_key.clone(),
+        })?
+        assert full.body == payload
+        assert full.content_length == 10
+        assert full.content_range == .None
+        assert full.etag == put_out.etag
+
+        // Ranged GetObject exact sub-range.
+        let part = Client.get_object(GetObjectInput {
+            bucket: "example-bkt",
+            key: tricky_key.clone(),
+            range: .Some(ByteRange { offset: 2, length: 5 }),
+        })?
+        assert part.body == [2u8, 3u8, 4u8, 5u8, 6u8]
+        assert part.content_length == 5
+        assert part.content_range == .Some(ContentRange { start: 2, end: 6, total: 10 })
+
+        // Single-byte last-byte range.
+        let last = Client.get_object(GetObjectInput {
+            bucket: "example-bkt",
+            key: tricky_key.clone(),
+            range: .Some(ByteRange { offset: 9, length: 1 }),
+        })?
+        assert last.body == [9u8]
+        assert last.content_range == .Some(ContentRange { start: 9, end: 9, total: 10 })
+
+        // Missing object -> 404 NoSuchKey.
+        let missing = try Client.get_object(GetObjectInput {
+            bucket: "example-bkt",
+            key: "no/such/key",
+        })
+        assert missing is .Err(aws.Error.Service { status: 404, code: "NoSuchKey", .. })
+    }
+
+    // Verify wire details recorded on FakeTransport.
+    std.sync.Shared.with_mutex(st) { s =>
+        assert s.calls.len() == 7
+        // Call 0: conditional PutObject.
+        assert s.calls[0].service_name == "s3"
+        assert s.calls[0].method == "PUT"
+        assert s.calls[0].path == "/example-bkt/$tricky_key"
+        assert !s.calls[0].retryable
+        assert s.calls[0].max_response_bytes == DEFAULT_CONTROL_MAX_RESPONSE_BYTES
+        assert fake_header_get(s.calls[0].headers.view_of(), "if-none-match") == .Some("*")
+        assert fake_header_get(s.calls[0].headers.view_of(), "content-type") == .Some("application/octet-stream")
+
+        // Call 3: full GetObject.
+        assert s.calls[3].service_name == "s3"
+        assert s.calls[3].method == "GET"
+        assert s.calls[3].path == "/example-bkt/$tricky_key"
+        assert s.calls[3].retryable
+        assert s.calls[3].max_response_bytes == DEFAULT_GET_MAX_RESPONSE_BYTES
+        assert s.calls[3].max_response_bytes >= 4_194_304
+
+        // Call 4: ranged GetObject.
+        assert s.calls[4].method == "GET"
+        assert s.calls[4].retryable
+        assert fake_header_get(s.calls[4].headers.view_of(), "range") == .Some("bytes=2-6")
+        assert s.calls[4].max_response_bytes >= DEFAULT_CONTROL_MAX_RESPONSE_BYTES
+    }
+}
+
+test "s3 ranged GetObject maps EOF-clamped 206 and 416 to Service 416 InvalidRange while rejecting corrupt metadata" {
+    let st = new_fake_s3()
+    defer std.sync.Shared.release_mutex(move st)
+
+    provide { FakeTransport(st), Client.Live() } {
+        let _ = Client.put_object(PutObjectInput {
+            bucket: "bkt",
+            key: "obj",
+            body: std.bytes.of_str("0123456789"),
+        })?
+        let _ = Client.put_object(PutObjectInput {
+            bucket: "bkt",
+            key: "empty",
+            body: [],
+        })?
+
+        // Offset past EOF -> 416 InvalidRange.
+        assert (try Client.get_object(GetObjectInput {
+            bucket: "bkt",
+            key: "obj",
+            range: .Some(ByteRange { offset: 10, length: 1 }),
+        })) is .Err(aws.Error.Service { status: 416, code: "InvalidRange", .. })
+
+        // Empty object -> 416 InvalidRange.
+        assert (try Client.get_object(GetObjectInput {
+            bucket: "bkt",
+            key: "empty",
+            range: .Some(ByteRange { offset: 0, length: 1 }),
+        })) is .Err(aws.Error.Service { status: 416, code: "InvalidRange", .. })
+
+        // Valid EOF-clamped 206 (`bytes 8-9/10`, length 2 for requested `offset=8, length=5`) -> 416 InvalidRange.
+        assert (try Client.get_object(GetObjectInput {
+            bucket: "bkt",
+            key: "obj",
+            range: .Some(ByteRange { offset: 8, length: 5 }),
+        })) is .Err(aws.Error.Service { status: 416, code: "InvalidRange", .. })
+
+        // EOF-clamped 206 with TRUNCATED body ("8" vs Content-Length 2) -> InvalidResponse (not 416).
+        std.sync.Shared.with_mutex(st) { mut s =>
+            s.next_response = .Some(aws.Response {
+                status: 206,
+                headers: [
+                    aws.Header { name: "content-range", value: "bytes 8-9/10" },
+                    aws.Header { name: "content-length", value: "2" },
+                ],
+                body: std.bytes.of_str("8"),
+            })
+        }
+        assert (try Client.get_object(GetObjectInput {
+            bucket: "bkt",
+            key: "obj",
+            range: .Some(ByteRange { offset: 8, length: 5 }),
+        })) is .Err(aws.Error.InvalidResponse { .. })
+
+        // Server ignored Range and returned 200 -> InvalidResponse.
+        std.sync.Shared.with_mutex(st) { mut s =>
+            s.next_response = .Some(aws.Response {
+                status: 200,
+                headers: [aws.Header { name: "content-length", value: "10" }],
+                body: std.bytes.of_str("0123456789"),
+            })
+        }
+        assert (try Client.get_object(GetObjectInput {
+            bucket: "bkt",
+            key: "obj",
+            range: .Some(ByteRange { offset: 2, length: 3 }),
+        })) is .Err(aws.Error.InvalidResponse { .. })
+
+        // Matrix of malformed Content-Range / Content-Length responses -> InvalidResponse.
+        let bad_cases: Vec<(Option<str>, Option<str>, str)> = [
+            (.None, .Some("3"), "234"),
+            (.Some("bytes 2-4/10"), .None, "234"),
+            (.Some("bytes */10"), .Some("3"), "234"),
+            (.Some("bytes 2-4/*"), .Some("3"), "234"),
+            (.Some("items 2-4/10"), .Some("3"), "234"),
+            (.Some("bytes 4-2/10"), .Some("3"), "234"),
+            (.Some("bytes 2-10/10"), .Some("9"), "234567890"),
+            (.Some("bytes 02-4/10"), .Some("3"), "234"),
+            (.Some("bytes 2-04/10"), .Some("3"), "234"),
+            (.Some("bytes 2-4/010"), .Some("3"), "234"),
+            (.Some("bytes 1-3/10"), .Some("3"), "123"),
+            (.Some("bytes 2-3/10"), .Some("2"), "23"),
+            (.Some("bytes 2-5/10"), .Some("4"), "2345"),
+            (.Some("bytes 2-4/10"), .Some("2"), "234"),
+            (.Some("bytes 2-4/10"), .Some("03"), "234"),
+            (.Some("bytes 2-4/10"), .Some("3"), "23"),
+            (.Some("bytes 2-4/10"), .Some("3"), "2345"),
+        ]
+        for (cr_opt, cl_opt, body_str) in bad_cases {
+            let hdrs: Vec<aws.Header> = []
+            if cr_opt is .Some(v) {
+                hdrs.push(aws.Header { name: "content-range", value: v.clone() })
+            }
+            if cl_opt is .Some(v) {
+                hdrs.push(aws.Header { name: "content-length", value: v.clone() })
+            }
+            std.sync.Shared.with_mutex(st) { mut s =>
+                s.next_response = .Some(aws.Response {
+                    status: 206,
+                    headers: hdrs,
+                    body: std.bytes.of_str(body_str),
+                })
+            }
+            assert (try Client.get_object(GetObjectInput {
+                bucket: "bkt",
+                key: "obj",
+                range: .Some(ByteRange { offset: 2, length: 3 }),
+            })) is .Err(aws.Error.InvalidResponse { .. })
+        }
+
+        // Conflicting duplicate content-length headers -> InvalidResponse.
+        std.sync.Shared.with_mutex(st) { mut s =>
+            s.next_response = .Some(aws.Response {
+                status: 200,
+                headers: [
+                    aws.Header { name: "content-length", value: "3" },
+                    aws.Header { name: "content-length", value: "4" },
+                ],
+                body: std.bytes.of_str("234"),
+            })
+        }
+        assert (try Client.get_object(GetObjectInput { bucket: "bkt", key: "obj" }))
+            is .Err(aws.Error.InvalidResponse { .. })
+
+        // Unranged 200 with mismatched content-length -> InvalidResponse.
+        std.sync.Shared.with_mutex(st) { mut s =>
+            s.next_response = .Some(aws.Response {
+                status: 200,
+                headers: [aws.Header { name: "content-length", value: "10" }],
+                body: std.bytes.of_str("short"),
+            })
+        }
+        assert (try Client.get_object(GetObjectInput { bucket: "bkt", key: "obj" }))
+            is .Err(aws.Error.InvalidResponse { .. })
+
+        // Unranged 200 with unexpected content-range header -> InvalidResponse.
+        std.sync.Shared.with_mutex(st) { mut s =>
+            s.next_response = .Some(aws.Response {
+                status: 200,
+                headers: [
+                    aws.Header { name: "content-range", value: "bytes 0-4/10" },
+                    aws.Header { name: "content-length", value: "5" },
+                ],
+                body: std.bytes.of_str("01234"),
+            })
+        }
+        assert (try Client.get_object(GetObjectInput { bucket: "bkt", key: "obj" }))
+            is .Err(aws.Error.InvalidResponse { .. })
+    }
+}
+
+test "s3 validates caller inputs locally without invoking Transport and sets safe 4MiB+ range caps" {
+    let st = new_fake_s3()
+    defer std.sync.Shared.release_mutex(move st)
+
+    provide { FakeTransport(st), Live() } {
+        assert (try Client.get_object(GetObjectInput { bucket: "", key: "a" })) is .Err(aws.Error.Config { .. })
+        assert (try Client.get_object(GetObjectInput { bucket: "a/b", key: "a" })) is .Err(aws.Error.Config { .. })
+        assert (try Client.get_object(GetObjectInput { bucket: "bkt", key: "" })) is .Err(aws.Error.Config { .. })
+        assert (try Client.get_object(GetObjectInput {
+            bucket: "bkt",
+            key: "a",
+            range: .Some(ByteRange { offset: 0, length: 0 }),
+        })) is .Err(aws.Error.Config { .. })
+        assert (try Client.get_object(GetObjectInput {
+            bucket: "bkt",
+            key: "a",
+            range: .Some(ByteRange { offset: std.u64.MAX, length: 2 }),
+        })) is .Err(aws.Error.Config { .. })
+        assert (try Client.put_object(PutObjectInput {
+            bucket: "bkt",
+            key: "a",
+            body: [],
+            if_none_match: .Some("*\r\nX-Injected: 1"),
+        })) is .Err(aws.Error.Config { .. })
+        assert (try Client.list_objects_v2(ListObjectsV2Input {
+            bucket: "bkt",
+            continuation_token: .Some(""),
+        })) is .Err(aws.Error.Config { .. })
+        assert (try Client.list_objects_v2(ListObjectsV2Input {
+            bucket: "bkt",
+            max_keys: .Some(0),
+        })) is .Err(aws.Error.Config { .. })
+        assert (try Client.list_objects_v2(ListObjectsV2Input {
+            bucket: "bkt",
+            max_keys: .Some(1_001),
+        })) is .Err(aws.Error.Config { .. })
+        assert (try Client.delete_objects(DeleteObjectsInput {
+            bucket: "bkt",
+            keys: ["ok", "bad\0key"],
+        })) is .Err(aws.Error.Config { .. })
+
+        // Over 1000 keys in DeleteObjects -> Config locally.
+        let too_many: Vec<str> = Vec.with_capacity<str>(1_001)
+        for i in 0..1_001 {
+            too_many.push("k/$i")
+        }
+        assert (try Client.delete_objects(DeleteObjectsInput { bucket: "bkt", keys: too_many }))
+            is .Err(aws.Error.Config { .. })
+
+        // Empty DeleteObjects is a no-op with zero Transport calls.
+        let empty_del = Client.delete_objects(DeleteObjectsInput { bucket: "bkt", keys: [] })?
+        assert empty_del.deleted.len() == 0
+        assert empty_del.errors.len() == 0
+    }
+
+    std.sync.Shared.with_mutex(st) { s =>
+        assert s.calls.len() == 0
+    }
+
+    // Verify 4 MiB ranged request sets max_response_bytes > 4 MiB safely.
+    let four_mib: u64 = 4_194_304
+    let req_cap: u64 = get_object_max_response_bytes(GetObjectInput {
+        bucket: "bkt",
+        key: "chunk",
+        range: .Some(ByteRange { offset: 0, length: four_mib }),
+    })
+    assert req_cap >= four_mib + RANGE_RESPONSE_HEADROOM_BYTES
+}
+
+test "s3 ListObjectsV2 pagination, XML entities, namespaces, BOM, timestamps, and fault detection" {
+    let st = new_fake_s3()
+    defer std.sync.Shared.release_mutex(move st)
+
+    std.sync.Shared.with_mutex(st) { mut s =>
+        s.list_page_size = 2
+    }
+
+    provide { FakeTransport(st), Live() } {
+        let keys: Vec<str> = [
+            "projects/sample1/reports/up1/0",
+            "projects/sample1/reports/up1/1&special<key>",
+            "projects/sample1/reports/up1/2 with spaces ",
+            "projects/sample2/reports/up1/0",
+        ]
+        for i in 0..keys.len() {
+            let _ = Client.put_object(PutObjectInput {
+                bucket: "bkt",
+                key: keys[i].clone(),
+                body: std.bytes.of_str("body-$i"),
+            })?
+        }
+
+        let p1 = Client.list_objects_v2(ListObjectsV2Input {
+            bucket: "bkt",
+            prefix: .Some("projects/sample1/"),
+        })?
+        assert p1.is_truncated
+        assert p1.next_continuation_token == .Some("tok:2")
+        assert p1.objects.len() == 2
+        assert p1.objects[0].key == "projects/sample1/reports/up1/0"
+        assert p1.objects[0].size == 6
+        // 2026-01-15T12:34:56.789Z == 1768480496789 ms
+        assert p1.objects[0].last_modified_ms == 1_768_480_496_789
+        assert p1.objects[1].key == "projects/sample1/reports/up1/1&special<key>"
+
+        let p2 = Client.list_objects_v2(ListObjectsV2Input {
+            bucket: "bkt",
+            prefix: .Some("projects/sample1/"),
+            continuation_token: p1.next_continuation_token.clone(),
+        })?
+        assert !p2.is_truncated
+        assert p2.next_continuation_token == .None
+        assert p2.objects.len() == 1
+        assert p2.objects[0].key == "projects/sample1/reports/up1/2 with spaces "
+
+        // Test BOM, namespace prefixes, comments, CDATA, numeric entities, and ignored nested Owner tags.
+        let exotic_xml: Vec<u8> = [0xEFu8, 0xBBu8, 0xBFu8]
+        let xml_str: str = """
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- comment -->
+<s3:ListBucketResult xmlns:s3="http://s3.amazonaws.com/doc/2006-03-01/">
+  <s3:IsTruncated>false</s3:IsTruncated>
+  <s3:KeyCount>1</s3:KeyCount>
+  <s3:Contents>
+    <s3:Key>snap/<![CDATA[raw&literal]]>&#x26;&#60;end</s3:Key>
+    <s3:LastModified>1970-01-01T00:00:01Z</s3:LastModified>
+    <s3:Size>42</s3:Size>
+    <s3:Owner><s3:ID>ignored</s3:ID><s3:Key>must-not-overwrite</s3:Key></s3:Owner>
+  </s3:Contents>
+</s3:ListBucketResult>
+"""
+        for b in std.bytes.of_str(xml_str) {
+            exotic_xml.push(b)
+        }
+        std.sync.Shared.with_mutex(st) { mut s =>
+            s.next_response = .Some(aws.Response { status: 200, headers: [], body: exotic_xml })
+        }
+        let exotic = Client.list_objects_v2(ListObjectsV2Input {
+            bucket: "bkt",
+            prefix: .Some("snap/"),
+        })?
+        assert exotic.objects.len() == 1
+        assert exotic.objects[0].key == "snap/raw&literal&<end"
+        assert exotic.objects[0].size == 42
+        assert exotic.objects[0].last_modified_ms == 1_000
+        assert exotic.key_count == .Some(1)
+
+        // Faults: truncated without token, stuck identical token, key outside prefix, DOCTYPE, malformed XML.
+        let bad_list_xmls: Vec<str> = [
+            "<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>",
+            "<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>same-tok</NextContinuationToken></ListBucketResult>",
+            "<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>other/key</Key><Size>1</Size></Contents></ListBucketResult>",
+            "<!DOCTYPE foo><ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>",
+            "<WrongRoot><IsTruncated>false</IsTruncated></WrongRoot>",
+            "<ListBucketResult><IsTruncated>maybe</IsTruncated></ListBucketResult>",
+            "<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>p/a</Key><Size>01</Size></Contents></ListBucketResult>",
+            "<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>p/a</Key><Size>1</Size><LastModified>not-a-date</LastModified></Contents></ListBucketResult>",
+            "<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>p/a</Key></Contents></ListBucketResult>",
+            "<ListBucketResult><IsTruncated>false</IsTruncated><EncodingType>url</EncodingType></ListBucketResult>",
+            "<ListBucketResult><IsTruncated>false</WrongClose>",
+        ]
+        for bad in bad_list_xmls {
+            std.sync.Shared.with_mutex(st) { mut s =>
+                s.next_response = .Some(aws.Response {
+                    status: 200,
+                    headers: [],
+                    body: std.bytes.of_str(bad),
+                })
+            }
+            assert (try Client.list_objects_v2(ListObjectsV2Input {
+                bucket: "bkt",
+                prefix: .Some("p/"),
+                continuation_token: .Some("same-tok"),
+            })) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+}
+
+test "s3 DeleteObject and DeleteObjects send Content-MD5, escape XML, and detect per-key errors" {
+    let st = new_fake_s3()
+    defer std.sync.Shared.release_mutex(move st)
+
+    let k_ok: str = "projects/sample1/reports/up1/0"
+    let k_xml: str = "projects/sample1/reports/a&b<c>\"d'/1"
+    let k_deny: str = "projects/sample1/reports/locked/2"
+    let k_single: str = "documents/summary.pdf"
+
+    std.sync.Shared.with_mutex(st) { mut s =>
+        s.delete_error_keys.insert(k_deny.clone(), ("AccessDenied", "Access Denied for & <key>"))
+    }
+
+    provide { FakeTransport(st), Live() } {
+        for k in [k_ok.clone(), k_xml.clone(), k_deny.clone(), k_single.clone()] {
+            let _ = Client.put_object(PutObjectInput {
+                bucket: "bkt",
+                key: k.clone(),
+                body: std.bytes.of_str("data"),
+            })?
+        }
+
+        // DeleteObject removes k_single.
+        let del1 = Client.delete_object(DeleteObjectInput {
+            bucket: "bkt",
+            key: k_single.clone(),
+        })?
+        assert !del1.delete_marker
+        assert (try Client.get_object(GetObjectInput { bucket: "bkt", key: k_single }))
+            is .Err(aws.Error.Service { status: 404, code: "NoSuchKey", .. })
+
+        // DeleteObjects in quiet mode reports only per-key errors while deleting the other keys.
+        let del_q = Client.delete_objects(DeleteObjectsInput {
+            bucket: "bkt",
+            keys: [k_ok.clone(), k_xml.clone(), k_deny.clone()],
+            quiet: true,
+        })?
+        assert del_q.deleted.len() == 0
+        assert del_q.errors.len() == 1
+        assert del_q.errors[0] == DeleteError {
+            key: k_deny.clone(),
+            code: "AccessDenied",
+            message: "Access Denied for & <key>",
+        }
+
+        // Confirm k_ok and k_xml were actually deleted while k_deny remains.
+        assert (try Client.get_object(GetObjectInput { bucket: "bkt", key: k_ok }))
+            is .Err(aws.Error.Service { status: 404, .. })
+        assert (try Client.get_object(GetObjectInput { bucket: "bkt", key: k_xml }))
+            is .Err(aws.Error.Service { status: 404, .. })
+        assert (try Client.get_object(GetObjectInput { bucket: "bkt", key: k_deny.clone() })) is .Ok(_)
+
+        // DeleteObjects in verbose mode (`quiet: false`) returns both <Deleted> and <Error>.
+        let _ = Client.put_object(PutObjectInput {
+            bucket: "bkt",
+            key: "k/v1",
+            body: std.bytes.of_str("x"),
+        })?
+        let del_v = Client.delete_objects(DeleteObjectsInput {
+            bucket: "bkt",
+            keys: ["k/v1", k_deny.clone()],
+            quiet: false,
+        })?
+        assert del_v.deleted == ["k/v1"]
+        assert del_v.errors.len() == 1
+        assert del_v.errors[0].code == "AccessDenied"
+
+        // Malformed DeleteResult responses -> InvalidResponse.
+        for bad_del in [
+            "",
+            "<WrongRoot/>",
+            "<DeleteResult><Error><Key>k</Key></Error></DeleteResult>",
+            "<DeleteResult><Deleted></Deleted></DeleteResult>",
+            "<DeleteResult><Error><Code>AccessDenied</Code>",
+        ] {
+            std.sync.Shared.with_mutex(st) { mut s =>
+                s.next_response = .Some(aws.Response {
+                    status: 200,
+                    headers: [],
+                    body: std.bytes.of_str(bad_del),
+                })
+            }
+            assert (try Client.delete_objects(DeleteObjectsInput {
+                bucket: "bkt",
+                keys: ["k/v1"],
+            })) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+
+    // Verify wire properties of DeleteObject and DeleteObjects.
+    std.sync.Shared.with_mutex(st) { s =>
+        // Call 4 is DeleteObject.
+        assert s.calls[4].method == "DELETE"
+        assert !s.calls[4].retryable
+        assert s.calls[4].service_name == "s3"
+
+        // Call 6 is first DeleteObjects (quiet: true).
+        let del_req = s.calls[6]
+        assert del_req.service_name == "s3"
+        assert del_req.method == "POST"
+        assert del_req.path == "/bkt"
+        assert del_req.query == [aws.Header { name: "delete", value: "" }]
+        assert !del_req.retryable
+        assert del_req.max_response_bytes == DEFAULT_XML_MAX_RESPONSE_BYTES
+        assert fake_header_get(del_req.headers.view_of(), "content-type") == .Some("application/xml")
+        assert fake_header_get(del_req.headers.view_of(), "content-md5")
+            == .Some(content_md5_base64(del_req.body.view_of()))
+    }
+}
+
+test "s3 decodes XML and non-XML service errors and propagates Transport/Credentials errors" {
+    let st = new_fake_s3()
+    defer std.sync.Shared.release_mutex(move st)
+
+    provide { FakeTransport(st), Live() } {
+        // XML S3 error body.
+        std.sync.Shared.with_mutex(st) { mut s =>
+            s.next_response = .Some(fake_error_xml(503, "SlowDown", "Please reduce your request rate."))
+        }
+        assert (try Client.get_object(GetObjectInput { bucket: "bkt", key: "k" }))
+            == .Err(aws.Error.Service {
+                status: 503,
+                code: "SlowDown",
+                message: "Please reduce your request rate.",
+            })
+
+        // Bodyless 412 error falls back cleanly to status-derived code.
+        std.sync.Shared.with_mutex(st) { mut s =>
+            s.next_response = .Some(aws.Response { status: 412, headers: [], body: [] })
+        }
+        assert (try Client.put_object(PutObjectInput { bucket: "bkt", key: "k", body: [] }))
+            == .Err(aws.Error.Service {
+                status: 412,
+                code: "PreconditionFailed",
+                message: "HTTP 412",
+            })
+
+        // Plain-text proxy 502 error keeps message snippet.
+        std.sync.Shared.with_mutex(st) { mut s =>
+            s.next_response = .Some(aws.Response {
+                status: 502,
+                headers: [],
+                body: std.bytes.of_str("  bad gateway upstream  "),
+            })
+        }
+        assert (try Client.delete_object(DeleteObjectInput { bucket: "bkt", key: "k" }))
+            == .Err(aws.Error.Service {
+                status: 502,
+                code: "BadGateway",
+                message: "bad gateway upstream",
+            })
+
+        // Transport error propagates unchanged.
+        std.sync.Shared.with_mutex(st) { mut s =>
+            s.next_error = .Some(aws.Error.Transport { detail: "connection reset" })
+        }
+        assert (try Client.get_object(GetObjectInput { bucket: "bkt", key: "k" }))
+            == .Err(aws.Error.Transport { detail: "connection reset" })
+
+        // Credentials error propagates unchanged.
+        std.sync.Shared.with_mutex(st) { mut s =>
+            s.next_error = .Some(aws.Error.Credentials { detail: "expired session" })
+        }
+        assert (try Client.list_objects_v2(ListObjectsV2Input { bucket: "bkt" }))
+            == .Err(aws.Error.Credentials { detail: "expired session" })
+    }
+}
+
+/// Draws a valid XML 1.0 S3 key containing punctuation, XML metacharacters, spaces, and UTF-8.
+priv fn draw_xml_key(mut t: std.Tape) -> str {
+    let alphabet: [str; 16] = [
+        "a", "z", "0", "/", "-", "_", " ", "&", "<", ">", "\"", "'", "+", "%", "é", "\t",
+    ]
+    let len: u64 = t.uint_span(1, 18)
+    let out: str = ""
+    for _ in 0..len {
+        out.push(alphabet[t.pick(16)])
+    }
+    out
+}
+
+test "property: XML escaping and DeleteObjects / ListObjectsV2 codecs round-trip arbitrary XML-safe keys" (
+    seed: u64,
+) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let n: u64 = t.uint_span(1, 12)
+    let keys: Vec<str> = Vec.with_capacity<str>(n)
+    for _ in 0..n {
+        keys.push(draw_xml_key(mut t))
+    }
+    let quiet: bool = t.bool()
+
+    // 1. DeleteObjects XML encoding round-trips every key verbatim and produces deterministic MD5.
+    let encoded: Vec<u8> = encode_delete_objects_xml(keys.view_of(), quiet)?
+    let .Some((parsed_quiet, parsed_keys)) = fake_parse_delete_request_xml(encoded.view_of()) else {
+        assert false
+        return
+    }
+    assert parsed_quiet == quiet
+    assert parsed_keys == keys
+    assert content_md5_base64(encoded.view_of()).len() == 24
+
+    // 2. DeleteResult XML round-trips both Deleted and Error keys verbatim.
+    let del_xml: std.bytes.Bytes = std.bytes.Bytes.new()
+    del_xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?><DeleteResult>")
+    for i in 0..n {
+        if i % 2 == 0 {
+            del_xml.push_str("<Deleted><Key>")
+            xml.escape_text(mut del_xml, keys[i])
+            del_xml.push_str("</Key></Deleted>")
+        } else {
+            del_xml.push_str("<Error><Key>")
+            xml.escape_text(mut del_xml, keys[i])
+            del_xml.push_str("</Key><Code>AccessDenied</Code><Message>")
+            xml.escape_text(mut del_xml, "denied:${keys[i]}")
+            del_xml.push_str("</Message></Error>")
+        }
+    }
+    del_xml.push_str("</DeleteResult>")
+    let del_out = decode_delete_objects_xml(del_xml.view_of())?
+    let di: u64 = 0
+    let ei: u64 = 0
+    for i in 0..n {
+        if i % 2 == 0 {
+            assert del_out.deleted[di] == keys[i]
+            di += 1
+        } else {
+            assert del_out.errors[ei].key == keys[i]
+            assert del_out.errors[ei].code == "AccessDenied"
+            assert del_out.errors[ei].message == "denied:${keys[i]}"
+            ei += 1
+        }
+    }
+    assert di == del_out.deleted.len()
+    assert ei == del_out.errors.len()
+}
+
+test "property: ranged GetObject matches exact byte-range oracle and rejects injected corruptions" (
+    seed: u64,
+) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let max_len: u64 = t.uint_span(0, 64)
+    let payload: Vec<u8> = t.bytes(max_len)
+    let obj_len: u64 = payload.len()
+
+    let st = new_fake_s3()
+    defer std.sync.Shared.release_mutex(move st)
+
+    provide { FakeTransport(st), Live() } {
+        let _ = Client.put_object(PutObjectInput {
+            bucket: "prop-bkt",
+            key: "chunk/0",
+            body: payload.clone(),
+        })?
+
+        let trials: u64 = t.uint_span(6, 16)
+        for _ in 0..trials {
+            let offset: u64 = t.uint_span(0, obj_len + 8)
+            let length: u64 = t.uint_span(0, obj_len + 8)
+            let res = try Client.get_object(GetObjectInput {
+                bucket: "prop-bkt",
+                key: "chunk/0",
+                range: .Some(ByteRange { offset, length }),
+            })
+            if length == 0 {
+                assert res is .Err(aws.Error.Config { .. })
+            } else if offset >= obj_len || length > obj_len - offset {
+                assert res is .Err(aws.Error.Service { status: 416, code: "InvalidRange", .. })
+            } else {
+                match res {
+                    .Ok(out) => {
+                        assert out.body == payload.slice(offset, offset + length)
+                        assert out.content_length == length
+                        assert out.content_range == .Some(ContentRange {
+                            start: offset,
+                            end: offset + length - 1,
+                            total: obj_len,
+                        })
+                    },
+                    .Err(_) => assert false,
+                }
+            }
+        }
+
+        // Inject one random corruption on a valid range when object is non-empty.
+        if obj_len > 0 {
+            let offset: u64 = t.pick(obj_len)
+            let length: u64 = t.uint_span(1, obj_len - offset)
+            let end_inc: u64 = offset + length - 1
+            let fault: u64 = t.pick(4)
+            let bad_resp: aws.Response = if fault == 0 {
+                // Wrong Content-Length.
+                aws.Response {
+                    status: 206,
+                    headers: [
+                        aws.Header { name: "content-range", value: "bytes $offset-$end_inc/$obj_len" },
+                        aws.Header { name: "content-length", value: "${length + 1}" },
+                    ],
+                    body: payload.slice(offset, offset + length),
+                }
+            } else if fault == 1 {
+                // Truncated body.
+                aws.Response {
+                    status: 206,
+                    headers: [
+                        aws.Header { name: "content-range", value: "bytes $offset-$end_inc/$obj_len" },
+                        aws.Header { name: "content-length", value: "$length" },
+                    ],
+                    body: payload.slice(offset, offset + length - 1),
+                }
+            } else if fault == 2 {
+                // Wrong HTTP status (200 instead of 206).
+                aws.Response {
+                    status: 200,
+                    headers: [aws.Header { name: "content-length", value: "$length" }],
+                    body: payload.slice(offset, offset + length),
+                }
+            } else {
+                // Non-canonical Content-Range with leading zero on total.
+                aws.Response {
+                    status: 206,
+                    headers: [
+                        aws.Header { name: "content-range", value: "bytes $offset-$end_inc/0$obj_len" },
+                        aws.Header { name: "content-length", value: "$length" },
+                    ],
+                    body: payload.slice(offset, offset + length),
+                }
+            }
+            std.sync.Shared.with_mutex(st) { mut s =>
+                s.next_response = .Some(bad_resp)
+            }
+            assert (try Client.get_object(GetObjectInput {
+                bucket: "prop-bkt",
+                key: "chunk/0",
+                range: .Some(ByteRange { offset, length }),
+            })) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+}
+
+test "property: ListObjectsV2 multi-page pagination collects exact sorted filtered object set" (
+    seed: u64,
+) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let page_size: u64 = t.uint_span(1, 5)
+    let total_objs: u64 = t.uint_span(0, 18)
+
+    let st = new_fake_s3()
+    defer std.sync.Shared.release_mutex(move st)
+
+    let prefixes: [str; 3] = ["p/a/", "p/b&c/", "other/"]
+    let want_prefix: str = prefixes[t.pick(2)]
+    let expected: Map<str, u64> = Map.new()
+
+    std.sync.Shared.with_mutex(st) { mut s =>
+        s.list_page_size = page_size
+    }
+
+    provide { FakeTransport(st), Live() } {
+        for i in 0..total_objs {
+            let pfx: str = prefixes[t.pick(3)]
+            let suffix: str = draw_xml_key(mut t)
+            let key: str = "$pfx$i-$suffix"
+            let sz: u64 = t.uint_span(0, 32)
+            let body: Vec<u8> = t.bytes(sz)
+            let actual_sz: u64 = body.len()
+            let _ = Client.put_object(PutObjectInput {
+                bucket: "pg-bkt",
+                key: key.clone(),
+                body,
+            })?
+            if key.starts_with(want_prefix) {
+                expected.insert(key, actual_sz)
+            }
+        }
+
+        let got: Vec<ObjectSummary> = []
+        let token: Option<str> = .None
+        let seen_tokens: Set<str> = Set.new()
+        let pages: u64 = 0
+        loop {
+            pages += 1
+            assert pages <= total_objs + 2
+            let page = Client.list_objects_v2(ListObjectsV2Input {
+                bucket: "pg-bkt",
+                prefix: .Some(want_prefix.clone()),
+                continuation_token: token.clone(),
+                max_keys: .Some(page_size),
+            })?
+            assert page.objects.len() <= page_size
+            for obj in page.objects {
+                assert obj.key.starts_with(want_prefix)
+                assert obj.last_modified_ms == 1_768_480_496_789
+                got.push(obj.clone())
+            }
+            if !page.is_truncated {
+                assert page.next_continuation_token == .None
+                break
+            }
+            let .Some(next_tok) = page.next_continuation_token else {
+                assert false
+                break
+            }
+            assert seen_tokens.insert(next_tok.clone())
+            token = .Some(next_tok)
+        }
+
+        assert got.len() == expected.len()
+        for i in 0..got.len() {
+            if i > 0 {
+                assert got[i - 1].key < got[i].key
+            }
+            assert expected.lookup(got[i].key) == .Some(got[i].size)
+        }
+    }
+}

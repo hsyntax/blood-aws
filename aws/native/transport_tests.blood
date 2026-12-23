@@ -1,0 +1,1012 @@
+namespace aws.native
+
+priv struct TestCredState {
+    pub calls: u64 = 0u64
+    pub rotate: bool = false
+    pub fail_with: Option<aws.Error> = .None
+    pub access_key: str = "AKIAEXAMPLETESTKEY01"
+    pub secret_key: str = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+    pub session_token: str = "FwoGZXIvYXdzESECRETTOKEN"
+}
+
+priv layer ScriptedCreds(move state: std.sync.Shared<std.sync.Mutex<TestCredState>>): aws.CredentialProvider {
+    fn resolve() -> aws.Credentials fails { aws.Error } {
+        let out: Result<aws.Credentials, aws.Error> = std.sync.Shared.with_mutex<TestCredState, Result<aws.Credentials, aws.Error>>(state) { mut st =>
+            st.calls += 1u64
+            if st.fail_with is .Some(err) {
+                return .Err(err.clone())
+            }
+            let suffix: str = if st.rotate { "_${st.calls}" } else { "" }
+            .Ok(aws.Credentials {
+                access_key: "${st.access_key}$suffix",
+                secret_key: "${st.secret_key}$suffix",
+                session_token: if st.session_token.is_empty() { "" } else { "${st.session_token}$suffix" },
+            })
+        }
+        match out {
+            .Ok(c) => c,
+            .Err(err) => fail err,
+        }
+    }
+}
+
+priv struct FakeClockState {
+    pub mono_ns: u64 = 1_000_000_000u64
+    pub wall_ns: i64 = 1_700_000_000_000_000_000i64
+    pub sleeps_ns: Vec<i64> = []
+    pub step_wall_per_sleep_ns: i64 = 1_000_000_000i64
+}
+
+priv layer RecordingClock(move state: std.sync.Shared<std.sync.Mutex<FakeClockState>>): std.sys.Clock {
+    fn now() -> u64 {
+        std.sync.Shared.with_mutex<FakeClockState, u64>(state) { mut st =>
+            st.mono_ns
+        }
+    }
+    fn wall() -> std.time.Timestamp {
+        let ns: i64 = std.sync.Shared.with_mutex<FakeClockState, i64>(state) { mut st =>
+            st.wall_ns
+        }
+        std.time.Timestamp { ns }
+    }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } {
+        0i64
+    }
+    fn sleep(d: std.time.Duration) {
+        std.sync.Shared.with_mutex<FakeClockState, ()>(state) { mut st =>
+            st.sleeps_ns.push(d.ns)
+            if d.ns > 0i64 {
+                st.mono_ns = std.u64.saturating_add(st.mono_ns, d.ns.to_u64())
+            }
+            let bump: i64 = if d.ns > st.step_wall_per_sleep_ns { d.ns } else { st.step_wall_per_sleep_ns }
+            st.wall_ns += bump
+        }
+    }
+}
+
+priv enum ScriptedReply {
+    Ok {
+        status: u16
+        headers: http.ClientHeaders = http.ClientHeaders.new()
+        body: Vec<u8> = []
+        chunk_size: u64 = 0u64
+    }
+    OpenErr {
+        err: http.ClientError
+    }
+    BodyErr {
+        status: u16 = 200u16
+        headers: http.ClientHeaders = http.ClientHeaders.new()
+        prefix: Vec<u8> = []
+        err: http.ClientError
+    }
+}
+
+priv struct ScriptedSlot {
+    pub live: bool = false
+    pub gen: u32 = 1u32
+    pub body: Vec<u8> = []
+    pub cursor: u64 = 0u64
+    pub chunk_size: u64 = 0u64
+    pub body_err: Option<http.ClientError> = .None
+}
+
+priv struct ScriptedHttpState {
+    pub cap: http.BodyMintCap
+    pub replies: Vec<ScriptedReply> = []
+    pub requests: Vec<http.ClientRequest> = []
+    pub slots: Vec<ScriptedSlot> = []
+    pub open_count: u64 = 0u64
+}
+
+priv fn scripted_http_new(move replies: Vec<ScriptedReply>) -> std.sync.Shared<std.sync.Mutex<ScriptedHttpState>> {
+    std.sync.Shared.new_mutex(ScriptedHttpState {
+        cap: http.next_client_issuer(),
+        replies,
+    })
+}
+
+priv layer ScriptedHttpClient(move state: std.sync.Shared<std.sync.Mutex<ScriptedHttpState>>): http.Client {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let outcome: Result<(u16, http.ClientHeaders, http.BodyMintCap, u32, u32), http.ClientError> =
+            std.sync.Shared.with_mutex<ScriptedHttpState, Result<(u16, http.ClientHeaders, http.BodyMintCap, u32, u32), http.ClientError>>(state) { mut st =>
+                st.requests.push(req.clone())
+                if st.replies.is_empty() {
+                    return .Err(http.ClientError.Request {
+                        method: req.method,
+                        url: req.url.clone(),
+                        kind: http.RequestError.Transport { detail: "no scripted reply remaining" },
+                    })
+                }
+                let next: ScriptedReply = try {
+                    st.replies.remove(0u64)?
+                } catch {
+                    NotFound {} => return .Err(http.ClientError.Request {
+                        method: req.method,
+                        url: req.url.clone(),
+                        kind: http.RequestError.Transport { detail: "scripted reply queue empty" },
+                    }),
+                }
+                match move next {
+                    ScriptedReply.OpenErr { err } => .Err(move err),
+                    ScriptedReply.Ok { status, headers, body, chunk_size } => {
+                        let slot_idx: u32 = st.slots.len().to_u32()
+                        st.slots.push(ScriptedSlot {
+                            live: true,
+                            gen: 1u32,
+                            body,
+                            cursor: 0u64,
+                            chunk_size,
+                            body_err: .None,
+                        })
+                        st.open_count += 1u64
+                        .Ok((status, move headers, st.cap, slot_idx, 1u32))
+                    },
+                    ScriptedReply.BodyErr { status, headers, prefix, err } => {
+                        let slot_idx: u32 = st.slots.len().to_u32()
+                        st.slots.push(ScriptedSlot {
+                            live: true,
+                            gen: 1u32,
+                            body: prefix,
+                            cursor: 0u64,
+                            chunk_size: 0u64,
+                            body_err: .Some(move err),
+                        })
+                        st.open_count += 1u64
+                        .Ok((status, move headers, st.cap, slot_idx, 1u32))
+                    },
+                }
+            }
+        match move outcome {
+            .Ok((status, headers, cap, slot, gen)) =>
+                http.OpenedResponse.new(status, move headers, http.BodyHandle.mint(cap, slot, gen)),
+            .Err(err) => fail err,
+        }
+    }
+
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        let cap: http.BodyMintCap = std.sync.Shared.with_mutex<ScriptedHttpState, http.BodyMintCap>(state) { mut st => st.cap }
+        let .Some((slot, gen)) = http.BodyHandle.parts(cap, handle) else {
+            fail http.invalid_body_handle_error(http.Method.Get, "", "wrong issuer")
+        }
+        let outcome: Result<http.ClientBodyChunk, http.ClientError> =
+            std.sync.Shared.with_mutex<ScriptedHttpState, Result<http.ClientBodyChunk, http.ClientError>>(state) { mut st =>
+                let idx: u64 = slot.to_u64()
+                if idx >= st.slots.len() || !st.slots[idx].live || st.slots[idx].gen != gen {
+                    return .Err(http.invalid_body_handle_error(http.Method.Get, "", "closed slot"))
+                }
+                let total: u64 = st.slots[idx].body.len()
+                let cur: u64 = st.slots[idx].cursor
+                let rem: u64 = if cur < total { total - cur } else { 0u64 }
+                let limit: u64 = if st.slots[idx].chunk_size > 0u64 && st.slots[idx].chunk_size < max_bytes {
+                    st.slots[idx].chunk_size
+                } else {
+                    max_bytes
+                }
+                let take: u64 = if limit < rem { limit } else { rem }
+                if take > 0u64 {
+                    let data: Vec<u8> = Vec.with_capacity<u8>(take)
+                    data.push_bytes(st.slots[idx].body.view_of()[cur..(cur + take)])
+                    let next_cur: u64 = cur + take
+                    st.slots[idx].cursor = next_cur
+                    let done: bool = next_cur >= total && st.slots[idx].body_err is .None
+                    return .Ok(http.ClientBodyChunk { data, done })
+                }
+                if st.slots[idx].body_err is .Some(err) {
+                    return .Err(err.clone())
+                }
+                .Ok(http.ClientBodyChunk { data: [], done: true })
+            }
+        match move outcome {
+            .Ok(chunk) => move chunk,
+            .Err(err) => fail err,
+        }
+    }
+
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } {
+        let cap: http.BodyMintCap = std.sync.Shared.with_mutex<ScriptedHttpState, http.BodyMintCap>(state) { mut st => st.cap }
+        let .Some((slot, gen)) = http.BodyHandle.unpack(cap, move handle) else {
+            fail http.invalid_body_handle_error(http.Method.Get, "", "wrong issuer")
+        }
+        let err_opt: Option<http.ClientError> =
+            std.sync.Shared.with_mutex<ScriptedHttpState, Option<http.ClientError>>(state) { mut st =>
+                let idx: u64 = slot.to_u64()
+                if idx >= st.slots.len() || !st.slots[idx].live || st.slots[idx].gen != gen {
+                    return .Some(http.invalid_body_handle_error(http.Method.Get, "", "already closed"))
+                }
+                st.slots[idx].live = false
+                st.slots[idx].gen += 1u32
+                if st.open_count > 0u64 {
+                    st.open_count -= 1u64
+                }
+                .None
+            }
+        if err_opt is .Some(err) {
+            fail err
+        }
+    }
+
+    fn execute_all(_reqs: [http.ClientRequest], _max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
+        []
+    }
+}
+
+priv fn make_loopback_config() -> aws.Config {
+    aws.Config {
+        r#region: "us-east-1",
+        s3_endpoint: "http://127.0.0.1:4566",
+        dynamodb_endpoint: "http://127.0.0.1:8000",
+        max_attempts: 3u64,
+        timeout_ms: 30_000u64,
+    }
+}
+
+priv fn make_aws_config() -> aws.Config {
+    aws.Config {
+        r#region: "us-west-2",
+        s3_endpoint: "https://s3.us-west-2.amazonaws.com",
+        dynamodb_endpoint: "https://dynamodb.us-west-2.amazonaws.com",
+        max_attempts: 3u64,
+        timeout_ms: 30_000u64,
+    }
+}
+
+test "aws.parse_endpoint enforces origin-only URLs and explicit loopback for http" {
+    let s3: aws.Endpoint = aws.parse_endpoint("https://s3.us-east-1.amazonaws.com")?
+    assert s3.scheme == aws.Scheme.Https
+    assert s3.host == "s3.us-east-1.amazonaws.com"
+    assert s3.port == 443u16
+    assert s3.origin == "https://s3.us-east-1.amazonaws.com"
+    assert s3.host_header == "s3.us-east-1.amazonaws.com"
+    assert !s3.loopback
+
+    // Explicit default port is normalized out of origin and Host header.
+    let s3_443: aws.Endpoint = aws.parse_endpoint("HTTPS://S3.US-EAST-1.AMAZONAWS.COM:443")?
+    assert s3_443.origin == "https://s3.us-east-1.amazonaws.com"
+    assert s3_443.host_header == "s3.us-east-1.amazonaws.com"
+
+    let custom_https: aws.Endpoint = aws.parse_endpoint("https://s3.example.org:8443")?
+    assert custom_https.port == 8443u16
+    assert custom_https.origin == "https://s3.example.org:8443"
+    assert custom_https.host_header == "s3.example.org:8443"
+    assert !custom_https.loopback
+
+    // Explicit loopback http:// endpoints are allowed.
+    let lb4: aws.Endpoint = aws.parse_endpoint("http://127.0.0.1:4566")?
+    assert lb4.scheme == aws.Scheme.Http
+    assert lb4.host == "127.0.0.1"
+    assert lb4.port == 4566u16
+    assert lb4.origin == "http://127.0.0.1:4566"
+    assert lb4.host_header == "127.0.0.1:4566"
+    assert lb4.loopback
+
+    let lb4_80: aws.Endpoint = aws.parse_endpoint("http://127.0.0.1:80")?
+    assert lb4_80.origin == "http://127.0.0.1"
+    assert lb4_80.host_header == "127.0.0.1"
+    assert lb4_80.loopback
+
+    let lb_local: aws.Endpoint = aws.parse_endpoint("http://LOCALHOST:9000")?
+    assert lb_local.host == "localhost"
+    assert lb_local.origin == "http://localhost:9000"
+    assert lb_local.host_header == "localhost:9000"
+    assert lb_local.loopback
+
+    let lb6: aws.Endpoint = aws.parse_endpoint("http://[::1]:8000")?
+    assert lb6.host == "[::1]"
+    assert lb6.port == 8000u16
+    assert lb6.origin == "http://[::1]:8000"
+    assert lb6.host_header == "[::1]:8000"
+    assert lb6.loopback
+
+    let lb_https: aws.Endpoint = aws.parse_endpoint("https://127.0.0.1:8443")?
+    assert lb_https.scheme == aws.Scheme.Https
+    assert lb_https.loopback
+
+    // Non-loopback http:// and non-origin URLs are rejected.
+    let bad_urls: Vec<str> = [
+        "",
+        "s3.us-east-1.amazonaws.com",
+        "ftp://s3.us-east-1.amazonaws.com",
+        "http://s3.us-east-1.amazonaws.com",
+        "http://example.com:8080",
+        "http://169.254.169.254",
+        "http://10.0.0.1:8000",
+        "http://0.0.0.0:8000",
+        "http://127.1:8000",
+        "http://0x7f000001:8000",
+        "http://2130706433:8000",
+        "https://0177.0.0.1",
+        "https://s3.us-east-1.amazonaws.com/",
+        "https://s3.us-east-1.amazonaws.com/bucket",
+        "https://s3.us-east-1.amazonaws.com?a=1",
+        "https://s3.us-east-1.amazonaws.com#frag",
+        "https://user:pass@s3.us-east-1.amazonaws.com",
+        "https://@s3.us-east-1.amazonaws.com",
+        "https://s3.us-east-1.amazonaws.com:0",
+        "https://s3.us-east-1.amazonaws.com:0443",
+        "https://s3.us-east-1.amazonaws.com:",
+        "https://s3.us-east-1.amazonaws.com:65536",
+        "https://s3.us-east-1.amazonaws.com.",
+        "https://bad host",
+        "http://127.0.0.1:4566\r\nX-Inject: 1",
+    ]
+    for bad in bad_urls {
+        let res = try aws.parse_endpoint(bad)
+        assert res is .Err(aws.Error.Config { .. })
+    }
+}
+
+test "aws.resolve_endpoint and client_reactor_config handle AWS defaults vs loopback" {
+    let default_cfg: aws.Config = aws.Config {
+        r#region: "eu-central-1",
+        s3_endpoint: "",
+        dynamodb_endpoint: "",
+    }
+    let s3_ep: aws.Endpoint = aws.resolve_endpoint(default_cfg, "s3")?
+    assert s3_ep.origin == "https://s3.eu-central-1.amazonaws.com"
+    assert !s3_ep.loopback
+
+    let ddb_ep: aws.Endpoint = aws.resolve_endpoint(default_cfg, "dynamodb")?
+    assert ddb_ep.origin == "https://dynamodb.eu-central-1.amazonaws.com"
+    assert !ddb_ep.loopback
+
+    assert (try aws.resolve_endpoint(default_cfg, "sts")) is .Err(aws.Error.Config { .. })
+
+    let aws_rc: http.ClientReactorConfig = client_reactor_config(default_cfg)?
+    assert aws_rc == aws_client_reactor_config()
+
+    let explicit_aws_rc: http.ClientReactorConfig = client_reactor_config(make_aws_config())?
+    assert explicit_aws_rc == aws_client_reactor_config()
+
+    let lb_http_rc: http.ClientReactorConfig = client_reactor_config(make_loopback_config())?
+    assert lb_http_rc == loopback_client_reactor_config()
+
+    let lb_https_cfg: aws.Config = aws.Config {
+        r#region: "us-east-1",
+        s3_endpoint: "https://127.0.0.1:8443",
+        dynamodb_endpoint: "",
+    }
+    let lb_https_rc: http.ClientReactorConfig = client_reactor_config(lb_https_cfg)?
+    assert lb_https_rc == http.ClientReactorConfig.default()
+        .with_allow_http(false)
+        .with_allow_private_ips(true)
+
+    let bad_region_cfg: aws.Config = aws.Config {
+        r#region: "us-east-1/evil",
+        s3_endpoint: "http://127.0.0.1:4566",
+        dynamodb_endpoint: "http://127.0.0.1:8000",
+    }
+    assert (try client_reactor_config(bad_region_cfg)) is .Err(aws.Error.Config { .. })
+
+    let zero_attempts_cfg: aws.Config = aws.Config {
+        r#region: "us-east-1",
+        s3_endpoint: "http://127.0.0.1:4566",
+        dynamodb_endpoint: "http://127.0.0.1:8000",
+        max_attempts: 0u64,
+    }
+    assert (try client_reactor_config(zero_attempts_cfg)) is .Err(aws.Error.Config { .. })
+
+    let zero_timeout_cfg: aws.Config = aws.Config {
+        r#region: "us-east-1",
+        s3_endpoint: "http://127.0.0.1:4566",
+        dynamodb_endpoint: "http://127.0.0.1:8000",
+        timeout_ms: 0u64,
+    }
+    assert (try client_reactor_config(zero_timeout_cfg)) is .Err(aws.Error.Config { .. })
+}
+
+test "Live streams chunks via http.Client.Stub, lowercases headers, omits duplicate Host, and closes handles" {
+    let resp_headers: http.ClientHeaders = http.ClientHeaders.new()
+    resp_headers.append("X-Amz-Request-Id", "REQ123")?
+    resp_headers.append("ETag", "\"abc123\"")?
+    resp_headers.append("X-Custom-Multi", "v1")?
+    resp_headers.append("X-Custom-Multi", "v2")?
+
+    let stub_cfg: http.ClientStubConfig = http.ClientStubConfig.empty()
+        .with_chunk_size(3u64)
+        .with_route(http.StubRoute.ok(
+            http.Method.Get,
+            http.StubMatch.Any,
+            200u16,
+            move resp_headers,
+            std.bytes.of_str("hello streamed world"),
+        ))
+
+    let creds = std.sync.Shared.new_mutex(TestCredState {})
+    defer creds.release_mutex()
+    let clock = std.sync.Shared.new_mutex(FakeClockState {})
+    defer clock.release_mutex()
+    let cfg: aws.Config = make_loopback_config()
+
+    let creds_ref = creds.share()
+    let clock_ref = clock.share()
+    provide {
+        http.Client.Stub(move stub_cfg),
+        ScriptedCreds(move creds_ref),
+        RecordingClock(move clock_ref),
+        std.sys.Random.Fixed,
+        Signed, aws.runtime.Live(cfg),
+    } {
+        let req: aws.Request = aws.Request {
+            service_name: "s3",
+            method: "GET",
+            path: "/my-bucket/key.txt",
+            query: [aws.Header { name: "partNumber", value: "1" }],
+            headers: [aws.Header { name: "Range", value: "bytes=0-19" }],
+            max_response_bytes: 64u64,
+        }
+        let resp: aws.Response = aws.Transport.send(req)?
+        assert resp.status == 200u16
+        assert std.text.from_utf8_slice(resp.body.view_of())? == "hello streamed world"
+        assert resp.headers.len() == 4u64
+        assert resp.headers[0].name == "x-amz-request-id"
+        assert resp.headers[0].value == "REQ123"
+        assert resp.headers[1].name == "etag"
+        assert resp.headers[1].value == "\"abc123\""
+        assert resp.headers[2].name == "x-custom-multi"
+        assert resp.headers[2].value == "v1"
+        assert resp.headers[3].name == "x-custom-multi"
+        assert resp.headers[3].value == "v2"
+        assert aws.header_value(resp.headers.view_of(), "X-AMZ-REQUEST-ID") == .Some("REQ123")
+
+        assert http.ClientStubCtrl.open_body_count() == 0u64
+        let sent: Vec<http.ClientRequest> = http.ClientStubCtrl.requests()
+        assert sent.len() == 1u64
+        assert sent[0].method == http.Method.Get
+        assert sent[0].url.starts_with("http://127.0.0.1:4566/my-bucket/key.txt")
+        // Implicit Host and Content-Length must never be duplicated in ClientRequest.headers.
+        assert !sent[0].headers.contains("Host")
+        assert !sent[0].headers.contains("Content-Length")
+        assert sent[0].headers.contains("Authorization")
+    }
+}
+
+test "Live enforces max_response_bytes on streamed bodies and closes handles without retrying" {
+    let stub_cfg: http.ClientStubConfig = http.ClientStubConfig.empty()
+        .with_chunk_size(4u64)
+        .with_route(http.StubRoute.text(
+            http.Method.Get,
+            http.StubMatch.Any,
+            200u16,
+            "0123456789",
+        ))
+    let creds = std.sync.Shared.new_mutex(TestCredState {})
+    defer creds.release_mutex()
+    let clock = std.sync.Shared.new_mutex(FakeClockState {})
+    defer clock.release_mutex()
+    let cfg: aws.Config = make_loopback_config()
+
+    let creds_ref = creds.share()
+    let clock_ref = clock.share()
+    provide {
+        http.Client.Stub(move stub_cfg),
+        ScriptedCreds(move creds_ref),
+        RecordingClock(move clock_ref),
+        std.sys.Random.Fixed,
+        Signed, aws.runtime.Live(cfg),
+    } {
+        // Exact boundary succeeds.
+        let ok_req: aws.Request = aws.Request {
+            service_name: "s3",
+            method: "GET",
+            path: "/b/k",
+            retryable: true,
+            max_response_bytes: 10u64,
+        }
+        let ok_resp: aws.Response = aws.Transport.send(ok_req)?
+        assert ok_resp.body.len() == 10u64
+        assert http.ClientStubCtrl.open_body_count() == 0u64
+
+        // One byte over limit fails InvalidResponse, closes handle, and does NOT retry.
+        http.ClientStubCtrl.clear_requests()
+        let big_req: aws.Request = aws.Request {
+            service_name: "s3",
+            method: "GET",
+            path: "/b/k",
+            retryable: true,
+            max_response_bytes: 9u64,
+        }
+        let res = try aws.Transport.send(big_req)
+        assert res is .Err(aws.Error.InvalidResponse { .. })
+        assert http.ClientStubCtrl.open_body_count() == 0u64
+        assert http.ClientStubCtrl.request_count() == 1u64
+
+        // Zero-byte limit rejects non-empty body.
+        http.ClientStubCtrl.clear_requests()
+        let zero_req: aws.Request = aws.Request {
+            service_name: "s3",
+            method: "GET",
+            path: "/b/k",
+            retryable: true,
+            max_response_bytes: 0u64,
+        }
+        assert (try aws.Transport.send(zero_req)) is .Err(aws.Error.InvalidResponse { .. })
+        assert http.ClientStubCtrl.open_body_count() == 0u64
+        assert http.ClientStubCtrl.request_count() == 1u64
+    }
+}
+
+test "Live allows HEAD with large Content-Length and zero body bytes, and returns non-2xx and 3xx without redirects" {
+    let head_hdrs: http.ClientHeaders = http.ClientHeaders.new()
+    head_hdrs.append("Content-Length", "999999999")?
+    let redir_hdrs: http.ClientHeaders = http.ClientHeaders.new()
+    redir_hdrs.append("Location", "https://attacker.example/steal")?
+
+    let stub_cfg: http.ClientStubConfig = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.ok(http.Method.Head, http.StubMatch.Exact { path: "/head" }, 200u16, move head_hdrs, []))
+        .with_route(http.StubRoute.ok(http.Method.Get, http.StubMatch.Exact { path: "/redir" }, 307u16, move redir_hdrs, std.bytes.of_str("moved")))
+        .with_route(http.StubRoute.text(http.Method.Post, http.StubMatch.Exact { path: "/ddb" }, 400u16, "{\"__type\":\"ConditionalCheckFailedException\"}"))
+
+    let creds = std.sync.Shared.new_mutex(TestCredState {})
+    defer creds.release_mutex()
+    let clock = std.sync.Shared.new_mutex(FakeClockState {})
+    defer clock.release_mutex()
+    let cfg: aws.Config = make_loopback_config()
+
+    let creds_ref = creds.share()
+    let clock_ref = clock.share()
+    provide {
+        http.Client.Stub(move stub_cfg),
+        ScriptedCreds(move creds_ref),
+        RecordingClock(move clock_ref),
+        std.sys.Random.Fixed,
+        Signed, aws.runtime.Live(cfg),
+    } {
+        let head_resp: aws.Response = aws.Transport.send(aws.Request {
+            service_name: "s3",
+            method: "HEAD",
+            path: "/head",
+            max_response_bytes: 0u64,
+        })?
+        assert head_resp.status == 200u16
+        assert head_resp.body.is_empty()
+        assert aws.header_value(head_resp.headers.view_of(), "content-length") == .Some("999999999")
+
+        // 307 redirect is returned directly, never followed.
+        http.ClientStubCtrl.clear_requests()
+        let redir_resp: aws.Response = aws.Transport.send(aws.Request {
+            service_name: "s3",
+            method: "GET",
+            path: "/redir",
+            retryable: true,
+        })?
+        assert redir_resp.status == 307u16
+        assert aws.header_value(redir_resp.headers.view_of(), "location") == .Some("https://attacker.example/steal")
+        assert http.ClientStubCtrl.request_count() == 1u64
+
+        // Non-2xx (400) returned directly for service-layer decoding.
+        http.ClientStubCtrl.clear_requests()
+        let err_resp: aws.Response = aws.Transport.send(aws.Request {
+            service_name: "dynamodb",
+            method: "POST",
+            path: "/ddb",
+            body: std.bytes.of_str("{}"),
+            retryable: true,
+        })?
+        assert err_resp.status == 400u16
+        assert std.text.from_utf8_slice(err_resp.body.view_of())? == "{\"__type\":\"ConditionalCheckFailedException\"}"
+        assert http.ClientStubCtrl.request_count() == 1u64
+        assert http.ClientStubCtrl.open_body_count() == 0u64
+    }
+}
+
+test "Live never retries non-retryable requests on 503, 429, or transport errors" {
+    let creds = std.sync.Shared.new_mutex(TestCredState {})
+    defer creds.release_mutex()
+    let clock = std.sync.Shared.new_mutex(FakeClockState {})
+    defer clock.release_mutex()
+    let cfg: aws.Config = make_loopback_config()
+
+    let http_state = scripted_http_new([
+        ScriptedReply.Ok { status: 503u16, body: std.bytes.of_str("busy") },
+        ScriptedReply.OpenErr {
+            err: http.ClientError.Request {
+                method: http.Method.Post,
+                url: "http://127.0.0.1:8000/",
+                kind: http.RequestError.Connect { detail: "refused" },
+            },
+        },
+        ScriptedReply.BodyErr {
+            status: 200u16,
+            prefix: std.bytes.of_str("part"),
+            err: http.ClientError.Request {
+                method: http.Method.Post,
+                url: "http://127.0.0.1:8000/",
+                kind: http.RequestError.BodyRead { detail: "eof" },
+            },
+        },
+    ])
+    defer http_state.release_mutex()
+
+    let http_ref = http_state.share()
+    let creds_ref = creds.share()
+    let clock_ref = clock.share()
+    provide {
+        ScriptedHttpClient(move http_ref),
+        ScriptedCreds(move creds_ref),
+        RecordingClock(move clock_ref),
+        std.sys.Random.Fixed,
+        Signed, aws.runtime.Live(cfg),
+    } {
+        let r1: aws.Response = aws.Transport.send(aws.Request {
+            service_name: "dynamodb",
+            method: "POST",
+            path: "/",
+            retryable: false,
+        })?
+        assert r1.status == 503u16
+
+        let r2 = try aws.Transport.send(aws.Request {
+            service_name: "dynamodb",
+            method: "POST",
+            path: "/",
+            retryable: false,
+        })
+        assert r2 is .Err(aws.Error.Transport { .. })
+
+        let r3 = try aws.Transport.send(aws.Request {
+            service_name: "dynamodb",
+            method: "POST",
+            path: "/",
+            retryable: false,
+        })
+        assert r3 is .Err(aws.Error.Transport { .. })
+
+        let count: u64 = std.sync.Shared.with_mutex<ScriptedHttpState, u64>(http_state) { mut st => st.requests.len() }
+        let open_count: u64 = std.sync.Shared.with_mutex<ScriptedHttpState, u64>(http_state) { mut st => st.open_count }
+        let sleeps: u64 = std.sync.Shared.with_mutex<FakeClockState, u64>(clock) { mut st => st.sleeps_ns.len() }
+        assert count == 3u64
+        assert open_count == 0u64
+        assert sleeps == 0u64
+    }
+}
+
+test "Live retries retryable requests with fresh signatures, bounded backoff, Retry-After, and handle cleanup" {
+    let hdr429: http.ClientHeaders = http.ClientHeaders.new()
+    hdr429.append("Retry-After", "1")?
+    let http_state = scripted_http_new([
+        ScriptedReply.Ok { status: 503u16, body: std.bytes.of_str("slow down") },
+        ScriptedReply.Ok { status: 429u16, headers: move hdr429, body: std.bytes.of_str("throttled") },
+        ScriptedReply.Ok { status: 200u16, body: std.bytes.of_str("recovered") },
+    ])
+    defer http_state.release_mutex()
+
+    let creds = std.sync.Shared.new_mutex(TestCredState { rotate: true })
+    defer creds.release_mutex()
+    let clock = std.sync.Shared.new_mutex(FakeClockState {})
+    defer clock.release_mutex()
+    let cfg: aws.Config = make_loopback_config()
+
+    let http_ref = http_state.share()
+    let creds_ref = creds.share()
+    let clock_ref = clock.share()
+    provide {
+        ScriptedHttpClient(move http_ref),
+        ScriptedCreds(move creds_ref),
+        RecordingClock(move clock_ref),
+        std.sys.Random.Fixed,
+        Signed, aws.runtime.Live(cfg),
+    } {
+        let resp: aws.Response = aws.Transport.send(aws.Request {
+            service_name: "s3",
+            method: "GET",
+            path: "/bucket/object",
+            retryable: true,
+        })?
+        assert resp.status == 200u16
+        assert std.text.from_utf8_slice(resp.body.view_of())? == "recovered"
+
+        let reqs: Vec<http.ClientRequest> = std.sync.Shared.with_mutex<ScriptedHttpState, Vec<http.ClientRequest>>(http_state) { mut st =>
+            st.requests.clone()
+        }
+        let open_count: u64 = std.sync.Shared.with_mutex<ScriptedHttpState, u64>(http_state) { mut st => st.open_count }
+        let cred_calls: u64 = std.sync.Shared.with_mutex<TestCredState, u64>(creds) { mut st => st.calls }
+        let sleeps: Vec<i64> = std.sync.Shared.with_mutex<FakeClockState, Vec<i64>>(clock) { mut st => st.sleeps_ns.clone() }
+
+        assert reqs.len() == 3u64
+        assert open_count == 0u64
+        assert cred_calls == 3u64
+        // First retry slept within attempt-0 full-jitter bound (<= 100 ms);
+        // second retry respected Retry-After: 1 (1000 ms).
+        assert sleeps.len() == 2u64 || sleeps.len() == 1u64
+        if sleeps.len() == 2u64 {
+            assert sleeps[0] > 0i64 && sleeps[0] <= 100_000_000i64
+            assert sleeps[1] == 1_000_000_000i64
+        } else {
+            assert sleeps[0] == 1_000_000_000i64
+        }
+
+        // Every attempt was freshly signed (Authorization changed between attempts).
+        let auth0: str = reqs[0].headers.get("Authorization") ?? ""
+        let auth1: str = reqs[1].headers.get("Authorization") ?? ""
+        let auth2: str = reqs[2].headers.get("Authorization") ?? ""
+        assert !auth0.is_empty()
+        assert !auth1.is_empty()
+        assert !auth2.is_empty()
+        assert auth0 != auth1
+        assert auth1 != auth2
+
+        // Per-attempt timeout shrank after sleeping at least 1 s.
+        assert reqs[0].timeout.total_ms == 30_000u64
+        assert reqs[2].timeout.total_ms <= 29_000u64
+        assert reqs[2].timeout.total_ms >= 28_900u64
+    }
+}
+
+test "Live retries transient connect and mid-stream body errors when retryable, and stops on fatal errors" {
+    let http_state = scripted_http_new([
+        ScriptedReply.OpenErr {
+            err: http.ClientError.Request {
+                method: http.Method.Get,
+                url: "http://127.0.0.1:4566/k",
+                kind: http.RequestError.Connect { detail: "reset" },
+            },
+        },
+        ScriptedReply.BodyErr {
+            status: 200u16,
+            prefix: std.bytes.of_str("partial"),
+            err: http.ClientError.Request {
+                method: http.Method.Get,
+                url: "http://127.0.0.1:4566/k",
+                kind: http.RequestError.BodyRead { detail: "truncated" },
+            },
+        },
+        ScriptedReply.Ok { status: 200u16, body: std.bytes.of_str("ok") },
+        ScriptedReply.OpenErr {
+            err: http.ClientError.Request {
+                method: http.Method.Get,
+                url: "http://127.0.0.1:4566/k",
+                kind: http.RequestError.Cancelled,
+            },
+        },
+        ScriptedReply.OpenErr {
+            err: http.ClientError.Request {
+                method: http.Method.Get,
+                url: "http://127.0.0.1:4566/k",
+                kind: http.RequestError.Tls { kind: http.TlsErrorKind.BadCert, detail: "invalid cert" },
+            },
+        },
+    ])
+    defer http_state.release_mutex()
+
+    let creds = std.sync.Shared.new_mutex(TestCredState {})
+    defer creds.release_mutex()
+    let clock = std.sync.Shared.new_mutex(FakeClockState {})
+    defer clock.release_mutex()
+    let cfg: aws.Config = make_loopback_config()
+
+    let http_ref = http_state.share()
+    let creds_ref = creds.share()
+    let clock_ref = clock.share()
+    provide {
+        ScriptedHttpClient(move http_ref),
+        ScriptedCreds(move creds_ref),
+        RecordingClock(move clock_ref),
+        std.sys.Random.Fixed,
+        Signed, aws.runtime.Live(cfg),
+    } {
+        let resp: aws.Response = aws.Transport.send(aws.Request {
+            service_name: "s3",
+            method: "GET",
+            path: "/k",
+            retryable: true,
+        })?
+        assert resp.status == 200u16
+        assert std.text.from_utf8_slice(resp.body.view_of())? == "ok"
+
+        // Cancelled and BadCert must NOT be retried even when retryable: true.
+        assert (try aws.Transport.send(aws.Request { service_name: "s3", method: "GET", path: "/k", retryable: true })) is .Err(aws.Error.Transport { .. })
+        assert (try aws.Transport.send(aws.Request { service_name: "s3", method: "GET", path: "/k", retryable: true })) is .Err(aws.Error.Transport { .. })
+
+        let req_count: u64 = std.sync.Shared.with_mutex<ScriptedHttpState, u64>(http_state) { mut st => st.requests.len() }
+        let open_count: u64 = std.sync.Shared.with_mutex<ScriptedHttpState, u64>(http_state) { mut st => st.open_count }
+        assert req_count == 5u64
+        assert open_count == 0u64
+    }
+}
+
+test "Live returns final 503 response on retry exhaustion and stops before sleeping past timeout budget" {
+    let hdr_long: http.ClientHeaders = http.ClientHeaders.new()
+    hdr_long.append("Retry-After", "10")?
+    let http_state = scripted_http_new([
+        ScriptedReply.Ok { status: 503u16, headers: move hdr_long, body: std.bytes.of_str("still busy") },
+        ScriptedReply.Ok { status: 200u16, body: std.bytes.of_str("never reached") },
+    ])
+    defer http_state.release_mutex()
+
+    let creds = std.sync.Shared.new_mutex(TestCredState {})
+    defer creds.release_mutex()
+    let clock = std.sync.Shared.new_mutex(FakeClockState {})
+    defer clock.release_mutex()
+    let cfg: aws.Config = aws.Config {
+        r#region: "us-east-1",
+        s3_endpoint: "http://127.0.0.1:4566",
+        dynamodb_endpoint: "http://127.0.0.1:8000",
+        max_attempts: 3u64,
+        timeout_ms: 500u64,
+    }
+
+    let http_ref = http_state.share()
+    let creds_ref = creds.share()
+    let clock_ref = clock.share()
+    provide {
+        ScriptedHttpClient(move http_ref),
+        ScriptedCreds(move creds_ref),
+        RecordingClock(move clock_ref),
+        std.sys.Random.Fixed,
+        Signed, aws.runtime.Live(cfg),
+    } {
+        // Retry-After is 10 s which exceeds the 500 ms call budget: must return 503 immediately without sleeping.
+        let resp: aws.Response = aws.Transport.send(aws.Request {
+            service_name: "s3",
+            method: "GET",
+            path: "/k",
+            retryable: true,
+        })?
+        assert resp.status == 503u16
+        assert std.text.from_utf8_slice(resp.body.view_of())? == "still busy"
+
+        let req_count: u64 = std.sync.Shared.with_mutex<ScriptedHttpState, u64>(http_state) { mut st => st.requests.len() }
+        let sleeps: u64 = std.sync.Shared.with_mutex<FakeClockState, u64>(clock) { mut st => st.sleeps_ns.len() }
+        assert req_count == 1u64
+        assert sleeps == 0u64
+    }
+}
+
+test "Live never leaks credentials or query tokens in error messages" {
+    let secret_query: str = "SUPER_SECRET_PRESIGNED_TOKEN_999"
+    let http_state = scripted_http_new([
+        ScriptedReply.OpenErr {
+            err: http.ClientError.Request {
+                method: http.Method.Get,
+                url: "http://127.0.0.1:4566/k?X-Amz-Security-Token=$secret_query",
+                kind: http.RequestError.Timeout { phase: http.TimeoutPhase.Header },
+            },
+        },
+    ])
+    defer http_state.release_mutex()
+
+    let cred_state = TestCredState {}
+    let ak: str = cred_state.access_key.clone()
+    let sk: str = cred_state.secret_key.clone()
+    let st_tok: str = cred_state.session_token.clone()
+    let creds = std.sync.Shared.new_mutex(move cred_state)
+    defer creds.release_mutex()
+    let clock = std.sync.Shared.new_mutex(FakeClockState {})
+    defer clock.release_mutex()
+    let cfg: aws.Config = make_loopback_config()
+
+    let http_ref = http_state.share()
+    let creds_ref = creds.share()
+    let clock_ref = clock.share()
+    provide {
+        ScriptedHttpClient(move http_ref),
+        ScriptedCreds(move creds_ref),
+        RecordingClock(move clock_ref),
+        std.sys.Random.Fixed,
+        Signed, aws.runtime.Live(cfg),
+    } {
+        let res = try aws.Transport.send(aws.Request {
+            service_name: "s3",
+            method: "GET",
+            path: "/k",
+            query: [aws.Header { name: "X-Amz-Security-Token", value: secret_query.clone() }],
+            retryable: false,
+        })
+        let .Err(err) = res else {
+            assert false
+            return
+        }
+        let msg: str = std.text.show<aws.Error>(err)
+        assert !msg.contains(ak)
+        assert !msg.contains(sk)
+        assert !msg.contains(st_tok)
+        assert !msg.contains(secret_query)
+    }
+}
+
+priv fn gen_dns_label(mut t: std.Tape) -> str {
+    let n: u64 = t.uint_span(1u64, 8u64)
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n)
+    for _ in 0..n {
+        let idx: u64 = t.pick(26u64)
+        b.push_byte('a' + idx.to_u8())
+    }
+    b.to_str() ?? "a"
+}
+
+test "property: aws.parse_endpoint accepts canonical HTTPS origins and rejects non-origin or non-loopback HTTP mutations" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    for _ in 0..96 {
+        let a: str = gen_dns_label(mut t)
+        let b: str = gen_dns_label(mut t)
+        let has_port: bool = t.bool()
+        let port: u64 = t.uint_span(1u64, 65_535u64)
+        let host: str = "$a.$b"
+        let valid: str = if has_port { "https://$host:$port" } else { "https://$host" }
+
+        let ep: aws.Endpoint = aws.parse_endpoint(valid)?
+        assert ep.scheme == aws.Scheme.Https
+        assert ep.host == host
+        assert !ep.loopback
+        let expected_host_hdr: str = if !has_port || port == 443u64 { host.clone() } else { "$host:$port" }
+        assert ep.host_header == expected_host_hdr
+        assert ep.origin == "https://$expected_host_hdr"
+
+        // Mutated variants must always fail with aws.Error.Config.
+        let tail: str = gen_dns_label(mut t)
+        let bad_http: str = if has_port { "http://$host:$port" } else { "http://$host" }
+        assert (try aws.parse_endpoint(bad_http)) is .Err(aws.Error.Config { .. })
+        assert (try aws.parse_endpoint("$valid/")) is .Err(aws.Error.Config { .. })
+        assert (try aws.parse_endpoint("$valid/$tail")) is .Err(aws.Error.Config { .. })
+        assert (try aws.parse_endpoint("$valid?k=$tail")) is .Err(aws.Error.Config { .. })
+        assert (try aws.parse_endpoint("$valid#$tail")) is .Err(aws.Error.Config { .. })
+        assert (try aws.parse_endpoint("https://$tail@$host")) is .Err(aws.Error.Config { .. })
+        assert (try aws.parse_endpoint("https://$host:0")) is .Err(aws.Error.Config { .. })
+    }
+}
+
+test "property: Live streaming respects max_response_bytes across arbitrary chunk sizes and never leaks handles" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let creds = std.sync.Shared.new_mutex(TestCredState {})
+    defer creds.release_mutex()
+    let clock = std.sync.Shared.new_mutex(FakeClockState {})
+    defer clock.release_mutex()
+    let cfg: aws.Config = make_loopback_config()
+
+    for _ in 0..48 {
+        let body_len: u64 = t.uint_span(0u64, 128u64)
+        let payload: Vec<u8> = t.bytes(body_len)
+        let chunk_size: u64 = t.uint_span(1u64, 32u64)
+        let limit: u64 = t.uint_span(0u64, 140u64)
+        let status: u16 = match t.pick(4u64) {
+            0u64 => 200u16,
+            1u64 => 206u16,
+            2u64 => 404u16,
+            _ => 302u16,
+        }
+        let hdrs: http.ClientHeaders = http.ClientHeaders.new()
+        hdrs.append("X-Test-Header", "Val")?
+        let stub_cfg: http.ClientStubConfig = http.ClientStubConfig.empty()
+            .with_chunk_size(chunk_size)
+            .with_route(http.StubRoute.ok(
+                http.Method.Get,
+                http.StubMatch.Any,
+                status,
+                move hdrs,
+                payload.clone(),
+            ))
+
+        let creds_ref = creds.share()
+        let clock_ref = clock.share()
+        provide {
+            http.Client.Stub(move stub_cfg),
+            ScriptedCreds(move creds_ref),
+            RecordingClock(move clock_ref),
+            std.sys.Random.Fixed,
+            Signed, aws.runtime.Live(cfg),
+        } {
+            let res = try aws.Transport.send(aws.Request {
+                service_name: "s3",
+                method: "GET",
+                path: "/prop",
+                retryable: false,
+                max_response_bytes: limit,
+            })
+            if payload.len() <= limit {
+                let .Ok(resp) = res else {
+                    assert false
+                    return
+                }
+                assert resp.status == status
+                assert resp.body == payload
+                assert resp.headers.len() == 1u64
+                assert resp.headers[0].name == "x-test-header"
+                assert resp.headers[0].value == "Val"
+            } else {
+                assert res is .Err(aws.Error.InvalidResponse { .. })
+            }
+            assert http.ClientStubCtrl.open_body_count() == 0u64
+        }
+    }
+}

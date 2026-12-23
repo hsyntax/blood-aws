@@ -1,0 +1,308 @@
+namespace aws
+
+@derive(Copy, Eq, Show)
+pub enum Scheme { Http, Https }
+
+/// Validated origin-only AWS endpoint parsed from `Config`.
+@derive(Eq, Show)
+pub struct Endpoint {
+    pub scheme: Scheme
+    pub host: str
+    pub port: u16
+    pub origin: str
+    pub host_header: str
+    pub loopback: bool
+}
+
+/// ASCII-lowercases `s` without allocating non-ASCII case folds.
+pub fn ascii_lower(s: str) -> str {
+    let bs: [u8] = s
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(bs.len())
+    for i in 0..bs.len() {
+        let c: u8 = bs[i]
+        if c >= 'A' && c <= 'Z' {
+            out.push_byte(c + 32u8)
+        } else {
+            out.push_byte(c)
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+/// First header value matching `name` (ASCII case-insensitive), or `None`.
+pub fn header_value(headers: [Header], name: str) -> Option<str> {
+    for h in headers {
+        if ascii_eq_ignore_case(h.name, name) {
+            return .Some(h.value.clone())
+        }
+    }
+    .None
+}
+
+/// Strips surrounding `[` `]` from a bracketed IPv6 literal, otherwise returns `host` unchanged.
+priv fn unbracket_host(host: str) -> str {
+    let n: u64 = host.len()
+    if n > 2u64 && host.byte(0u64) == '[' && host.byte(n - 1u64) == ']' {
+        host[1u64..(n - 1u64)].clone()
+    } else {
+        host.clone()
+    }
+}
+
+/// Whether `host` is an explicit loopback host: `localhost`, canonical IPv4 `127.0.0.0/8`,
+/// or canonical IPv6 `[::1]` / `::1`.
+pub fn is_loopback_host(host: str) -> bool {
+    let lower: str = ascii_lower(host)
+    if lower == "localhost" {
+        return true
+    }
+    let bare: str = unbracket_host(lower)
+    let ip = std.sys.IpAddr.parse(bare) ?? return false
+    match ip {
+        .V4(v) => v.bits() >> 24u32 == 127u32,
+        .V6(v) => v == std.sys.Ipv6Addr.LOCALHOST,
+    }
+}
+
+/// Whether `s[from..to]` is all ASCII decimal digits or `0x` followed by ASCII hex digits.
+priv fn is_numeric_or_hex_label(bs: [u8], from: u64, to: u64) -> bool {
+    if from >= to {
+        return false
+    }
+    if to - from >= 3u64 && bs[from] == '0' && (bs[from + 1u64] == 'x' || bs[from + 1u64] == 'X') {
+        for i in (from + 2u64)..to {
+            let c: u8 = bs[i]
+            let is_hex: bool = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+            if !is_hex {
+                return false
+            }
+        }
+        return true
+    }
+    for i in from..to {
+        if bs[i] < '0' || bs[i] > '9' {
+            return false
+        }
+    }
+    true
+}
+
+/// Validates a normalized lowercase host: canonical IPv4, canonical bracketed IPv6,
+/// or RFC 1123 DNS hostname (rejecting trailing dots, empty labels, non-canonical IP literals,
+/// and all-numeric TLDs).
+priv fn is_valid_host(host: str) -> bool {
+    let bs: [u8] = host
+    let n: u64 = bs.len()
+    if n == 0u64 || n > 253u64 {
+        return false
+    }
+    if bs[0u64] == '[' {
+        if n < 4u64 || bs[n - 1u64] != ']' {
+            return false
+        }
+        return (try std.sys.Ipv6Addr.parse(host[1..(n - 1)].clone())).is_ok()
+    }
+    if (try std.sys.Ipv4Addr.parse(host)).is_ok() { return true }
+    // Reject non-canonical numeric/hex IPv4 encodings (e.g. `127.1`, `0x7f000001`, `2130706433`).
+    let labels: u64 = 0u64
+    let all_numeric: bool = true
+    let last_all_digits: bool = false
+    let pos: u64 = 0u64
+    while pos < n {
+        let dot: u64 = pos
+        while dot < n && bs[dot] != '.' {
+            dot += 1u64
+        }
+        let label_len: u64 = dot - pos
+        if label_len == 0u64 || label_len > 63u64 {
+            return false
+        }
+        let only_digits: bool = true
+        for i in pos..dot {
+            let c: u8 = bs[i]
+            let is_digit: bool = c >= '0' && c <= '9'
+            let is_alpha: bool = c >= 'a' && c <= 'z'
+            if !is_digit && !is_alpha && c != '-' {
+                return false
+            }
+            if c == '-' && (i == pos || i + 1u64 == dot) {
+                return false
+            }
+            if !is_digit {
+                only_digits = false
+            }
+        }
+        if !is_numeric_or_hex_label(bs, pos, dot) {
+            all_numeric = false
+        }
+        last_all_digits = only_digits
+        labels += 1u64
+        if dot == n {
+            break
+        }
+        if dot + 1u64 == n {
+            // Trailing dot is not permitted in canonical origin endpoints.
+            return false
+        }
+        pos = dot + 1u64
+    }
+    if labels == 0u64 || all_numeric || last_all_digits {
+        return false
+    }
+    true
+}
+
+/// Validates that any explicit port suffix in `authority` consists solely of canonical ASCII
+/// digits (`1..=65535`, no leading zero, no empty `:` suffix).
+priv fn authority_port_syntax_ok(authority: str) -> bool {
+    let bs: [u8] = authority
+    let n: u64 = bs.len()
+    if n == 0u64 {
+        return false
+    }
+    let port_colon: Option<u64> = if bs[0u64] == '[' {
+        let close: u64 = try {
+            authority.find("]")?
+        } catch {
+            NotFound {} => return false,
+        }
+        if close + 1u64 == n {
+            .None
+        } else if bs[close + 1u64] == ':' {
+            .Some(close + 1u64)
+        } else {
+            return false
+        }
+    } else {
+        let found: Result<u64, NotFound> = try authority.find(":")
+        match found {
+            .Ok(idx) => .Some(idx),
+            .Err(_) => .None,
+        }
+    }
+    let .Some(colon) = port_colon else {
+        return true
+    }
+    let p_start: u64 = colon + 1u64
+    if p_start >= n || n - p_start > 5u64 {
+        return false
+    }
+    if bs[p_start] == '0' {
+        return false
+    }
+    for i in p_start..n {
+        if bs[i] < '0' || bs[i] > '9' {
+            return false
+        }
+    }
+    true
+}
+
+/// Parses and validates an origin-only AWS endpoint URL (`scheme://host[:port]`).
+///
+/// Rejects empty strings, paths (including trailing `/`), queries, fragments, userinfo,
+/// whitespace/control bytes, invalid ports, non-canonical hosts, and any `http://` endpoint
+/// whose host is not an explicit loopback address (`localhost`, `127.0.0.0/8`, `[::1]`).
+pub fn parse_endpoint(raw: str) -> Endpoint fails { Error } {
+    if raw.is_empty() {
+        fail Error.Config { detail: "endpoint URL must not be empty" }
+    }
+    let sep: u64 = try {
+        raw.find("://")?
+    } catch {
+        NotFound {} => fail Error.Config { detail: "endpoint URL must include http:// or https:// scheme" },
+    }
+    let scheme_raw: str = raw[0u64..sep].clone()
+    let scheme: Scheme = if ascii_eq_ignore_case(scheme_raw, "https") {
+        Scheme.Https
+    } else if ascii_eq_ignore_case(scheme_raw, "http") {
+        Scheme.Http
+    } else {
+        fail Error.Config { detail: "endpoint URL scheme must be https or loopback http" }
+    }
+    let authority: str = raw[(sep + 3u64)..raw.len()].clone()
+    if authority.is_empty() {
+        fail Error.Config { detail: "endpoint URL is missing host" }
+    }
+    let ab: [u8] = authority
+    for i in 0..ab.len() {
+        let c: u8 = ab[i]
+        if c <= 32u8 || c >= 127u8 || c == '/' || c == '?' || c == '#' || c == '@' || c == '\\' {
+            fail Error.Config { detail: "endpoint URL must be origin-only (scheme://host[:port]) without path, query, fragment, or userinfo" }
+        }
+    }
+    if !authority_port_syntax_ok(authority) {
+        fail Error.Config { detail: "endpoint URL has invalid port" }
+    }
+    let default_p: u16 = if scheme is .Https { 443 } else { 80 }
+    let end = if authority.starts_with("[") {
+        (authority.find("]") ?? fail Error.Config { detail: "invalid IPv6 host" }) + 1
+    } else {
+        authority.find(":") ?? authority.len()
+    }
+    let host = ascii_lower(authority[0..end].clone())
+    let port = default_p
+    if end < authority.len() {
+        let n = std.num.parse_u64(authority[(end + 1)..authority.len()].clone()) ?? fail Error.Config { detail: "invalid port" }
+        if n == 0 || n > 65535 { fail Error.Config { detail: "invalid port" } }
+        port = n.to_u16()
+    }
+    if !is_valid_host(host) {
+        fail Error.Config { detail: "endpoint URL has invalid host" }
+    }
+    let loopback: bool = is_loopback_host(host)
+    if scheme is Scheme.Http && !loopback {
+        fail Error.Config { detail: "plain http:// endpoint is only allowed for explicit loopback hosts" }
+    }
+    let host_header: str = if port == default_p {
+        host.clone()
+    } else {
+        "$host:$port"
+    }
+    let scheme_prefix: str = if scheme is Scheme.Https { "https://" } else { "http://" }
+    let origin: str = "$scheme_prefix$host_header"
+    Endpoint {
+        scheme,
+        host,
+        port,
+        origin,
+        host_header,
+        loopback,
+    }
+}
+
+/// Resolve the standard regional origin. Only registered service labels are accepted.
+pub fn default_endpoint(service_name: str, r#region: str) -> str fails { Error } {
+    if !is_valid_region(r#region) { fail Error.Config { detail: "invalid AWS region" } }
+    match service_name {
+        "s3" | "dynamodb" | "ec2" | "lambda" => "https://$service_name.${r#region}.amazonaws.com",
+        _ => fail Error.Config { detail: "unsupported AWS service" },
+    }
+}
+
+pub fn resolve_endpoint(cfg: Config, service_name: str) -> Endpoint fails { Error } {
+    let origin = default_endpoint(service_name, cfg.r#region)?
+    let custom = match service_name {
+        "s3" => cfg.s3_endpoint.clone(),
+        "dynamodb" => cfg.dynamodb_endpoint.clone(),
+        "ec2" => cfg.ec2_endpoint.clone(),
+        _ => cfg.lambda_endpoint.clone(),
+    }
+    parse_endpoint(if custom.is_empty() { origin } else { custom })?
+}
+
+/// Validates static transport settings in `cfg` (`r#region`, `max_attempts`, `timeout_ms`).
+pub fn validate_config(cfg: Config) fails { Error } {
+    if !is_valid_region(cfg.r#region) {
+        fail Error.Config { detail: "invalid AWS region" }
+    }
+    if cfg.max_attempts == 0u64 {
+        fail Error.Config { detail: "max_attempts must be at least 1" }
+    }
+    if cfg.timeout_ms == 0u64 {
+        fail Error.Config { detail: "timeout_ms must be greater than 0" }
+    }
+    for origin in [cfg.s3_endpoint.clone(), cfg.dynamodb_endpoint.clone(), cfg.ec2_endpoint.clone(), cfg.lambda_endpoint.clone()] {
+        if !origin.is_empty() { let _ = parse_endpoint(origin)? }
+    }
+}

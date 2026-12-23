@@ -1,0 +1,325 @@
+namespace dynamodb
+
+/// AWS SigV4 signing service name for DynamoDB.
+pub const SERVICE_NAME: str = "dynamodb"
+
+/// AWS JSON 1.0 media type required by DynamoDB.
+pub const CONTENT_TYPE: str = "application/x-amz-json-1.0"
+
+/// `X-Amz-Target` prefix for DynamoDB API version `20120810`.
+pub const TARGET_PREFIX: str = "DynamoDB_20120810."
+
+/// Normalized error code for failed conditional writes and updates.
+pub const ERR_CONDITIONAL_CHECK_FAILED: str = "ConditionalCheckFailedException"
+
+/// Normalized error code for canceled DynamoDB transactions.
+pub const ERR_TRANSACTION_CANCELED: str = "TransactionCanceledException"
+
+/// Normalized error code for conflicting concurrent transactions.
+pub const ERR_TRANSACTION_CONFLICT: str = "TransactionConflictException"
+
+/// Normalized error code for missing table or index resources.
+pub const ERR_RESOURCE_NOT_FOUND: str = "ResourceNotFoundException"
+
+/// Normalized error code for exceeded table or index provisioned throughput.
+pub const ERR_PROVISIONED_THROUGHPUT_EXCEEDED: str = "ProvisionedThroughputExceededException"
+
+/// Normalized error code for account/region request limit throttling.
+pub const ERR_REQUEST_LIMIT_EXCEEDED: str = "RequestLimitExceeded"
+
+/// Normalized error code for generic DynamoDB throttling.
+pub const ERR_THROTTLING: str = "ThrottlingException"
+
+/// Normalized error code for invalid DynamoDB request parameters or expressions.
+pub const ERR_VALIDATION: str = "ValidationException"
+
+/// Normalized error code for item collection size limit errors.
+pub const ERR_ITEM_COLLECTION_SIZE_LIMIT_EXCEEDED: str = "ItemCollectionSizeLimitExceededException"
+
+/// Normalized error code for DynamoDB internal server errors.
+pub const ERR_INTERNAL_SERVER_ERROR: str = "InternalServerError"
+
+/// Typed DynamoDB attribute value covering all DynamoDB JSON 1.0 wire types.
+@derive(Eq)
+pub enum AttributeValue {
+    /// String (`"S"`).
+    S(str)
+    /// Number in exact DynamoDB decimal string form (`"N"`).
+    N(str)
+    /// Binary payload, base64-encoded on the wire (`"B"`).
+    B(Vec<u8>)
+    /// Boolean (`"BOOL"`).
+    Bool(bool)
+    /// Null (`"NULL": true`).
+    Null
+    /// Non-empty set of unique strings (`"SS"`).
+    Ss(Vec<str>)
+    /// Non-empty set of unique decimal number strings (`"NS"`).
+    Ns(Vec<str>)
+    /// Non-empty set of unique binary payloads (`"BS"`).
+    Bs(Vec<Vec<u8>>)
+    /// Ordered list of heterogeneous attribute values (`"L"`).
+    L(Vec<AttributeValue>)
+    /// Map of attribute names to attribute values (`"M"`).
+    M(Map<str, AttributeValue>)
+}
+
+/// Constructs a string (`S`) attribute value.
+pub fn AttributeValue.s(value: str) -> AttributeValue {
+    .S(value.clone())
+}
+
+/// Constructs a number (`N`) attribute value from canonical decimal text.
+pub fn AttributeValue.n(value: str) -> AttributeValue {
+    .N(value.clone())
+}
+
+/// Constructs a number (`N`) attribute value from an unsigned 64-bit integer.
+pub fn AttributeValue.n_u64(value: u64) -> AttributeValue {
+    let text: str = ""
+    std.text.push_u64(mut text, value)
+    .N(text)
+}
+
+/// Constructs a number (`N`) attribute value from a signed 64-bit integer.
+pub fn AttributeValue.n_i64(value: i64) -> AttributeValue {
+    let text: str = ""
+    std.text.push_i64(mut text, value)
+    .N(text)
+}
+
+/// Constructs a binary (`B`) attribute value.
+pub fn AttributeValue.b(move value: Vec<u8>) -> AttributeValue {
+    .B(move value)
+}
+
+/// Constructs a boolean (`BOOL`) attribute value.
+pub fn AttributeValue.bool(value: bool) -> AttributeValue {
+    .Bool(value)
+}
+
+/// Constructs a null (`NULL`) attribute value.
+pub fn AttributeValue.null() -> AttributeValue {
+    .Null
+}
+
+/// Constructs a string set (`SS`) attribute value.
+pub fn AttributeValue.ss(move values: Vec<str>) -> AttributeValue {
+    .Ss(move values)
+}
+
+/// Constructs a number set (`NS`) attribute value.
+pub fn AttributeValue.ns(move values: Vec<str>) -> AttributeValue {
+    .Ns(move values)
+}
+
+/// Constructs a binary set (`BS`) attribute value.
+pub fn AttributeValue.bs(move values: Vec<Vec<u8>>) -> AttributeValue {
+    .Bs(move values)
+}
+
+/// Constructs a list (`L`) attribute value.
+pub fn AttributeValue.l(move items: Vec<AttributeValue>) -> AttributeValue {
+    .L(move items)
+}
+
+/// Constructs a map (`M`) attribute value.
+pub fn AttributeValue.m(move fields: Map<str, AttributeValue>) -> AttributeValue {
+    .M(move fields)
+}
+
+/// Extracts the string payload if this value is `AttributeValue.S`.
+pub fn AttributeValue.as_s(v: AttributeValue) -> Option<str> {
+    match v {
+        .S(s) => .Some(s.clone()),
+        _ => .None,
+    }
+}
+
+/// Extracts the raw decimal number text if this value is `AttributeValue.N`.
+pub fn AttributeValue.as_n(v: AttributeValue) -> Option<str> {
+    match v {
+        .N(n) => .Some(n.clone()),
+        _ => .None,
+    }
+}
+
+/// Parses an unsigned 64-bit integer if this value is a valid `AttributeValue.N`.
+pub fn AttributeValue.as_u64(v: AttributeValue) -> Option<u64> {
+    match v {
+        .N(n) => {
+            try {
+                .Some(std.num.parse_u64(n)?)
+            } catch {
+                std.Malformed { .. } => .None,
+                std.Overflow { .. } => .None,
+            }
+        },
+        _ => .None,
+    }
+}
+
+/// Parses a signed 64-bit integer if this value is a valid `AttributeValue.N`.
+pub fn AttributeValue.as_i64(v: AttributeValue) -> Option<i64> {
+    match v {
+        .N(n) => {
+            try {
+                .Some(std.num.parse_i64(n)?)
+            } catch {
+                std.Malformed { .. } => .None,
+                std.Overflow { .. } => .None,
+            }
+        },
+        _ => .None,
+    }
+}
+
+/// Extracts the binary payload if this value is `AttributeValue.B`.
+pub fn AttributeValue.as_b(v: AttributeValue) -> Option<Vec<u8>> {
+    match v {
+        .B(bs) => .Some(bs.clone()),
+        _ => .None,
+    }
+}
+
+/// Extracts the boolean payload if this value is `AttributeValue.Bool`.
+pub fn AttributeValue.as_bool(v: AttributeValue) -> Option<bool> {
+    match v {
+        .Bool(b) => .Some(b),
+        _ => .None,
+    }
+}
+
+/// Returns `true` when this value is `AttributeValue.Null`.
+pub fn AttributeValue.is_null(v: AttributeValue) -> bool {
+    v is .Null
+}
+
+/// Extracts the string set if this value is `AttributeValue.Ss`.
+pub fn AttributeValue.as_ss(v: AttributeValue) -> Option<Vec<str>> {
+    match v {
+        .Ss(xs) => .Some(xs.clone()),
+        _ => .None,
+    }
+}
+
+/// Extracts the number set if this value is `AttributeValue.Ns`.
+pub fn AttributeValue.as_ns(v: AttributeValue) -> Option<Vec<str>> {
+    match v {
+        .Ns(xs) => .Some(xs.clone()),
+        _ => .None,
+    }
+}
+
+/// Extracts the binary set if this value is `AttributeValue.Bs`.
+pub fn AttributeValue.as_bs(v: AttributeValue) -> Option<Vec<Vec<u8>>> {
+    match v {
+        .Bs(xs) => .Some(xs.clone()),
+        _ => .None,
+    }
+}
+
+/// Extracts the list elements if this value is `AttributeValue.L`.
+pub fn AttributeValue.as_l(v: AttributeValue) -> Option<Vec<AttributeValue>> {
+    match v {
+        .L(xs) => .Some(xs.clone()),
+        _ => .None,
+    }
+}
+
+/// Extracts the map entries if this value is `AttributeValue.M`.
+pub fn AttributeValue.as_m(v: AttributeValue) -> Option<Map<str, AttributeValue>> {
+    match v {
+        .M(m) => .Some(m.clone()),
+        _ => .None,
+    }
+}
+
+/// Controls the level of detail returned for consumed capacity metadata.
+@derive(Copy, Eq, Show)
+pub enum ReturnConsumedCapacity {
+    Indexes
+    Total
+    None
+}
+
+/// Controls which item attributes are returned by write operations.
+@derive(Copy, Eq, Show)
+pub enum ReturnValue {
+    None
+    AllOld
+    UpdatedOld
+    AllNew
+    UpdatedNew
+}
+
+/// Controls whether item collection metrics are returned by write operations.
+@derive(Copy, Eq, Show)
+pub enum ReturnItemCollectionMetrics {
+    Size
+    None
+}
+
+/// Controls whether an item's existing attributes are included in a failed condition error.
+@derive(Copy, Eq, Show)
+pub enum ReturnValuesOnConditionCheckFailure {
+    AllOld
+    None
+}
+
+/// Consumed capacity summary returned optionally by DynamoDB operations.
+@derive(Eq, Show)
+pub struct ConsumedCapacity {
+    pub table_name: Option<str> = .None
+    pub capacity_units: Option<f64> = .None
+    pub read_capacity_units: Option<f64> = .None
+    pub write_capacity_units: Option<f64> = .None
+}
+
+/// Input parameters for DynamoDB `GetItem`.
+@derive(Eq)
+pub struct GetItemInput {
+    pub table_name: str
+    pub key: Map<str, AttributeValue>
+    pub consistent_read: bool = false
+    pub projection_expression: Option<str> = .None
+    pub expression_attribute_names: Map<str, str> = Map.new()
+    pub return_consumed_capacity: Option<ReturnConsumedCapacity> = .None
+}
+
+/// Output returned by DynamoDB `GetItem`.
+@derive(Eq)
+pub struct GetItemOutput {
+    pub item: Option<Map<str, AttributeValue>> = .None
+    pub consumed_capacity: Option<ConsumedCapacity> = .None
+}
+
+/// Input parameters for DynamoDB `PutItem`.
+@derive(Eq)
+pub struct PutItemInput {
+    pub table_name: str
+    pub item: Map<str, AttributeValue>
+    pub condition_expression: Option<str> = .None
+    pub expression_attribute_names: Map<str, str> = Map.new()
+    pub expression_attribute_values: Map<str, AttributeValue> = Map.new()
+    pub return_values: Option<ReturnValue> = .None
+    pub return_consumed_capacity: Option<ReturnConsumedCapacity> = .None
+    pub return_item_collection_metrics: Option<ReturnItemCollectionMetrics> = .None
+    pub return_values_on_condition_check_failure: Option<ReturnValuesOnConditionCheckFailure> = .None
+}
+
+/// Output returned by DynamoDB `PutItem`.
+@derive(Eq)
+pub struct PutItemOutput {
+    pub attributes: Option<Map<str, AttributeValue>> = .None
+    pub consumed_capacity: Option<ConsumedCapacity> = .None
+}
+
+/// Core DynamoDB key-value client service.
+///
+/// Kept minimal (`get_item` and `put_item`) so downstream consumers such as `storage`
+/// can mock only these two operations. Additional DynamoDB APIs live on [[ExtendedClient]].
+pub shareable service Client {
+    fn get_item(input: GetItemInput) -> GetItemOutput fails { aws.Error }
+    fn put_item(input: PutItemInput) -> PutItemOutput fails { aws.Error }
+}
