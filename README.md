@@ -1,11 +1,24 @@
-<img src="assets/icon.svg" width="56" height="56" alt="">
+<img src="assets/blood-aws.png" width="88" alt="">
 
 # blood-aws
 
-A Blood SDK for DynamoDB, S3, EC2 and Lambda. The initial package version is
-**0.1.0**. Each service has typed inputs, outputs and a Blood service. The
-composition root supplies `aws.Transport`. No client selects a backend or falls
-back to another one.
+A typed AWS SDK for Blood. Version **0.1.0** supports **19 operations across 4 services**.
+
+## Supported operations
+
+| Service | Operations |
+| --- | --- |
+| [DynamoDB](aws/dynamodb) | GetItem, PutItem, UpdateItem, DeleteItem, Query, Scan, BatchWriteItem, TransactGetItems, TransactWriteItems |
+| [EC2](aws/ec2) | DescribeInstances, RunInstances, TerminateInstances |
+| [Lambda](aws/lambda) | Invoke, ListFunctions |
+| [S3](aws/s3) | GetObject, PutObject, ListObjectsV2, DeleteObject, DeleteObjects |
+
+See [client layers and pagination](#client-layers-and-pagination) for usage details.
+
+## Backends
+
+Choose one `aws.Transport` layer at the composition root. All service calls
+stay the same. Backends never switch automatically.
 
 | Backend | Use | What the application brings in |
 | --- | --- | --- |
@@ -188,16 +201,16 @@ typed service and layer over `aws.Transport`, and add request, response,
 pagination and retry cases. Leave application ownership, leases, resource
 provisioning and reconciliation in consumers. See [source acknowledgements](THIRD-PARTY-NOTICES.md).
 
-## Supported operations
+## Client layers and pagination
 
-| Service and layer | Operations | Details |
-| --- | --- | --- |
-| [DynamoDB](aws/dynamodb) `dynamodb.Live()` | GetItem, PutItem | Typed attribute values, expressions, consistent reads and conditional writes |
-| `dynamodb.ExtendedLive()` | UpdateItem, DeleteItem, Query, Scan, BatchWriteItem, TransactGetItems, TransactWriteItems | Inspect unprocessed batch writes even on success |
-| `dynamodb.TransactionsLive()` | Transactional write with a stable client token | Preserves ordered cancellation reasons and returned items in `dynamodb.Canceled` |
-| [S3](aws/s3) `s3.Live()` | GetObject, PutObject, ListObjectsV2, DeleteObject, DeleteObjects | Path-style addressing, binary data, strict byte ranges and per-object delete failures |
-| [EC2](aws/ec2) `ec2.Live()` | DescribeInstances, RunInstances, TerminateInstances | Query API, filters, XML responses and launch-template launches with optional networking overrides |
-| [Lambda](aws/lambda) `lambda.Live()` | Invoke, ListFunctions | Synchronous, asynchronous and dry-run invocations. Check `function_error` even on HTTP 200 |
+| Layer | Details |
+| --- | --- |
+| `dynamodb.Live()` | GetItem and PutItem with typed attributes, expressions, consistent reads and conditional writes |
+| `dynamodb.ExtendedLive()` | All other DynamoDB operations. Inspect unprocessed batch writes even on success |
+| `dynamodb.TransactionsLive()` | Wraps TransactWriteItems with a stable client token and preserves ordered cancellation reasons and returned items in `dynamodb.Canceled` |
+| `ec2.Live()` | Query API, filters, XML responses and launch-template launches with optional networking overrides |
+| `lambda.Live()` | Synchronous, asynchronous and dry-run invocations. Check `function_error` even on HTTP 200 |
+| `s3.Live()` | Path-style addressing, binary data, strict byte ranges and per-object delete failures |
 
 Page calls fetch one page. Pass `last_evaluated_key` to `exclusive_start_key`
 for Query and Scan, `next_continuation_token` to `continuation_token` for S3,
