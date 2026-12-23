@@ -4,6 +4,105 @@
 
 A typed AWS SDK for Blood. Version **0.1.0** supports **19 operations across 4 services**.
 
+## Install in another project
+
+Run these commands from the directory containing your application's
+`package.blood`. Blood fetches the packages directly from the public GitHub
+repository. Use the same release for every package.
+
+### 1. Add the core and your service clients
+
+Start with the shared types and transport interface.
+
+```sh
+sdk=github:hsyntax/blood-aws@v0.1.0
+blood pkg add "$sdk" --name aws --path aws/core
+```
+
+In the same shell, run only the lines for the [services](#supported-operations)
+your application uses.
+
+```sh
+blood pkg add "$sdk" --path aws/s3
+blood pkg add "$sdk" --path aws/dynamodb
+blood pkg add "$sdk" --path aws/ec2
+blood pkg add "$sdk" --path aws/lambda
+```
+
+For `dynamodb.TransactionsLive()`, append `--caps Clock,Random` to the
+DynamoDB command. S3 and EC2 pull in the XML parser automatically.
+
+### 2. Add a backend
+
+**For live AWS calls, use curl.** Install the libcurl development headers
+with [AWS SigV4 support](https://curl.se/libcurl/c/CURLOPT_AWS_SIGV4.html)
+on the build machine (`libcurl4-openssl-dev` on Ubuntu). The SDK was tested
+with Blood 0.0.19, Clang 18 and libcurl 8.5 on Linux x86-64.
+
+```sh
+blood pkg add "$sdk" --name aws.runtime --path aws/runtime --caps Env,Clock,Random,Scheduler
+blood pkg add "$sdk" --name aws.curl --path aws/curl --caps Env,Clock,Random,Scheduler --allow-ffi
+```
+
+**For offline tests**, add the mock to your test dependencies. A mock-only
+project can skip both live packages and libcurl. Omit `--test` if the mock
+is used outside tests.
+
+```sh
+blood pkg add "$sdk" --name aws.mock --path aws/mock --test
+```
+
+<details>
+<summary>Experimental pure Blood backend (unaudited, for testing only)</summary>
+
+Use `aws.runtime` and `aws.native` together. Add the following entries to
+`deps` in `package.blood` in place of the curl installation commands.
+
+```blood
+Dep { name: "aws.runtime", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.1.0", path: "aws/runtime" },
+    caps: [.Env, .Clock, .Random, .Scheduler] }
+Dep { name: "aws.native", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.1.0", path: "aws/native" },
+    caps: [.Env, .Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+```
+
+Merge these grants into `workspace.blood` at the workspace root, or into
+`package.blood` for a standalone package.
+
+```blood
+grants: [
+    Grant { via: ["aws.native", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    Grant { via: ["aws.native", "http", "schedule"], caps: [.Clock] }
+    Grant { via: ["aws.native", "http", "tls"], caps: [.Fs] }
+    Grant { via: ["aws.native", "http", "tls.io"], caps: [.Fs, .Net] }
+]
+```
+
+</details>
+
+### 3. Lock dependencies and wire the layers
+
+Run `blood pkg lock` at the project root. Commit the changed manifests and
+`package.lock`. Other machines can then run `blood pkg fetch` to install the
+locked versions. With Blood Boiler, populate the worker's package cache
+and install any required headers there.
+
+- **Curl** — At the application root, provide `std.sys.Host` and `aws.curl.Raw`.
+  Read `cfg` with `aws.runtime.from_env()?` and `env` with
+  `aws.runtime.capture_credential_env()`. In the inner scope, provide
+  `aws.runtime.Settings.Fixed(cfg, env)`, `aws.curl.Backend` and the
+  [client layers](#client-layers-and-pagination) you installed.
+- **Mock** — Provide `aws.mock.Backend(replies)` and the same client layers.
+  Supply one `Result<aws.Response, aws.Error>` per logical call. The recorder
+  captures unsigned request bodies, so use synthetic data.
+- **Native** — Use the curl setup with `aws.native.Backend` in the inner
+  scope and omit `aws.curl.Raw` and the FFI permission.
+
+Keep the live backend scope open across calls to reuse connections and
+credentials. Application functions declare the typed service they need
+and propagate `aws.Error`. For live calls, set `AWS_REGION` and provide
+[credentials](#configuration-credentials-and-failure-handling) at runtime.
+Never put AWS secrets in manifests or compiler arguments.
+
 ## Supported operations
 
 | Service | Operations |
@@ -30,146 +129,6 @@ stay the same. Backends never switch automatically.
 implementations are pre-alpha and unaudited. Use synthetic or disposable test
 credentials. The curl backend delegates signing and HTTPS to libcurl. The SDK
 itself is new and has not had an independent security audit.
-
-## Quick start
-
-The workspace was tested on Linux x86-64 with Blood 0.0.19 (compiler
-`1cb0c024`, store `84dcf744`) and Clang 18. The native package pins Blood HTTP
-to a compatible source revision. Keep [package.lock](package.lock) with the
-workspace. For the curl example and the full suite, install libcurl headers and
-a library with [CURLOPT_AWS_SIGV4](https://curl.se/libcurl/c/CURLOPT_AWS_SIGV4.html)
-support. The tested remote worker used libcurl 8.5. On Ubuntu the development
-package is `libcurl4-openssl-dev`.
-
-From the checkout root, run the offline example first.
-
-```sh
-blood pkg fetch
-blood run mockdemo.main
-```
-
-It prints `Functions on first page: 0`. The live examples run the same
-[application function](examples/common/sample.blood) with a real Lambda
-ListFunctions request limited to one result. They print a count and never
-invoke the functions they find.
-
-```sh
-# Use a shell with temporary AWS credentials and lambda:ListFunctions.
-export AWS_REGION=us-west-2
-blood run curldemo.main
-
-# In a disposable test environment only
-blood run nativedemo.main
-```
-
-If you use Blood Boiler, install the curl headers on the build worker and
-populate its Blood package cache using `blood pkg fetch`. Run live tests with
-the returned binaries on the credentialed client. Never put AWS secrets in
-a project file or compiler arguments.
-
-## Install in another project
-
-The repository is a [Blood workspace](workspace.blood). Fetch packages from
-the same Git commit using their individual paths. Use the URL of your clone
-and a full commit SHA in place of the placeholders below. No public registry,
-repository URL or published tag is assumed. A local Git checkout also works
-with a `file:///absolute/path/to/blood-aws` URL and
-`BLOOD_PKG_ALLOW_LOCAL=1` for local sibling resolution.
-
-For a minimal Lambda application using curl, put these dependencies in
-`package.blood` and run `blood pkg lock`. Commit the resulting lockfile.
-
-```blood
-Package {
-    name: "consumer"
-    entry: "consumer.main"
-    deps: [
-        Dep { name: "aws", source: .Git { url: "REPO_URL", rev: "COMMIT_SHA", path: "aws/core" } }
-        Dep { name: "lambda", source: .Git { url: "REPO_URL", rev: "COMMIT_SHA", path: "aws/lambda" } }
-        Dep { name: "aws.runtime", source: .Git { url: "REPO_URL", rev: "COMMIT_SHA", path: "aws/runtime" },
-            caps: [.Env, .Clock, .Random, .Scheduler] }
-        Dep { name: "aws.curl", source: .Git { url: "REPO_URL", rev: "COMMIT_SHA", path: "aws/curl" },
-            caps: [.Env, .Clock, .Random, .Scheduler], allow_ffi: true }
-    ]
-}
-```
-
-Choose the client dependencies you need from `aws/s3`, `aws/dynamodb`,
-`aws/ec2` and `aws/lambda`, using their directory names as package names.
-S3 and EC2 pull in Blood XML. Add `caps: [.Clock, .Random]` to the DynamoDB
-dependency when using its optional transaction retry layer.
-
-- **Mock** uses `aws`, your clients and `aws.mock` from `aws/mock`. Omit the
-  live runtime and both HTTP backends. The mock requires no capability grants.
-- **Native** uses `aws`, your clients, `aws.runtime` and `aws.native` from
-  `aws/native`. Grant `aws.native` the capabilities
-  `[.Env, .Clock, .Fs, .Net, .Process, .Random, .Scheduler]`. Remove the curl
-  dependency and FFI permission. Add the following grants to the root
-  workspace, or to the root package if there is no workspace.
-
-```blood
-grants: [
-    Grant { via: ["aws.native", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-    Grant { via: ["aws.native", "http", "schedule"], caps: [.Clock] }
-    Grant { via: ["aws.native", "http", "tls"], caps: [.Fs] }
-    Grant { via: ["aws.native", "http", "tls.io"], caps: [.Fs, .Net] }
-]
-```
-
-[The installation test](tests/install.sh) creates fresh consumers for all
-three choices, resolves each dependency tree from a temporary Git tag and builds
-each executable. Its generated manifests are complete working examples.
-
-## Supply a backend at the root
-
-This is a complete `main.blood` for the curl manifest. The application depends
-only on the typed Lambda service. Keep the outer scope alive across calls so
-connections and refreshed credentials can be reused.
-
-```blood
-namespace consumer
-
-priv fn first_page() -> lambda.ListFunctionsOutput needs { lambda.Client } fails { aws.Error } {
-    lambda.Client.list_functions(lambda.ListFunctionsInput { max_items: .Some(1) })?
-}
-
-pub fn main() fails { aws.Error } {
-    provide { std.sys.Host, aws.curl.Raw } {
-        let cfg = aws.runtime.from_env()?
-        let env = aws.runtime.capture_credential_env()
-        provide { aws.runtime.Settings.Fixed(cfg, env), aws.curl.Backend, lambda.Live() } {
-            let page = first_page()?
-            std.sys.Stdio.eprintln("Functions on first page: ${page.functions.len()}")
-        }
-    }
-}
-```
-
-The backend selection is one provider in the inner `provide`. Change
-`aws.curl.Backend` to `aws.native.Backend` for native. Blood separately requires
-the root to authorize the curl extern service `aws.curl.Raw` and the manifest
-to opt into FFI. Remove those curl-only permissions when switching away.
-The [curl](examples/curl/main.blood) and [native](examples/native/main.blood)
-roots also demonstrate explicit lower-level wiring for loopback tests.
-
-For an offline test of the same `first_page`, only the scripted provider and
-client layer are needed. The [mock example](examples/mock/main.blood) also
-demonstrates binary responses and service errors.
-
-```blood
-test "empty function page" {
-    provide { aws.mock.Backend([aws.mock.text(200, r#"{"Functions":[]}"#)]), lambda.Live() } {
-        assert first_page()?.functions.is_empty()
-        assert aws.mock.Recorder.requests()[0].method == "GET"
-        assert aws.mock.Recorder.remaining() == 0
-    }
-}
-```
-
-The script consumes one `Result<aws.Response, aws.Error>` per logical call.
-Unexpected calls fail with `aws.Error.Transport`. The recorder captures unsigned
-requests including bodies, so use synthetic data. Tests of signing and
-per-attempt retries use the real transports against loopback.
 
 ## Architecture
 
@@ -203,14 +162,14 @@ provisioning and reconciliation in consumers. See [source acknowledgements](THIR
 
 ## Client layers and pagination
 
-| Layer | Details |
-| --- | --- |
-| `dynamodb.Live()` | GetItem and PutItem with typed attributes, expressions, consistent reads and conditional writes |
-| `dynamodb.ExtendedLive()` | All other DynamoDB operations. Inspect unprocessed batch writes even on success |
-| `dynamodb.TransactionsLive()` | Wraps TransactWriteItems with a stable client token and preserves ordered cancellation reasons and returned items in `dynamodb.Canceled` |
-| `ec2.Live()` | Query API, filters, XML responses and launch-template launches with optional networking overrides |
-| `lambda.Live()` | Synchronous, asynchronous and dry-run invocations. Check `function_error` even on HTTP 200 |
-| `s3.Live()` | Path-style addressing, binary data, strict byte ranges and per-object delete failures |
+| Layer | Service for `needs` | Details |
+| --- | --- | --- |
+| `dynamodb.Live()` | `dynamodb.Client` | GetItem and PutItem with typed attributes, expressions, consistent reads and conditional writes |
+| `dynamodb.ExtendedLive()` | `dynamodb.ExtendedClient` | All other DynamoDB operations. Inspect unprocessed batch writes even on success |
+| `dynamodb.TransactionsLive()` | `dynamodb.Transactions` | Wraps TransactWriteItems with a stable client token and preserves ordered cancellation reasons and returned items in `dynamodb.Canceled` |
+| `ec2.Live()` | `ec2.Client` | Query API, filters, XML responses and launch-template launches with optional networking overrides |
+| `lambda.Live()` | `lambda.Client` | Synchronous, asynchronous and dry-run invocations. Check `function_error` even on HTTP 200 |
+| `s3.Live()` | `s3.Client` | Path-style addressing, binary data, strict byte ranges and per-object delete failures |
 
 Page calls fetch one page. Pass `last_evaluated_key` to `exclusive_start_key`
 for Query and Scan, `next_continuation_token` to `continuation_token` for S3,
@@ -219,24 +178,11 @@ Stop when the cursor is absent. An empty filtered DynamoDB page can still have
 a continuation key. Query and Scan treat a missing or empty `LastEvaluatedKey`
 as the end. Keep the same filters for every page.
 
-```blood
-priv fn count_functions() -> u64 needs { lambda.Client } fails { aws.Error } {
-    let input = lambda.ListFunctionsInput {}
-    let count: u64 = 0
-    loop {
-        let page = lambda.Client.list_functions(input)?
-        count += page.functions.len()
-        if page.next_marker.is_none() { return count }
-        input.marker = page.next_marker
-    }
-}
-```
-
 ## Configuration, credentials and failure handling
 
 - Set `AWS_REGION` or `AWS_DEFAULT_REGION`. The resolver uses regional HTTPS
   origins in the standard AWS partition. Pass raw keys and query values.
-  Use `aws.Config.default_for_region("us-west-2")` for explicit configuration.
+  Use `aws.Config.default_for_region` for explicit configuration.
 - The default provider uses the captured `AWS_ACCESS_KEY_ID`,
   `AWS_SECRET_ACCESS_KEY` and optional `AWS_SESSION_TOKEN`. This covers Lambda
   execution-role credentials. Partial credentials fail closed. Environment
@@ -256,7 +202,6 @@ priv fn count_functions() -> u64 needs { lambda.Client } fails { aws.Error } {
   Paths, userinfo, queries and fragments are rejected. Cleartext HTTP is
   restricted to explicit loopback hosts, aside from the separate fixed
   metadata origin. The native default reactor blocks private IPs and HTTP.
-  For tests use the example's explicit reactor configuration and dummy keys.
   Both transports disable redirects.
 - `timeout_ms` defaults to 30,000 per call across attempts and backoff.
   Credential retrieval has separate bounded metadata timeouts. A blocking
@@ -284,12 +229,14 @@ automatic cross-region redirects.
 
 ## Verification
 
+Run these checks from the SDK checkout after `blood pkg fetch`.
+
 | Command | Coverage |
 | --- | --- |
 | `blood test` | Offline unit, property, protocol, model and mock conformance tests |
 | `make models` | Run just the eight exhaustive model tests |
-| `blood check` and `blood lint aws/ examples/` | Workspace type checks and SDK lint |
-| `make loopback` | Build all three examples, run mock, verify live transport signatures, bytes, retries, redirects, limits and socket reuse on loopback |
+| `make check` | Workspace type checks and SDK lint |
+| `make loopback` | Check mock behavior and verify live transport signatures, bytes, retries, redirects, limits and socket reuse on loopback |
 | `make interop` | Regenerate all 39 [AWS SDK for Go v2 fixtures](aws/interop) in a temporary directory and compare byte-for-byte |
 | `make install-test` | Build fresh Git consumers and check Linux dynamic linkage |
 | `make bench` | Alternate five rounds of 500 signed, sequential ListFunctions calls per backend after ten warmups per round |
@@ -337,16 +284,12 @@ averages. The harness alternates the backend order between rounds.
 
 ### Opt-in real AWS checks
 
-Build first with `make build`. Use a temporary role with
-`lambda:ListFunctions` and `ec2:DescribeInstances`. Supply an existing bucket
-and table to also test `s3:ListBucket` and `dynamodb:Scan`. The launcher ignores
-endpoint overrides, disables IMDS and requires a session token. Omit
-`--profile` to use temporary credentials already exported in the shell.
-
-```sh
-python3 tests/live.py --profile PROFILE --region us-west-2 \
-    --bucket EXISTING_BUCKET --table EXISTING_TABLE
-```
+Run `make build`, then use `python3 tests/live.py --help` for the available
+options. Use a temporary role with `lambda:ListFunctions` and
+`ec2:DescribeInstances`. Supply an existing bucket and table to also test
+`s3:ListBucket` and `dynamodb:Scan`. The launcher ignores endpoint overrides,
+disables IMDS and requires a session token. Omit `--profile` to use temporary
+credentials already exported in the shell.
 
 The [launcher](tests/live.py) performs reads only, including a count-only scan
 limited to one evaluated item. Requests may incur AWS charges. It defaults to
