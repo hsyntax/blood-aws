@@ -58,7 +58,7 @@ pub fn Canceled.is_transient(c: Canceled) -> bool {
 /// Whether a refused request had no effect and may be sent again with the same token.
 priv fn is_transient_error(err: aws.Error) -> bool {
     match err {
-        aws.Error.Service { code, .. } => is_throttled(err)
+        aws.Error.Service { status, code, .. } if status >= 400 && status < 500 => is_throttled(err)
             || code == ERR_TRANSACTION_CONFLICT
             || code == ERR_TRANSACTION_IN_PROGRESS,
         _ => false,
@@ -114,7 +114,9 @@ priv fn decode_write_response(resp: aws.Response, count: u64) -> WriteOutcome fa
         return .Written(decode_transact_write_items_output(doc)?)
     }
     let err: aws.Error = decode_service_error(resp)
-    if !is_transaction_canceled(err) {
+    // Only a client error can establish a definite cancellation. Even a
+    // cancellation-shaped 5xx leaves the outcome of the writes unknown.
+    if resp.status < 400 || resp.status >= 500 || !is_transaction_canceled(err) {
         return .Refused(err)
     }
     let doc: std.json.Value = try {

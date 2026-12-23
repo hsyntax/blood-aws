@@ -44,14 +44,27 @@ pub shareable service Attempt {
     fn execute(cfg: aws.Config, endpoint: aws.Endpoint, req: aws.Request, creds: aws.Credentials, deadline_ns: u64) -> AttemptOutcome
 }
 
+priv shareable service RequestScope {
+    fn cancelled() -> bool
+}
+
+priv layer CurrentScope: RequestScope {
+    fn cancelled() -> bool { std.tasks.scope_cancelled() }
+}
+
+priv fn stop_reason(deadline_ns: u64) -> Option<aws.Error> needs { RequestScope, std.sys.Clock } {
+    if RequestScope.cancelled() {
+        return .Some(aws.Error.Transport { detail: "request cancelled" })
+    }
+    if std.sys.Clock.now() >= deadline_ns {
+        return .Some(aws.Error.Transport { detail: "request timed out" })
+    }
+    .None
+}
+
 priv fn execute_attempt(cfg: aws.Config, endpoint: aws.Endpoint, req: aws.Request, deadline_ns: u64) -> AttemptOutcome
-    needs { Attempt, aws.CredentialProvider, std.sys.Clock } {
-    if std.tasks.scope_cancelled() {
-        return AttemptOutcome.FatalError { error: aws.Error.Transport { detail: "request cancelled" } }
-    }
-    let .Some(_) = remaining_timeout_ms(std.sys.Clock.now(), deadline_ns) else {
-        return AttemptOutcome.FatalError { error: aws.Error.Transport { detail: "request timed out" } }
-    }
+    needs { RequestScope, Attempt, aws.CredentialProvider, std.sys.Clock } {
+    if stop_reason(deadline_ns) is .Some(error) { return .FatalError { error } }
     let creds: aws.Credentials = try {
         validate_credentials(move aws.CredentialProvider.resolve()?)?
     } catch {
@@ -61,14 +74,16 @@ priv fn execute_attempt(cfg: aws.Config, endpoint: aws.Endpoint, req: aws.Reques
         std.text.zeroize(mut creds.secret_key)
         std.text.zeroize(mut creds.session_token)
     }
+    // Credential providers may block on IMDS or wait for another caller's refresh.
+    if stop_reason(deadline_ns) is .Some(error) { return .FatalError { error } }
     Attempt.execute(cfg, endpoint, req, creds, deadline_ns)
 }
 
 /// Sleeps for `delay_ms` if the remaining deadline allows another attempt after sleeping.
 /// Returns `true` when another attempt should proceed, or `false` if the deadline would be exceeded
 /// or the task scope was cancelled.
-priv fn sleep_before_retry(delay_ms: u64, deadline_ns: u64) -> bool needs { std.sys.Clock } {
-    if std.tasks.scope_cancelled() {
+priv fn sleep_before_retry(delay_ms: u64, deadline_ns: u64) -> bool needs { RequestScope, std.sys.Clock } {
+    if RequestScope.cancelled() {
         return false
     }
     let now_ns: u64 = std.sys.Clock.now()
@@ -84,13 +99,13 @@ priv fn sleep_before_retry(delay_ms: u64, deadline_ns: u64) -> bool needs { std.
         let clamped_ns: u64 = std.num.min<u64>(delay_ns, std.i64.MAX.to_u64())
         std.sys.Clock.sleep(std.time.Duration { ns: clamped_ns.to_i64() })
     }
-    !std.tasks.scope_cancelled() && std.sys.Clock.now() < deadline_ns
+    !RequestScope.cancelled() && std.sys.Clock.now() < deadline_ns
 }
 
 /// Sends an AWS HTTP request with SigV4 signing, streaming response limits, header lowercasing,
 /// bounded timeouts, and safe retries strictly gated on `req.retryable`.
-priv fn send_request(cfg: aws.Config, req: aws.Request) -> aws.Response
-    needs { Attempt, aws.CredentialProvider, std.sys.Clock, std.sys.Random }
+priv fn send_in_scope(cfg: aws.Config, req: aws.Request) -> aws.Response
+    needs { RequestScope, Attempt, aws.CredentialProvider, std.sys.Clock, std.sys.Random }
     fails { aws.Error } {
     aws.validate_config(cfg)?
     aws.validate_request(req)?
@@ -134,6 +149,12 @@ priv fn send_request(cfg: aws.Config, req: aws.Request) -> aws.Response
             },
         }
     }
+}
+
+priv fn send_request(cfg: aws.Config, req: aws.Request) -> aws.Response
+    needs { Attempt, aws.CredentialProvider, std.sys.Clock, std.sys.Random }
+    fails { aws.Error } {
+    provide { CurrentScope } { send_in_scope(cfg, req)? }
 }
 
 pub layer Live(cfg: aws.Config): aws.Transport needs { Attempt, aws.CredentialProvider, std.sys.Clock, std.sys.Random } {

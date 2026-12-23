@@ -1,0 +1,158 @@
+namespace aws.native
+
+// Enumerate all prefixes up to a two-byte limit, including an empty read
+// before each byte. A separate transition exercises the full empty-read guard.
+@derive(Eq, Hash)
+priv struct StreamState {
+    priv prefix: str = ""
+    priv outcome: str = ""
+    priv closed: bool = false
+    priv fault: str = ""
+}
+
+@derive(Copy)
+priv struct StreamModel {}
+
+priv struct StreamProbe {
+    priv cap: http.BodyMintCap
+    priv script: str
+    priv reads: u64 = 0
+    priv closes: u64 = 0
+}
+
+// Drive the production response reader with a single minted handle. Each
+// letter is one http.Client.read_body call (including faults).
+priv layer ProbeClient(move state: Shared<Mutex<StreamProbe>>): http.Client {
+    fn open(_req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let cap = Shared.with_mutex(state) { mut st => st.cap }
+        http.OpenedResponse.new(200, http.ClientHeaders.new(), http.BodyHandle.mint(cap, 0, 1))
+    }
+
+    fn read_body(mut handle: http.BodyHandle, _max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        let op: u8 = Shared.with_mutex(state) { mut st =>
+            if http.BodyHandle.parts(st.cap, handle).is_none() { return 0u8 }
+            let i = st.reads
+            st.reads += 1
+            if st.closes > 0 || i >= st.script.len() { return 0u8 }
+            st.script.byte(i)
+        }
+        if op == 'b' { return http.ClientBodyChunk { data: [1], done: false } }
+        if op == 'e' { return http.ClientBodyChunk { data: [], done: false } }
+        if op == 'd' { return http.ClientBodyChunk { data: [], done: true } }
+        if op == 'f' { return http.ClientBodyChunk { data: [1], done: true } }
+        let kind = if op == 'c' { http.RequestError.Cancelled } else { http.RequestError.BodyRead { detail: "lost" } }
+        fail http.ClientError.Request { method: .Get, url: "", kind }
+    }
+
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } {
+        let cap = Shared.with_mutex(state) { mut st => st.cap }
+        if http.BodyHandle.unpack(cap, move handle).is_none() { fail http.invalid_body_handle_error(.Get, "", "wrong issuer") }
+        Shared.with_mutex(state) { mut st => st.closes += 1 }
+    }
+
+    fn execute_all(_reqs: [http.ClientRequest], _max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
+        []
+    }
+}
+
+priv fn check_reader(script: str, expected: str, size: u64) -> str {
+    let probe = Shared.new_mutex(StreamProbe { cap: http.next_client_issuer(), script: script.clone() })
+    defer probe.release_mutex()
+    let copy = probe.share()
+    let outcome = provide { ProbeClient(move copy), std.sys.Clock.Fixed } {
+        let opened = http.Client.open(http.ClientRequest.new(.Get, "https://example.test")) ?? return "open failed"
+        let deadline = if expected == "timeout" { 0u64 } else { std.u64.MAX }
+        read_opened_response(move opened, 2, deadline)
+    }
+    let valid = Shared.with_mutex(probe) { mut st => st.closes == 1 && st.reads == script.len() }
+    if !valid { return "incorrect read or close count" }
+    let actual = match outcome {
+        .Done { response } => if response.body.len() == size { "done" } else { "wrong size" },
+        .RetryError { .. } => "retry",
+        .FatalError { error: .InvalidResponse { .. } } => "invalid",
+        .FatalError { error: .Transport { detail } } if detail.contains("cancelled") => "cancel",
+        .FatalError { error: .Transport { detail } } if detail.contains("timed out") => "timeout",
+        _ => "unexpected error",
+    }
+    if actual == expected { "" } else { "expected $expected, got $actual" }
+}
+
+impl verify.Named<str> for StreamModel {
+    fn action_name(_m: Self, a: str) -> str {
+        match a {
+            "b" => "read byte",
+            "e" => "empty read",
+            "f" => "final byte",
+            "d" => "EOF",
+            "c" => "cancel",
+            _ => a.clone(),
+        }
+    }
+}
+
+impl verify.Model<StreamState, str> for StreamModel {
+    fn init(_m: Self, mut out: Vec<StreamState>) { out.push(StreamState {}) }
+
+    fn actions(_m: Self, s: StreamState, mut out: Vec<str>) {
+        if s.closed { out.push("closed"); return }
+        if !s.outcome.is_empty() { out.push("close"); return }
+        for a in ["b", "d", "f", "c", "error", "stall"] { out.push(a.clone()) }
+        if !s.prefix.ends_with("e") { out.push("e") }
+        if s.prefix.is_empty() { out.push("timeout") }
+    }
+
+    fn step(_m: Self, s: StreamState, a: str) -> Option<StreamState> {
+        if a == "closed" { return .Some(s.clone()) }
+        let next = s.clone()
+        let size = s.prefix.replace("e", "").replace("d", "").len()
+        if a == "close" {
+            next.closed = true
+            next.fault = check_reader(s.prefix, s.outcome, size)
+            return .Some(move next)
+        }
+        match a {
+            "b" | "f" => {
+                next.prefix.push(a)
+                if size == 2 { next.outcome = "invalid" }
+                else if a == "f" { next.outcome = "done" }
+            },
+            "d" => { next.prefix.push(a); next.outcome = "done" },
+            "e" => next.prefix.push(a),
+            "c" => { next.prefix.push(a); next.outcome = "cancel" },
+            "error" => { next.prefix.push("x"); next.outcome = "retry" },
+            "timeout" => next.outcome = "timeout",
+            "stall" => {
+                let prior = if s.prefix.ends_with("e") { 1u64 } else { 0u64 }
+                for _ in prior..=MAX_EMPTY_READ_CHUNKS { next.prefix.push("e") }
+                next.outcome = "invalid"
+            },
+            _ => return .None,
+        }
+        .Some(move next)
+    }
+
+    fn check(_m: Self, s: StreamState, mut broken: Vec<verify.FailureId>) {
+        if !s.fault.is_empty() {
+            broken.push(verify.FailureId.invariant("stream", .Custom(s.fault.clone())))
+        }
+    }
+}
+
+impl verify.Temporal<StreamState, str, bool, bool> for StreamModel {
+    fn holds(_m: Self, _pred: bool, s: StreamState) -> bool { s.closed }
+
+    fn properties(_m: Self, mut props: Vec<verify.Property<bool>>, mut _fair: Vec<verify.Fairness<bool>>) {
+        props.push(.Eventually { pred: true })
+    }
+}
+
+test "model: native stream closes every opened body exactly once" {
+    let spec = verify.spec<StreamModel, StreamState, str>(StreamModel {})
+    let graph = spec.explore(.{ name: "native-stream", deadlock: true })
+    spec.liveness(graph, .{ name: "native-stream" })
+    let reached: Vec<str> = []
+    for i in 0..graph.states_len() {
+        if graph.get_cloned(i) is .Some(s) && s.closed { reached.push(s.outcome.clone()) }
+    }
+    for outcome in ["done", "retry", "cancel", "invalid", "timeout"] { assert reached.contains(outcome) }
+}

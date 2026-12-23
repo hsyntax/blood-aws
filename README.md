@@ -203,7 +203,8 @@ Page calls fetch one page. Pass `last_evaluated_key` to `exclusive_start_key`
 for Query and Scan, `next_continuation_token` to `continuation_token` for S3,
 `next_token` to the next EC2 input and `next_marker` to Lambda's `marker`.
 Stop when the cursor is absent. An empty filtered DynamoDB page can still have
-a continuation key. Keep the same filters for every page.
+a continuation key. Query and Scan treat a missing or empty `LastEvaluatedKey`
+as the end. Keep the same filters for every page.
 
 ```blood
 priv fn count_functions() -> u64 needs { lambda.Client } fails { aws.Error } {
@@ -246,7 +247,9 @@ priv fn count_functions() -> u64 needs { lambda.Client } fails { aws.Error } {
   Both transports disable redirects.
 - `timeout_ms` defaults to 30,000 per call across attempts and backoff.
   Credential retrieval has separate bounded metadata timeouts. A blocking
-  credential provider can overrun the call budget. Increase the timeout for
+  credential provider can overrun the call budget. The runtime rechecks
+  cancellation and the deadline after resolution, before handing the request
+  to the signing backend. Increase the timeout for
   long synchronous invocations. Responses are buffered with byte limits.
   Full S3 reads default to 64 MiB. Use a range or set `max_response_bytes`.
 - `max_attempts` defaults to three including the first. Safe calls retry
@@ -255,7 +258,9 @@ priv fn count_functions() -> u64 needs { lambda.Client } fails { aws.Error } {
   and signs afresh. RunInstances is replayable only with a nonempty client
   token. Ordinary Invoke, S3 writes and ordinary DynamoDB writes are never
   automatically replayed by the transport. Reconcile ambiguous writes before
-  issuing another one.
+  issuing another one. The DynamoDB Transactions layer retries recognized
+  transient 4xx refusals with the same token and payload. A 5xx leaves the
+  write outcome unknown even when the response body names a retryable error.
 - Handle `aws.Error.Config`, `Credentials`, `Transport`, `InvalidResponse` and
   `Service { status, code, message }` separately. Avoid logging credentials,
   signed headers, payloads or untrusted service messages.
@@ -268,7 +273,8 @@ automatic cross-region redirects.
 
 | Command | Coverage |
 | --- | --- |
-| `blood test` | Offline unit, property, protocol, credential refresh and mock conformance tests |
+| `blood test` | Offline unit, property, protocol, model and mock conformance tests |
+| `make models` | Run just the eight exhaustive model tests |
 | `blood check` and `blood lint aws/ examples/` | Workspace type checks and SDK lint |
 | `make loopback` | Build all three examples, run mock, verify live transport signatures, bytes, retries, redirects, limits and socket reuse on loopback |
 | `make interop` | Regenerate all 39 [AWS SDK for Go v2 fixtures](aws/interop) in a temporary directory and compare byte-for-byte |
@@ -282,6 +288,30 @@ use the committed fixtures and need no Go compiler. The benchmark measures a
 warm HTTP/1.1 loopback connection, signing, JSON decoding and a Python peer.
 It excludes TLS handshakes, internet latency and AWS processing. Treat it as a
 local regression benchmark.
+
+### Model verification
+
+Blood's `verify` package is a test-only dependency. Run `blood test -k 'model:'`
+to explore every reachable state in the finite models below. Each test uses
+the asserting verifier API, so hitting an exploration limit fails the test.
+Reachability assertions check that the scenarios of interest actually occur.
+The models use synthetic data and require no AWS access.
+
+| Model | Scope and checks |
+| --- | --- |
+| [IMDSv2 cache](aws/runtime/credentials_model_tests.blood) | Two callers and two refresh generations. Compare the real cache and wait flags with the model across refresh, expiry, failure, cancellation and delayed wakeups. Progress assumes metadata calls finish and signalled waiters run. |
+| [Request lifecycle](aws/runtime/retry_model_tests.blood) | One to three attempts. Replay terminal histories through the retry loop with a scripted clock, rotating credentials, cancellation and transport faults. Check the shared deadline, backoff and dispatch counts. |
+| [Write idempotency](aws/runtime/idempotency_model_tests.blood) | Drive seven operation variants across all four clients. Drop replies, simulate outages or reject requests and check which writes replay and whether the token and payload survive. |
+| [DynamoDB transactions](aws/dynamodb/transaction_model_tests.blood) | Explore up to seven attempts with generated and supplied tokens. Check cancellation reason order, retry limits and ambiguous outcomes. |
+| [curl pool](aws/curl/pool_model_tests.blood) | Interleave two borrowers with up to seven earlier leases returning. Check exclusive ownership, overflow at eight idle handles and eventual shutdown. Handle IDs abstract FFI allocation and release. |
+| [Native streams](aws/native/stream_model_tests.blood) | Replay reads through the production response reader with a two-byte cap, empty reads, stalls, errors, cancellation and timeout. Check eventual closure and exactly one close per opened body. |
+| [DynamoDB pages](aws/dynamodb/pagination_model_tests.blood) and [string cursors](aws/runtime/pagination_model_tests.blood) | Follow up to three pages. Check Query and Scan keys across filtered pages, plus S3, EC2 and Lambda token forwarding, immediate repeats and failures. The caller owns the loop. |
+
+These proofs cover the stated bounds and assumptions. The request models
+treat signing and sending as one backend operation. The fixture and loopback
+tests exercise the actual wire format, signing and transport behavior.
+
+### Benchmark results
 
 One Linux x86-64 Blood Boiler run with libcurl 8.5 measured the following
 times in microseconds per call. The median is taken over the five round

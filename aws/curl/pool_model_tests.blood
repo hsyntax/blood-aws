@@ -1,0 +1,142 @@
+namespace aws.curl
+
+// Two callers, with or without seven existing leases returning as a batch.
+// Use abstract nonzero handle IDs and the same mutex operations as exchange.
+// A layer can only shut down once its borrowers have left scope.
+@derive(Eq, Hash)
+priv struct PoolState {
+    priv idle: Vec<u64> = []
+    priv leased: Vec<u64> = []
+    priv closed: Vec<u64> = []
+    priv opened: u64 = 0
+    priv batch: bool = false
+    priv remaining: u64 = 2
+    priv reused: bool = false
+    priv failed: bool = false
+    priv shutdown: bool = false
+}
+
+@derive(Copy)
+priv struct PoolModel {}
+
+impl verify.Named<str> for PoolModel {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+priv fn release_lease(mut s: PoolState, pool: Mutex<Vec<u64>>, id: u64) {
+    if !retain_idle(pool, id) { s.closed.push(id) }
+}
+
+impl verify.Model<PoolState, str> for PoolModel {
+    fn init(_m: Self, mut out: Vec<PoolState>) {
+        out.push(PoolState {})
+        out.push(PoolState { opened: 7, batch: true })
+    }
+
+    fn actions(_m: Self, s: PoolState, mut out: Vec<str>) {
+        if s.shutdown { out.push("closed"); return }
+        if s.remaining > 0 {
+            out.push("acquire")
+            if s.idle.is_empty() { out.push("open failed") }
+        }
+        if s.batch { out.push("batch returns") }
+        if !s.leased.is_empty() { out.push("release first") }
+        if s.leased.len() == 2 { out.push("release second") }
+        if !s.batch && s.leased.is_empty() && s.remaining == 0 { out.push("shutdown") }
+    }
+
+    fn step(_m: Self, s: PoolState, a: str) -> Option<PoolState> {
+        if a == "closed" { return .Some(s.clone()) }
+        let next = s.clone()
+        let pool = Mutex.new(std.mem.take(mut next.idle))
+        match a {
+            "acquire" | "open failed" => {
+                next.remaining -= 1
+                let id = take_idle(pool)
+                if id != 0 {
+                    next.leased.push(id)
+                    next.reused = true
+                } else if a == "open failed" {
+                    next.failed = true
+                } else {
+                    next.opened += 1
+                    next.leased.push(next.opened)
+                }
+            },
+            "batch returns" => {
+                next.batch = false
+                for id in 1..=7 { release_lease(mut next, pool, id) }
+            },
+            "release first" | "release second" => {
+                let i = if a == "release first" { 0u64 } else { 1u64 }
+                let id = next.leased.remove(i) ?? 0
+                release_lease(mut next, pool, id)
+            },
+            "shutdown" => {
+                for id in Mutex.into_inner(move pool) { next.closed.push(id) }
+                next.shutdown = true
+                return .Some(move next)
+            },
+            _ => { let _ = Mutex.into_inner(move pool); return .None },
+        }
+        next.idle = Mutex.into_inner(move pool)
+        .Some(move next)
+    }
+
+    fn check(_m: Self, s: PoolState, mut broken: Vec<verify.FailureId>) {
+        let ids = s.idle.clone()
+        if s.batch { for id in 1..=7 { ids.push(id) } }
+        for id in s.leased { ids.push(id) }
+        for id in s.closed { ids.push(id) }
+        if s.idle.len() > 8 || ids.len() != s.opened || (s.shutdown && s.closed.len() != s.opened) {
+            broken.push(verify.FailureId.invariant("pool", .Custom("capacity or ownership count")))
+        }
+        // Exactly one owner per ID also excludes duplicate close and reuse after close.
+        for id in 1..=s.opened {
+            if !ids.contains(id) {
+                broken.push(verify.FailureId.invariant("pool", .Custom("lost or aliased handle")))
+            }
+        }
+    }
+}
+
+impl verify.Temporal<PoolState, str, bool, bool> for PoolModel {
+    fn holds(_m: Self, _pred: bool, s: PoolState) -> bool { s.shutdown }
+
+    fn properties(_m: Self, mut props: Vec<verify.Property<bool>>, mut _fair: Vec<verify.Fairness<bool>>) {
+        props.push(.Eventually { pred: true })
+    }
+}
+
+test "model: curl pool preserves exclusive ownership across checkout, overflow and shutdown" {
+    let spec = verify.spec<PoolModel, PoolState, str>(PoolModel {})
+    let graph = spec.explore(.{ name: "curl-pool", deadlock: true })
+    spec.liveness(graph, .{ name: "curl-pool" })
+    let reused = false
+    let discarded = false
+    let failed = false
+    let drained = false
+    for i in 0..graph.states_len() {
+        if graph.get_cloned(i) is .Some(s) {
+            if s.reused { reused = true }
+            if !s.shutdown && s.closed.len() == 1 && s.idle.len() == 8 { discarded = true }
+            if s.shutdown && s.failed { failed = true }
+            if s.shutdown && s.closed.len() == 9 { drained = true }
+        }
+    }
+    assert reused && discarded && failed && drained
+}
+
+test "curl pool recycles a real handle when exchange fails before performing I/O" {
+    provide { Raw, std.sys.Clock.Fixed } {
+        let pool = new_pool()
+        defer shutdown(move pool)
+        for _ in 0..2 {
+            let result = try exchange(pool, "", "", aws.Request { service_name: "s3", method: "GET" },
+                aws.Credentials { access_key: "", secret_key: "" }, 0)
+            assert result is .Err(aws.Error.Transport { .. })
+            let count = Mutex.with(pool) { mut idle => idle.len() }
+            assert count == 1
+        }
+    }
+}

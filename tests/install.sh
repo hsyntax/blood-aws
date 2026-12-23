@@ -79,6 +79,10 @@ APP
         fi
         echo "Installing $backend"
         blood pkg lock
+        if grep -q 'name: "verify"' package.lock; then
+            echo "Test dependency verify leaked into $backend consumer" >&2
+            exit 1
+        fi
         blood build consumer.main -o consumer
         if [ "$backend" = mock ]; then ./consumer; fi
         if [ "$backend" != curl ]; then

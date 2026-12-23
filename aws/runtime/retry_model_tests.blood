@@ -1,0 +1,199 @@
+namespace aws.runtime
+
+// Each event describes one pass through the real retry loop. A one-millisecond
+// jitter draw makes sleeps observable even without Retry-After.
+priv struct AttemptLog {
+    events: Vec<str>
+    calls: u64 = 0
+    sent: Vec<aws.Request> = []
+    elapsed: u64 = 0
+    stopped: bool = false
+    sleeps: u64 = 0
+    fault: str = ""
+}
+
+priv shareable service Recorded {
+    fn log() -> AttemptLog
+}
+
+priv fn new_log(events: Vec<str>) -> Mutex<AttemptLog> {
+    Mutex.new(AttemptLog { events: events.clone(), stopped: events[0] == "cancel before" })
+}
+
+priv fn drop_log(move log: Mutex<AttemptLog>) { let _ = Mutex.into_inner(move log) }
+
+priv layer Scenario(events: Vec<str>): Recorded, RequestScope, aws.CredentialProvider, Attempt, std.sys.Clock, std.sys.Random {
+    let state: Mutex<AttemptLog> = new_log(events)
+    defer drop_log(move state)
+
+    fn log() -> AttemptLog { Mutex.with(state) { mut s => s.clone() } }
+    fn cancelled() -> bool { Mutex.with(state) { mut s => s.stopped } }
+    fn now() -> u64 { Mutex.with(state) { mut s => s.elapsed } }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn bytes(_n: u64) -> Vec<u8> fails { std.os.Errno } { [0, 0, 0, 0, 0, 0, 0, 1] }
+    fn sleep(d: std.time.Duration) {
+        Mutex.with(state) { mut s =>
+            s.sleeps += 1
+            s.elapsed += d.ns.to_u64()
+            if s.elapsed >= 1_000_000_000 || s.stopped { s.fault = "invalid sleep" }
+            let event = s.events.get_cloned(s.sent.len() - 1) ?? ""
+            if event == "cancel backoff" { s.stopped = true }
+            if event == "expire backoff" { s.elapsed = 1_000_000_000 }
+        }
+    }
+
+    fn resolve() -> aws.Credentials fails { aws.Error } {
+        let key = Mutex.with(state) { mut s =>
+            let event = s.events.get_cloned(s.calls) ?? ""
+            s.calls += 1
+            if event == "cancel lookup" { s.stopped = true }
+            if event == "expire lookup" { s.elapsed = 1_000_000_000 }
+            if event == "no credentials" { return "" }
+            "AKIA${s.calls}"
+        }
+        if key.is_empty() { fail aws.Error.Credentials { detail: "absent" } }
+        aws.Credentials { access_key: key, secret_key: "synthetic" }
+    }
+
+    fn execute(_cfg: aws.Config, _endpoint: aws.Endpoint, req: aws.Request, creds: aws.Credentials, deadline_ns: u64) -> AttemptOutcome {
+        let event = Mutex.with(state) { mut s =>
+            s.sent.push(req.clone())
+            if creds.access_key != "AKIA${s.sent.len()}" { s.fault = "stale credentials" }
+            if s.stopped || s.elapsed >= deadline_ns || deadline_ns != 1_000_000_000 { s.fault = "late dispatch" }
+            let event = s.events.get_cloned(s.sent.len() - 1) ?? "unexpected"
+            if event == "cancel in flight" { s.stopped = true; return "busy" }
+            if event == "expire in flight" { s.elapsed = deadline_ns; return "busy" }
+            event
+        }
+        match event {
+            "success" => {
+                let body = match req.service_name {
+                    "ec2" => "<RunInstancesResponse><instancesSet><item><instanceId>i-abc</instanceId></item></instancesSet></RunInstancesResponse>",
+                    "dynamodb" => "{}",
+                    _ => "",
+                }
+                .Done { response: aws.Response { status: 200, body: std.bytes.of_str(body) } }
+            },
+            "denied" => .Done { response: aws.Response { status: 403 } },
+            "lost" => .RetryError { error: aws.Error.Transport { detail: "lost" } },
+            "busy" | "expire backoff" | "cancel backoff" => .Done { response: aws.Response { status: 503 } },
+            "throttle" => .Done { response: aws.Response { status: 429, headers: [aws.Header { name: "Retry-After", value: "1" }] } },
+            _ => .FatalError { error: aws.Error.Transport { detail: event } },
+        }
+    }
+}
+
+priv fn scenario_config(limit: u64) -> aws.Config {
+    aws.Config { r#region: "us-east-1", max_attempts: limit, timeout_ms: 1000 }
+}
+
+// Signing and sending form one backend operation at the Attempt boundary.
+// The scripted backend checks which credentials reach that boundary.
+@derive(Copy, Eq, Hash)
+priv enum RequestPhase { Pending, Resolving, InFlight, Backoff, Terminal }
+
+@derive(Eq, Hash)
+priv struct RequestTrace {
+    events: Vec<str> = []
+    phase: RequestPhase = .Pending
+    fault: str = ""
+}
+
+@derive(Copy)
+priv struct RetryModel { limit: u64 }
+
+impl verify.Named<str> for RetryModel {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+// Replay every terminal history, including retries which finish differently
+// from the first attempt. A retry interrupted during backoff preserves the
+// previous response. Interruption during credential resolution has no response.
+priv fn replay_request(limit: u64, events: Vec<str>, last: str) -> str {
+    provide { Scenario(events) } {
+        let req = aws.Request { service_name: "s3", method: "GET", retryable: true }
+        let result = try send_in_scope(scenario_config(limit), req)
+        let log = Recorded.log()
+        if !log.fault.is_empty() { return log.fault.clone() }
+        let before = last == "cancel before"
+        let lookup = last == "expire lookup" || last == "cancel lookup" || last == "no credentials"
+        let n = events.len()
+        if log.calls != (if before { 0 } else { n }) { return "wrong resolution count" }
+        if log.sent.len() != (if before || lookup { n - 1 } else { n }) { return "wrong send count" }
+        let interrupted = last == "cancel backoff" || last == "expire backoff"
+        if log.sleeps != (if interrupted { n } else { n - 1 }) { return "wrong backoff count" }
+        let ok = match last {
+            "cancel before" | "cancel lookup" => result is .Err(aws.Error.Transport { detail: "request cancelled" }),
+            "expire lookup" => result is .Err(aws.Error.Transport { detail: "request timed out" }),
+            "no credentials" => result is .Err(aws.Error.Credentials { .. }),
+            "lost" | "fatal" => result is .Err(aws.Error.Transport { detail }) && detail == last,
+            "success" => result is .Ok(r) && r.status == 200,
+            "denied" => result is .Ok(r) && r.status == 403,
+            "throttle" => result is .Ok(r) && r.status == 429,
+            _ => result is .Ok(r) && r.status == 503,
+        }
+        if ok { "" } else { "wrong terminal outcome" }
+    }
+}
+
+impl verify.Model<RequestTrace, str> for RetryModel {
+    fn init(_m: Self, mut out: Vec<RequestTrace>) { out.push(RequestTrace {}) }
+    fn actions(_m: Self, s: RequestTrace, mut out: Vec<str>) {
+        match s.phase {
+            .Pending => { out.push("cancel before"); out.push("resolve") },
+            .Resolving => {
+                for a in ["cancel lookup", "expire lookup", "no credentials", "dispatch"] { out.push(a.clone()) }
+            },
+            .InFlight => {
+                for a in ["lost", "fatal", "busy", "success", "denied", "throttle", "cancel in flight", "expire in flight"] {
+                    out.push(a.clone())
+                }
+            },
+            .Backoff => {
+                out.push("resolve")
+                if s.events[s.events.len() - 1] == "busy" {
+                    out.push("cancel backoff")
+                    out.push("expire backoff")
+                }
+            },
+            .Terminal => {},
+        }
+    }
+    fn step(m: Self, s: RequestTrace, a: str) -> Option<RequestTrace> {
+        let t = s.clone()
+        match a {
+            "resolve" => t.phase = .Resolving,
+            "dispatch" => t.phase = .InFlight,
+            _ => {
+                if s.phase == .Backoff { let _ = t.events.pop() ?? return .None }
+                t.events.push(a.clone())
+                if t.events.len() < m.limit && (a == "busy" || a == "lost") {
+                    t.phase = .Backoff
+                } else {
+                    t.phase = .Terminal
+                    t.fault = replay_request(m.limit, t.events, a)
+                }
+            },
+        }
+        .Some(move t)
+    }
+    fn check(_m: Self, s: RequestTrace, mut broken: Vec<verify.FailureId>) {
+        if !s.fault.is_empty() { broken.push(verify.FailureId.invariant("request", .Custom(s.fault.clone()))) }
+    }
+}
+
+test "model: resolution, dispatch, deadlines and retries" {
+    for limit in [1u64, 2, 3] {
+        let space = verify.spec<RetryModel, RequestTrace, str>(RetryModel { limit }).explore(.{ name: "retry-$limit" })
+        let exhausted = false
+        let interrupted = false
+        for i in 0..space.states_len() {
+            if space.get_cloned(i) is .Some(s) && s.phase == .Terminal {
+                if s.events.len() == limit && s.events[limit - 1] == "lost" { exhausted = true }
+                if s.events[0] == "cancel lookup" { interrupted = true }
+            }
+        }
+        assert exhausted && interrupted
+    }
+}

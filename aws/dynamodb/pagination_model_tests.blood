@@ -1,0 +1,124 @@
+namespace dynamodb
+
+// Query and Scan are one-page APIs. Model a caller that passes each cursor
+// straight back, including when a filter removed every item on a page.
+@derive(Copy, Eq, Hash)
+priv enum PagePhase { Initial, Fetching, Continuation, Exhausted, Failed }
+
+@derive(Eq, Hash)
+priv struct PageState {
+    phase: PagePhase = .Initial
+    pages: u64 = 0
+    filtered: bool = false
+    fault: str = ""
+}
+
+@derive(Copy)
+priv struct PageModel { query: bool }
+
+impl verify.Named<str> for PageModel {
+    fn action_name(_m: Self, action: str) -> str { action.clone() }
+}
+
+// The wire key has two components of different types, with a number whose
+// textual representation must survive the trip through the SDK.
+priv fn wire_page_key(page: u64) -> str {
+    "{\"PK\":{\"S\":\"tenant\"},\"SK\":{\"N\":\"$page.50\"}}"
+}
+
+priv fn check_page(query: bool, page: u64, action: str) -> str fails { aws.Error } {
+    let key = wire_page_key(page)
+    let cursor = match action {
+        "next" | "filtered" => ",\"LastEvaluatedKey\":$key",
+        "empty key" => ",\"LastEvaluatedKey\":{}",
+        "malformed" => ",\"LastEvaluatedKey\":1",
+        _ => "",
+    }
+    let items = if action == "filtered" { "[]" } else { "[$key]" }
+    let json = "{\"Items\":$items,\"ScannedCount\":1$cursor}"
+    let doc = std.json.Value.parse_bytes(std.bytes.of_str(json)) ?? return "bad page fixture"
+    let (count, next) = if query {
+        let out = decode_query_output(doc)?
+        (out.items.len(), out.last_evaluated_key)
+    } else {
+        let out = decode_scan_output(doc)?
+        (out.items.len(), out.last_evaluated_key)
+    }
+    if action == "malformed" { return "invalid cursor accepted" }
+    if count != (if action == "filtered" { 0u64 } else { 1u64 }) { return "wrong item count" }
+    if action != "next" && action != "filtered" {
+        if next.is_some() { return "cursor returned after exhaustion" }
+        return ""
+    }
+    let bytes = if query {
+        encode_query_input(QueryInput { table_name: "rows", exclusive_start_key: next })?
+    } else {
+        encode_scan_input(ScanInput { table_name: "rows", exclusive_start_key: next })?
+    }
+    let expected = "{\"TableName\":\"rows\",\"ExclusiveStartKey\":$key}"
+    if bytes != std.bytes.of_str(expected) { return "cursor not preserved" }
+    ""
+}
+
+impl verify.Model<PageState, str> for PageModel {
+    fn init(_m: Self, mut out: Vec<PageState>) {
+        out.push(PageState {})
+    }
+
+    fn actions(_m: Self, s: PageState, mut out: Vec<str>) {
+        match s.phase {
+            .Initial | .Continuation => out.push("fetch"),
+            .Fetching => {
+                for reply in ["last", "empty key", "malformed"] { out.push(reply.clone()) }
+                if s.pages < 2 {
+                    out.push("next")
+                    out.push("filtered")
+                }
+            },
+            .Exhausted | .Failed => {},
+        }
+    }
+
+    fn step(m: Self, s: PageState, action: str) -> Option<PageState> {
+        let next = s.clone()
+        if action == "fetch" {
+            next.phase = .Fetching
+        } else {
+            next.pages += 1
+            next.fault = match try check_page(m.query, next.pages, action) {
+                .Ok(detail) => detail.clone(),
+                .Err(.InvalidResponse { .. }) if action == "malformed" => "",
+                .Err(_) => "unexpected codec error",
+            }
+            next.filtered = s.filtered || action == "filtered"
+            next.phase = match action {
+                "next" | "filtered" => .Continuation,
+                "malformed" => .Failed,
+                _ => .Exhausted,
+            }
+        }
+        .Some(move next)
+    }
+
+    fn check(_m: Self, s: PageState, mut broken: Vec<verify.FailureId>) {
+        if !s.fault.is_empty() {
+            broken.push(verify.FailureId.invariant("page", .Custom(s.fault.clone())))
+        }
+    }
+}
+
+test "model: Query and Scan pagination across empty filtered pages and terminal keys" {
+    for query in [true, false] {
+        let graph = verify.spec<PageModel, PageState, str>(PageModel { query }).explore(.{ name: "pagination" })
+        let exhausted = false
+        let failed = false
+        for i in 0..graph.states_len() {
+            let s = graph.get_cloned(i) ?? continue
+            if s.pages == 3 && s.filtered {
+                exhausted = exhausted || s.phase == .Exhausted
+                failed = failed || s.phase == .Failed
+            }
+        }
+        assert exhausted && failed
+    }
+}

@@ -1,0 +1,106 @@
+namespace aws.runtime
+
+// The oracle specifies the allowed replays independently of the retryable
+// flag set by the real service clients. A lost reply may hide a committed write.
+priv struct WriteModel { operation: str, safe: bool }
+
+priv fn submit_write(operation: str) needs { ec2.Client, lambda.Client, s3.Client, dynamodb.Client } fails { aws.Error } {
+    match operation {
+        "launch" | "tokenized" => {
+            let token: Option<str> = if operation == "tokenized" { .Some("a+b") } else { .None }
+            let _ = ec2.Client.run_instances(ec2.RunInstancesInput { launch_template_id: "lt-abc", client_token: token })?
+        },
+        "object" => {
+            let _ = s3.Client.put_object(s3.PutObjectInput { bucket: "bkt", key: "key", body: [1, 2] })?
+        },
+        "item" => {
+            let item: Map<str, dynamodb.AttributeValue> = Map.new()
+            item.insert("pk", .S("key"))
+            let _ = dynamodb.Client.put_item(dynamodb.PutItemInput { table_name: "demo", item })?
+        },
+        _ => {
+            let kind: lambda.InvocationType = match operation {
+                "dry run" => .DryRun,
+                "event" => .Event,
+                _ => .RequestResponse,
+            }
+            let _ = lambda.Client.invoke(lambda.InvokeInput { function_name: "handler", invocation_type: kind, payload: [123, 125] })?
+        },
+    }
+}
+
+priv fn replay_write(m: WriteModel, events: Vec<str>, last: str) -> str
+    needs { Recorded, ec2.Client, lambda.Client, s3.Client, dynamodb.Client } {
+    let result = try submit_write(m.operation)
+    let log = Recorded.log()
+    if !log.fault.is_empty() { return log.fault.clone() }
+    if log.sent.len() != events.len() || log.calls != events.len() { return "wrong send count" }
+    let first = log.sent[0].clone()
+    if first.retryable != m.safe { return "unsafe retry policy" }
+    if m.operation == "tokenized" {
+        let body = std.text.from_utf8(first.body) ?? return "invalid launch body"
+        if !body.contains("&ClientToken=a%2Bb") { return "missing token" }
+    }
+    for req in log.sent {
+        if req.service_name != first.service_name || req.method != first.method || req.path != first.path
+            || req.query != first.query || req.headers != first.headers || req.body != first.body {
+            return "changed request on retry"
+        }
+    }
+    let ok = match last {
+        "success" => result is .Ok(_),
+        "lost" => result is .Err(aws.Error.Transport { detail: "lost" }),
+        "denied" => result is .Err(aws.Error.Service { status: 403, .. }),
+        _ => result is .Err(aws.Error.Service { status: 503, .. }),
+    }
+    if ok { "" } else { "wrong write outcome" }
+}
+
+impl verify.Named<str> for WriteModel {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+@derive(Eq, Hash)
+priv struct WriteTrace {
+    events: Vec<str> = []
+    terminal: bool = false
+}
+
+impl verify.Model<WriteTrace, str> for WriteModel {
+    fn init(_m: Self, mut out: Vec<WriteTrace>) { out.push(WriteTrace {}) }
+    fn actions(_m: Self, s: WriteTrace, mut out: Vec<str>) {
+        if !s.terminal {
+            for a in ["lost", "busy", "success", "denied"] { out.push(a.clone()) }
+        }
+    }
+    fn step(m: Self, s: WriteTrace, a: str) -> Option<WriteTrace> {
+        let t = s.clone()
+        t.events.push(a.clone())
+        t.terminal = !m.safe || t.events.len() == 3 || a == "success" || a == "denied"
+        .Some(move t)
+    }
+}
+
+test "model: ambiguous writes only replay with an idempotency guarantee" {
+    for op in ["invoke", "event", "dry run", "launch", "tokenized", "object", "item"] {
+        let safe = op == "tokenized" || op == "dry run"
+        let model = WriteModel { operation: op.clone(), safe }
+        let spec = verify.spec<WriteModel, WriteTrace, str>(model.clone())
+        let space = spec.explore(.{ name: "write-$op" })
+        let lost = false
+        let recovered = false
+        for i in 0..space.states_len() {
+            if space.get_cloned(i) is .Some(s) && s.terminal {
+                let fault = provide { Scenario(s.events), Live(scenario_config(3)), ec2.Live(), lambda.Live(), s3.Live(), dynamodb.Live() } {
+                    replay_write(model, s.events, s.events[s.events.len() - 1])
+                }
+                assert fault.is_empty()
+                if s.events[0] == "lost" {
+                    if s.events.len() == 1 { lost = true }
+                    if s.events.len() == 3 && s.events[2] == "success" { recovered = true }
+                }
+            }
+        }
+        assert recovered == safe && lost != safe
+    }
+}

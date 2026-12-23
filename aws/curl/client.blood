@@ -17,13 +17,22 @@ priv fn shutdown(move pool: Mutex<Vec<u64>>) needs { Raw } {
     for handle in handles { Raw.close(handle) }
 }
 
-priv fn recycle(pool: Mutex<Vec<u64>>, handle: u64) needs { Raw } {
-    let full: bool = Mutex.with(pool) { mut idle =>
-        if idle.len() >= 8 { return true }
+priv fn take_idle(pool: Mutex<Vec<u64>>) -> u64 {
+    Mutex.with(pool) { mut handles => handles.pop() ?? 0 }
+}
+
+// Only idle handles count towards the cap. A rejected handle is still
+// owned by the caller and must be closed outside the critical section.
+priv fn retain_idle(pool: Mutex<Vec<u64>>, handle: u64) -> bool {
+    Mutex.with(pool) { mut idle =>
+        if idle.len() >= 8 { return false }
         idle.push(handle)
-        false
+        true
     }
-    if full { Raw.close(handle) }
+}
+
+priv fn recycle(pool: Mutex<Vec<u64>>, handle: u64) needs { Raw } {
+    if !retain_idle(pool, handle) { Raw.close(handle) }
 }
 
 priv fn parse_headers(raw: str) -> Vec<aws.Header> fails { aws.Error } {
@@ -47,7 +56,7 @@ priv fn cstr(s: str) -> std.ffi.CStr needs { std.mem.Arena } fails { aws.Error }
 
 priv fn exchange(pool: Mutex<Vec<u64>>, url: str, scope: str, req: aws.Request, creds: aws.Credentials,
     deadline_ns: u64) -> aws.runtime.AttemptOutcome needs { Raw, std.sys.Clock } fails { aws.Error } {
-    let idle: u64 = Mutex.with(pool) { mut handles => handles.pop() ?? 0 }
+    let idle = take_idle(pool)
     let handle = if idle == 0 { Raw.open() } else { idle }
     if handle == 0 { fail aws.Error.Transport { detail: "libcurl initialization failed" } }
     defer recycle(pool, handle)

@@ -1,0 +1,140 @@
+namespace dynamodb
+
+// Keep the full response history so paths reaching the same attempt via different
+// refusals are checked independently against the real Transactions layer.
+@derive(Eq, Hash)
+priv struct TransactionState {
+    phase: str = "prepared"
+    replies: Vec<str> = []
+}
+
+@derive(Copy)
+priv struct TransactionModel {}
+
+impl verify.Named<str> for TransactionModel {
+    fn action_name(_m: Self, action: str) -> str { action.clone() }
+}
+
+priv fn transaction_response(status: u16, json: str) -> aws.Response {
+    aws.Response { status, headers: [], body: std.bytes.of_str(json) }
+}
+
+priv fn transaction_reply(reply: str) -> aws.Response {
+    match reply {
+        "committed" => transaction_response(200, "{}"),
+        "conflict" => transaction_response(400, canceled_json(["None", "TransactionConflict"])),
+        "throttled" => transaction_response(400, error_json("ThrottlingException")),
+        "condition" => transaction_response(400, canceled_json(["ConditionalCheckFailed", "None"])),
+        "invalid" => transaction_response(400, error_json("ValidationException")),
+        // A 5xx leaves the outcome ambiguous even if its body looks retryable.
+        "server error" => transaction_response(500, error_json("ThrottlingException")),
+        "server cancellation" => transaction_response(503, canceled_json(["None", "TransactionConflict"])),
+        _ => transaction_response(400, canceled_json(["None"])),
+    }
+}
+
+priv fn observed_transaction(token: str) -> str needs { Transactions } {
+    try {
+        let _ = Transactions.write(deletes(2, token))?
+        "committed"
+    } catch {
+        Canceled { reasons } => {
+            if reasons.len() == 2 {
+                if reasons[0].code == "None" && reasons[1].code == "TransactionConflict" { return "conflict" }
+                if reasons[0].code == "ConditionalCheckFailed" && reasons[1].code == "None" { return "condition" }
+            }
+            "misattributed cancellation"
+        },
+        aws.Error.Service { status, code, .. } => match status {
+            400 if code == "ThrottlingException" => "throttled",
+            400 if code == "ValidationException" => "invalid",
+            500 if code == "ThrottlingException" => "server error",
+            503 if code == "TransactionCanceledException" => "server cancellation",
+            _ => "unexpected service error",
+        },
+        aws.Error.Transport { .. } => "lost",
+        aws.Error.InvalidResponse { .. } => "malformed",
+        aws.Error.Config { .. } => "configuration error",
+        aws.Error.Credentials { .. } => "credentials error",
+    }
+}
+
+impl verify.Model<TransactionState, str> for TransactionModel {
+    fn init(_m: Self, mut out: Vec<TransactionState>) {
+        out.push(TransactionState {})
+    }
+
+    fn actions(_m: Self, s: TransactionState, mut out: Vec<str>) {
+        match s.phase {
+            "prepared" | "backoff" => out.push("submit"),
+            "submitted" => {
+                for reply in ["committed", "conflict", "throttled", "condition", "invalid", "lost",
+                              "server error", "server cancellation", "malformed"] {
+                    out.push(reply.clone())
+                }
+            },
+            _ => {},
+        }
+    }
+
+    fn step(_m: Self, s: TransactionState, action: str) -> Option<TransactionState> {
+        let next = s.clone()
+        if action == "submit" {
+            next.phase = "submitted"
+        } else {
+            next.replies.push(action.clone())
+            let transient = action == "conflict" || action == "throttled"
+            next.phase = if transient && next.replies.len() < MAX_TRANSACTION_ATTEMPTS { "backoff" } else { action.clone() }
+        }
+        .Some(move next)
+    }
+
+    fn check(_m: Self, s: TransactionState, mut broken: Vec<verify.FailureId>) {
+        if s.phase == "prepared" || s.phase == "submitted" || s.phase == "lost" { return }
+        let reply = s.replies[s.replies.len() - 1]
+        let retryable = match try decode_write_response(transaction_reply(reply), 2) {
+            .Ok(.Canceled(c)) => c.is_transient(),
+            .Ok(.Refused(err)) => is_transient_error(err),
+            _ => false,
+        }
+        if retryable != (reply == "throttled" || reply == "conflict") {
+            broken.push(verify.FailureId.invariant("transaction", .Custom("wrong retry classification")))
+        }
+    }
+}
+
+test "model: transaction outcomes, token stability and retry budget" {
+    let graph = verify.spec<TransactionModel, TransactionState, str>(TransactionModel {}).explore(.{ name: "transaction" })
+    let outcomes = Set.new<str>()
+    for i in 0..graph.states_len() {
+        let s = graph.get_cloned(i) ?? continue
+        if s.replies.len() == MAX_TRANSACTION_ATTEMPTS { let _ = outcomes.insert(s.phase.clone()) }
+        if s.phase == "prepared" || s.phase == "submitted" || s.phase == "backoff" { continue }
+        // Replay every terminal history against both generated and caller-provided tokens.
+        for token in ["", "caller-token"] {
+            let state = new_fake_transport()
+            defer Shared.release_mutex(move state)
+            for reply in s.replies {
+                if reply == "lost" {
+                    queue_error(state, aws.Error.Transport { detail: "lost response" })
+                } else {
+                    queue_response(state, transaction_reply(reply))
+                }
+            }
+            let st_ref = state.share()
+            let actual = provide { FakeTransport(move st_ref), std.sys.Clock.Test, std.sys.Random.Fixed, TransactionsLive() } {
+                observed_transaction(token)
+            }
+            assert actual == s.phase
+            assert_identical_attempts(state, s.replies.len())
+            let sent = recorded_requests(state)
+            let body = std.json.Value.parse_bytes(sent[0].body.view_of())?
+            let used = json_opt_str_field(body, "ClientRequestToken") ?? ""
+            assert !used.is_empty() && (token.is_empty() || token == used)
+        }
+    }
+    for outcome in ["committed", "conflict", "throttled", "condition", "invalid", "lost",
+                    "server error", "server cancellation", "malformed"] {
+        assert outcomes.contains(outcome)
+    }
+}

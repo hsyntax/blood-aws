@@ -219,11 +219,19 @@ priv fn encode_query_input(input: QueryInput) -> Vec<u8> fails { aws.Error } {
     std.bytes.Bytes.into_vec(move bytes)
 }
 
+// An empty LastEvaluatedKey also marks the end of a query or scan. Never
+// expose an empty map that would fail validation as the next ExclusiveStartKey.
+priv fn decode_page_key(doc: std.json.Value) -> Option<Map<str, AttributeValue>> fails { aws.Error } {
+    let key = decode_opt_attr_map(doc, "LastEvaluatedKey")?
+    if key is .Some(attrs) && attrs.len() == 0 { return .None }
+    key
+}
+
 priv fn decode_query_output(doc: std.json.Value) -> QueryOutput fails { aws.Error } {
     let items: Vec<Map<str, AttributeValue>> = decode_opt_attr_map_list(doc, "Items")?
     let count: u64 = decode_opt_u64_field(doc, "Count")? ?? items.len()
     let scanned_count: u64 = decode_opt_u64_field(doc, "ScannedCount")? ?? count
-    let last_evaluated_key: Option<Map<str, AttributeValue>> = decode_opt_attr_map(doc, "LastEvaluatedKey")?
+    let last_evaluated_key = decode_page_key(doc)?
     let consumed_capacity: Option<ConsumedCapacity> = decode_opt_consumed_capacity(doc)?
     QueryOutput {
         items: move items,
@@ -305,7 +313,7 @@ priv fn decode_scan_output(doc: std.json.Value) -> ScanOutput fails { aws.Error 
     let items: Vec<Map<str, AttributeValue>> = decode_opt_attr_map_list(doc, "Items")?
     let count: u64 = decode_opt_u64_field(doc, "Count")? ?? items.len()
     let scanned_count: u64 = decode_opt_u64_field(doc, "ScannedCount")? ?? count
-    let last_evaluated_key: Option<Map<str, AttributeValue>> = decode_opt_attr_map(doc, "LastEvaluatedKey")?
+    let last_evaluated_key = decode_page_key(doc)?
     let consumed_capacity: Option<ConsumedCapacity> = decode_opt_consumed_capacity(doc)?
     ScanOutput {
         items: move items,

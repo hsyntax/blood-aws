@@ -1,7 +1,10 @@
-.PHONY: test check build verify interop loopback install-test bench
+.PHONY: test models check build verify interop loopback install-test bench
 
 test:
 	blood test
+
+models:
+	blood test -k 'model:'
 
 check:
 	blood check
