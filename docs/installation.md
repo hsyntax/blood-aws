@@ -1,0 +1,143 @@
+[blood-aws](../README.md)
+
+# Installation
+
+Run these commands from the directory containing your application's
+`package.blood`. Blood fetches the packages directly from the public GitHub
+repository. Use the same release for every package.
+
+## 1. Add the core and your service clients
+
+Start with the shared types and transport interface.
+
+```sh
+sdk=github:hsyntax/blood-aws@v0.1.0
+blood pkg add "$sdk" --name aws --path aws/core
+```
+
+In the same shell, run only the lines for the [services](../README.md#services)
+your application uses.
+
+```sh
+blood pkg add "$sdk" --path aws/s3
+blood pkg add "$sdk" --path aws/dynamodb
+blood pkg add "$sdk" --path aws/ec2
+blood pkg add "$sdk" --path aws/lambda
+```
+
+For `dynamodb.TransactionsLive()`, append `--caps Clock,Random` to the
+DynamoDB command. S3 and EC2 pull in the XML parser automatically.
+
+## 2. Add a backend
+
+### Live requests with curl
+
+Install the libcurl development headers
+with [AWS SigV4 support](https://curl.se/libcurl/c/CURLOPT_AWS_SIGV4.html)
+on the build machine (`libcurl4-openssl-dev` on Ubuntu). The SDK was tested
+with Blood 0.0.19, Clang 18 and libcurl 8.5 on Linux x86-64.
+
+```sh
+blood pkg add "$sdk" --name aws.runtime --path aws/runtime --caps Env,Clock,Random,Scheduler
+blood pkg add "$sdk" --name aws.curl --path aws/curl --caps Env,Clock,Random,Scheduler --allow-ffi
+```
+
+### Offline tests with mock
+
+Add the mock to your test dependencies. A mock-only
+project can skip both live packages and libcurl. Omit `--test` if the mock
+is used outside tests.
+
+```sh
+blood pkg add "$sdk" --name aws.mock --path aws/mock --test
+```
+
+<details>
+<summary>Experimental pure Blood backend (unaudited, for testing only)</summary>
+
+Use `aws.runtime` and `aws.native` together. Add the following entries to
+`deps` in `package.blood` in place of the curl installation commands.
+
+```blood
+Dep { name: "aws.runtime", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.1.0", path: "aws/runtime" },
+    caps: [.Env, .Clock, .Random, .Scheduler] }
+Dep { name: "aws.native", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.1.0", path: "aws/native" },
+    caps: [.Env, .Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+```
+
+Merge these grants into `workspace.blood` at the workspace root, or into
+`package.blood` for a standalone package.
+
+```blood
+grants: [
+    Grant { via: ["aws.native", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    Grant { via: ["aws.native", "http", "schedule"], caps: [.Clock] }
+    Grant { via: ["aws.native", "http", "tls"], caps: [.Fs] }
+    Grant { via: ["aws.native", "http", "tls.io"], caps: [.Fs, .Net] }
+]
+```
+
+</details>
+
+## 3. Lock dependencies
+
+Run `blood pkg lock` at the project root. Commit the changed manifests and
+`package.lock`. Other machines can then run `blood pkg fetch` to install the
+locked versions. For Blood Boiler, populate the worker's package cache and
+install any required headers there.
+
+## 4. Wire the application
+
+The function below only needs the Lambda client. Both entry points call it
+unchanged. Add this function and **one** entry point to your package.
+
+```blood
+priv fn first_page() -> u64 needs { lambda.Client } fails { aws.Error } {
+    let page = lambda.Client.list_functions(lambda.ListFunctionsInput { max_items: .Some(1) })?
+    page.functions.len()
+}
+```
+
+### Curl
+
+Set `AWS_REGION` and provide [credentials](credentials.md) at runtime.
+Keep the backend scope open across calls to reuse connections and credentials.
+
+```blood
+pub fn main() fails { aws.Error } {
+    provide { std.sys.Host, aws.curl.Raw } {
+        let cfg = aws.runtime.from_env()?
+        let env = aws.runtime.capture_credential_env()
+        provide { aws.runtime.Settings.Fixed(cfg, env), aws.curl.Backend, lambda.Live() } {
+            let count = first_page()?
+            std.sys.Stdio.eprintln("Functions on first page: $count")
+        }
+    }
+}
+```
+
+### Mock
+
+For this executable, install `aws.mock` without `--test`. Supply one
+`Result<aws.Response, aws.Error>` per logical call. The recorder captures
+unsigned request bodies, so use synthetic data.
+
+```blood
+pub fn main() fails { aws.Error } {
+    let reply = aws.mock.text(200, r#"{"Functions":[]}"#)
+    provide { std.sys.Host, aws.mock.Backend([move reply]), lambda.Live() } {
+        let count = first_page()?
+        std.sys.Stdio.eprintln("Functions on first page: $count")
+    }
+}
+```
+
+### Native
+
+For disposable tests only, replace `aws.curl.Backend` with
+`aws.native.Backend` in the curl entry point and remove `aws.curl.Raw` and
+the FFI permission. Blood TLS and cryptography are pre-alpha and unaudited.
+
+See the complete [curl](../examples/curl/main.blood), [mock](../examples/mock/main.blood)
+and [native](../examples/native/main.blood) examples with their
+[shared application code](../examples/common/sample.blood).

@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 218" width="860" height="218" role="img" aria-labelledby="title desc">
+  <title id="title">One transport, three backends</title>
+  <desc id="desc">Application code uses typed clients over aws.Transport. Choose one implementation at the composition root. Curl and native send signed requests. Mock returns scripted responses.</desc>
+  <style>
+    .canvas { fill: #f6f8fa }
+    .node { fill: #fff; stroke: #cad3de }
+    .highlight { fill: #fff1f3; stroke: #dc1f3a }
+    .line { stroke: #8391a2 }
+    .icon { stroke: #405167 }
+    text { font-weight: 600; font-size: 17px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; fill: #1f2c3d }
+    .accent { fill: #b31630 }
+    @media (prefers-color-scheme: dark) {
+      .canvas { fill: #151b23 }
+      .node { fill: #202833; stroke: #465362 }
+      .highlight { fill: #391e29; stroke: #ff6d80 }
+      .line { stroke: #77879a }
+      .icon { stroke: #c5d1df }
+      text { fill: #e6edf3 }
+      .accent { fill: #ff93a2 }
+    }
+  </style>
+  <rect class="canvas" width="860" height="218" rx="14"/>
+  <g fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="line">
+    <path d="M163 109H198m-7-6 7 6-7 6M361 109h35m-7-6 7 6-7 6"/>
+    <path d="M577 109h85m-7-6 7 6-7 6M609 109V57q0-12 12-12h41m-7-6 7 6-7 6M609 109v52q0 12 12 12h41m-7-6 7 6-7 6"/>
+  </g>
+  <g class="node" stroke-width="1.3">
+    <rect x="22" y="83" width="141" height="52" rx="10"/>
+    <rect x="205" y="83" width="156" height="52" rx="10"/>
+    <rect class="highlight" x="403" y="83" width="174" height="52" rx="10"/>
+    <rect x="669" y="21" width="169" height="48" rx="10"/>
+    <rect x="669" y="85" width="169" height="48" rx="10"/>
+    <rect x="669" y="149" width="169" height="48" rx="10"/>
+  </g>
+  <g class="icon" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M40 103l-6 6 6 6m12-12 6 6-6 6m-4-15-5 18"/>
+    <g transform="translate(690 45)">
+      <rect x="-8" y="-2" width="16" height="12" rx="3"/>
+      <path d="M-5-2v-4a5 5 0 0 1 10 0v4M0 3v2"/>
+    </g>
+    <path d="M690 97c-2 5-8 10-8 15a8 8 0 0 0 16 0c0-5-6-10-8-15Z"/>
+    <path d="M681 166h18v14h-18zm4 5h10m-10 4h6"/>
+  </g>
+  <text x="66" y="115">Your app</text>
+  <text x="283" y="115" text-anchor="middle">Typed clients</text>
+  <text x="490" y="115" text-anchor="middle" class="accent">aws.Transport</text>
+  <text x="714" y="51">aws.curl</text>
+  <text x="714" y="115">aws.native</text>
+  <text x="714" y="179">aws.mock</text>
+</svg>

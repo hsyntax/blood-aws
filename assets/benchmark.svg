@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 166" width="860" height="166" role="img" aria-labelledby="title desc">
+  <title id="title">ListFunctions on HTTP loopback</title>
+  <desc id="desc">Median of five round averages in microseconds per call, starting at zero. Curl 106.47, native 81.50. No TLS or AWS network latency.</desc>
+  <style>
+    .canvas { fill: #f6f8fa }
+    text { font-weight: 600; font-size: 17px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; fill: #1f2c3d }
+    .unit { font-size: 15px; font-weight: 400; fill: #465669 }
+    .track { fill: #e3e8ee }
+    .curl { fill: #526781 }
+    .native { fill: #dc1f3a }
+    @media (prefers-color-scheme: dark) {
+      .canvas { fill: #151b23 }
+      text { fill: #e6edf3 }
+      .unit { fill: #abbacc }
+      .track { fill: #303b48 }
+      .curl { fill: #96adc9 }
+      .native { fill: #ff657b }
+    }
+  </style>
+  <rect class="canvas" width="860" height="166" rx="14"/>
+  <text x="28" y="36">ListFunctions · HTTP loopback</text>
+  <text x="830" y="36" text-anchor="end" class="unit">Median µs per call · lower is faster</text>
+  <text x="28" y="85">aws.curl</text>
+  <text x="28" y="131">aws.native</text>
+  <!-- Both bars share the same 0–120 µs scale at 5 px per µs. -->
+  <g class="track">
+    <rect x="146" y="70" width="600" height="18" rx="4"/>
+    <rect x="146" y="116" width="600" height="18" rx="4"/>
+  </g>
+  <rect x="146" y="70" width="532.35" height="18" rx="4" class="curl"/>
+  <rect x="146" y="116" width="407.5" height="18" rx="4" class="native"/>
+  <g text-anchor="end">
+    <text x="830" y="85">106.47</text>
+    <text x="830" y="131">81.50</text>
+  </g>
+</svg>

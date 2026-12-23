@@ -1,0 +1,65 @@
+[blood-aws](../README.md) · [Credentials](credentials.md)
+
+# Configuration and failure handling
+
+## Region and endpoints
+
+`aws.runtime.from_env()` reads `AWS_REGION` first and then
+`AWS_DEFAULT_REGION`. For explicit configuration, use
+`aws.Config.default_for_region("us-west-2")?`. Both use regional HTTPS
+origins in the standard AWS partition. Pass raw keys and query values so the
+signer encodes them exactly once.
+
+| Service | Endpoint override |
+| --- | --- |
+| DynamoDB | `AWS_ENDPOINT_URL_DYNAMODB` |
+| S3 | `AWS_ENDPOINT_URL_S3` |
+| EC2 | `AWS_ENDPOINT_URL_EC2` |
+| Lambda | `AWS_ENDPOINT_URL_LAMBDA` |
+
+Only use trusted origins. They receive signed traffic and session tokens.
+Overrides reject paths, userinfo, queries and fragments. Both transports
+disable redirects. Cleartext HTTP is restricted to explicit loopback hosts
+and the separate metadata origin. The native default reactor blocks HTTP
+and private IPs. The [native loopback example](../examples/native/main.blood)
+uses an explicit reactor configuration and synthetic keys.
+
+## Timeouts and retries
+
+| Setting | Default | Scope |
+| --- | ---: | --- |
+| `timeout_ms` | 30,000 | One transport call, including attempts and backoff |
+| `max_attempts` | 3 | Includes the first send |
+| S3 `max_response_bytes` | 64 MiB | Buffered full-object reads. Use a range or override the cap for larger objects |
+
+Increase the timeout for long synchronous invocations. Metadata requests
+have separate timeouts. A blocking provider can overrun the call budget.
+The runtime checks cancellation and the deadline again after credential
+resolution and before handing the request to the backend.
+
+Each attempt resolves credentials and signs afresh. Eligible requests
+retry transient transport failures and HTTP 408, 429, 500, 502, 503 and 504
+with bounded full jitter and numeric `Retry-After`.
+
+- [EC2](services/ec2.md) retries launches only with a nonempty client token.
+- Ordinary [Lambda invocations](services/lambda.md), [S3 writes](services/s3.md)
+  and ordinary [DynamoDB writes](services/dynamodb.md) are never automatically
+  replayed by the transport.
+- The DynamoDB Transactions layer owns a separate retry budget and preserves
+  the request token. A lost response or 5xx leaves the outcome unknown.
+  Reconcile ambiguous writes before issuing another one.
+
+## Errors
+
+| [`aws.Error`](../aws/core/types.blood) variant | What to check |
+| --- | --- |
+| `Config` | Region, endpoint and input validation |
+| `Credentials` | Key pairing, session token and role availability |
+| `Transport` | Connectivity, timeout, cancellation and whether a write might have succeeded |
+| `InvalidResponse` | Response size, structure and service-specific metadata |
+| `Service` | HTTP `status`, service `code` and `message` |
+
+Avoid logging signed headers, payloads and untrusted service messages.
+
+The initial release omits streaming request signatures, multipart transfers,
+SigV4a, specialized endpoint variants and automatic cross-region redirects.
