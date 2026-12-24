@@ -74,7 +74,7 @@ blood pkg lock
 ## Services
 
 The SDK supports **31 operations** across five services in this checkout.
-The [Smithy generator](docs/codegen.md) produces 12 of them. Generated sources
+The [Smithy generator](docs/codegen.md) produces all 26 S3, DynamoDB and STS bindings. Generated sources
 are committed. The installation example above uses the earlier v0.1.0 release.
 
 | API reference | Operations | Highlights |
@@ -90,9 +90,11 @@ native signer, including when the HTTP backend is curl.
 
 ## Verification
 
-**137 SDK tests** · **15 bounded model tests** · **41 AWS SDK for Go fixtures**
+**140 SDK tests** · **15 bounded model tests** · **43 AWS SDK for Go fixtures**
 
-Run `make check-generated` to check reproducibility and run the separate generator suite.
+Run `make check-generated` to check reproducibility and run the generator suite.
+Use `make parity` to check wire compatibility against the handwritten clients
+and AWS SDK for Go fixtures.
 
 Run `blood test` for the offline suite or `make models` for the finite-state checks.
 

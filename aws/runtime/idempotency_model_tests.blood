@@ -6,19 +6,11 @@ priv struct ReplayCase { operation: str, safe: bool }
 
 priv fn submit_operation(operation: str)
     needs { ec2.Client, lambda.Client, s3.Client, s3.ExtendedClient, s3.Multipart,
-            dynamodb.Client, dynamodb.BatchClient, sts.Client } fails { aws.Error } {
+            dynamodb.Client, dynamodb.ExtendedClient, dynamodb.BatchClient, sts.Client } fails { aws.Error } {
     match operation {
         "launch" | "tokenized" => {
             let token: Option<str> = if operation == "tokenized" { .Some("a+b") } else { .None }
             let _ = ec2.Client.run_instances(ec2.RunInstancesInput { launch_template_id: "lt-abc", client_token: token })?
-        },
-        "object" => {
-            let _ = s3.Client.put_object(s3.PutObjectInput { bucket: "bkt", key: "key", body: [1, 2] })?
-        },
-        "item" => {
-            let item: Map<str, dynamodb.AttributeValue> = Map.new()
-            item.insert("pk", .S("key"))
-            let _ = dynamodb.Client.put_item(dynamodb.PutItemInput { table_name: "demo", item })?
         },
         "HeadObject" => {
             let _ = s3.ExtendedClient.head_object(s3.HeadObjectInput { bucket: "bkt", key: "key" })?
@@ -79,14 +71,17 @@ priv fn submit_operation(operation: str)
             }
             let _ = lambda.Client.invoke(lambda.InvokeInput { function_name: "handler", invocation_type: kind, payload: [123, 125] })?
         },
-        _ => fail aws.Error.Config { detail: "missing replay fixture for $operation" },
+        _ => {
+            if !submit_core_operation(operation)? { fail aws.Error.InvalidResponse { detail: "unexpected $operation output" } }
+        },
     }
 }
 
 priv fn successful_reply(operation: str) -> aws.Response {
+    if core_operations().contains(operation) { return core_reply(operation) }
     let body = match operation {
         "launch" | "tokenized" => "<RunInstancesResponse><instancesSet><item><instanceId>i-abc</instanceId></item></instancesSet></RunInstancesResponse>",
-        "item" | "BatchGetItem" => "{}",
+        "BatchGetItem" => "{}",
         "GetCallerIdentity" => "<GetCallerIdentityResponse><GetCallerIdentityResult><Account>a</Account><Arn>b</Arn><UserId>c</UserId></GetCallerIdentityResult></GetCallerIdentityResponse>",
         "ListParts" => "<ListPartsResult><IsTruncated>false</IsTruncated></ListPartsResult>",
         "ListMultipartUploads" => "<ListMultipartUploadsResult><IsTruncated>false</IsTruncated></ListMultipartUploadsResult>",
@@ -107,7 +102,7 @@ priv fn successful_reply(operation: str) -> aws.Response {
 
 priv fn replay_operation(m: ReplayCase, events: Vec<str>, last: str) -> str
     needs { Recorded, ec2.Client, lambda.Client, s3.Client, s3.ExtendedClient, s3.Multipart,
-            dynamodb.Client, dynamodb.BatchClient, sts.Client } {
+            dynamodb.Client, dynamodb.ExtendedClient, dynamodb.BatchClient, sts.Client } {
     let result = try submit_operation(m.operation)
     let log = Recorded.log()
     if !log.fault.is_empty() { return log.fault.clone() }
@@ -165,7 +160,7 @@ impl verify.Model<ReplayTrace, str> for ReplayCase {
 
 test "model: idempotency of generated operations and ambiguous writes across all clients" {
     let cases: Vec<ReplayCase> = []
-    for op in ["invoke", "event", "dry run", "launch", "tokenized", "object", "item"] {
+    for op in ["invoke", "event", "dry run", "launch", "tokenized"] {
         cases.push(ReplayCase { operation: op.clone(), safe: op == "tokenized" || op == "dry run" })
     }
     for generated in [s3_replay_cases(), sts_replay_cases(), dynamodb_replay_cases()] {
@@ -183,7 +178,7 @@ test "model: idempotency of generated operations and ambiguous writes across all
             if space.get_cloned(i) is .Some(s) && s.terminal {
                 let fault = provide { Scenario(s.events, successful_reply(op)), Live(scenario_config(3)),
                     ec2.Live(), lambda.Live(), s3.Live(), s3.ExtendedLive(), s3.MultipartLive(), dynamodb.Live(),
-                    dynamodb.BatchLive(), sts.Live() } {
+                    dynamodb.ExtendedLive(), dynamodb.BatchLive(), sts.Live() } {
                     replay_operation(model, s.events, s.events[s.events.len() - 1])
                 }
                 if !fault.is_empty() { std.test.fail_msg("$op: $fault") }

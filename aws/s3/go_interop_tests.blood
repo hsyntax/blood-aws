@@ -275,6 +275,9 @@ test "s3.Client GetObject matches AWS Go SDK v2 full, ranged 206, 404, and 416 c
                 assert status == interop_json_u64(dec_err, "status")?.to_u16()
                 assert code == interop_json_str(dec_err, "code")?
                 assert message == interop_json_str(dec_err, "message")?
+                let kind = GetObjectError.classify(aws.Error.Service { status, code, message })
+                if status == 404 { assert kind == .Some(.NoSuchKey) }
+                else { assert kind == .Some(.Other("InvalidRange")) }
             },
             _ => std.test.fail_msg("expected aws.Error.Service for $case_name"),
         }

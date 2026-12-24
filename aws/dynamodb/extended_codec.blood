@@ -61,197 +61,15 @@ priv fn decode_opt_consumed_capacity_list(doc: std.json.Value) -> Vec<ConsumedCa
     }
 }
 
-priv fn encode_update_item_input(input: UpdateItemInput) -> Vec<u8> fails { aws.Error } {
-    if input.table_name.len() == 0 {
-        fail aws.Error.Config { detail: "UpdateItem requires a non-empty table_name" }
-    }
-    if input.key.len() == 0 {
-        fail aws.Error.Config { detail: "UpdateItem requires a non-empty key" }
-    }
-    let w: std.json.Writer = std.json.Writer.new()
-    w.begin_object()
-    w.field_str("TableName", input.table_name)
-    w.key("Key")
-    write_attr_map(mut w, input.key, 0)?
-    if input.update_expression is .Some(expr) && expr.len() > 0 {
-        w.field_str("UpdateExpression", expr)
-    }
-    if input.condition_expression is .Some(cond) && cond.len() > 0 {
-        w.field_str("ConditionExpression", cond)
-    }
-    if input.expression_attribute_names.len() > 0 {
-        w.key("ExpressionAttributeNames")
-        write_str_map(mut w, input.expression_attribute_names)
-    }
-    if input.expression_attribute_values.len() > 0 {
-        w.key("ExpressionAttributeValues")
-        write_attr_map(mut w, input.expression_attribute_values, 0)?
-    }
-    if input.return_values is .Some(rv) {
-        w.field_str("ReturnValues", return_value_wire(rv))
-    }
-    if input.return_consumed_capacity is .Some(rc) {
-        w.field_str("ReturnConsumedCapacity", return_consumed_capacity_wire(rc))
-    }
-    if input.return_item_collection_metrics is .Some(m) {
-        w.field_str("ReturnItemCollectionMetrics", return_item_collection_metrics_wire(m))
-    }
-    if input.return_values_on_condition_check_failure is .Some(rv) {
-        w.field_str(
-            "ReturnValuesOnConditionCheckFailure",
-            return_values_on_condition_check_failure_wire(rv),
-        )
-    }
-    w.end_object()
-    let bytes: std.bytes.Bytes = std.json.Writer.finish_bytes(move w)
-    std.bytes.Bytes.into_vec(move bytes)
-}
-
-priv fn decode_update_item_output(doc: std.json.Value) -> UpdateItemOutput fails { aws.Error } {
-    let attributes: Option<Map<str, AttributeValue>> = decode_opt_attr_map(doc, "Attributes")?
-    let consumed_capacity: Option<ConsumedCapacity> = decode_opt_consumed_capacity(doc)?
-    UpdateItemOutput { attributes, consumed_capacity }
-}
-
-priv fn encode_delete_item_input(input: DeleteItemInput) -> Vec<u8> fails { aws.Error } {
-    if input.table_name.len() == 0 {
-        fail aws.Error.Config { detail: "DeleteItem requires a non-empty table_name" }
-    }
-    if input.key.len() == 0 {
-        fail aws.Error.Config { detail: "DeleteItem requires a non-empty key" }
-    }
-    let w: std.json.Writer = std.json.Writer.new()
-    w.begin_object()
-    w.field_str("TableName", input.table_name)
-    w.key("Key")
-    write_attr_map(mut w, input.key, 0)?
-    if input.condition_expression is .Some(cond) && cond.len() > 0 {
-        w.field_str("ConditionExpression", cond)
-    }
-    if input.expression_attribute_names.len() > 0 {
-        w.key("ExpressionAttributeNames")
-        write_str_map(mut w, input.expression_attribute_names)
-    }
-    if input.expression_attribute_values.len() > 0 {
-        w.key("ExpressionAttributeValues")
-        write_attr_map(mut w, input.expression_attribute_values, 0)?
-    }
-    if input.return_values is .Some(rv) {
-        w.field_str("ReturnValues", return_value_wire(rv))
-    }
-    if input.return_consumed_capacity is .Some(rc) {
-        w.field_str("ReturnConsumedCapacity", return_consumed_capacity_wire(rc))
-    }
-    if input.return_item_collection_metrics is .Some(m) {
-        w.field_str("ReturnItemCollectionMetrics", return_item_collection_metrics_wire(m))
-    }
-    if input.return_values_on_condition_check_failure is .Some(rv) {
-        w.field_str(
-            "ReturnValuesOnConditionCheckFailure",
-            return_values_on_condition_check_failure_wire(rv),
-        )
-    }
-    w.end_object()
-    let bytes: std.bytes.Bytes = std.json.Writer.finish_bytes(move w)
-    std.bytes.Bytes.into_vec(move bytes)
-}
-
-priv fn decode_delete_item_output(doc: std.json.Value) -> DeleteItemOutput fails { aws.Error } {
-    let attributes: Option<Map<str, AttributeValue>> = decode_opt_attr_map(doc, "Attributes")?
-    let consumed_capacity: Option<ConsumedCapacity> = decode_opt_consumed_capacity(doc)?
-    DeleteItemOutput { attributes, consumed_capacity }
-}
-
-priv fn encode_query_input(input: QueryInput) -> Vec<u8> fails { aws.Error } {
-    if input.table_name.len() == 0 {
-        fail aws.Error.Config { detail: "Query requires a non-empty table_name" }
-    }
-    if input.limit is .Some(lim) && lim == 0 {
-        fail aws.Error.Config { detail: "Query limit must be >= 1" }
-    }
-    if input.exclusive_start_key is .Some(esk) && esk.len() == 0 {
-        fail aws.Error.Config { detail: "Query exclusive_start_key cannot be empty when set" }
-    }
-    let w: std.json.Writer = std.json.Writer.new()
-    w.begin_object()
-    w.field_str("TableName", input.table_name)
-    if input.index_name is .Some(idx) && idx.len() > 0 {
-        w.field_str("IndexName", idx)
-    }
-    if input.key_condition_expression is .Some(kce) && kce.len() > 0 {
-        w.field_str("KeyConditionExpression", kce)
-    }
-    if input.filter_expression is .Some(fe) && fe.len() > 0 {
-        w.field_str("FilterExpression", fe)
-    }
-    if input.projection_expression is .Some(pe) && pe.len() > 0 {
-        w.field_str("ProjectionExpression", pe)
-    }
-    if input.expression_attribute_names.len() > 0 {
-        w.key("ExpressionAttributeNames")
-        write_str_map(mut w, input.expression_attribute_names)
-    }
-    if input.expression_attribute_values.len() > 0 {
-        w.key("ExpressionAttributeValues")
-        write_attr_map(mut w, input.expression_attribute_values, 0)?
-    }
-    if input.consistent_read {
-        w.field_bool("ConsistentRead", true)
-    }
-    if input.scan_index_forward is .Some(fwd) {
-        w.field_bool("ScanIndexForward", fwd)
-    }
-    if input.limit is .Some(lim) {
-        w.field_u64("Limit", lim)
-    }
-    if input.exclusive_start_key is .Some(esk) {
-        w.key("ExclusiveStartKey")
-        write_attr_map(mut w, esk, 0)?
-    }
-    if input.select is .Some(sel) {
-        w.field_str("Select", select_wire(sel))
-    }
-    if input.return_consumed_capacity is .Some(rc) {
-        w.field_str("ReturnConsumedCapacity", return_consumed_capacity_wire(rc))
-    }
-    w.end_object()
-    let bytes: std.bytes.Bytes = std.json.Writer.finish_bytes(move w)
-    std.bytes.Bytes.into_vec(move bytes)
-}
-
 // An empty LastEvaluatedKey also marks the end of a query or scan. Never
 // expose an empty map that would fail validation as the next ExclusiveStartKey.
-priv fn decode_page_key(doc: std.json.Value) -> Option<Map<str, AttributeValue>> fails { aws.Error } {
-    let key = decode_opt_attr_map(doc, "LastEvaluatedKey")?
+priv fn decode_page_key(doc: std.json.Value, field: str) -> Option<Map<str, AttributeValue>> fails { aws.Error } {
+    let key = decode_opt_attr_map(doc, field)?
     if key is .Some(attrs) && attrs.len() == 0 { return .None }
     key
 }
 
-priv fn decode_query_output(doc: std.json.Value) -> QueryOutput fails { aws.Error } {
-    let items: Vec<Map<str, AttributeValue>> = decode_opt_attr_map_list(doc, "Items")?
-    let count: u64 = decode_opt_u64_field(doc, "Count")? ?? items.len()
-    let scanned_count: u64 = decode_opt_u64_field(doc, "ScannedCount")? ?? count
-    let last_evaluated_key = decode_page_key(doc)?
-    let consumed_capacity: Option<ConsumedCapacity> = decode_opt_consumed_capacity(doc)?
-    QueryOutput {
-        items: move items,
-        count,
-        scanned_count,
-        last_evaluated_key,
-        consumed_capacity,
-    }
-}
-
-priv fn encode_scan_input(input: ScanInput) -> Vec<u8> fails { aws.Error } {
-    if input.table_name.len() == 0 {
-        fail aws.Error.Config { detail: "Scan requires a non-empty table_name" }
-    }
-    if input.limit is .Some(lim) && lim == 0 {
-        fail aws.Error.Config { detail: "Scan limit must be >= 1" }
-    }
-    if input.exclusive_start_key is .Some(esk) && esk.len() == 0 {
-        fail aws.Error.Config { detail: "Scan exclusive_start_key cannot be empty when set" }
-    }
+priv fn validate_scan_segments(input: ScanInput) fails { aws.Error } {
     if input.segment.is_some() != input.total_segments.is_some() {
         fail aws.Error.Config { detail: "Scan segment and total_segments must either both be set or both omitted" }
     }
@@ -261,66 +79,6 @@ priv fn encode_scan_input(input: ScanInput) -> Vec<u8> fails { aws.Error } {
                 fail aws.Error.Config { detail: "Scan requires 0 <= segment < total_segments (got $seg / $total)" }
             }
         }
-    }
-    let w: std.json.Writer = std.json.Writer.new()
-    w.begin_object()
-    w.field_str("TableName", input.table_name)
-    if input.index_name is .Some(idx) && idx.len() > 0 {
-        w.field_str("IndexName", idx)
-    }
-    if input.filter_expression is .Some(fe) && fe.len() > 0 {
-        w.field_str("FilterExpression", fe)
-    }
-    if input.projection_expression is .Some(pe) && pe.len() > 0 {
-        w.field_str("ProjectionExpression", pe)
-    }
-    if input.expression_attribute_names.len() > 0 {
-        w.key("ExpressionAttributeNames")
-        write_str_map(mut w, input.expression_attribute_names)
-    }
-    if input.expression_attribute_values.len() > 0 {
-        w.key("ExpressionAttributeValues")
-        write_attr_map(mut w, input.expression_attribute_values, 0)?
-    }
-    if input.consistent_read {
-        w.field_bool("ConsistentRead", true)
-    }
-    if input.limit is .Some(lim) {
-        w.field_u64("Limit", lim)
-    }
-    if input.exclusive_start_key is .Some(esk) {
-        w.key("ExclusiveStartKey")
-        write_attr_map(mut w, esk, 0)?
-    }
-    if input.select is .Some(sel) {
-        w.field_str("Select", select_wire(sel))
-    }
-    if input.segment is .Some(seg) {
-        w.field_u64("Segment", seg)
-    }
-    if input.total_segments is .Some(total) {
-        w.field_u64("TotalSegments", total)
-    }
-    if input.return_consumed_capacity is .Some(rc) {
-        w.field_str("ReturnConsumedCapacity", return_consumed_capacity_wire(rc))
-    }
-    w.end_object()
-    let bytes: std.bytes.Bytes = std.json.Writer.finish_bytes(move w)
-    std.bytes.Bytes.into_vec(move bytes)
-}
-
-priv fn decode_scan_output(doc: std.json.Value) -> ScanOutput fails { aws.Error } {
-    let items: Vec<Map<str, AttributeValue>> = decode_opt_attr_map_list(doc, "Items")?
-    let count: u64 = decode_opt_u64_field(doc, "Count")? ?? items.len()
-    let scanned_count: u64 = decode_opt_u64_field(doc, "ScannedCount")? ?? count
-    let last_evaluated_key = decode_page_key(doc)?
-    let consumed_capacity: Option<ConsumedCapacity> = decode_opt_consumed_capacity(doc)?
-    ScanOutput {
-        items: move items,
-        count,
-        scanned_count,
-        last_evaluated_key,
-        consumed_capacity,
     }
 }
 
@@ -385,12 +143,12 @@ priv fn decode_write_request(v: std.json.Value) -> WriteRequest fails { aws.Erro
     }
 }
 
-priv fn encode_batch_write_item_input(input: BatchWriteItemInput) -> Vec<u8> fails { aws.Error } {
-    if input.request_items.len() == 0 {
+priv fn write_batch_requests(mut w: std.json.Writer, requests: Map<str, Vec<WriteRequest>>) fails { aws.Error } {
+    if requests.len() == 0 {
         fail aws.Error.Config { detail: "BatchWriteItem requires non-empty request_items" }
     }
-    let tables: Vec<str> = Vec.with_capacity<str>(input.request_items.len())
-    input.request_items.for_each { tbl, _reqs =>
+    let tables: Vec<str> = Vec.with_capacity<str>(requests.len())
+    requests.for_each { tbl, _reqs =>
         tables.push(tbl.clone())
     }
     tables.sort()
@@ -399,7 +157,7 @@ priv fn encode_batch_write_item_input(input: BatchWriteItemInput) -> Vec<u8> fai
         if tbl.len() == 0 {
             fail aws.Error.Config { detail: "BatchWriteItem table name cannot be empty" }
         }
-        if input.request_items.get_view(tbl) is .Some(reqs) {
+        if requests.get_view(tbl) is .Some(reqs) {
             if reqs.len() == 0 {
                 fail aws.Error.Config { detail: "BatchWriteItem write list for table '$tbl' cannot be empty" }
             }
@@ -411,13 +169,9 @@ priv fn encode_batch_write_item_input(input: BatchWriteItemInput) -> Vec<u8> fai
             detail: "BatchWriteItem exceeds DynamoDB limit of $MAX_BATCH_WRITE_ITEMS requests (got $total_ops)",
         }
     }
-
-    let w: std.json.Writer = std.json.Writer.new()
-    w.begin_object()
-    w.key("RequestItems")
     w.begin_object()
     for tbl in tables {
-        if input.request_items.get_view(tbl) is .Some(reqs) {
+        if requests.get_view(tbl) is .Some(reqs) {
             w.key(tbl)
             w.begin_array()
             for i in 0..reqs.len() {
@@ -427,20 +181,11 @@ priv fn encode_batch_write_item_input(input: BatchWriteItemInput) -> Vec<u8> fai
         }
     }
     w.end_object()
-    if input.return_consumed_capacity is .Some(rc) {
-        w.field_str("ReturnConsumedCapacity", return_consumed_capacity_wire(rc))
-    }
-    if input.return_item_collection_metrics is .Some(m) {
-        w.field_str("ReturnItemCollectionMetrics", return_item_collection_metrics_wire(m))
-    }
-    w.end_object()
-    let bytes: std.bytes.Bytes = std.json.Writer.finish_bytes(move w)
-    std.bytes.Bytes.into_vec(move bytes)
 }
 
-priv fn decode_batch_write_item_output(doc: std.json.Value) -> BatchWriteItemOutput fails { aws.Error } {
+priv fn decode_batch_requests(doc: std.json.Value, field: str) -> Map<str, Vec<WriteRequest>> fails { aws.Error } {
     let unprocessed: Map<str, Vec<WriteRequest>> = Map.new()
-    if doc.get_view("UnprocessedItems") is .Some(u) {
+    if doc.get_view(field) is .Some(u) {
         if !(u is std.json.Value.Null) {
             match u {
                 std.json.Value.Object { keys, values } => {
@@ -466,63 +211,57 @@ priv fn decode_batch_write_item_output(doc: std.json.Value) -> BatchWriteItemOut
             }
         }
     }
-    let consumed_capacity: Vec<ConsumedCapacity> = decode_opt_consumed_capacity_list(doc)?
-    BatchWriteItemOutput {
-        unprocessed_items: move unprocessed,
-        consumed_capacity: move consumed_capacity,
-    }
+    unprocessed
 }
 
-priv fn encode_transact_get_items_input(input: TransactGetItemsInput) -> Vec<u8> fails { aws.Error } {
-    let n: u64 = input.transact_items.len()
+priv fn validate_transaction_size(op: str, n: u64) fails { aws.Error } {
     if n == 0 {
-        fail aws.Error.Config { detail: "TransactGetItems requires at least 1 item" }
+        fail aws.Error.Config { detail: "$op requires at least 1 item" }
     }
     if n > MAX_TRANSACT_ITEMS {
         fail aws.Error.Config {
-            detail: "TransactGetItems exceeds DynamoDB limit of $MAX_TRANSACT_ITEMS items (got $n)",
+            detail: "$op exceeds DynamoDB limit of $MAX_TRANSACT_ITEMS items (got $n)",
         }
     }
-    let w: std.json.Writer = std.json.Writer.new()
-    w.begin_object()
-    w.key("TransactItems")
-    w.begin_array()
-    for i in 0..n {
-        let item = input.transact_items[i]
-        if item.table_name.len() == 0 {
-            fail aws.Error.Config { detail: "TransactGetItems[$i] requires a non-empty table_name" }
-        }
-        if item.key.len() == 0 {
-            fail aws.Error.Config { detail: "TransactGetItems[$i] requires a non-empty key" }
-        }
-        w.begin_object()
-        w.key("Get")
-        w.begin_object()
-        w.field_str("TableName", item.table_name)
-        w.key("Key")
-        write_attr_map(mut w, item.key, 0)?
-        if item.projection_expression is .Some(pe) && pe.len() > 0 {
-            w.field_str("ProjectionExpression", pe)
-        }
-        if item.expression_attribute_names.len() > 0 {
-            w.key("ExpressionAttributeNames")
-            write_str_map(mut w, item.expression_attribute_names)
-        }
-        w.end_object()
-        w.end_object()
-    }
-    w.end_array()
-    if input.return_consumed_capacity is .Some(rc) {
-        w.field_str("ReturnConsumedCapacity", return_consumed_capacity_wire(rc))
-    }
-    w.end_object()
-    let bytes: std.bytes.Bytes = std.json.Writer.finish_bytes(move w)
-    std.bytes.Bytes.into_vec(move bytes)
 }
 
-priv fn decode_transact_get_items_output(doc: std.json.Value) -> TransactGetItemsOutput fails { aws.Error } {
+priv fn validate_transaction_token(token: Option<str>) fails { aws.Error } {
+    if token is .Some(tok) {
+        if tok.len() == 0 || tok.len() > MAX_CLIENT_REQUEST_TOKEN_LEN {
+            fail aws.Error.Config {
+                detail: "TransactWriteItems client_request_token length must be 1..=$MAX_CLIENT_REQUEST_TOKEN_LEN",
+            }
+        }
+    }
+}
+
+priv fn write_transact_get_item(mut w: std.json.Writer, item: TransactGetItem, i: u64) fails { aws.Error } {
+    if item.table_name.len() == 0 {
+        fail aws.Error.Config { detail: "TransactGetItems[$i] requires a non-empty table_name" }
+    }
+    if item.key.len() == 0 {
+        fail aws.Error.Config { detail: "TransactGetItems[$i] requires a non-empty key" }
+    }
+    w.begin_object()
+    w.key("Get")
+    w.begin_object()
+    w.field_str("TableName", item.table_name)
+    w.key("Key")
+    write_attr_map(mut w, item.key, 0)?
+    if item.projection_expression is .Some(pe) && pe.len() > 0 {
+        w.field_str("ProjectionExpression", pe)
+    }
+    if item.expression_attribute_names.len() > 0 {
+        w.key("ExpressionAttributeNames")
+        write_str_map(mut w, item.expression_attribute_names)
+    }
+    w.end_object()
+    w.end_object()
+}
+
+priv fn decode_item_responses(doc: std.json.Value, field: str) -> Vec<ItemResponse> fails { aws.Error } {
     let responses: Vec<ItemResponse> = []
-    if doc.get_view("Responses") is .Some(v) {
+    if doc.get_view(field) is .Some(v) {
         if !(v is std.json.Value.Null) {
             match v {
                 std.json.Value.List { items } => {
@@ -541,11 +280,7 @@ priv fn decode_transact_get_items_output(doc: std.json.Value) -> TransactGetItem
             }
         }
     }
-    let consumed_capacity: Vec<ConsumedCapacity> = decode_opt_consumed_capacity_list(doc)?
-    TransactGetItemsOutput {
-        responses: move responses,
-        consumed_capacity: move consumed_capacity,
-    }
+    responses
 }
 
 priv fn write_transact_write_item(mut w: std.json.Writer, item: TransactWriteItem, idx: u64) fails { aws.Error } {
@@ -684,48 +419,4 @@ priv fn write_transact_write_item(mut w: std.json.Writer, item: TransactWriteIte
         },
     }
     w.end_object()
-}
-
-priv fn encode_transact_write_items_input(input: TransactWriteItemsInput) -> Vec<u8> fails { aws.Error } {
-    let n: u64 = input.transact_items.len()
-    if n == 0 {
-        fail aws.Error.Config { detail: "TransactWriteItems requires at least 1 item" }
-    }
-    if n > MAX_TRANSACT_ITEMS {
-        fail aws.Error.Config {
-            detail: "TransactWriteItems exceeds DynamoDB limit of $MAX_TRANSACT_ITEMS items (got $n)",
-        }
-    }
-    if input.client_request_token is .Some(tok) {
-        if tok.len() == 0 || tok.len() > MAX_CLIENT_REQUEST_TOKEN_LEN {
-            fail aws.Error.Config {
-                detail: "TransactWriteItems client_request_token length must be 1..=$MAX_CLIENT_REQUEST_TOKEN_LEN",
-            }
-        }
-    }
-    let w: std.json.Writer = std.json.Writer.new()
-    w.begin_object()
-    w.key("TransactItems")
-    w.begin_array()
-    for i in 0..n {
-        write_transact_write_item(mut w, input.transact_items[i], i)?
-    }
-    w.end_array()
-    if input.client_request_token is .Some(tok) {
-        w.field_str("ClientRequestToken", tok)
-    }
-    if input.return_consumed_capacity is .Some(rc) {
-        w.field_str("ReturnConsumedCapacity", return_consumed_capacity_wire(rc))
-    }
-    if input.return_item_collection_metrics is .Some(m) {
-        w.field_str("ReturnItemCollectionMetrics", return_item_collection_metrics_wire(m))
-    }
-    w.end_object()
-    let bytes: std.bytes.Bytes = std.json.Writer.finish_bytes(move w)
-    std.bytes.Bytes.into_vec(move bytes)
-}
-
-priv fn decode_transact_write_items_output(doc: std.json.Value) -> TransactWriteItemsOutput fails { aws.Error } {
-    let consumed_capacity: Vec<ConsumedCapacity> = decode_opt_consumed_capacity_list(doc)?
-    TransactWriteItemsOutput { consumed_capacity: move consumed_capacity }
 }

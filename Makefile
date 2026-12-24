@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := test
-.PHONY: generator generate check-generated test models check build verify interop loopback install-test bench
+.PHONY: generator generate check-generated test parity models check build verify interop loopback install-test bench
 
 generator:
 	mkdir -p target
@@ -15,6 +15,10 @@ check-generated: generator
 
 test:
 	blood test
+
+parity:
+	blood test -k 'protocol parity'
+	blood test -k 'AWS Go SDK v2'
 
 models:
 	blood test -k 'model:'

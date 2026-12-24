@@ -260,10 +260,9 @@ priv fn emit_rest_output(shapes: std.json.Value, m: Member, part: bool, mut src:
     }
 }
 
-priv fn emit_s3(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
+priv fn rest_target(shapes: std.json.Value, op: Operation, omit_hint: bool, mut src: RestSource)
+    -> (str, str, u64) fails { Invalid } {
     let name = op.name
-    let projection = s3_projection(name)?
-    let src = RestSource {}
     let shape = field(shapes, "com.amazonaws.s3#$name")?
     let http = field(field(shape, "traits")?, "smithy.api#http")?
     let status = field(http, "code")?.as_u64() ?? fail Invalid { detail: "missing S3 HTTP success code" }
@@ -276,13 +275,32 @@ priv fn emit_s3(shapes: std.json.Value, op: Operation) -> str fails { Invalid } 
         "/{Bucket}" => r"/${input.bucket}",
         _ => fail Invalid { detail: "unsupported S3 URI ${op.uri}" },
     }
-    if target.len() == 2 {
+    // Preserve the signed target of the original object APIs. The optional
+    // x-id operation hint is absent from their interoperability fixtures.
+    if target.len() == 2 && !(omit_hint && target[1] == "x-id=$name") {
         let param = target[1].split("=")
         if param.len() > 2 { fail Invalid { detail: "unsupported S3 query ${op.uri}" } }
         let key = rest_wire_name(param[0])?
         let value = if param.len() == 2 { rest_wire_name(param[1])? } else { "" }
         src.prepare.push("    query.push(aws.Header { name: \"$key\", value: \"$value\" })\n")
     }
+    (method, path, status)
+}
+
+priv fn rest_send(name: str, method: str, path: str, src: RestSource, retry: bool, cap: str) -> str {
+    let code = "priv fn op_${snake(name)}(input: ${name}Input) -> ${name}Output needs { aws.Transport } fails { aws.Error } {\n"
+    code.push("    let query: Vec<aws.Header> = []\n    let headers: Vec<aws.Header> = []\n${src.prepare}")
+    code.push("    let resp = aws.Transport.send(aws.Request {\n        service_name: SERVICE_NAME, method: \"$method\", path: \"$path\",\n")
+    code.push("        query, headers, ${src.payload}retryable: $retry, max_response_bytes: $cap,\n    })?\n")
+    code
+}
+
+priv fn emit_s3(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
+    let name = op.name
+    let projection = s3_projection(name)?
+    let src = RestSource {}
+    let shape = field(shapes, "com.amazonaws.s3#$name")?
+    let (method, path, status) = rest_target(shapes, op, false, mut src)?
     for m in s3_select(shapes, op.input, projection.inputs)? { emit_rest_input(shapes, m, mut src)? }
     let traits = field(field(shapes, op.output)?, "traits")?
     if traits.get_view("smithy.api#xmlName").is_some() { src.root = rest_binding(traits, "xmlName")? }
@@ -304,10 +322,7 @@ priv fn emit_s3(shapes: std.json.Value, op: Operation) -> str fails { Invalid } 
     }
     let cap = if src.records.is_empty() { "DEFAULT_CONTROL_MAX_RESPONSE_BYTES" } else { "DEFAULT_XML_MAX_RESPONSE_BYTES" }
     let code = "${src.extra}pub struct ${name}Input {\n${src.input}}\n\npub struct ${name}Output {\n${src.output}}\n\n"
-    code.push("priv fn op_${snake(name)}(input: ${name}Input) -> ${name}Output needs { aws.Transport } fails { aws.Error } {\n")
-    code.push("    let query: Vec<aws.Header> = []\n    let headers: Vec<aws.Header> = []\n${src.prepare}")
-    code.push("    let resp = aws.Transport.send(aws.Request {\n        service_name: SERVICE_NAME, method: \"$method\", path: \"$path\",\n")
-    code.push("        query, headers, ${src.payload}retryable: ${projection.retry}, max_response_bytes: $cap,\n    })?\n")
+    code.push(rest_send(name, method, path, src, projection.retry, cap))
     code.push("    rest_status(resp, $status)?\n${src.decode}    let out = ${name}Output {\n${src.values}    }\n${src.finish}    out\n}\n")
     code
 }

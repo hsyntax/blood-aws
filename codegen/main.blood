@@ -60,8 +60,12 @@ priv fn operation(shapes: std.json.Value, pin: Pin, name: str) -> Operation fail
 
 priv fn generate(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
     let body = match op.protocol {
-        "restXml" if op.service == "s3" => emit_s3(shapes, op)?,
+        "restXml" if op.service == "s3" => match op.name {
+            "GetObject" | "PutObject" | "DeleteObject" | "DeleteObjects" | "ListObjectsV2" => emit_s3_core(shapes, op)?,
+            _ => emit_s3(shapes, op)?,
+        },
         "awsJson1_0" if op.service == "dynamodb" && op.name == "BatchGetItem" => emit_dynamodb(shapes, op)?,
+        "awsJson1_0" if op.service == "dynamodb" => emit_dynamodb_core(shapes, op)?,
         "awsQuery" if op.service == "sts" && op.name == "GetCallerIdentity" => emit_sts(shapes, op)?,
         _ => fail Invalid { detail: "unsupported operation ${op.name} (${op.protocol})" },
     }

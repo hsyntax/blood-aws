@@ -52,20 +52,6 @@ priv fn send_operation(op: str, move payload: Vec<u8>, retryable: bool) -> std.j
     decode_rpc(op, resp)?
 }
 
-priv fn exec_get_item(input: GetItemInput) -> GetItemOutput needs { aws.Transport } fails { aws.Error } {
-    let payload: Vec<u8> = encode_get_item_input(input)?
-    // GetItem is read-only and safe to retry at the transport layer.
-    let doc: std.json.Value = send_operation("GetItem", move payload, true)?
-    decode_get_item_output(doc)?
-}
-
-priv fn exec_put_item(input: PutItemInput) -> PutItemOutput needs { aws.Transport } fails { aws.Error } {
-    let payload: Vec<u8> = encode_put_item_input(input)?
-    // PutItem mutates state (including conditional writes) and must not be blindly retried.
-    let doc: std.json.Value = send_operation("PutItem", move payload, false)?
-    decode_put_item_output(doc)?
-}
-
 /// Production DynamoDB [[Client]] layer backed by [[aws.Transport]].
 pub layer Live(): Client needs { aws.Transport } {
     fn get_item(input: GetItemInput) -> GetItemOutput fails { aws.Error } {

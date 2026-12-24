@@ -76,13 +76,22 @@ priv fn replay_safe(op: Operation, traits: std.json.Value) -> bool {
     if op.service == "s3" {
         match op.name {
             "UploadPart" => return true,
+            "PutObject" | "DeleteObject" | "DeleteObjects" |
             "CopyObject" | "CreateMultipartUpload" | "UploadPartCopy" |
             "CompleteMultipartUpload" | "AbortMultipartUpload" => return false,
             _ => {},
         }
     }
+    if op.service == "dynamodb" {
+        // These AWS JSON RPCs all use POST. Even tokenized transaction writes
+        // delegate replay to the higher-level transaction service.
+        match op.name {
+            "BatchGetItem" | "GetItem" | "Query" | "Scan" | "TransactGetItems" => return true,
+            "PutItem" | "UpdateItem" | "DeleteItem" | "BatchWriteItem" | "TransactWriteItems" => return false,
+            _ => {},
+        }
+    }
     (op.service == "sts" && op.name == "GetCallerIdentity") ||
-        (op.service == "dynamodb" && op.name == "BatchGetItem") ||
         op.method == "GET" || op.method == "HEAD" ||
         traits.get_view("smithy.api#readonly").is_some() || traits.get_view("smithy.api#idempotent").is_some()
 }

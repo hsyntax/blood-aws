@@ -48,15 +48,38 @@ A missing operation fixture fails verification.
 
 | Protocol | Selected operations | Generated behavior |
 | --- | --- | --- |
-| [AWS JSON 1.0](../codegen/dynamodb.blood) | [BatchGetItem](../aws/dynamodb/generated/batch_get_item.blood) | Structures, key limit, JSON writer and reader using the existing AttributeValue codecs |
-| [REST XML](../codegen/s3.blood) | [Ten S3 operations](../aws/s3/generated) | Selected input and output members, labels, query, headers, payload, XML field mapping and expected status |
+| [AWS JSON 1.0](../codegen/dynamodb_core.blood) | [All ten supported DynamoDB operations](../aws/dynamodb/generated) | Ordered structures, JSON readers and writers, batch and transaction limits, pagination checks and [BatchGetItem](../codegen/dynamodb.blood) |
+| [REST XML](../codegen/s3.blood) | [All 15 supported S3 operations](../aws/s3/generated) | Labels, queries, headers, payloads, XML fields, expected status and [original object API bindings](../codegen/s3_core.blood) |
 | [AWS Query](../codegen/sts.blood) | [GetCallerIdentity](../aws/sts/generated/get_caller_identity.blood) | Empty input, action, API version and string result fields |
 
-This is a selected subset. Optional S3 fields outside the projection are
-omitted. The Query emitter supports this one parameterless operation.
-Existing clients, including EC2 and Lambda, retain their handwritten codecs.
-The SDK owns endpoint routing, credential resolution, signing, transport,
-replay policy, XML scanning and transfer orchestration.
+Each operation exposes a reviewed subset of the model. A new optional field
+in a model update does not expand the public API automatically. The Query
+emitter supports one parameterless operation. EC2 and Lambda retain their
+handwritten codecs. The SDK owns service layers, endpoint routing, credential
+resolution, signing, transport, retry orchestration, nested DynamoDB values
+and actions, bounded XML parsing, range validation and transfers.
+
+## Protocol compatibility
+
+The [parity test](../aws/runtime/protocol_parity_tests.blood) records calls to
+all nine previously handwritten DynamoDB operations and five S3 operations.
+Its expectations were verified against the original clients at
+[`0530799`](https://github.com/hsyntax/blood-aws/commit/0530799de4098c6cb3e4f80daee863e9e162a6a6).
+Run `make parity` to compare the current clients with those fixed expectations
+and the independent [AWS SDK for Go v2 fixtures](../aws/interop). CI uses the
+committed fixtures and needs no historical Git checkout or Go toolchain.
+
+The test checks exact body bytes, raw paths and query values, headers, response
+limits and retry flags. It also checks typed outputs, decoded service errors
+and invalid success responses. For example, GetObject, PutObject and
+DeleteObject continue to omit the model's optional `x-id` hint to keep the
+same signed request targets. Query and Scan preserve empty-page behavior and
+binary cursors. TransactWriteItems leaves retries to the token-aware service.
+
+For another migration, run the same recording test on the handwritten revision
+before removing its bindings. Review any difference against the AWS SDK
+fixtures, then regenerate and run the test again. Keep its expected requests
+independent of code generation.
 
 ## Lessons applied from Rust
 

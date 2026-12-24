@@ -30,61 +30,6 @@ pub struct ContentRange {
     pub total: u64
 }
 
-/// Input for [[Client.get_object]].
-///
-/// When `range` is `.Some(ByteRange { offset, length })`, sends `range: bytes=<offset>-<offset+length-1>`
-/// and strictly validates HTTP `206`, `content-range`, `content-length`, and body length.
-/// A valid EOF-clamped partial response (`end + 1 == total` with fewer than `length` bytes) fails
-/// with `aws.Error.Service { status: 416, code: "InvalidRange", .. }`.
-/// Mismatched metadata or truncated/oversized bodies fail with `aws.Error.InvalidResponse`.
-@derive(Eq, Show)
-pub struct GetObjectInput {
-    pub bucket: str
-    pub key: str
-    pub version_id: Option<str> = .None
-    pub if_match: Option<str> = .None
-    pub range: Option<ByteRange> = .None
-    /// Optional override for `aws.Request.max_response_bytes` (`0` uses the safe default).
-    pub max_response_bytes: u64 = 0
-}
-
-/// Output from [[Client.get_object]].
-@derive(Eq, Show)
-pub struct GetObjectOutput {
-    pub body: Vec<u8>
-    pub content_length: u64
-    pub version_id: Option<str> = .None
-    pub content_range: Option<ContentRange> = .None
-    pub etag: Option<str> = .None
-}
-
-/// Input for [[Client.put_object]].
-@derive(Eq, Show)
-pub struct PutObjectInput {
-    pub bucket: str
-    pub key: str
-    pub body: Vec<u8>
-    /// Optional `if-none-match` precondition (for example `.Some("*")` for create-only writes).
-    pub if_none_match: Option<str> = .None
-    /// Optional `content-type` header.
-    pub content_type: Option<str> = .None
-}
-
-/// Output from [[Client.put_object]].
-@derive(Eq, Show)
-pub struct PutObjectOutput {
-    pub etag: Option<str> = .None
-}
-
-/// Input for [[Client.list_objects_v2]] (single page).
-@derive(Eq, Show)
-pub struct ListObjectsV2Input {
-    pub bucket: str
-    pub prefix: Option<str> = .None
-    pub continuation_token: Option<str> = .None
-    pub max_keys: Option<u64> = .None
-}
-
 /// One object entry returned in a `ListObjectsV2` page.
 @derive(Eq, Show)
 pub struct ObjectSummary {
@@ -94,54 +39,12 @@ pub struct ObjectSummary {
     pub etag: Option<str> = .None
 }
 
-/// One page returned by [[Client.list_objects_v2]].
-@derive(Eq, Show)
-pub struct ListObjectsV2Output {
-    pub objects: Vec<ObjectSummary>
-    pub is_truncated: bool
-    pub next_continuation_token: Option<str> = .None
-    pub key_count: Option<u64> = .None
-}
-
-/// Input for [[Client.delete_object]].
-@derive(Eq, Show)
-pub struct DeleteObjectInput {
-    pub version_id: Option<str> = .None
-    pub bucket: str
-    pub key: str
-}
-
-/// Output from [[Client.delete_object]].
-@derive(Eq, Show)
-pub struct DeleteObjectOutput {
-    pub delete_marker: bool = false
-    pub version_id: Option<str> = .None
-}
-
-/// Input for [[Client.delete_objects]] (at most [[MAX_DELETE_OBJECTS]] keys per request).
-@derive(Eq, Show)
-pub struct DeleteObjectsInput {
-    pub bucket: str
-    pub keys: Vec<str>
-    /// Request quiet response mode (`<Quiet>true</Quiet>`), where S3 returns only per-key errors.
-    pub quiet: bool = true
-}
-
 /// One per-key failure reported inside a `200 OK` `<DeleteResult>` response.
 @derive(Eq, Show)
 pub struct DeleteError {
     pub key: str
     pub code: str
     pub message: str
-}
-
-/// Output from [[Client.delete_objects]].
-///
-/// S3 returns HTTP `200 OK` even when individual keys fail; callers should inspect `errors`.
-@derive(Eq, Show)
-pub struct DeleteObjectsOutput {
-    pub deleted: Vec<str>
-    pub errors: Vec<DeleteError>
 }
 
 /// Typed Amazon S3 client service backed by [[aws.Transport]].

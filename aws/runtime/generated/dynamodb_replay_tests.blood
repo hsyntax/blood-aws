@@ -4,5 +4,14 @@ namespace aws.runtime
 priv fn dynamodb_replay_cases() -> Vec<ReplayCase> {
     [
         ReplayCase { operation: "BatchGetItem", safe: true },
+        ReplayCase { operation: "BatchWriteItem", safe: false },
+        ReplayCase { operation: "DeleteItem", safe: false },
+        ReplayCase { operation: "GetItem", safe: true },
+        ReplayCase { operation: "PutItem", safe: false },
+        ReplayCase { operation: "Query", safe: true },
+        ReplayCase { operation: "Scan", safe: true },
+        ReplayCase { operation: "TransactGetItems", safe: true },
+        ReplayCase { operation: "TransactWriteItems", safe: false },
+        ReplayCase { operation: "UpdateItem", safe: false },
     ]
 }

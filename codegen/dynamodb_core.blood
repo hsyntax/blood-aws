@@ -1,0 +1,281 @@
+namespace codegen
+
+// The list is also the stable order of public fields and JSON writer calls.
+// DynamoDB omits readonly on several operations. Keep replay an explicit
+// opt-in, including for the token-aware high-level transaction service.
+priv struct DdbProjection {
+    inputs: str
+    outputs: str
+    retry: bool = false
+}
+
+priv fn ddb_projection(name: str) -> DdbProjection fails { Invalid } {
+    let write_options = "ConditionExpression ExpressionAttributeNames ExpressionAttributeValues ReturnValues ReturnConsumedCapacity ReturnItemCollectionMetrics ReturnValuesOnConditionCheckFailure"
+    let read_options = "FilterExpression ProjectionExpression ExpressionAttributeNames ExpressionAttributeValues ConsistentRead"
+    let page = "Items Count ScannedCount LastEvaluatedKey ConsumedCapacity"
+    match name {
+        "GetItem" => DdbProjection {
+            inputs: "TableName Key ConsistentRead ProjectionExpression ExpressionAttributeNames ReturnConsumedCapacity",
+            outputs: "Item ConsumedCapacity", retry: true,
+        },
+        "PutItem" => DdbProjection { inputs: "TableName Item $write_options", outputs: "Attributes ConsumedCapacity" },
+        "UpdateItem" => DdbProjection { inputs: "TableName Key UpdateExpression $write_options", outputs: "Attributes ConsumedCapacity" },
+        "DeleteItem" => DdbProjection { inputs: "TableName Key $write_options", outputs: "Attributes ConsumedCapacity" },
+        "Query" => DdbProjection {
+            inputs: "TableName IndexName KeyConditionExpression $read_options ScanIndexForward Limit ExclusiveStartKey Select ReturnConsumedCapacity",
+            outputs: page, retry: true,
+        },
+        "Scan" => DdbProjection {
+            inputs: "TableName IndexName $read_options Limit ExclusiveStartKey Select Segment TotalSegments ReturnConsumedCapacity",
+            outputs: page, retry: true,
+        },
+        "BatchWriteItem" => DdbProjection {
+            inputs: "RequestItems ReturnConsumedCapacity ReturnItemCollectionMetrics",
+            outputs: "UnprocessedItems ConsumedCapacity",
+        },
+        "TransactGetItems" => DdbProjection {
+            inputs: "TransactItems ReturnConsumedCapacity", outputs: "Responses ConsumedCapacity", retry: true,
+        },
+        "TransactWriteItems" => DdbProjection {
+            inputs: "TransactItems ClientRequestToken ReturnConsumedCapacity ReturnItemCollectionMetrics",
+            outputs: "ConsumedCapacity",
+        },
+        _ => fail Invalid { detail: "unsupported DynamoDB operation $name" },
+    }
+}
+
+priv fn ddb_fields(shapes: std.json.Value, id: str, projection: str) -> Vec<Member> fails { Invalid } {
+    let names = projection.split(" ")
+    let fields: Map<str, Member> = Map.new()
+    for m in members(shapes, id)? {
+        if m.required && !names.contains(m.name) { fail Invalid { detail: "unbound required member $id.${m.name}" } }
+        fields.insert(m.name.clone(), m.clone())
+    }
+    let ordered: Vec<Member> = []
+    for name in names {
+        let .Some(m) = fields.remove(name) else { fail Invalid { detail: "missing or duplicate binding $id.$name" } }
+        ordered.push(move m)
+    }
+    ordered
+}
+
+// Validate shape IDs as well as wire kinds. Distinct lists of structures
+// (e.g. read and write actions) require different nested codecs.
+priv fn ddb_core_binding(shapes: std.json.Value, op: str, m: Member, input: bool) -> DdbBinding fails { Invalid } {
+    let name = m.name
+    let key = snake(name)
+    let wire = "\"$name\""
+    let value = "input.$key"
+    let shape = field(shapes, m.target)?
+    let kind = string_field(shape, "type")?
+    let required = input && (name == "TableName" || name == "Key" || name == "Item" || name == "RequestItems" || name == "TransactItems")
+    let token = m.traits.get_view("smithy.api#idempotencyToken").is_some()
+    if required != m.required || token != (name == "ClientRequestToken") || m.traits.get_view("smithy.api#jsonName").is_some() {
+        fail Invalid { detail: "unsupported DynamoDB traits for $op.$name" }
+    }
+    let target = match name {
+        "TableName" => "TableArn",
+        "Item" if input => "PutItemInputAttributeMap",
+        "Item" | "Attributes" => "AttributeMap",
+        "ExpressionAttributeNames" => "ExpressionAttributeNameMap",
+        "ExpressionAttributeValues" => "ExpressionAttributeValueMap",
+        "FilterExpression" => "ConditionExpression",
+        "KeyConditionExpression" => "KeyExpression",
+        "ReturnValues" => "ReturnValue",
+        "ScanIndexForward" => "BooleanObject",
+        "Limit" => "PositiveIntegerObject",
+        "Segment" => "ScanSegment",
+        "TotalSegments" => "ScanTotalSegments",
+        "LastEvaluatedKey" | "ExclusiveStartKey" => "Key",
+        "Items" => "ItemList",
+        "Count" | "ScannedCount" => "Integer",
+        "RequestItems" | "UnprocessedItems" => "BatchWriteItemRequestMap",
+        "TransactItems" if op == "TransactGetItems" => "TransactGetItemList",
+        "TransactItems" => "TransactWriteItemList",
+        "Responses" => "ItemResponseList",
+        "ConsumedCapacity" if op == "BatchWriteItem" || op == "TransactGetItems" || op == "TransactWriteItems" => "ConsumedCapacityMultiple",
+        _ => name.clone(),
+    }
+    if m.target != "com.amazonaws.dynamodb#$target" {
+        fail Invalid { detail: "unexpected target for $op.$name: ${m.target}" }
+    }
+    match target {
+        "TableArn" if kind == "string" => DdbBinding {
+            declaration: "str", write: "w.field_str($wire, $value)",
+        },
+        "Key" | "PutItemInputAttributeMap" if kind == "map" && required => {
+            check_ddb_collection(shapes, target, "AttributeName", "AttributeValue")?
+            DdbBinding { declaration: "Map<str, AttributeValue>", write: "w.key($wire)\n    write_attr_map(mut w, $value, 0)?" }
+        },
+        "Key" if kind == "map" => {
+            check_ddb_collection(shapes, target, "AttributeName", "AttributeValue")?
+            DdbBinding {
+                declaration: "Option<Map<str, AttributeValue>> = .None",
+                write: "if $value is .Some(v) { w.key($wire); write_attr_map(mut w, v, 0)? }",
+                read: "decode_page_key(doc, $wire)?",
+            }
+        },
+        "ExpressionAttributeValueMap" if kind == "map" => {
+            check_ddb_collection(shapes, target, "ExpressionAttributeValueVariable", "AttributeValue")?
+            DdbBinding {
+                declaration: "Map<str, AttributeValue> = Map.new()",
+                write: "if $value.len() > 0 { w.key($wire); write_attr_map(mut w, $value, 0)? }",
+            }
+        },
+        "IndexName" | "ProjectionExpression" | "ConditionExpression" | "UpdateExpression" | "KeyExpression" if kind == "string" => DdbBinding {
+            declaration: "Option<str> = .None", write: "if $value is .Some(v) && !v.is_empty() { w.field_str($wire, v) }",
+        },
+        "ClientRequestToken" if kind == "string" => DdbBinding {
+            declaration: "Option<str> = .None", write: "if $value is .Some(v) { w.field_str($wire, v) }",
+        },
+        "ReturnValue" | "Select" | "ReturnItemCollectionMetrics" | "ReturnValuesOnConditionCheckFailure" if kind == "enum" => DdbBinding {
+            declaration: "Option<$target> = .None", write: "if $value is .Some(v) { w.field_str($wire, ${snake(target)}_wire(v)) }",
+        },
+        "BooleanObject" if kind == "boolean" => DdbBinding {
+            declaration: "Option<bool> = .None", write: "if $value is .Some(v) { w.field_bool($wire, v) }",
+        },
+        "PositiveIntegerObject" | "ScanSegment" | "ScanTotalSegments" if kind == "integer" => DdbBinding {
+            declaration: "Option<u64> = .None", write: "if $value is .Some(v) { w.field_u64($wire, v) }",
+        },
+        "BatchWriteItemRequestMap" if kind == "map" => {
+            check_ddb_collection(shapes, target, "TableArn", "WriteRequests")?
+            check_ddb_collection(shapes, "WriteRequests", "", "WriteRequest")?
+            DdbBinding {
+                declaration: if input { "Map<str, Vec<WriteRequest>>" } else { "Map<str, Vec<WriteRequest>> = Map.new()" },
+                write: "w.key($wire)\n    write_batch_requests(mut w, $value)?",
+                read: "decode_batch_requests(doc, $wire)?",
+            }
+        },
+        "TransactGetItemList" | "TransactWriteItemList" if kind == "list" => {
+            let action = if target == "TransactGetItemList" { "TransactGetItem" } else { "TransactWriteItem" }
+            check_ddb_collection(shapes, target, "", action)?
+            DdbBinding {
+                declaration: "Vec<$action>",
+                write: "w.key($wire)\n    w.begin_array()\n    for i in 0..$value.len() { write_${snake(action)}(mut w, ${value}[i], i)? }\n    w.end_array()",
+            }
+        },
+        "ItemResponseList" if kind == "list" => {
+            check_ddb_collection(shapes, target, "", "ItemResponse")?
+            DdbBinding { declaration: "Vec<ItemResponse> = []", read: "decode_item_responses(doc, $wire)?" }
+        },
+        "ConsumedCapacity" if kind == "structure" => DdbBinding {
+            declaration: "Option<ConsumedCapacity> = .None", read: "decode_opt_consumed_capacity(doc)?",
+        },
+        "AttributeMap" if kind == "map" => {
+            check_ddb_collection(shapes, target, "AttributeName", "AttributeValue")?
+            DdbBinding { declaration: "Option<Map<str, AttributeValue>> = .None", read: "decode_opt_attr_map(doc, $wire)?" }
+        },
+        "ItemList" if kind == "list" => {
+            check_ddb_collection(shapes, target, "", "AttributeMap")?
+            check_ddb_collection(shapes, "AttributeMap", "AttributeName", "AttributeValue")?
+            DdbBinding { declaration: "Vec<Map<str, AttributeValue>> = []", read: "decode_opt_attr_map_list(doc, $wire)?" }
+        },
+        "Integer" if kind == "integer" => {
+            let fallback = if name == "Count" { "items.len()" } else { "count" }
+            DdbBinding { declaration: "u64 = 0", read: "decode_opt_u64_field(doc, $wire)? ?? $fallback" }
+        },
+        "ConsumedCapacityMultiple" => {
+            check_ddb_collection(shapes, target, "", "ConsumedCapacity")?
+            ddb_binding(shapes, m)?
+        },
+        "ExpressionAttributeNameMap" => {
+            check_ddb_collection(shapes, target, "ExpressionAttributeNameVariable", "AttributeName")?
+            ddb_binding(shapes, m)?
+        },
+        "ConsistentRead" | "ReturnConsumedCapacity" => ddb_binding(shapes, m)?,
+        _ => fail Invalid { detail: "unsupported DynamoDB binding $op.$name ($kind)" },
+    }
+}
+
+priv fn ddb_max_length(shapes: std.json.Value, target: str) -> u64 fails { Invalid } {
+    let shape = field(shapes, "com.amazonaws.dynamodb#$target")?
+    let length = field(field(shape, "traits")?, "smithy.api#length")?
+    let min = field(length, "min")?.as_u64() ?? fail Invalid { detail: "missing $target min length" }
+    let max = field(length, "max")?.as_u64() ?? fail Invalid { detail: "missing $target max length" }
+    if min != 1 || max < min { fail Invalid { detail: "invalid $target length bounds" } }
+    max
+}
+
+priv fn ddb_constraints(shapes: std.json.Value, name: str) -> str fails { Invalid } {
+    match name {
+        "BatchWriteItem" => {
+            let limit = ddb_max_length(shapes, "WriteRequests")?
+            if limit != ddb_max_length(shapes, "BatchWriteItemRequestMap")? {
+                fail Invalid { detail: "inconsistent batch limits" }
+            }
+            "pub const MAX_BATCH_WRITE_ITEMS: u64 = $limit\n\n"
+        },
+        "TransactWriteItems" => {
+            let limit = ddb_max_length(shapes, "TransactWriteItemList")?
+            if limit != ddb_max_length(shapes, "TransactGetItemList")? {
+                fail Invalid { detail: "inconsistent transaction limits" }
+            }
+            let token = ddb_max_length(shapes, "ClientRequestToken")?
+            "pub const MAX_TRANSACT_ITEMS: u64 = $limit\npub const MAX_CLIENT_REQUEST_TOKEN_LEN: u64 = $token\n\n"
+        },
+        "Query" | "Scan" => {
+            let shape = field(shapes, "com.amazonaws.dynamodb#$name")?
+            let page = field(field(shape, "traits")?, "smithy.api#paginated")?
+            if string_field(page, "inputToken")? != "ExclusiveStartKey" || string_field(page, "outputToken")? != "LastEvaluatedKey"
+                || string_field(page, "items")? != "Items" || string_field(page, "pageSize")? != "Limit" {
+                fail Invalid { detail: "unsupported $name pagination" }
+            }
+            ""
+        },
+        _ => "",
+    }
+}
+
+priv fn ddb_guard(op: str, m: Member) -> str {
+    let key = snake(m.name)
+    match m.name {
+        "TableName" | "Key" | "Item" => "    if input.$key.len() == 0 { fail aws.Error.Config { detail: \"$op requires a non-empty $key\" } }\n",
+        "Limit" => "    if input.$key is .Some(v) && v == 0 { fail aws.Error.Config { detail: \"$op limit must be >= 1\" } }\n",
+        "ExclusiveStartKey" => "    if input.$key is .Some(v) && v.len() == 0 { fail aws.Error.Config { detail: \"$op exclusive_start_key cannot be empty when set\" } }\n",
+        "Segment" => "    validate_scan_segments(input)?\n",
+        "TransactItems" => "    validate_transaction_size(\"$op\", input.$key.len())?\n",
+        "ClientRequestToken" => "    validate_transaction_token(input.$key)?\n",
+        _ => "",
+    }
+}
+
+priv fn emit_dynamodb_core(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
+    let name = op.name
+    let suffix = snake(name)
+    let projection = ddb_projection(name)?
+    if op.input != "com.amazonaws.dynamodb#${name}Input" || op.output != "com.amazonaws.dynamodb#${name}Output" {
+        fail Invalid { detail: "unexpected $name input or output" }
+    }
+    let out = ddb_constraints(shapes, name)?
+    let guards = ""
+    let writer = ""
+    let reader = ""
+    let args: Vec<str> = []
+    out.push("@derive(Eq)\npub struct ${name}Input {\n")
+    for m in ddb_fields(shapes, op.input, projection.inputs)? {
+        let b = ddb_core_binding(shapes, name, m, true)?
+        if b.write.is_empty() { fail Invalid { detail: "no encoder for $name.${m.name}" } }
+        out.push("    pub ${snake(m.name)}: ${b.declaration}\n")
+        guards.push(ddb_guard(name, m))
+        writer.push("    ${b.write}\n")
+    }
+    out.push("}\n\n@derive(Eq)\npub struct ${name}Output {\n")
+    for m in ddb_fields(shapes, op.output, projection.outputs)? {
+        let b = ddb_core_binding(shapes, name, m, false)?
+        if b.read.is_empty() { fail Invalid { detail: "no decoder for $name.${m.name}" } }
+        let key = snake(m.name)
+        out.push("    pub $key: ${b.declaration}\n")
+        reader.push("    let $key = ${b.read}\n")
+        args.push(move key)
+    }
+    out.push("}\n\npriv fn encode_${suffix}_input(input: ${name}Input) -> Vec<u8> fails { aws.Error } {\n")
+    out.push("${guards}    let w = std.json.Writer.new()\n    w.begin_object()\n${writer}    w.end_object()\n")
+    out.push("    std.bytes.Bytes.into_vec(move std.json.Writer.finish_bytes(move w))\n}\n\n")
+    let fields = std.text.join(args, ", ")
+    out.push("priv fn decode_${suffix}_output(doc: std.json.Value) -> ${name}Output fails { aws.Error } {\n")
+    out.push("${reader}    ${name}Output { $fields }\n}\n\n")
+    out.push("priv fn exec_${suffix}(input: ${name}Input) -> ${name}Output needs { aws.Transport } fails { aws.Error } {\n")
+    out.push("    let payload = encode_${suffix}_input(input)?\n")
+    out.push("    let doc = send_operation(\"$name\", move payload, ${projection.retry})?\n    decode_${suffix}_output(doc)?\n}\n")
+    out
+}

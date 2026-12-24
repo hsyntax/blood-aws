@@ -65,7 +65,7 @@ Handle `dynamodb.Canceled` alongside `aws.Error`. Its `reasons` follow the
 input operation order and may include returned items. The lower-level
 `transact_write_items` sends one request without this retry policy.
 
-[Attribute values and item types](../../aws/dynamodb/types.blood) ·
-[Generated batch types](../../aws/dynamodb/generated/batch_get_item.blood) ·
+[Attribute values and enums](../../aws/dynamodb/types.blood) ·
+[Generated operation types and codecs](../../aws/dynamodb/generated) ·
 [Extended types](../../aws/dynamodb/extended_types.blood) ·
 [Transactions](../../aws/dynamodb/transactions.blood)
