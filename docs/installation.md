@@ -6,10 +6,16 @@ Run these commands from the directory containing your application's
 `package.blood`. Blood fetches the packages directly from the public GitHub
 repository. Use the same release for every package.
 
-Use a [compatible Blood compiler](verification.md) with support for the
-current package hash format. If upgrading from v0.1.0, follow the
+Use [Blood 0.0.21](verification.md) with its matching standard library.
+If upgrading from v0.1.0, follow the
 [client migration guide](client-api.md#migrating-from-the-split-clients)
 before rebuilding your application.
+
+The commands below install the published v0.2.0 tag. The checkout also
+includes two APIs added after that tag, DynamoDB's `Transactions.server_time_ms`
+and EC2's `RunInstancesInput.delete_on_termination`. To try them before
+the next release, pin every SDK dependency to the same Git revision with
+`rev` in place of `tag`.
 
 ## 1. Add the core and your service clients
 

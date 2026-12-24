@@ -2,10 +2,11 @@
 
 # Verification
 
-Use Blood [`12cb7cf5`](https://github.com/anomalyco/blood/commit/12cb7cf5d382b17dff6e97388cb034ebd7742762)
-and run `blood pkg fetch` from the SDK checkout. The published 0.0.19 seed
-predates the package hash format in this checkout. The CI workflow shows
-how to bootstrap the pinned compiler and its matching standard library.
+Use [Blood 0.0.21](https://github.com/anomalyco/blood/releases/tag/v0.0.21)
+with the sealed standard library from the same archive. Check `blood --version`,
+then run `blood pkg fetch` from the SDK checkout. The lockfile pins the
+toolchain's `xml` and `verify` packages to v0.0.21. Both CI jobs verify the
+Linux x86-64 release archive against a pinned SHA-256 digest before extraction.
 
 | Command | Coverage |
 | --- | --- |
@@ -17,13 +18,27 @@ how to bootstrap the pinned compiler and its matching standard library.
 | `make check` | Workspace type checks and SDK lint |
 | `make loopback` | Check mock behavior and verify live transport signatures, bytes, retries, redirects, limits and socket reuse on loopback |
 | `make interop` | Regenerate the [AWS SDK for Go v2 fixtures](../aws/interop) in a temporary directory and compare byte-for-byte |
-| `make install-test` | Build fresh Git consumers and check Linux dynamic linkage |
+| `make install-test` | Install the checkout by Git revision and exercise the new consumer APIs |
+| `make install-release-test` | Install the published v0.2.0 tag from GitHub in fresh consumers |
 | `make bench` | Alternate five rounds of 500 signed, sequential ListFunctions calls per backend after ten warmups per round |
 | `make verify` | Run the offline suites with ordinary test defaults, plus generation, lint, fixture, loopback and install checks |
 
 The harnesses use Python 3, Make and Git. Fixture regeneration also uses the
 Go toolchain specified by [go.mod](../aws/interop/go.mod). Ordinary Blood tests
 use the committed fixtures and need no Go compiler. See the [benchmark guide](benchmarks.md) for timing details.
+
+## Consumer installation
+
+Both installation targets build separate mock, curl and native consumers on
+Linux. They run the mock executable, check that only curl links libcurl and
+inspect each lockfile for unwanted backends and test dependencies. The
+checkout test packages the current sources in a temporary Git repository
+and runs [two external consumer tests](../tests/consumer_tests.blood) against
+the mock backend. They check the DynamoDB clock sample and the EC2 primary
+interface deletion flag without launching instances or contacting AWS.
+
+The release test fetches the public tag independently and covers the API
+available in that release. Run it separately from `make verify`. CI runs both.
 
 ## Property tests
 
@@ -92,8 +107,9 @@ Reachability assertions check that the scenarios of interest actually occur.
 The models use synthetic data and require no AWS access.
 
 The [Blood model verification job](../.github/workflows/models.yml) runs
-`make check-generated`, `make parity`, `make models` and `make test` on pull requests,
-merge groups and pushes to main. It uses an isolated GitHub-hosted Linux runner,
+`make check-generated`, `make parity`, `make models`, `make test`, `make check`
+and both installation targets on pull requests, merge groups and pushes to
+main. It uses an isolated GitHub-hosted Linux runner,
 a checksum-pinned compiler and read-only repository permissions. It receives
 no AWS credentials. For local development with Blood Boiler, run
 `BLOOD_REMOTE=always make models` to require remote execution.

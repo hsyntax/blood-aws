@@ -14,7 +14,6 @@ permissions:
 env:
   BLOOD_CC: clang-18
   BLOOD_THREADS: '2'
-  BLOOD_REV: 12cb7cf5d382b17dff6e97388cb034ebd7742762
 
 jobs:
   models:
@@ -36,6 +35,12 @@ jobs:
         run: make models
       - name: Run the full offline SDK suite
         run: make test
+      - name: Check types and lint
+        run: make check
+      - name: Install fresh consumers from the checkout
+        run: make install-test
+      - name: Install fresh consumers from the published SDK
+        run: make install-release-test
 
   properties:
     name: Nightly Blood properties
