@@ -64,8 +64,44 @@ test "single span upload, size validation and short source" {
     }
 }
 
+priv service ReadCount {
+    fn count() -> u64
+}
+
+priv fn release_count(move state: Mutex<u64>) { let _ = Mutex.into_inner(move state) }
+
+priv layer ScriptedBytes(size: u64, fault_at: u64, fault: str): UploadSource, ReadCount {
+    let state: Mutex<u64> = Mutex.new(0)
+    defer release_count(move state)
+
+    fn count() -> u64 { Mutex.with(state) { mut n => n } }
+    fn read(offset: u64, length: u64) -> Vec<u8> fails { aws.Error } {
+        let index = Mutex.with(state) { mut n => n += 1; n }
+        if fault == "probe" {
+            if offset == 0 && length == size { fail aws.Error.Transport { detail: "probe" } }
+            fail aws.Error.Config { detail: "incorrect single span" }
+        }
+        if offset != 2 * (index - 1) || offset >= size || length != std.num.min(2, size - offset) {
+            fail aws.Error.Config { detail: "incorrect multipart span" }
+        }
+        if index == fault_at {
+            if fault == "read error" { fail aws.Error.Transport { detail: "read error" } }
+            if fault == "short" { return [] }
+        }
+        let out: Vec<u8> = []
+        for i in 0..length { out.push((offset + i).to_u8()) }
+        out
+    }
+}
+
 @derive(Eq, Hash)
-priv struct UploadTrace { phase: str = "start", actions: Vec<str> = [] }
+priv struct UploadTrace {
+    size: u64
+    part_size: u64 = 2
+    phase: str = "start"
+    actions: Vec<str> = []
+    fault: str = ""
+}
 @derive(Copy)
 priv struct UploadModel {}
 
@@ -74,13 +110,25 @@ impl verify.Named<str> for UploadModel {
 }
 
 impl verify.Model<UploadTrace, str> for UploadModel {
-    fn init(_m: Self, mut out: Vec<UploadTrace>) { out.push(UploadTrace {}) }
+    fn init(_m: Self, mut out: Vec<UploadTrace>) {
+        for part_size in [5_242_879u64, 5_242_880, 5_368_709_120, 5_368_709_121] {
+            let max = part_size * 10000
+            for size in [0u64, part_size - 1, part_size, part_size + 1, max - 1, max, max + 1, std.u64.MAX] {
+                out.push(UploadTrace { size, part_size, phase: "dispatch" })
+            }
+        }
+        // Two or three parts, with either a full or a short final part.
+        for size in 3..=6 { out.push(UploadTrace { size }) }
+    }
     fn actions(_m: Self, s: UploadTrace, mut out: Vec<str>) {
         match s.phase {
+            "dispatch" => out.push("route"),
             "start" => { out.push("create"); out.push("failed") },
-            "upload" => { out.push("part"); out.push("lost part") },
+            "upload" => {
+                for a in ["part", "lost part", "empty tag", "read error", "short"] { out.push(a.clone()) }
+            },
             "abort" => { out.push("aborted"); out.push("orphan") },
-            "finish" => { out.push("committed"); out.push("unknown") },
+            "finish" => { out.push("committed"); out.push("unknown"); out.push("invalid receipt") },
             _ => {},
         }
     }
@@ -88,25 +136,46 @@ impl verify.Model<UploadTrace, str> for UploadModel {
         let next = s.clone()
         next.actions.push(action.clone())
         next.phase = match action {
+            "route" => {
+                let parts = if s.size == 0 { 0u64 } else { (s.size - 1) / s.part_size + 1 }
+                if s.part_size < 5_242_880 || s.part_size > 5_368_709_120 || parts > 10000 { "reject" }
+                else if parts <= 1 { "single" } else { "multipart" }
+            },
             "create" => "upload",
-            "part" => if next.actions.len() == 3 { "finish" } else { "upload" },
-            "lost part" => "abort",
+            "part" => if 2 * s.actions.len() >= s.size { "finish" } else { "upload" },
+            "lost part" | "empty tag" | "read error" | "short" => {
+                next.fault = action.clone()
+                "abort"
+            },
             _ => action.clone(),
         }
         .Some(move next)
     }
 }
 
-priv fn replay_upload() -> str needs { Multipart, UploadSource } fails { aws.Error, UnfinishedUpload } {
+priv fn upload_fault(cause: aws.Error) -> str {
+    match cause {
+        .Transport { detail } => detail.clone(),
+        .Config { detail: "unexpected upload source length" } => "short",
+        .InvalidResponse { detail: "empty part ETag" } => "empty tag",
+        _ => "unexpected failure",
+    }
+}
+
+priv fn replay_upload(s: UploadTrace) -> str needs { Multipart, UploadSource } fails { aws.Error, UnfinishedUpload } {
     // Scale parts down to two bytes after the public size guard.
     try {
-        let out = multipart_upload(Upload { bucket: "dst", key: "file", size: 3, part_size: 2 })?
+        let out = multipart_upload(Upload { bucket: "dst", key: "file", size: s.size, part_size: 2 })?
         if out.etag == .Some("final") { "committed" } else { "bad receipt" }
     } catch {
-        UnfinishedUpload.CleanupFailed { upload_id: "id", .. } => "orphan",
-        UnfinishedUpload.CompletionUnconfirmed { upload_id: "id", .. } => "unknown",
-        aws.Error.Transport { detail: "lost part" } => "aborted",
+        UnfinishedUpload.CleanupFailed { upload_id: "id", cause, cleanup: .Transport { detail: "orphan" } } =>
+            if upload_fault(cause) == s.fault { "orphan" } else { "lost original cause" },
+        UnfinishedUpload.CompletionUnconfirmed { upload_id: "id", cause: .Transport { detail: "unknown" } } => "unknown",
+        UnfinishedUpload.CompletionUnconfirmed { upload_id: "id", cause: .InvalidResponse { .. } } => "invalid receipt",
         aws.Error.Transport { detail: "failed" } => "failed",
+        aws.Error.Transport { detail } if detail == s.fault => "aborted",
+        aws.Error.Config { detail: "unexpected upload source length" } if s.fault == "short" => "aborted",
+        aws.Error.InvalidResponse { detail: "empty part ETag" } if s.fault == "empty tag" => "aborted",
         _ => ?,
     }
 }
@@ -114,40 +183,82 @@ priv fn replay_upload() -> str needs { Multipart, UploadSource } fails { aws.Err
 test "model: multipart cleanup and ambiguous completion" {
     let graph = verify.spec<UploadModel, UploadTrace, str>(UploadModel {}).explore(.{ name: "multipart" })
     let terminal: Vec<str> = []
+    let dispatches: u64 = 0
     for i in 0..graph.states_len() {
         let s = graph.get_cloned(i) ?? continue
+        // Probe public dispatch only up to its first effect. This exercises
+        // the real limits without materializing a multi-terabyte object.
+        if s.phase == "dispatch" { continue }
+        if s.phase == "reject" || s.phase == "single" || s.phase == "multipart" {
+            dispatches += 1
+            let input = Upload { bucket: "dst", key: "file", size: s.size, part_size: s.part_size }
+            provide { aws.mock.Backend([.Err(aws.Error.Transport { detail: "create" })]), Live(), MultipartLive(),
+                      ScriptedBytes(s.size, 0, "probe") } {
+                let result = try { let _ = upload(input)?; "unexpected success" } catch {
+                    aws.Error.Config { .. } => "reject",
+                    aws.Error.Transport { detail } => detail,
+                    _ => ?,
+                }
+                let sent = aws.mock.Recorder.requests()
+                if s.phase == "reject" {
+                    assert result == "reject" && sent.is_empty() && ReadCount.count() == 0
+                } else if s.phase == "single" {
+                    assert result == "probe" && sent.is_empty() && ReadCount.count() == 1
+                } else {
+                    assert result == "create" && sent.len() == 1 && ReadCount.count() == 0
+                    assert aws.request_target(sent[0]) == "/dst/file?uploads="
+                }
+            }
+            continue
+        }
         if s.phase == "start" || s.phase == "upload" || s.phase == "abort" || s.phase == "finish" { continue }
         terminal.push(s.phase.clone())
         let script: Vec<Result<aws.Response, aws.Error>> = []
+        let reads: u64 = 0
+        let tag_xml = ""
         for action in s.actions {
+            if action == "short" || action == "read error" { reads += 1; continue }
+            if action == "part" || action == "lost part" || action == "empty tag" { reads += 1 }
+            if action == "part" { tag_xml.push("<Part><ETag>t$reads</ETag><PartNumber>$reads</PartNumber></Part>") }
             let reply: Result<aws.Response, aws.Error> = match action {
                 "create" => aws.mock.text(200, "<InitiateMultipartUploadResult><UploadId>id</UploadId></InitiateMultipartUploadResult>"),
-                "part" => .Ok(aws.Response { status: 200, headers: [aws.Header { name: "etag", value: "tag" }] }),
+                "part" => .Ok(aws.Response { status: 200, headers: [aws.Header { name: "etag", value: "t$reads" }] }),
+                "empty tag" => .Ok(aws.Response { status: 200, headers: [aws.Header { name: "etag", value: "" }] }),
                 "committed" => aws.mock.text(200, "<CompleteMultipartUploadResult><ETag>final</ETag></CompleteMultipartUploadResult>"),
+                "invalid receipt" => aws.mock.text(200, "<CompleteMultipartUploadResult/>"),
                 "aborted" => aws.mock.text(204, ""),
                 _ => .Err(aws.Error.Transport { detail: action.clone() }),
             }
             script.push(move reply)
         }
-        provide { aws.mock.Backend(move script), SampleBytes(false), MultipartLive() } {
-            assert replay_upload()? == s.phase
+        let expected_count = script.len()
+        provide { aws.mock.Backend(move script), ScriptedBytes(s.size, reads, s.fault), MultipartLive() } {
+            assert replay_upload(s)? == s.phase
+            assert ReadCount.count() == reads
             let requests = aws.mock.Recorder.requests()
-            assert requests.len() == s.actions.len()
-            for j in 0..requests.len() {
-                let expected = match s.actions[j] {
-                    "part" | "lost part" => "PUT",
-                    "orphan" | "aborted" => "DELETE",
-                    _ => "POST",
-                }
-                assert requests[j].method == expected
-                if expected == "PUT" {
-                    let bytes: Vec<u8> = if j == 1 { [0, 1] } else { [2] }
-                    assert requests[j].body == bytes && requests[j].retryable
+            assert requests.len() == expected_count
+            assert requests[0].method == "POST" && aws.request_target(requests[0]) == "/dst/file?uploads="
+            for j in 1..requests.len() {
+                let req = requests[j]
+                if j + 1 < requests.len() {
+                    assert req.method == "PUT" && req.retryable
+                    assert aws.request_target(req) == "/dst/file?partNumber=$j&uploadId=id&x-id=UploadPart"
+                    let offset = 2 * (j - 1)
+                    let bytes: Vec<u8> = [offset.to_u8()]
+                    if offset + 1 < s.size { bytes.push((offset + 1).to_u8()) }
+                    assert req.body == bytes
+                } else if s.phase == "orphan" || s.phase == "aborted" {
+                    assert req.method == "DELETE" && aws.request_target(req) == "/dst/file?uploadId=id&x-id=AbortMultipartUpload"
+                } else {
+                    assert req.method == "POST" && !req.retryable && aws.request_target(req) == "/dst/file?uploadId=id"
+                    assert std.text.from_utf8(req.body)?.contains(">$tag_xml</CompleteMultipartUpload>")
                 }
             }
         }
     }
-    assert terminal.len() == 7
+    // Four sizes each reach create failure and three completion outcomes.
+    // Ten part positions each reach four faults with two cleanup outcomes.
+    assert dispatches == 32 && terminal.len() == 4 * 4 + 10 * 4 * 2
 }
 
 test "generated helpers preserve cursor pairs, options and unknown errors" {

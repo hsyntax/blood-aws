@@ -90,7 +90,7 @@ native signer, including when the HTTP backend is curl.
 
 ## Verification
 
-**133 SDK tests** · **11 exhaustive models** · **41 AWS SDK for Go fixtures**
+**137 SDK tests** · **15 bounded model tests** · **41 AWS SDK for Go fixtures**
 
 Run `make check-generated` to check reproducibility and run the separate generator suite.
 

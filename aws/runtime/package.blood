@@ -8,6 +8,7 @@ Package {
         Dep { name: "ec2" }
         Dep { name: "lambda" }
         Dep { name: "s3" }
+        Dep { name: "sts" }
         Dep { name: "dynamodb" }
     ]
 }

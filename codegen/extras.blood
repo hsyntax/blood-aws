@@ -46,20 +46,50 @@ priv fn cursor_binding(op: Operation, shape: std.json.Value) -> (str, str) fails
     }
 }
 
+// Use the same cursor validation for wire responses and caller-supplied pages.
+priv fn cursor_check(first: str, second: str, page: str) -> str {
+    if second.is_empty() {
+        return "    rest_parts_cursor($page.is_truncated, input.$first, $page.next_$first)?\n"
+    }
+    "    rest_cursor($page.is_truncated, input.$first, input.$second, $page.next_$first, $page.next_$second)?\n"
+}
+
 priv fn emit_cursor(op: Operation, shape: std.json.Value) -> str fails { Invalid } {
     if op.service != "s3" { return "" }
     let (first, second) = cursor_binding(op, shape)?
     if first.is_empty() { return "" }
     let input = "${op.name}Input"
     let output = "${op.name}Output"
-    let before = if second.is_empty() { ".None" } else { "input.$second" }
-    let after = if second.is_empty() { ".None" } else { "page.next_$second" }
     let code = "\n/// Build the next request without performing I/O. Preserves filters and page size.\n"
     code.push("pub fn $input.next_page(input: $input, page: $output) -> Option<$input> fails { aws.Error } {\n")
     code.push("    if !page.is_truncated { return .None }\n")
-    code.push("    rest_cursor(true, input.$first, $before, page.next_$first, $after)?\n")
+    code.push(cursor_check(first, second, "page"))
     code.push("    let next = input.clone()\n    next.$first = page.next_$first.clone()\n")
     if !second.is_empty() { code.push("    next.$second = page.next_$second.clone()\n") }
     code.push("    .Some(move next)\n}\n")
     code
+}
+
+// Independent of the encoder's retry bit. Smithy does not annotate every
+// AWS operation, so record reviewed exceptions for specific wire semantics.
+priv fn replay_safe(op: Operation, traits: std.json.Value) -> bool {
+    if op.service == "s3" {
+        match op.name {
+            "UploadPart" => return true,
+            "CopyObject" | "CreateMultipartUpload" | "UploadPartCopy" |
+            "CompleteMultipartUpload" | "AbortMultipartUpload" => return false,
+            _ => {},
+        }
+    }
+    (op.service == "sts" && op.name == "GetCallerIdentity") ||
+        (op.service == "dynamodb" && op.name == "BatchGetItem") ||
+        op.method == "GET" || op.method == "HEAD" ||
+        traits.get_view("smithy.api#readonly").is_some() || traits.get_view("smithy.api#idempotent").is_some()
+}
+
+priv fn replay_case(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
+    let shape = field(shapes, "com.amazonaws.${op.service}#${op.name}")?
+    let traits = field(shape, "traits") ?? std.json.Value.Null
+    let safe = replay_safe(op, traits)
+    "        ReplayCase { operation: \"${op.name}\", safe: $safe },\n"
 }

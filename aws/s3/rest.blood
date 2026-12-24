@@ -115,6 +115,17 @@ priv fn rest_cursor(more: bool, key: Option<str>, marker: Option<str>, next: Opt
     }
 }
 
+// Unlike version IDs, a ListParts marker names the last part on the page.
+// A decreasing marker can cycle even when adjacent markers differ.
+priv fn rest_parts_cursor(more: bool, current: Option<str>, next: Option<str>) fails { aws.Error } {
+    if !more { return }
+    let previous = rest_u64(current ?? "0")?
+    let number = rest_u64(next ?? "")?
+    if number <= previous || number > 10000 {
+        fail aws.Error.InvalidResponse { detail: "invalid S3 part number marker" }
+    }
+}
+
 priv fn rest_required(values: Map<str, str>, name: str) -> str fails { aws.Error } {
     if values.lookup(name) is .Some(v) && !v.is_empty() { return v.clone() }
     fail aws.Error.InvalidResponse { detail: "missing S3 $name" }

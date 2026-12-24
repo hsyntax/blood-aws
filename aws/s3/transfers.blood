@@ -38,6 +38,7 @@ pub enum UnfinishedUpload {
 priv fn read_span(offset: u64, length: u64) -> Vec<u8> needs { UploadSource } fails { aws.Error } {
     if std.tasks.scope_cancelled() { fail aws.Error.Transport { detail: "upload cancelled" } }
     let bytes = UploadSource.read(offset, length)?
+    if std.tasks.scope_cancelled() { fail aws.Error.Transport { detail: "upload cancelled" } }
     if bytes.len() != length { fail aws.Error.Config { detail: "unexpected upload source length" } }
     bytes
 }
@@ -81,6 +82,7 @@ pub fn upload(input: Upload) -> PutObjectOutput
 
 priv fn multipart_upload(input: Upload) -> PutObjectOutput
     needs { Multipart, UploadSource } fails { aws.Error, UnfinishedUpload } {
+    if std.tasks.scope_cancelled() { fail aws.Error.Transport { detail: "upload cancelled" } }
     let created = Multipart.create_multipart_upload(CreateMultipartUploadInput {
         bucket: input.bucket.clone(), key: input.key.clone(), content_type: input.content_type.clone(),
     })?
@@ -110,16 +112,21 @@ priv fn multipart_upload(input: Upload) -> PutObjectOutput
 pub fn download(input: Download) -> u64
     needs { Client, ExtendedClient, DownloadSink } fails { aws.Error } {
     if input.chunk_size == 0 { fail aws.Error.Config { detail: "zero S3 chunk size" } }
+    if std.tasks.scope_cancelled() { fail aws.Error.Transport { detail: "download cancelled" } }
     let meta = ExtendedClient.head_object(HeadObjectInput {
         bucket: input.bucket.clone(), key: input.key.clone(), version_id: input.version_id.clone(),
     })?
+    if std.tasks.scope_cancelled() { fail aws.Error.Transport { detail: "download cancelled" } }
     let total = meta.content_length ?? fail aws.Error.InvalidResponse { detail: "missing S3 object length" }
     if input.version_id.is_some() && meta.version_id.is_some() && input.version_id != meta.version_id {
         fail aws.Error.InvalidResponse { detail: "unexpected S3 version" }
     }
     let version = if meta.version_id.is_some() { meta.version_id.clone() } else { input.version_id.clone() }
-    if total > 0 && (version.is_none() || version == .Some("null")) && (meta.etag.is_none() || meta.etag == .Some("")) {
-        fail aws.Error.InvalidResponse { detail: "unversioned download requires an ETag" }
+    if total > 0 && (version.is_none() || version == .Some("null")) {
+        let tag = (meta.etag ?? "").trim()
+        if tag.is_empty() || tag == "*" {
+            fail aws.Error.InvalidResponse { detail: "unversioned download requires an ETag" }
+        }
     }
     let offset: u64 = 0
     while offset < total {
@@ -134,6 +141,7 @@ pub fn download(input: Download) -> u64
             (version.is_some() && page.version_id.is_some() && version != page.version_id) {
             fail aws.Error.InvalidResponse { detail: "object changed during download" }
         }
+        if std.tasks.scope_cancelled() { fail aws.Error.Transport { detail: "download cancelled" } }
         DownloadSink.write(offset, page.body.view_of())?
         offset += length
     }

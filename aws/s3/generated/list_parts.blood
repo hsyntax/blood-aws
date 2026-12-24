@@ -62,14 +62,14 @@ priv fn op_list_parts(input: ListPartsInput) -> ListPartsOutput needs { aws.Tran
         is_truncated: rest_bool(rest_required(doc.values, "IsTruncated")?)?,
         next_part_number_marker: doc.values.lookup("NextPartNumberMarker"),
     }
-    rest_cursor(out.is_truncated, input.part_number_marker, .None, out.next_part_number_marker, .None)?
+    rest_parts_cursor(out.is_truncated, input.part_number_marker, out.next_part_number_marker)?
     out
 }
 
 /// Build the next request without performing I/O. Preserves filters and page size.
 pub fn ListPartsInput.next_page(input: ListPartsInput, page: ListPartsOutput) -> Option<ListPartsInput> fails { aws.Error } {
     if !page.is_truncated { return .None }
-    rest_cursor(true, input.part_number_marker, .None, page.next_part_number_marker, .None)?
+    rest_parts_cursor(page.is_truncated, input.part_number_marker, page.next_part_number_marker)?
     let next = input.clone()
     next.part_number_marker = page.next_part_number_marker.clone()
     .Some(move next)

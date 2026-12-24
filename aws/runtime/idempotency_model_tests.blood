@@ -2,9 +2,11 @@ namespace aws.runtime
 
 // The oracle specifies the allowed replays independently of the retryable
 // flag set by the real service clients. A lost reply may hide a committed write.
-priv struct WriteModel { operation: str, safe: bool }
+priv struct ReplayCase { operation: str, safe: bool }
 
-priv fn submit_write(operation: str) needs { ec2.Client, lambda.Client, s3.Client, dynamodb.Client } fails { aws.Error } {
+priv fn submit_operation(operation: str)
+    needs { ec2.Client, lambda.Client, s3.Client, s3.ExtendedClient, s3.Multipart,
+            dynamodb.Client, dynamodb.BatchClient, sts.Client } fails { aws.Error } {
     match operation {
         "launch" | "tokenized" => {
             let token: Option<str> = if operation == "tokenized" { .Some("a+b") } else { .None }
@@ -18,7 +20,58 @@ priv fn submit_write(operation: str) needs { ec2.Client, lambda.Client, s3.Clien
             item.insert("pk", .S("key"))
             let _ = dynamodb.Client.put_item(dynamodb.PutItemInput { table_name: "demo", item })?
         },
-        _ => {
+        "HeadObject" => {
+            let _ = s3.ExtendedClient.head_object(s3.HeadObjectInput { bucket: "bkt", key: "key" })?
+        },
+        "CopyObject" => {
+            let _ = s3.ExtendedClient.copy_object(s3.CopyObjectInput {
+                bucket: "bkt", key: "key", copy_source: s3.CopySource { bucket: "src", key: "obj" },
+            })?
+        },
+        "ListObjectVersions" => {
+            let _ = s3.ExtendedClient.list_object_versions(s3.ListObjectVersionsInput { bucket: "bkt" })?
+        },
+        "CreateMultipartUpload" => {
+            let _ = s3.Multipart.create_multipart_upload(s3.CreateMultipartUploadInput { bucket: "bkt", key: "key" })?
+        },
+        "UploadPart" => {
+            let _ = s3.Multipart.upload_part(s3.UploadPartInput {
+                bucket: "bkt", key: "key", upload_id: "id+/", part_number: 7, body: [0, 255, 1],
+            })?
+        },
+        "UploadPartCopy" => {
+            let _ = s3.Multipart.upload_part_copy(s3.UploadPartCopyInput {
+                bucket: "bkt", key: "key", upload_id: "id+/", part_number: 7,
+                copy_source: s3.CopySource { bucket: "src", key: "obj" },
+            })?
+        },
+        "CompleteMultipartUpload" => {
+            let _ = s3.Multipart.complete_multipart_upload(s3.CompleteMultipartUploadInput {
+                bucket: "bkt", key: "key", upload_id: "id+/", parts: [s3.CompletedPart { part_number: 1, etag: "etag" }],
+            })?
+        },
+        "AbortMultipartUpload" => {
+            let _ = s3.Multipart.abort_multipart_upload(s3.AbortMultipartUploadInput {
+                bucket: "bkt", key: "key", upload_id: "id+/",
+            })?
+        },
+        "ListParts" => {
+            let _ = s3.Multipart.list_parts(s3.ListPartsInput { bucket: "bkt", key: "key", upload_id: "id+/" })?
+        },
+        "ListMultipartUploads" => {
+            let _ = s3.Multipart.list_multipart_uploads(s3.ListMultipartUploadsInput { bucket: "bkt" })?
+        },
+        "BatchGetItem" => {
+            let key: Map<str, dynamodb.AttributeValue> = Map.new()
+            key.insert("pk", .S("key"))
+            let items: Map<str, dynamodb.KeysAndAttributes> = Map.new()
+            items.insert("demo", dynamodb.KeysAndAttributes { keys: [key] })
+            let _ = dynamodb.BatchClient.batch_get_item(dynamodb.BatchGetItemInput { request_items: items })?
+        },
+        "GetCallerIdentity" => {
+            let _ = sts.Client.get_caller_identity(sts.GetCallerIdentityInput {})?
+        },
+        "invoke" | "dry run" | "event" => {
             let kind: lambda.InvocationType = match operation {
                 "dry run" => .DryRun,
                 "event" => .Event,
@@ -26,12 +79,36 @@ priv fn submit_write(operation: str) needs { ec2.Client, lambda.Client, s3.Clien
             }
             let _ = lambda.Client.invoke(lambda.InvokeInput { function_name: "handler", invocation_type: kind, payload: [123, 125] })?
         },
+        _ => fail aws.Error.Config { detail: "missing replay fixture for $operation" },
     }
 }
 
-priv fn replay_write(m: WriteModel, events: Vec<str>, last: str) -> str
-    needs { Recorded, ec2.Client, lambda.Client, s3.Client, dynamodb.Client } {
-    let result = try submit_write(m.operation)
+priv fn successful_reply(operation: str) -> aws.Response {
+    let body = match operation {
+        "launch" | "tokenized" => "<RunInstancesResponse><instancesSet><item><instanceId>i-abc</instanceId></item></instancesSet></RunInstancesResponse>",
+        "item" | "BatchGetItem" => "{}",
+        "GetCallerIdentity" => "<GetCallerIdentityResponse><GetCallerIdentityResult><Account>a</Account><Arn>b</Arn><UserId>c</UserId></GetCallerIdentityResult></GetCallerIdentityResponse>",
+        "ListParts" => "<ListPartsResult><IsTruncated>false</IsTruncated></ListPartsResult>",
+        "ListMultipartUploads" => "<ListMultipartUploadsResult><IsTruncated>false</IsTruncated></ListMultipartUploadsResult>",
+        "ListObjectVersions" => "<ListVersionsResult><IsTruncated>false</IsTruncated></ListVersionsResult>",
+        "CreateMultipartUpload" => "<InitiateMultipartUploadResult><UploadId>id</UploadId></InitiateMultipartUploadResult>",
+        "CompleteMultipartUpload" => "<CompleteMultipartUploadResult><ETag>tag</ETag></CompleteMultipartUploadResult>",
+        "CopyObject" | "UploadPartCopy" => {
+            let root = if operation == "CopyObject" { "CopyObjectResult" } else { "CopyPartResult" }
+            "<$root><LastModified>2026-01-01T00:00:00Z</LastModified><ETag>tag</ETag></$root>"
+        },
+        _ => "",
+    }
+    let status: u16 = if operation == "AbortMultipartUpload" { 204 } else { 200 }
+    let response = aws.Response { status, body: std.bytes.of_str(body) }
+    if operation == "UploadPart" { response.headers.push(aws.Header { name: "ETag", value: "part" }) }
+    response
+}
+
+priv fn replay_operation(m: ReplayCase, events: Vec<str>, last: str) -> str
+    needs { Recorded, ec2.Client, lambda.Client, s3.Client, s3.ExtendedClient, s3.Multipart,
+            dynamodb.Client, dynamodb.BatchClient, sts.Client } {
+    let result = try submit_operation(m.operation)
     let log = Recorded.log()
     if !log.fault.is_empty() { return log.fault.clone() }
     if log.sent.len() != events.len() || log.calls != events.len() { return "wrong send count" }
@@ -41,8 +118,13 @@ priv fn replay_write(m: WriteModel, events: Vec<str>, last: str) -> str
         let body = std.text.from_utf8(first.body) ?? return "invalid launch body"
         if !body.contains("&ClientToken=a%2Bb") { return "missing token" }
     }
+    if m.operation == "UploadPart" && (first.method != "PUT" || first.path != "/bkt/key" ||
+        aws.header_value(first.query, "uploadId") != .Some("id+/") ||
+        aws.header_value(first.query, "partNumber") != .Some("7") || first.body != [0u8, 255, 1]) {
+        return "wrong multipart identity or bytes"
+    }
     for req in log.sent {
-        if req.service_name != first.service_name || req.method != first.method || req.path != first.path
+        if req.retryable != m.safe || req.service_name != first.service_name || req.method != first.method || req.path != first.path
             || req.query != first.query || req.headers != first.headers || req.body != first.body {
             return "changed request on retry"
         }
@@ -53,27 +135,27 @@ priv fn replay_write(m: WriteModel, events: Vec<str>, last: str) -> str
         "denied" => result is .Err(aws.Error.Service { status: 403, .. }),
         _ => result is .Err(aws.Error.Service { status: 503, .. }),
     }
-    if ok { "" } else { "wrong write outcome" }
+    if ok { "" } else { "wrong operation outcome" }
 }
 
-impl verify.Named<str> for WriteModel {
+impl verify.Named<str> for ReplayCase {
     fn action_name(_m: Self, a: str) -> str { a.clone() }
 }
 
 @derive(Eq, Hash)
-priv struct WriteTrace {
+priv struct ReplayTrace {
     events: Vec<str> = []
     terminal: bool = false
 }
 
-impl verify.Model<WriteTrace, str> for WriteModel {
-    fn init(_m: Self, mut out: Vec<WriteTrace>) { out.push(WriteTrace {}) }
-    fn actions(_m: Self, s: WriteTrace, mut out: Vec<str>) {
+impl verify.Model<ReplayTrace, str> for ReplayCase {
+    fn init(_m: Self, mut out: Vec<ReplayTrace>) { out.push(ReplayTrace {}) }
+    fn actions(_m: Self, s: ReplayTrace, mut out: Vec<str>) {
         if !s.terminal {
             for a in ["lost", "busy", "success", "denied"] { out.push(a.clone()) }
         }
     }
-    fn step(m: Self, s: WriteTrace, a: str) -> Option<WriteTrace> {
+    fn step(m: Self, s: ReplayTrace, a: str) -> Option<ReplayTrace> {
         let t = s.clone()
         t.events.push(a.clone())
         t.terminal = !m.safe || t.events.len() == 3 || a == "success" || a == "denied"
@@ -81,20 +163,30 @@ impl verify.Model<WriteTrace, str> for WriteModel {
     }
 }
 
-test "model: ambiguous writes only replay with an idempotency guarantee" {
+test "model: idempotency of generated operations and ambiguous writes across all clients" {
+    let cases: Vec<ReplayCase> = []
     for op in ["invoke", "event", "dry run", "launch", "tokenized", "object", "item"] {
-        let safe = op == "tokenized" || op == "dry run"
-        let model = WriteModel { operation: op.clone(), safe }
-        let spec = verify.spec<WriteModel, WriteTrace, str>(model.clone())
-        let space = spec.explore(.{ name: "write-$op" })
+        cases.push(ReplayCase { operation: op.clone(), safe: op == "tokenized" || op == "dry run" })
+    }
+    for generated in [s3_replay_cases(), sts_replay_cases(), dynamodb_replay_cases()] {
+        assert !generated.is_empty()
+        for item in generated { cases.push(item.clone()) }
+    }
+    for model in cases {
+        let op = model.operation
+        let safe = model.safe
+        let spec = verify.spec<ReplayCase, ReplayTrace, str>(model.clone())
+        let space = spec.explore(.{ name: "replay-$op" })
         let lost = false
         let recovered = false
         for i in 0..space.states_len() {
             if space.get_cloned(i) is .Some(s) && s.terminal {
-                let fault = provide { Scenario(s.events), Live(scenario_config(3)), ec2.Live(), lambda.Live(), s3.Live(), dynamodb.Live() } {
-                    replay_write(model, s.events, s.events[s.events.len() - 1])
+                let fault = provide { Scenario(s.events, successful_reply(op)), Live(scenario_config(3)),
+                    ec2.Live(), lambda.Live(), s3.Live(), s3.ExtendedLive(), s3.MultipartLive(), dynamodb.Live(),
+                    dynamodb.BatchLive(), sts.Live() } {
+                    replay_operation(model, s.events, s.events[s.events.len() - 1])
                 }
-                assert fault.is_empty()
+                if !fault.is_empty() { std.test.fail_msg("$op: $fault") }
                 if s.events[0] == "lost" {
                     if s.events.len() == 1 { lost = true }
                     if s.events.len() == 3 && s.events[2] == "success" { recovered = true }

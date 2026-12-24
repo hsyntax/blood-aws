@@ -1,0 +1,59 @@
+name: SDK verification
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  models:
+    name: Blood model verification
+    # Public PRs run on an isolated machine without AWS or Blood Boiler access.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BLOOD_CC: clang-18
+      BLOOD_THREADS: '2'
+      BLOOD_REV: 12cb7cf5d382b17dff6e97388cb034ebd7742762
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-18 libcurl4-openssl-dev
+          echo "$RUNNER_TEMP/compiler" >> "$GITHUB_PATH"
+      - name: Restore pinned compiler and standard library
+        id: compiler
+        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: ${{ runner.temp }}/compiler
+          key: blood-linux-x64-clang18-${{ env.BLOOD_REV }}
+      # The released seed predates the package hash format used by this SDK.
+      - name: Bootstrap Blood from the pinned revision
+        if: steps.compiler.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-x86_64.tar.gz -o blood.tar.gz
+          echo '1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8  blood.tar.gz' | sha256sum -c -
+          mkdir toolchain compiler
+          tar -xzf blood.tar.gz -C toolchain
+          git init -q source
+          git -C source fetch -q --depth=1 https://github.com/anomalyco/blood.git "$BLOOD_REV"
+          git -C source checkout --quiet --detach "$BLOOD_REV"
+          sh source/tools/stage-bootstrap-ws.sh "$RUNNER_TEMP/bootstrap" "$RUNNER_TEMP/source"
+          (cd bootstrap && "$RUNNER_TEMP/toolchain/blood" build blood.drive.main -o "$RUNNER_TEMP/compiler/blood")
+          (cd source && BLOOD_STD_STORE=0 "$RUNNER_TEMP/compiler/blood" build --std-store "$RUNNER_TEMP/compiler/std-store")
+      - name: Fetch locked packages
+        run: |
+          blood --version
+          blood pkg fetch
+      - name: Verify generated clients and replay cases
+        run: make check-generated
+      - name: Explore finite models
+        run: make models

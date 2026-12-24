@@ -74,7 +74,7 @@ priv fn op_list_multipart_uploads(input: ListMultipartUploadsInput) -> ListMulti
 /// Build the next request without performing I/O. Preserves filters and page size.
 pub fn ListMultipartUploadsInput.next_page(input: ListMultipartUploadsInput, page: ListMultipartUploadsOutput) -> Option<ListMultipartUploadsInput> fails { aws.Error } {
     if !page.is_truncated { return .None }
-    rest_cursor(true, input.key_marker, input.upload_id_marker, page.next_key_marker, page.next_upload_id_marker)?
+    rest_cursor(page.is_truncated, input.key_marker, input.upload_id_marker, page.next_key_marker, page.next_upload_id_marker)?
     let next = input.clone()
     next.key_marker = page.next_key_marker.clone()
     next.upload_id_marker = page.next_upload_id_marker.clone()

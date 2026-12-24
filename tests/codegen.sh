@@ -18,6 +18,14 @@ test ! -e aws/s3 && test ! -e aws/dynamodb
 "$generator" --check sts
 "$generator"
 "$generator" --check
+cases=aws/runtime/generated/s3_replay_tests.blood
+echo '// changed' >>"$cases"
+expect_failure --check s3
+grep -q "$cases needs regeneration" report
+"$generator" sts
+grep -q '// changed' "$cases"
+"$generator" s3
+"$generator" --check
 file=aws/sts/generated/get_caller_identity.blood
 echo '// changed' >>"$file"
 expect_failure --check

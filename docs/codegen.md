@@ -37,6 +37,15 @@ The generator validates the service identity, signing name and endpoint
 prefix, resolves selected operations and their structures, and emits one
 source file per operation in the service's namespace.
 
+The generator also emits [test-only replay cases](../aws/runtime/generated)
+for every selected operation. The [oracle](../codegen/extras.blood) reads
+Smithy `readonly` and `idempotent` traits, HTTP methods and reviewed
+service-specific exceptions independently of the encoder's retry setting.
+For example, UploadPart has stable buffered bytes and a fixed part number.
+UploadPartCopy can read a changing source. The [runtime model](../aws/runtime/idempotency_model_tests.blood)
+drives the actual clients and checks the requests seen by the backend.
+A missing operation fixture fails verification.
+
 | Protocol | Selected operations | Generated behavior |
 | --- | --- | --- |
 | [AWS JSON 1.0](../codegen/dynamodb.blood) | [BatchGetItem](../aws/dynamodb/generated/batch_get_item.blood) | Structures, key limit, JSON writer and reader using the existing AttributeValue codecs |
@@ -60,7 +69,8 @@ replay policy, XML scanning and transfer orchestration.
   informs the lazy `input.next_page(page)?` helpers. A step preserves request
   options and performs no I/O. ListParts reads the Smithy pagination trait.
   ListObjectVersions and ListMultipartUploads use explicit paired markers.
-  Immediate duplicate tokens fail. Callers control the total page budget.
+  ListParts requires increasing numeric markers. Paired cursors reject
+  immediate duplicates. Callers control the total page budget.
 - As in the [Rust error handling guide](https://docs.aws.amazon.com/sdk-for-rust/latest/dg/error-handling.html),
   callers can recognize modeled errors and retain unknown codes. For example,
   `dynamodb.BatchGetItemError.classify(err)` returns `.Some(.Other(code))`
@@ -79,7 +89,8 @@ replay policy, XML scanning and transfer orchestration.
 2. Update the shared revision and digests in the lockfile using
    `sha256sum models/*.json`. Review changed shapes and protocol traits.
 3. To add an operation, extend the relevant emitter and allowlist, provide
-   the service method and layer, and define the retry policy. Include tests
+   the service method and layer, and define the retry policy. Add a typed
+   request and successful response to the replay model. Include tests
    for both successful and failed responses, plus a wire fixture where available.
 4. Regenerate, inspect the diff, run `make check-generated`, then exercise the
    SDK, mock and both signed transports. A model change alone cannot enable

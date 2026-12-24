@@ -25,7 +25,8 @@ Keep secrets out of manifests, compiler arguments, logs and test fixtures.
 ## ECS and EC2 roles
 
 Both live backends cache temporary role credentials and share a refresh
-among concurrent callers. During an outage the provider can serve the last
+among concurrent callers. Both EC2 and ECS role responses must include a
+nonempty session token. During an outage the provider can serve the last
 credentials only until they expire. Rebuild the provider when switching roles.
 
 On ECS or Fargate, assign a [task IAM role](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/security-iam-roles.html).

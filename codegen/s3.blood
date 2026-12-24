@@ -297,12 +297,10 @@ priv fn emit_s3(shapes: std.json.Value, op: Operation) -> str fails { Invalid } 
     if projection.outputs.contains("IsTruncated") {
         let (first, second) = cursor_binding(op, shape)?
         if first.is_empty() { fail Invalid { detail: "unsupported pagination on $name" } }
-        let before = if second.is_empty() { ".None" } else { "input.$second" }
-        let after = if second.is_empty() { ".None" } else { "out.next_$second" }
         if !second.is_empty() {
-            src.prepare.push("    if $before.is_some() && input.$first.is_none() { fail aws.Error.Config { detail: \"missing S3 key marker\" } }\n")
+            src.prepare.push("    if input.$second.is_some() && input.$first.is_none() { fail aws.Error.Config { detail: \"missing S3 key marker\" } }\n")
         }
-        src.finish.push("    rest_cursor(out.is_truncated, input.$first, $before, out.next_$first, $after)?\n")
+        src.finish.push(cursor_check(first, second, "out"))
     }
     let cap = if src.records.is_empty() { "DEFAULT_CONTROL_MAX_RESPONSE_BYTES" } else { "DEFAULT_XML_MAX_RESPONSE_BYTES" }
     let code = "${src.extra}pub struct ${name}Input {\n${src.input}}\n\npub struct ${name}Output {\n${src.output}}\n\n"

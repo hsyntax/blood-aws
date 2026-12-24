@@ -33,3 +33,16 @@ test "invalid or conflicting generated identifiers are rejected" {
     assert (try members(bad, "S")) is .Err(Invalid { .. })
     assert !valid_name("../object") && !valid_name("9bad") && valid_name("CreateMultipartUpload")
 }
+
+test "replay oracle uses Smithy traits and conservative overrides independently of client policy" {
+    let op = Operation { name: "Example", input: "In", output: "Out", method: "POST", uri: "/", service: "s3", version: "1", protocol: "restXml" }
+    let empty = std.json.Value.Null
+    assert !replay_safe(op, empty)
+    let idempotent = std.json.Value.parse(r##"{"smithy.api#idempotent":{}}"##)?
+    assert replay_safe(op, idempotent)
+    assert replay_safe(op, std.json.Value.parse(r##"{"smithy.api#readonly":{}}"##)?)
+    op.name = "UploadPartCopy"
+    assert !replay_safe(op, idempotent)
+    op.name = "UploadPart"
+    assert replay_safe(op, empty)
+}

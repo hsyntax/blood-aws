@@ -100,7 +100,7 @@ priv fn op_list_object_versions(input: ListObjectVersionsInput) -> ListObjectVer
 /// Build the next request without performing I/O. Preserves filters and page size.
 pub fn ListObjectVersionsInput.next_page(input: ListObjectVersionsInput, page: ListObjectVersionsOutput) -> Option<ListObjectVersionsInput> fails { aws.Error } {
     if !page.is_truncated { return .None }
-    rest_cursor(true, input.key_marker, input.version_id_marker, page.next_key_marker, page.next_version_id_marker)?
+    rest_cursor(page.is_truncated, input.key_marker, input.version_id_marker, page.next_key_marker, page.next_version_id_marker)?
     let next = input.clone()
     next.key_marker = page.next_key_marker.clone()
     next.version_id_marker = page.next_version_id_marker.clone()

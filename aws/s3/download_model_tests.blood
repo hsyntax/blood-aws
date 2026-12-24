@@ -1,0 +1,209 @@
+namespace s3
+
+// A GET can rely on an immutable version, an If-Match condition, or both.
+// The S3 "null" version remains mutable and needs its own condition.
+@derive(Eq, Hash)
+priv struct DownloadState {
+    size: u64
+    chunk: u64
+    head: str = ""
+    ranges: Vec<str> = []
+    accepted: u64 = 0
+    outcome: str = ""
+    fault: str = ""
+}
+
+@derive(Copy)
+priv struct DownloadModel {}
+
+impl verify.Named<str> for DownloadModel {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+impl verify.Model<DownloadState, str> for DownloadModel {
+    fn init(_m: Self, mut out: Vec<DownloadState>) {
+        for size in 0..=5 {
+            for chunk in 1..=3 { out.push(DownloadState { size, chunk }) }
+        }
+    }
+
+    fn actions(_m: Self, s: DownloadState, mut out: Vec<str>) {
+        if !s.outcome.is_empty() { return }
+        if s.head.is_empty() {
+            for a in ["etag", "null and etag", "version", "explicit", "both", "unprotected",
+                      "null only", "wildcard", "null wildcard", "blank", "missing length", "wrong version", "head lost"] {
+                out.push(a.clone())
+            }
+            return
+        }
+        for a in ["ok", "lost", "sink refused", "truncated", "shifted", "missing range", "resized"] {
+            out.push(a.clone())
+        }
+        if s.head == "etag" || s.head == "null and etag" || s.head == "both" {
+            out.push("etag changed")
+            out.push("precondition failed")
+        }
+        if s.head != "etag" { out.push("version changed") }
+    }
+
+    fn step(_m: Self, s: DownloadState, a: str) -> Option<DownloadState> {
+        let t = s.clone()
+        if s.head.is_empty() {
+            t.head = a.clone()
+            t.outcome = match a {
+                "head lost" => "lost",
+                "missing length" | "wrong version" => "invalid",
+                "unprotected" | "null only" | "wildcard" | "null wildcard" | "blank" if s.size > 0 => "invalid",
+                _ => if s.size == 0 { "success" } else { "" },
+            }
+        } else {
+            t.ranges.push(a.clone())
+            t.outcome = match a {
+                "ok" => {
+                    t.accepted = std.num.min(s.size, s.accepted + s.chunk)
+                    if t.accepted == s.size { "success" } else { "" }
+                },
+                "lost" | "precondition failed" | "sink refused" => a.clone(),
+                _ => "invalid",
+            }
+        }
+        if !t.outcome.is_empty() { t.fault = replay_download(t) }
+        .Some(move t)
+    }
+
+    fn check(_m: Self, s: DownloadState, mut broken: Vec<verify.FailureId>) {
+        if !s.fault.is_empty() {
+            broken.push(verify.FailureId.invariant("download ${s.size}/${s.chunk}", .Custom(s.fault.clone())))
+        }
+    }
+}
+
+priv struct SinkLog {
+    attempts: u64 = 0
+    bytes: Vec<u8> = []
+    bad_offset: bool = false
+}
+
+priv service SinkRecord {
+    fn log() -> SinkLog
+}
+
+priv fn drop_sink_log(move state: Mutex<SinkLog>) { let _ = Mutex.into_inner(move state) }
+
+priv layer RecordingSink(refuse_at: Option<u64>): DownloadSink, SinkRecord needs { aws.mock.Recorder } {
+    let state: Mutex<SinkLog> = Mutex.new(SinkLog {})
+    defer drop_sink_log(move state)
+    fn log() -> SinkLog { Mutex.with(state) { mut s => s.clone() } }
+
+    fn write(offset: u64, data: [u8]) fails { aws.Error } {
+        let sent = aws.mock.Recorder.requests().len()
+        Mutex.with(state) { mut s =>
+            s.attempts += 1
+            if offset != s.bytes.len() || sent != s.attempts + 1 { s.bad_offset = true }
+            if refuse_at != .Some(offset) {
+                for byte in data { s.bytes.push(byte) }
+            }
+        }
+        if refuse_at == .Some(offset) { fail aws.Error.Transport { detail: "sink refused" } }
+    }
+}
+
+priv fn download_page(s: DownloadState, offset: u64, action: str) -> Result<aws.Response, aws.Error> {
+    if action == "lost" { return .Err(aws.Error.Transport { detail: "lost" }) }
+    if action == "precondition failed" { return aws.mock.text(412, "") }
+    let length = std.num.min(s.size - offset, s.chunk)
+    // A shifted reply can duplicate an earlier byte despite a correct total.
+    let start = if action != "shifted" { offset } else if offset > 0 { offset - 1 } else { 1 }
+    let total = if action == "resized" { s.size + 1 } else { s.size }
+    let page = aws.Response { status: 206, headers: [aws.Header { name: "Content-Length", value: "$length" }] }
+    if action != "missing range" {
+        page.headers.push(aws.Header { name: "Content-Range", value: "bytes $start-${start + length - 1}/$total" })
+    }
+    // Return bytes of the same length from a replacement object.
+    let changed = action == "etag changed" || action == "version changed"
+    if action == "etag changed" { page.headers.push(aws.Header { name: "ETag", value: "B" }) }
+    if action == "version changed" { page.headers.push(aws.Header { name: "x-amz-version-id", value: "v2" }) }
+    for i in 0..length {
+        if action == "truncated" && i + 1 == length { break }
+        page.body.push(if changed { 255 } else { (start + i).to_u8() })
+    }
+    .Ok(move page)
+}
+
+priv fn replay_download(s: DownloadState) -> str {
+    let input = Download { bucket: "src", key: "key", chunk_size: s.chunk }
+    if s.head == "explicit" || s.head == "wrong version" { input.version_id = .Some("v1") }
+    let version: Option<str> = match s.head {
+        "null only" | "null and etag" | "null wildcard" => .Some("null"),
+        "version" | "both" => .Some("v1"),
+        "wrong version" => .Some("v2"),
+        _ => .None,
+    }
+    let tag: Option<str> = match s.head {
+        "etag" | "null and etag" | "both" => .Some("A"),
+        "wildcard" => .Some("*"),
+        "null wildcard" => .Some(" * "),
+        "blank" => .Some("  "),
+        _ => .None,
+    }
+    let head = aws.Response { status: 200 }
+    if s.head != "missing length" { head.headers.push(aws.Header { name: "Content-Length", value: "${s.size}" }) }
+    if tag is .Some(v) { head.headers.push(aws.Header { name: "ETag", value: v.clone() }) }
+    if version is .Some(v) { head.headers.push(aws.Header { name: "x-amz-version-id", value: v.clone() }) }
+    let script: Vec<Result<aws.Response, aws.Error>> = []
+    if s.head == "head lost" { script.push(.Err(aws.Error.Transport { detail: "lost" })) }
+    else { script.push(.Ok(move head)) }
+    for i in 0..s.ranges.len() { script.push(download_page(s, i * s.chunk, s.ranges[i])) }
+    let refuse: Option<u64> = if s.outcome == "sink refused" { .Some(s.accepted) } else { .None }
+    provide { aws.mock.Backend(move script), Live(), ExtendedLive(), RecordingSink(refuse) } {
+        let result = try download(input)
+        let ok = match s.outcome {
+            "success" => result is .Ok(n) && n == s.size,
+            "precondition failed" => result is .Err(aws.Error.Service { status: 412, .. }),
+            "invalid" => result is .Err(aws.Error.InvalidResponse { .. }),
+            _ => result is .Err(aws.Error.Transport { detail }) && detail == s.outcome,
+        }
+        if !ok { return "wrong terminal outcome" }
+        let sent = aws.mock.Recorder.requests()
+        if sent.len() != s.ranges.len() + 1 { return "wrong request count" }
+        if sent[0].method != "HEAD" || aws.header_value(sent[0].query, "versionId") != input.version_id {
+            return "wrong HEAD"
+        }
+        let pinned = if s.head == "explicit" { input.version_id.clone() } else { version.clone() }
+        for i in 0..s.ranges.len() {
+            let req = sent[i + 1]
+            let start = i * s.chunk
+            let end = std.num.min(start + s.chunk, s.size) - 1
+            if req.method != "GET" || req.path != "/src/key" || !req.retryable ||
+                aws.header_value(req.headers, "Range") != .Some("bytes=$start-$end") ||
+                aws.header_value(req.headers, "If-Match") != tag || aws.header_value(req.query, "versionId") != pinned {
+                return "unpinned or incorrect GET"
+            }
+        }
+        let sink = SinkRecord.log()
+        let writes = if s.outcome == "success" || refuse.is_some() { s.ranges.len() }
+            else { std.u64.saturating_sub(s.ranges.len(), 1) }
+        if sink.bad_offset || sink.attempts != writes || sink.bytes.len() != s.accepted { return "wrong sink prefix" }
+        for i in 0..s.accepted {
+            if sink.bytes[i] != i.to_u8() { return "wrong object bytes" }
+        }
+        ""
+    }
+}
+
+test "model: S3 ranged downloads deliver exactly the pinned prefix" {
+    let graph = verify.spec<DownloadModel, DownloadState, str>(DownloadModel {}).explore(.{ name: "ranged download" })
+    let outcomes: Set<str> = Set.new()
+    let completed: u64 = 0
+    for i in 0..graph.states_len() {
+        let s = graph.get_cloned(i) ?? continue
+        if s.outcome == "success" { completed += 1 }
+        if s.ranges.len() == 5 { let _ = outcomes.insert(s.ranges[4].clone()) }
+    }
+    // Five usable pins, plus five unprotected HEAD variants for empty objects.
+    assert completed == 6 * 3 * 5 + 3 * 5
+    for event in ["ok", "lost", "sink refused", "truncated", "shifted", "missing range", "resized",
+                  "etag changed", "precondition failed", "version changed"] {
+        assert outcomes.contains(event)
+    }
+}
