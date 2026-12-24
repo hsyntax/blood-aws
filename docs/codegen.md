@@ -9,9 +9,8 @@ AWS credentials, Rust toolchain, JVM or network access.
 
 ## Regenerate and check
 
-Run these commands from the repository root. Use `BLOOD_REMOTE=always` on
-a machine configured for Blood Boiler. The compiler runs on the worker and
-the resulting generator writes into the checkout on the client.
+Run these commands from the repository root. The generator writes to the
+local checkout even when Blood Boiler compiles it remotely.
 
 ```sh
 make generate
