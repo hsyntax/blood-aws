@@ -21,14 +21,19 @@ priv fn op_terminate_instances(input: TerminateInstancesInput) -> TerminateInsta
         headers: [aws.Header { name: "content-type", value: "application/x-www-form-urlencoded" }],
         body: std.bytes.of_str("Action=TerminateInstances&Version=2016-11-15$params"),
     })?
-    let raw = query_body(reply, "TerminateInstances")?
-    let page = parse_ec2(raw, InstancePaths {
-        root: "TerminateInstancesResponse",
-        item: "TerminateInstancesResponse/instancesSet/item",
-        instance_id: "TerminateInstancesResponse/instancesSet/item/instanceId",
-        state: "TerminateInstancesResponse/instancesSet/item/currentState/name",
-    })?
-    TerminateInstancesOutput { instances: page.instances }
+    let doc = query_body(reply, "TerminateInstances")?
+    defer doc.clear()
+    let root = response_root(doc, "TerminateInstancesResponse")?
+    let instances: Vec<Instance> = []
+    for node in doc.wrapped(root, "instancesSet", "item")? {
+        let id = doc.required_text(node, "instanceId")?
+        if !id.starts_with("i-") { fail aws.Error.InvalidResponse { detail: "invalid EC2 instance id" } }
+        instances.push(Instance {
+            instance_id: id,
+            state: if doc.optional(node, "currentState")? is .Some(state) { doc.optional_text(state, "name")? } else { .None },
+        })
+    }
+    TerminateInstancesOutput { instances }
 }
 
 /// Transport replay eligibility for a valid request with unchanged bytes.

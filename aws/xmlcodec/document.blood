@@ -91,3 +91,9 @@ pub fn query_error(bytes: [u8], limits: Limits, uri: str) -> (str, Option<str>) 
     let node = doc.required(doc.root("ErrorResponse", uri)?, "Error")?
     (doc.optional_text(node, "Code")? ?? "Unknown", doc.optional_text(node, "Message")?)
 }
+
+/// Wrapped collections use one optional container with repeated item elements.
+pub fn Document.wrapped(doc: Document, parent: u64, wrapper: str, item: str) -> Vec<u64> fails { aws.Error } {
+    let .Some(node) = doc.optional(parent, wrapper)? else { return [] }
+    doc.children(node, item)?
+}

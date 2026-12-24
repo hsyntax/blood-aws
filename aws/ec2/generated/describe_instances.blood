@@ -41,21 +41,28 @@ priv fn op_describe_instances(input: DescribeInstancesInput) -> DescribeInstance
         headers: [aws.Header { name: "content-type", value: "application/x-www-form-urlencoded" }],
         body: std.bytes.of_str("Action=DescribeInstances&Version=2016-11-15$params"),
     })?
-    let raw = query_body(reply, "DescribeInstances")?
-    let page = parse_ec2(raw, InstancePaths {
-        root: "DescribeInstancesResponse",
-        next_token: "DescribeInstancesResponse/nextToken",
-        item: "DescribeInstancesResponse/reservationSet/item/instancesSet/item",
-        instance_id: "DescribeInstancesResponse/reservationSet/item/instancesSet/item/instanceId",
-        state: "DescribeInstancesResponse/reservationSet/item/instancesSet/item/instanceState/name",
-        client_token: "DescribeInstancesResponse/reservationSet/item/instancesSet/item/clientToken",
-        launch_time: "DescribeInstancesResponse/reservationSet/item/instancesSet/item/launchTime",
-        instance_type: "DescribeInstancesResponse/reservationSet/item/instancesSet/item/instanceType",
-        subnet_id: "DescribeInstancesResponse/reservationSet/item/instancesSet/item/subnetId",
-    })?
-    let next: Option<str> = if page.next.is_empty() { .None } else { .Some(page.next.clone()) }
+    let doc = query_body(reply, "DescribeInstances")?
+    defer doc.clear()
+    let root = response_root(doc, "DescribeInstancesResponse")?
+    let instances: Vec<Instance> = []
+    let token = doc.optional_text(root, "nextToken")?
+    for reservation in doc.wrapped(root, "reservationSet", "item")? {
+        for node in doc.wrapped(reservation, "instancesSet", "item")? {
+            let id = doc.required_text(node, "instanceId")?
+            if !id.starts_with("i-") { fail aws.Error.InvalidResponse { detail: "invalid EC2 instance id" } }
+            instances.push(Instance {
+                instance_id: id,
+                state: if doc.optional(node, "instanceState")? is .Some(state) { doc.optional_text(state, "name")? } else { .None },
+                client_token: doc.optional_text(node, "clientToken")?,
+                launch_time: doc.optional_text(node, "launchTime")?,
+                instance_type: doc.optional_text(node, "instanceType")?,
+                subnet_id: doc.optional_text(node, "subnetId")?,
+            })
+        }
+    }
+    let next: Option<str> = if token == .Some("") { .None } else { move token }
     if next.is_some() && next == input.next_token { fail aws.Error.InvalidResponse { detail: "repeated EC2 page token" } }
-    DescribeInstancesOutput { instances: page.instances, next_token: next }
+    DescribeInstancesOutput { instances, next_token: next }
 }
 
 /// Transport replay eligibility for a valid request with unchanged bytes.

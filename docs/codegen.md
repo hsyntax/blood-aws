@@ -62,7 +62,7 @@ A missing operation fixture fails verification.
 Each operation exposes a reviewed subset of the model. A new optional field
 in a model update does not expand the public API automatically. The
 [EC2 projection](../codegen/ec2.blood) maps a single count to both launch
-bounds and supplies exact XML paths to the [instance parser](../aws/ec2/client.blood).
+bounds and generates [instance and state-change decoding](../codegen/ec2_xml.blood).
 The model omits EC2 errors, so the generator preserves the reviewed codes
 and fails if a later model starts declaring them. The [Lambda projection](../codegen/lambda.blood)
 keeps function failures in successful invocation results and generates
@@ -78,7 +78,13 @@ and wrapped or flattened lists of strings or structures. Member
 `xmlName` traits control wire labels independently of Blood field names.
 Each service selects its envelope, list item convention, public projection
 and validation hooks. Unsupported bindings and ambiguous wire names fail
-generation. EC2 and S3 still use their existing response readers.
+generation. S3 still uses its existing response readers.
+
+The EC2 projection reads wrapped collections in wire order. DescribeInstances
+flattens reservations into the public instance list. TerminateInstances reads
+only the current state. The generated bindings preserve the raw launch time
+and the existing instance ID, launch count and pagination checks. EC2 accepts
+the modeled namespace with or without the trailing slash.
 
 The [STS projection](../codegen/sts.blood) generates all three success
 decoders and emits [shared XML types](../aws/sts/generated/xml.blood) once.

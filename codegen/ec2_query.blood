@@ -8,6 +8,7 @@ priv struct Ec2Binding {
     required: bool
     query: str
     xml: str
+    item: str = ""
     target: str
 }
 
@@ -38,16 +39,17 @@ priv fn ec2_binding(shapes: std.json.Value, m: Member, kind: str, required: bool
     let target = m.target.clone()
     let shape = field(shapes, target)?
     let actual = string_field(shape, "type")?
+    let row = ""
     if actual == "list" {
         let item = field(shape, "member")?
         let traits = field(item, "traits") ?? std.json.Value.Null
-        let tag = ec2_wire(traits, "smithy.api#xmlName", "item")?
-        xml.push("/$tag")
+        xml_traits(traits, false)?
+        row = ec2_wire(traits, "smithy.api#xmlName", "item")?
         target = string_field(item, "target")?
         actual = "list:${string_field(field(shapes, target)?, "type")?}"
     }
     if actual != kind { fail Invalid { detail: "unexpected EC2 kind $actual for ${m.name}, expected $kind" } }
-    Ec2Binding { name: m.name.clone(), kind: actual, required, query, xml, target }
+    Ec2Binding { name: m.name.clone(), kind: actual, required, query, xml, item: row, target }
 }
 
 // Smithy's EC2 Query protocol defines POST and the action response envelope.
@@ -67,7 +69,7 @@ priv fn ec2_send(op: Operation) -> str fails { Invalid } {
         headers: [aws.Header { name: "content-type", value: "application/x-www-form-urlencoded" }],
         body: std.bytes.of_str("Action=@action&Version=@version$params"),
     })?
-    let raw = query_body(reply, "@action")?
+    let doc = query_body(reply, "@action")?
 "##
     code.replace("@action", op.name).replace("@version", op.version)
 }

@@ -125,49 +125,6 @@ priv fn ec2_terminate(shapes: std.json.Value, op: Operation) -> Ec2Request fails
     }
 }
 
-// DescribeInstances adds a reservation wrapper. TerminateInstances returns
-// state changes, so map CurrentState.Name instead of the previous state.
-priv fn ec2_paths(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
-    let root = "${op.name}Response"
-    let prefix = root.clone()
-    let container = op.output.clone()
-    let paths = "    let page = parse_ec2(raw, InstancePaths {\n        root: \"$root\",\n"
-    if op.name == "DescribeInstances" {
-        let result = projected_members(shapes, container, "Reservations NextToken")?
-        let reservations = ec2_binding(shapes, result[0], "list:structure", false)?
-        let token = ec2_binding(shapes, result[1], "string", false)?
-        container = reservations.target.clone()
-        prefix.push("/${reservations.xml}")
-        paths.push("        next_token: \"$root/${token.xml}\",\n")
-    }
-    let termination = op.name == "TerminateInstances"
-    let list_name = if termination { "TerminatingInstances" } else { "Instances" }
-    let lists = projected_members(shapes, container, list_name)?
-    let rows = ec2_binding(shapes, lists[0], "list:structure", false)?
-    let item = "$prefix/${rows.xml}"
-    paths.push("        item: \"$item\",\n")
-    let members = if termination { "InstanceId CurrentState" }
-        else { "InstanceId State ClientToken LaunchTime InstanceType SubnetId" }
-    for m in projected_members(shapes, rows.target, members)? {
-        let kind = match m.name {
-            "State" | "CurrentState" => "structure",
-            "InstanceType" => "enum",
-            "LaunchTime" => "timestamp",
-            _ => "string",
-        }
-        let member = ec2_binding(shapes, m, kind, false)?
-        if kind == "structure" {
-            let state = projected_members(shapes, member.target, "Name")?
-            let name = ec2_binding(shapes, state[0], "enum", false)?
-            paths.push("        state: \"$item/${member.xml}/${name.xml}\",\n")
-        } else {
-            paths.push("        ${snake(m.name)}: \"$item/${member.xml}\",\n")
-        }
-    }
-    paths.push("    })?\n")
-    paths
-}
-
 priv fn emit_ec2(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
     let name = op.name
     let request = match name {
@@ -182,17 +139,17 @@ priv fn emit_ec2(shapes: std.json.Value, op: Operation) -> str fails { Invalid }
     src.push("}\n\npriv fn op_${snake(name)}(input: ${name}Input) -> ${name}Output needs { aws.Transport } fails { aws.Error } {\n")
     src.push(request.params)
     src.push(ec2_send(op)?)
-    src.push(ec2_paths(shapes, op)?)
+    src.push(ec2_decode(shapes, op)?)
     if name == "RunInstances" {
-        src.push("    if page.instances.len() != input.count { fail aws.Error.InvalidResponse { detail: \"unexpected EC2 launch count\" } }\n")
+        src.push("    if instances.len() != input.count { fail aws.Error.InvalidResponse { detail: \"unexpected EC2 launch count\" } }\n")
     }
     if name == "DescribeInstances" {
-        src.push(r##"    let next: Option<str> = if page.next.is_empty() { .None } else { .Some(page.next.clone()) }
+        src.push(r##"    let next: Option<str> = if token == .Some("") { .None } else { move token }
     if next.is_some() && next == input.next_token { fail aws.Error.InvalidResponse { detail: "repeated EC2 page token" } }
-    DescribeInstancesOutput { instances: page.instances, next_token: next }
+    DescribeInstancesOutput { instances, next_token: next }
 "##)
     } else {
-        src.push("    ${name}Output { instances: page.instances }\n")
+        src.push("    ${name}Output { instances }\n")
     }
     src.push("}\n")
     src
