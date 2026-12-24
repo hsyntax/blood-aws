@@ -1,0 +1,10 @@
+Package {
+    name: "integration_curl"
+    entry: "integration_curl.main"
+    deps: [
+        Dep { name: "sample" }
+        Dep { name: "aws" }
+        Dep { name: "aws.runtime", caps: [.Env, .Clock, .Random, .Scheduler] }
+        Dep { name: "aws.curl", allow_ffi: true, caps: [.Env, .Clock, .Random, .Scheduler] }
+    ]
+}

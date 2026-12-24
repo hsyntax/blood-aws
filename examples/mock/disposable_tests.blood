@@ -1,0 +1,163 @@
+namespace mockdemo
+
+priv const RUN: str = "0123456789abcdef0123456789abcdef"
+priv const ACCOUNT: str = "123456789012"
+
+priv fn object(status: u16, data: str) -> Result<aws.Response, aws.Error> {
+    let headers: Vec<aws.Header> = [
+        aws.Header { name: "etag", value: "\"v1\"" },
+        aws.Header { name: "content-length", value: "${data.len()}" },
+    ]
+    if status == 206 { headers.push(aws.Header { name: "content-range", value: "bytes 2-9/32" }) }
+    .Ok(aws.Response { status, headers, body: std.bytes.of_str(data) })
+}
+
+test "disposable S3 uses a conditional PUT, pinned range and conditional cleanup" {
+    provide { aws.mock.Backend([
+        object(200, ""), object(206, "23456789"), object(200, RUN), aws.mock.text(204, ""),
+        aws.mock.text(404, "<Error><Code>NoSuchKey</Code></Error>"),
+    ]) } {
+        sample.probe("s3", RUN, ACCOUNT)?
+        sample.probe("clean-s3", RUN, ACCOUNT)?
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 5
+        for req in sent { assert req.path == "/blood-aws-it-$RUN/$RUN" }
+        assert sent[0].method == "PUT" && sent[0].body == std.bytes.of_str(RUN)
+        assert sent[0].headers[0] == aws.Header { name: "if-none-match", value: "*" }
+        assert sent[1].headers[0] == aws.Header { name: "if-match", value: "\"v1\"" }
+        assert sent[3].method == "DELETE" && !sent[3].retryable
+        assert sent[3].headers[0] == aws.Header { name: "if-match", value: "\"v1\"" }
+        assert sent[3].headers[1] == aws.Header { name: "x-amz-expected-bucket-owner", value: ACCOUNT }
+    }
+}
+
+test "disposable S3 refuses replaced objects and unexpected range bytes" {
+    provide { aws.mock.Backend([object(200, ""), object(206, "abcdefgh"), object(200, "other")]) } {
+        assert (try sample.probe("s3", RUN, ACCOUNT)) is .Err(aws.Error.InvalidResponse { .. })
+        assert (try sample.probe("clean-s3", RUN, ACCOUNT)) is .Err(aws.Error.InvalidResponse { .. })
+        assert aws.mock.Recorder.requests().len() == 3
+    }
+}
+
+test "disposable DynamoDB checks binary data, rejected duplicate and deleted attributes" {
+    let item = r#"{"payload":{"B":"AP8B"},"pk":{"S":"0123456789abcdef0123456789abcdef"}}"#
+    provide { aws.mock.Backend([
+        aws.mock.text(200, "{}"),
+        aws.mock.text(400, r#"{"__type":"ConditionalCheckFailedException"}"#),
+        aws.mock.text(200, "{\"Item\":$item}"),
+        aws.mock.text(200, "{\"Attributes\":$item}"),
+        aws.mock.text(200, "{}"),
+    ]) } {
+        sample.probe("dynamodb", RUN, ACCOUNT)?
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 5 && sent[0].body == sent[1].body
+        assert std.text.from_utf8(sent[0].body.clone())?.contains("attribute_not_exists(pk)")
+        assert std.text.from_utf8(sent[2].body.clone())?.contains("\"ConsistentRead\":true")
+        assert sent[2].body == sent[4].body
+    }
+}
+
+test "disposable probes reject a wrong account, invalid run and unexpected duplicate success" {
+    provide { aws.mock.Backend([
+        aws.mock.text(200, "<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>test</Arn><Account>111111111111</Account><UserId>test</UserId></GetCallerIdentityResult></GetCallerIdentityResponse>"),
+        aws.mock.text(200, "{}"), aws.mock.text(200, "{}"),
+    ]) } {
+        assert (try sample.probe("identity", RUN, ACCOUNT)) is .Err(aws.Error.Config { .. })
+        assert (try sample.probe("clean-s3", "existing-bucket", ACCOUNT)) is .Err(aws.Error.Config { .. })
+        assert (try sample.probe("dynamodb", RUN, ACCOUNT)) is .Err(aws.Error.InvalidResponse { .. })
+        assert aws.mock.Recorder.requests().len() == 3
+    }
+}
+
+@derive(Eq, Hash)
+priv struct Cleanup {
+    read: str = ""
+    deletion: str = ""
+    after: str = ""
+}
+
+@derive(Copy)
+priv struct CleanupModel {}
+
+impl verify.Named<str> for CleanupModel {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+impl verify.Model<Cleanup, str> for CleanupModel {
+    fn init(_m: Self, mut out: Vec<Cleanup>) { out.push(Cleanup {}) }
+
+    fn actions(_m: Self, s: Cleanup, mut out: Vec<str>) {
+        if s.read.is_empty() {
+            for a in ["absent", "owned", "foreign", "missing etag", "multiple etags", "versioned", "lost"] { out.push(a.clone()) }
+        } else if s.read == "owned" && s.deletion.is_empty() {
+            for a in ["deleted", "replaced", "lost"] { out.push(a.clone()) }
+        } else if s.deletion == "deleted" && s.after.is_empty() {
+            for a in ["absent", "present", "lost"] { out.push(a.clone()) }
+        }
+    }
+
+    fn step(_m: Self, s: Cleanup, a: str) -> Option<Cleanup> {
+        let t = s.clone()
+        if s.read.is_empty() { t.read = a.clone() }
+        else if s.deletion.is_empty() { t.deletion = a.clone() }
+        else { t.after = a.clone() }
+        .Some(move t)
+    }
+}
+
+priv fn replay_cleanup(s: Cleanup) {
+    let absent = aws.mock.text(404, "<Error><Code>NoSuchKey</Code></Error>")
+    let lost: Result<aws.Response, aws.Error> = .Err(aws.Error.Transport { detail: "lost" })
+    let script: Vec<Result<aws.Response, aws.Error>> = [match s.read {
+        "absent" => absent.clone(),
+        "foreign" => object(200, "other"),
+        "missing etag" => aws.mock.text(200, RUN),
+        "multiple etags" => .Ok(aws.Response { status: 200, body: std.bytes.of_str(RUN), headers: [
+            aws.Header { name: "etag", value: "\"v1\", \"v2\"" },
+        ] }),
+        "versioned" => .Ok(aws.Response { status: 200, body: std.bytes.of_str(RUN), headers: [
+            aws.Header { name: "etag", value: "\"v1\"" }, aws.Header { name: "x-amz-version-id", value: "v2" },
+        ] }),
+        "owned" => object(200, RUN),
+        _ => lost.clone(),
+    }]
+    if s.read == "owned" {
+        script.push(match s.deletion {
+            "deleted" => aws.mock.text(204, ""),
+            "replaced" => aws.mock.text(412, ""),
+            _ => lost.clone(),
+        })
+    }
+    if s.deletion == "deleted" {
+        script.push(match s.after {
+            "absent" => absent,
+            "present" => object(200, RUN),
+            _ => lost,
+        })
+    }
+    let count = script.len()
+    provide { aws.mock.Backend(move script) } {
+        let result = try sample.probe("clean-s3", RUN, ACCOUNT)
+        assert result.is_ok() == (s.read == "absent" || s.after == "absent")
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == count && sent[0].method == "GET"
+        if count >= 2 {
+            assert sent[1].method == "DELETE" && !sent[1].retryable
+            assert aws.header_value(sent[1].headers, "if-match") == .Some("\"v1\"")
+        }
+        if count == 3 { assert sent[2].method == "GET" }
+    }
+}
+
+test "model: disposable object cleanup refuses changes and confirms absence" {
+    let graph = verify.spec<CleanupModel, Cleanup, str>(CleanupModel {}).explore(.{ name: "disposable cleanup" })
+    let histories: u64 = 0
+    for i in 0..graph.states_len() {
+        let s = graph.get_cloned(i) ?? continue
+        if s.read.is_empty() || (s.read == "owned" && s.deletion.is_empty()) ||
+            (s.deletion == "deleted" && s.after.is_empty()) { continue }
+        replay_cleanup(s)
+        histories += 1
+    }
+    assert histories == 11
+}
