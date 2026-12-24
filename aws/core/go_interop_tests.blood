@@ -265,13 +265,15 @@ test "aws.sign matches official AWS Go SDK v2 SigV4 differential vectors" {
     }
 }
 
-test "aws.sign reproduces exact AWS Go SDK v2 signatures on real S3 and DynamoDB client requests" {
-    let fixture_specs: Vec<(str, str)> = [
-        ("s3_protocol_vectors.json", "s3"),
-        ("dynamodb_protocol_vectors.json", "dynamodb"),
+test "aws.sign reproduces exact AWS Go SDK v2 signatures on captured service requests" {
+    let fixture_specs: Vec<(str, str, u64)> = [
+        ("s3_protocol_vectors.json", "s3", 10),
+        ("dynamodb_protocol_vectors.json", "dynamodb", 13),
+        ("ec2_protocol_vectors.json", "ec2", 5),
+        ("lambda_protocol_vectors.json", "lambda", 3),
     ]
     for spec in fixture_specs {
-        let (filename, service_name) = spec
+        let (filename, service_name, expected) = spec
         let raw: str = provide { std.sys.Host } {
             interop_read_fixture(filename)?
         }
@@ -282,7 +284,7 @@ test "aws.sign reproduces exact AWS Go SDK v2 signatures on real S3 and DynamoDB
         }
         match cases_val {
             std.json.Value.List { items } => {
-                assert items.len() >= 9
+                assert items.len() == expected
                 for i in 0..items.len() {
                     let c: std.json.Value = items.get(i)
                     let name: str = interop_json_str(c, "name")?

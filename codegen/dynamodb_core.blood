@@ -43,21 +43,6 @@ priv fn ddb_projection(name: str) -> DdbProjection fails { Invalid } {
     }
 }
 
-priv fn ddb_fields(shapes: std.json.Value, id: str, projection: str) -> Vec<Member> fails { Invalid } {
-    let names = projection.split(" ")
-    let fields: Map<str, Member> = Map.new()
-    for m in members(shapes, id)? {
-        if m.required && !names.contains(m.name) { fail Invalid { detail: "unbound required member $id.${m.name}" } }
-        fields.insert(m.name.clone(), m.clone())
-    }
-    let ordered: Vec<Member> = []
-    for name in names {
-        let .Some(m) = fields.remove(name) else { fail Invalid { detail: "missing or duplicate binding $id.$name" } }
-        ordered.push(move m)
-    }
-    ordered
-}
-
 // Validate shape IDs as well as wire kinds. Distinct lists of structures
 // (e.g. read and write actions) require different nested codecs.
 priv fn ddb_core_binding(shapes: std.json.Value, op: str, m: Member, input: bool) -> DdbBinding fails { Invalid } {
@@ -255,7 +240,7 @@ priv fn emit_dynamodb_core(shapes: std.json.Value, op: Operation) -> str fails {
     let reader = ""
     let args: Vec<str> = []
     out.push("@derive(Eq)\npub struct ${name}Input {\n")
-    for m in ddb_fields(shapes, op.input, projection.inputs)? {
+    for m in projected_members(shapes, op.input, projection.inputs)? {
         let b = ddb_core_binding(shapes, name, m, true)?
         if b.write.is_empty() { fail Invalid { detail: "no encoder for $name.${m.name}" } }
         out.push("    pub ${snake(m.name)}: ${b.declaration}\n")
@@ -263,7 +248,7 @@ priv fn emit_dynamodb_core(shapes: std.json.Value, op: Operation) -> str fails {
         writer.push("    ${b.write}\n")
     }
     out.push("}\n\n@derive(Eq)\npub struct ${name}Output {\n")
-    for m in ddb_fields(shapes, op.output, projection.outputs)? {
+    for m in projected_members(shapes, op.output, projection.outputs)? {
         let b = ddb_core_binding(shapes, name, m, false)?
         if b.read.is_empty() { fail Invalid { detail: "no decoder for $name.${m.name}" } }
         let key = snake(m.name)

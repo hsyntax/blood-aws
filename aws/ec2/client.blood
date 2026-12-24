@@ -17,58 +17,18 @@ priv fn append_field(mut field: Option<str>, value: str) {
     field = .Some(move text)
 }
 
-@derive(Eq)
-pub struct Filter {
-    pub name: str
-    pub values: Vec<str>
-}
-
-@derive(Eq)
-pub struct DescribeInstancesInput {
-    pub filters: Vec<Filter> = []
-    pub instance_ids: Vec<str> = []
-    pub next_token: Option<str> = .None
-    pub max_results: Option<u64> = .None
-}
-
-@derive(Eq)
-pub struct DescribeInstancesOutput {
-    pub instances: Vec<Instance> = []
-    pub next_token: Option<str> = .None
-}
-
-@derive(Eq)
-pub struct RunInstancesInput {
-    pub launch_template_id: str
-    pub version: Option<str> = .None
-    pub subnet_id: Option<str> = .None
-    pub security_group_ids: Vec<str> = []
-    pub associate_public_ip: Option<bool> = .None
-    /// Whether EC2 deletes the primary network interface on instance termination.
-    pub delete_on_termination: Option<bool> = .None
-    pub client_token: Option<str> = .None
-    pub count: u64 = 1
-}
-
-@derive(Eq)
-pub struct RunInstancesOutput { pub instances: Vec<Instance> = [] }
-@derive(Eq)
-pub struct TerminateInstancesInput { pub instance_ids: Vec<str> }
-@derive(Eq)
-pub struct TerminateInstancesOutput { pub instances: Vec<Instance> = [] }
-
-pub fn DescribeInstancesInput.replay_policy(_input: DescribeInstancesInput) -> aws.ReplayPolicy { .ReadOnly }
-
-pub fn RunInstancesInput.replay_policy(input: RunInstancesInput) -> aws.ReplayPolicy {
-    if input.client_token is .Some(token) && !token.is_empty() { .Tokenized } else { .Never }
-}
-
-pub fn TerminateInstancesInput.replay_policy(_input: TerminateInstancesInput) -> aws.ReplayPolicy { .Idempotent }
-
-pub shareable service Client {
-    fn describe_instances(input: DescribeInstancesInput) -> DescribeInstancesOutput fails { aws.Error }
-    fn run_instances(input: RunInstancesInput) -> RunInstancesOutput fails { aws.Error }
-    fn terminate_instances(input: TerminateInstancesInput) -> TerminateInstancesOutput fails { aws.Error }
+// The generator provides absolute paths, including each modeled list wrapper
+// and item name. An omitted field is never read from the response.
+priv struct InstancePaths {
+    root: str
+    item: str = ""
+    instance_id: str = ""
+    client_token: str = ""
+    launch_time: str = ""
+    state: str = ""
+    instance_type: str = ""
+    subnet_id: str = ""
+    next_token: str = ""
 }
 
 priv struct Page {
@@ -80,15 +40,13 @@ priv struct Page {
 
 /// Read only direct children of the instance record. Network interfaces
 /// and unrelated nested elements can contain similarly named fields.
-priv fn parse_ec2(raw: str, root: str) -> Page fails { aws.Error } {
+priv fn parse_ec2(raw: str, fields: InstancePaths) -> Page fails { aws.Error } {
     let scan = xml.Scanner.new()
     scan.push(std.bytes.of_str(raw))
     scan.finish()
     let page = Page {}
     let path: Vec<str> = []
     let instance = Instance { instance_id: "" }
-    let item = if root == "RunInstancesResponse" || root == "TerminateInstancesResponse" { "$root/instancesSet/item" }
-        else { "$root/reservationSet/item/instancesSet/item" }
     let seen = false
     loop {
         let step = scan.next() ?? fail aws.Error.InvalidResponse { detail: "invalid EC2 XML" }
@@ -98,29 +56,32 @@ priv fn parse_ec2(raw: str, root: str) -> Page fails { aws.Error } {
         if token.kind is .Text {
             let key = std.text.join(path, "/")
             let value = xml.decode(token.content(buf))
-            if key == "$item/instanceId" { instance.instance_id.push(value) }
-            if key == "$item/clientToken" { append_field(mut instance.client_token, value) }
-            if key == "$item/launchTime" { append_field(mut instance.launch_time, value) }
-            if key == "$item/instanceState/name" || key == "$item/currentState/name" { append_field(mut instance.state, value) }
-            if key == "$item/instanceType" { append_field(mut instance.instance_type, value) }
-            if key == "$item/subnetId" { append_field(mut instance.subnet_id, value) }
+            if path.is_empty() {
+                if !value.trim().is_empty() { fail aws.Error.InvalidResponse { detail: "text outside EC2 response" } }
+                continue
+            }
+            if key == fields.instance_id { instance.instance_id.push(value) }
+            if key == fields.client_token { append_field(mut instance.client_token, value) }
+            if key == fields.launch_time { append_field(mut instance.launch_time, value) }
+            if key == fields.state { append_field(mut instance.state, value) }
+            if key == fields.instance_type { append_field(mut instance.instance_type, value) }
+            if key == fields.subnet_id { append_field(mut instance.subnet_id, value) }
+            if key == fields.next_token { page.next.push(value) }
             if key == "Response/Errors/Error/Message" { page.message.push(value) }
-            if path.is_empty() && !value.trim().is_empty() { fail aws.Error.InvalidResponse { detail: "text outside EC2 response" } }
-            if key == "$root/nextToken" { page.next.push(value) }
             if key == "Response/Errors/Error/Code" { page.code.push(value) }
         } else if token.kind is .StartTag || token.kind is .EmptyTag {
             let name = xml.decode(token.local(buf))
             if path.is_empty() {
-                if seen || name != root { fail aws.Error.InvalidResponse { detail: "unexpected EC2 response" } }
+                if seen || name != fields.root { fail aws.Error.InvalidResponse { detail: "unexpected EC2 response" } }
                 seen = true
             }
             if path.len() >= 64 { fail aws.Error.InvalidResponse { detail: "EC2 XML nesting limit" } }
             if token.kind is .StartTag { path.push(name) }
-            else if "${std.text.join(path, "/")}/$name" == item {
+            else if "${std.text.join(path, "/")}/$name" == fields.item {
                 fail aws.Error.InvalidResponse { detail: "empty EC2 instance" }
             }
         } else if token.kind is .EndTag {
-            if std.text.join(path, "/") == item {
+            if std.text.join(path, "/") == fields.item {
                 if !instance.instance_id.starts_with("i-") { fail aws.Error.InvalidResponse { detail: "invalid EC2 instance id" } }
                 page.instances.push(instance.clone())
                 instance = Instance { instance_id: "" }
@@ -143,65 +104,11 @@ priv fn numbered(mut body: str, name: str, values: Vec<str>) fails { aws.Error }
     for i in 0..values.len() { param(mut body, "$name.${i + 1}", values[i])? }
 }
 
-priv fn query(action: str, params: str, replay: aws.ReplayPolicy) -> Page needs { aws.Transport } fails { aws.Error } {
-    let reply = aws.Transport.send(aws.Request {
-        service_name: "ec2", method: "POST", retryable: replay.allows_retry(),
-        headers: [aws.Header { name: "content-type", value: "application/x-www-form-urlencoded" }],
-        body: std.bytes.of_str("Action=$action&Version=2016-11-15$params"),
-    })?
+priv fn query_body(reply: aws.Response, action: str) -> str fails { aws.Error } {
     let raw = std.text.from_utf8(reply.body) ?? fail aws.Error.InvalidResponse { detail: "invalid EC2 encoding" }
     if reply.status != 200 {
-        let problem = parse_ec2(raw, "Response") ?? Page { code: "Unknown", message: "EC2 $action failed" }
+        let problem = parse_ec2(raw, InstancePaths { root: "Response" }) ?? Page { code: "Unknown", message: "EC2 $action failed" }
         fail aws.Error.Service { status: reply.status, code: problem.code, message: problem.message }
     }
-    parse_ec2(raw, "${action}Response")?
-}
-
-pub layer Live(): Client needs { aws.Transport } {
-    fn describe_instances(input: DescribeInstancesInput) -> DescribeInstancesOutput fails { aws.Error } {
-        let params = ""
-        numbered(mut params, "InstanceId", input.instance_ids)?
-        for i in 0..input.filters.len() {
-            let f = input.filters[i]
-            if f.values.is_empty() { fail aws.Error.Config { detail: "missing EC2 filter values" } }
-            param(mut params, "Filter.${i + 1}.Name", f.name)?
-            numbered(mut params, "Filter.${i + 1}.Value", f.values)?
-        }
-        if input.max_results is .Some(n) {
-            if n < 5 || n > 1000 || !input.instance_ids.is_empty() { fail aws.Error.Config { detail: "invalid EC2 MaxResults" } }
-            param(mut params, "MaxResults", "$n")?
-        }
-        if input.next_token is .Some(t) { param(mut params, "NextToken", t)? }
-        let page = query("DescribeInstances", params, input.replay_policy())?
-        let next: Option<str> = if page.next.is_empty() { .None } else { .Some(page.next.clone()) }
-        if next.is_some() && next == input.next_token { fail aws.Error.InvalidResponse { detail: "repeated EC2 page token" } }
-        DescribeInstancesOutput { instances: page.instances, next_token: next }
-    }
-
-    fn run_instances(input: RunInstancesInput) -> RunInstancesOutput fails { aws.Error } {
-        if input.count == 0 { fail aws.Error.Config { detail: "empty launch count" } }
-        let params = "&MinCount=${input.count}&MaxCount=${input.count}"
-        param(mut params, "LaunchTemplate.LaunchTemplateId", input.launch_template_id)?
-        if input.version is .Some(v) { param(mut params, "LaunchTemplate.Version", v)? }
-        if input.client_token is .Some(t) { param(mut params, "ClientToken", t)? }
-        if input.subnet_id.is_some() || input.associate_public_ip.is_some()
-            || input.delete_on_termination.is_some() || !input.security_group_ids.is_empty() {
-            params.push("&NetworkInterface.1.DeviceIndex=0")
-            if input.subnet_id is .Some(s) { param(mut params, "NetworkInterface.1.SubnetId", s)? }
-            if input.associate_public_ip is .Some(flag) { params.push("&NetworkInterface.1.AssociatePublicIpAddress=$flag") }
-            if input.delete_on_termination is .Some(flag) { params.push("&NetworkInterface.1.DeleteOnTermination=$flag") }
-            numbered(mut params, "NetworkInterface.1.SecurityGroupId", input.security_group_ids)?
-        }
-        let page = query("RunInstances", params, input.replay_policy())?
-        if page.instances.len() != input.count { fail aws.Error.InvalidResponse { detail: "unexpected EC2 launch count" } }
-        RunInstancesOutput { instances: page.instances }
-    }
-
-    fn terminate_instances(input: TerminateInstancesInput) -> TerminateInstancesOutput fails { aws.Error } {
-        if input.instance_ids.is_empty() { fail aws.Error.Config { detail: "missing EC2 instance ids" } }
-        let params = ""
-        numbered(mut params, "InstanceId", input.instance_ids)?
-        let page = query("TerminateInstances", params, input.replay_policy())?
-        TerminateInstancesOutput { instances: page.instances }
-    }
+    raw
 }

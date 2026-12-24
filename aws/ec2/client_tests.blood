@@ -74,3 +74,30 @@ test "RunInstances omits or explicitly sets primary interface deletion on termin
         ]
     }
 }
+
+test "EC2 invalid inputs stop before dispatch and launch counts must match" {
+    let reply = "<RunInstancesResponse><instancesSet><item><instanceId>i-one</instanceId></item></instancesSet></RunInstancesResponse>"
+    provide { aws.mock.Backend([aws.mock.text(200, reply)]), Live() } {
+        let describe = DescribeInstancesInput { instance_ids: ["i-a"], max_results: .Some(10) }
+        assert (try Client.describe_instances(describe)) is .Err(aws.Error.Config { .. })
+        assert (try Client.terminate_instances(TerminateInstancesInput { instance_ids: [] })) is .Err(aws.Error.Config { .. })
+        let launch = RunInstancesInput { launch_template_id: "lt-a", client_token: .Some("") }
+        assert (try Client.run_instances(launch)) is .Err(aws.Error.Config { .. })
+        assert aws.mock.Recorder.requests().is_empty()
+        launch.client_token = .None
+        launch.count = 2
+        assert (try Client.run_instances(launch)) is .Err(aws.Error.InvalidResponse { .. })
+        assert aws.mock.Recorder.requests().len() == 1
+    }
+}
+
+test "EC2 state changes select current state and reject empty instance records" {
+    let reply = "<TerminateInstancesResponse><instancesSet><item><instanceId>i-one</instanceId><currentState><name>terminated</name></currentState><previousState><name>running</name></previousState></item></instancesSet></TerminateInstancesResponse>"
+    let empty = "<TerminateInstancesResponse><instancesSet><item/></instancesSet></TerminateInstancesResponse>"
+    provide { aws.mock.Backend([aws.mock.text(200, reply), aws.mock.text(200, empty)]), Live() } {
+        let input = TerminateInstancesInput { instance_ids: ["i-one"] }
+        let out = Client.terminate_instances(input)?
+        assert out.instances == [Instance { instance_id: "i-one", state: .Some("terminated") }]
+        assert (try Client.terminate_instances(input)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+}

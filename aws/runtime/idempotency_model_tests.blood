@@ -7,8 +7,8 @@ priv struct ReplayCase { operation: str, safe: bool }
 priv fn submit_operation(operation: str)
     needs { ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client } fails { aws.Error } {
     match operation {
-        "launch" | "tokenized" => {
-            let token: Option<str> = if operation == "tokenized" { .Some("a+b") } else { .None }
+        "RunInstances" | "RunInstances:tokenized" => {
+            let token: Option<str> = if operation == "RunInstances:tokenized" { .Some("a+b") } else { .None }
             let _ = ec2.Client.run_instances(ec2.RunInstancesInput { launch_template_id: "lt-abc", client_token: token })?
         },
         "DescribeInstances" => {
@@ -71,10 +71,10 @@ priv fn submit_operation(operation: str)
         "GetCallerIdentity" => {
             let _ = sts.Client.get_caller_identity(sts.GetCallerIdentityInput {})?
         },
-        "invoke" | "dry run" | "event" => {
+        "Invoke" | "Invoke:DryRun" | "Invoke:Event" => {
             let kind: lambda.InvocationType = match operation {
-                "dry run" => .DryRun,
-                "event" => .Event,
+                "Invoke:DryRun" => .DryRun,
+                "Invoke:Event" => .Event,
                 _ => .RequestResponse,
             }
             let _ = lambda.Client.invoke(lambda.InvokeInput { function_name: "handler", invocation_type: kind, payload: [123, 125] })?
@@ -88,7 +88,7 @@ priv fn submit_operation(operation: str)
 priv fn successful_reply(operation: str) -> aws.Response {
     if core_operations().contains(operation) { return core_reply(operation) }
     let body = match operation {
-        "launch" | "tokenized" => "<RunInstancesResponse><instancesSet><item><instanceId>i-abc</instanceId></item></instancesSet></RunInstancesResponse>",
+        "RunInstances" | "RunInstances:tokenized" => "<RunInstancesResponse><instancesSet><item><instanceId>i-abc</instanceId></item></instancesSet></RunInstancesResponse>",
         "DescribeInstances" => "<DescribeInstancesResponse/>",
         "TerminateInstances" => "<TerminateInstancesResponse/>",
         "ListFunctions" => r#"{"Functions":[]}"#,
@@ -119,7 +119,7 @@ priv fn replay_operation(m: ReplayCase, events: Vec<str>, last: str) -> str
     if log.sent.len() != events.len() || log.calls != events.len() { return "wrong send count" }
     let first = log.sent[0].clone()
     if first.retryable != m.safe { return "unsafe retry policy" }
-    if m.operation == "tokenized" {
+    if m.operation == "RunInstances:tokenized" {
         let body = std.text.from_utf8(first.body) ?? return "invalid launch body"
         if !body.contains("&ClientToken=a%2Bb") { return "missing token" }
     }
@@ -170,13 +170,8 @@ impl verify.Model<ReplayTrace, str> for ReplayCase {
 
 test "model: idempotency of generated operations and ambiguous writes across all clients" {
     let cases: Vec<ReplayCase> = []
-    for op in ["invoke", "event", "dry run", "launch", "tokenized"] {
-        cases.push(ReplayCase { operation: op.clone(), safe: op == "tokenized" || op == "dry run" })
-    }
-    for op in ["DescribeInstances", "TerminateInstances", "ListFunctions"] {
-        cases.push(ReplayCase { operation: op.clone(), safe: true })
-    }
-    for generated in [s3_replay_cases(), sts_replay_cases(), dynamodb_replay_cases()] {
+    for generated in [s3_replay_cases(), sts_replay_cases(), dynamodb_replay_cases(),
+                      ec2_replay_cases(), lambda_replay_cases()] {
         assert !generated.is_empty()
         for item in generated { cases.push(item.clone()) }
     }

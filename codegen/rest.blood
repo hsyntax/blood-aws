@@ -1,0 +1,30 @@
+namespace codegen
+
+// REST projections support only ASCII identifiers for these bindings. Reject
+// unsupported names before interpolating them into generated Blood source.
+priv fn rest_wire_name(name: str) -> str fails { Invalid } {
+    if name.is_empty() { fail Invalid { detail: "empty REST wire name" } }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !upper(b) && !(b >= 'a' && b <= 'z') && !(b >= '0' && b <= '9') && b != '-' {
+            fail Invalid { detail: "unsupported character in REST binding $name" }
+        }
+    }
+    name.clone()
+}
+
+priv fn rest_binding(traits: std.json.Value, key: str) -> str fails { Invalid } {
+    rest_wire_name(string_field(traits, "smithy.api#$key")?)?
+}
+
+// Resolve case once at generation time. Preserves lowercase diagnostic
+// names without allocating a new string on every response.
+priv fn core_header(traits: std.json.Value) -> str fails { Invalid } {
+    let wire = rest_binding(traits, "httpHeader")?
+    let bytes = std.bytes.Bytes.new()
+    for i in 0..wire.len() {
+        let b = wire.byte(i)
+        bytes.push_byte(if upper(b) { b + 32u8 } else { b })
+    }
+    bytes.to_str() ?? fail Invalid { detail: "invalid REST header" }
+}

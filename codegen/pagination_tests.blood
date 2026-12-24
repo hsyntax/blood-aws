@@ -19,3 +19,16 @@ test "pagination emits typed helpers only for supported Smithy token pairs" {
     assert code.contains("ListObjectsV2Input.next_page") && code.contains("rest_cursor(")
     assert (try emit_cursor(op, key)) is .Err(Invalid { .. })
 }
+
+test "Lambda pagination inherits service defaults without masking a malformed override" {
+    let defaults = std.json.Value.parse(r#"{"inputToken":"Marker","outputToken":"NextMarker","pageSize":"MaxItems"}"#)?
+    let op = Operation { name: "ListFunctions", input: "In", output: "Out", method: "GET", uri: "/",
+        protocol: "restJson1", service: "lambda", version: "1", pagination_defaults: defaults }
+    let shape = r##"{"traits":{"smithy.api#paginated":{"items":"Functions"}}}"##
+    let code = emit_cursor(op, std.json.Value.parse(shape)?)?
+    assert code.contains("next.marker = page.next_marker.clone()")
+    for bad in [r#""inputToken":null"#, r#""outputToken":"Next""#, r#""pageSize":"Limit""#] {
+        let changed = std.json.Value.parse(shape.replace(r#""items""#, "$bad,\"items\""))?
+        assert (try emit_cursor(op, changed)) is .Err(Invalid { .. })
+    }
+}

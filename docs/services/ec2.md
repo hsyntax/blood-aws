@@ -35,5 +35,5 @@ the primary network interface when the instance terminates, or `.Some(false)`
 to keep it. Either value selects device index 0 even without other network
 overrides. The default `.None` omits `NetworkInterface.1.DeleteOnTermination`.
 
-[Inputs, outputs and service](../../aws/ec2/client.blood) ·
+[Inputs, outputs and service](../../aws/ec2/generated) ·
 [Retry policy](../configuration.md#timeouts-and-retries)

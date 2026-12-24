@@ -1,0 +1,148 @@
+namespace codegen
+
+// A REST JSON binding emits public fields and the wire code together.
+// A raw blob payload bypasses document parsing, even on a JSON service.
+priv struct RestJsonSource {
+    extra: str = ""
+    input: str = ""
+    output: str = ""
+    prepare: str = ""
+    body: str = ""
+    headers: str = ""
+    decode: str = ""
+    values: str = ""
+}
+
+// Reject competing HTTP traits and changes in requiredness. All data
+// members in the current projection are optional except URI labels.
+priv fn json_binding(shapes: std.json.Value, m: Member, kind: str, binding: str) -> std.json.Value fails { Invalid } {
+    let shape = field(shapes, m.target)?
+    if string_field(shape, "type")? != kind || m.required != (binding == "httpLabel") {
+        fail Invalid { detail: "unexpected REST JSON type or requiredness for ${m.name}" }
+    }
+    for key in ["httpLabel", "httpHeader", "httpQuery", "httpPayload", "httpResponseCode", "httpPrefixHeaders", "httpQueryParams"] {
+        if m.traits.get_view("smithy.api#$key").is_some() != (binding == key) {
+            fail Invalid { detail: "unexpected REST JSON binding $key on ${m.name}" }
+        }
+    }
+    if !binding.is_empty() && m.traits.get_view("smithy.api#jsonName").is_some() {
+        fail Invalid { detail: "unexpected jsonName on HTTP member ${m.name}" }
+    }
+    shape
+}
+
+priv fn json_key(m: Member) -> str fails { Invalid } {
+    if m.traits.get_view("smithy.api#jsonName").is_some() { return rest_binding(m.traits, "jsonName")? }
+    rest_wire_name(m.name)?
+}
+
+// Support a single non-greedy whole-segment label. Callers supply the
+// label value as a raw string, and the transport handles percent encoding.
+priv fn json_path(uri: str, label: str) -> str fails { Invalid } {
+    if !uri.starts_with("/") { fail Invalid { detail: "invalid REST JSON path" } }
+    let found = false
+    let path: Vec<str> = []
+    for segment in uri.split("/") {
+        if !label.is_empty() && segment == "{$label}" {
+            if found { fail Invalid { detail: "repeated label $label" } }
+            found = true
+            path.push(r"$label")
+        } else if segment.is_empty() {
+            path.push("")
+        } else {
+            path.push(rest_wire_name(segment)?)
+        }
+    }
+    if !found && !label.is_empty() { fail Invalid { detail: "missing path label $label" } }
+    std.text.join(path, "/")
+}
+
+// Enum wire values can change request semantics, especially when replay
+// policy depends on the selected variant. Require a reviewed one-to-one map.
+priv fn json_enum_header(shapes: std.json.Value, m: Member, variants: str, default_value: str,
+    mut src: RestJsonSource) fails { Invalid } {
+    let shape = json_binding(shapes, m, "enum", "httpHeader")?
+    let fields = field(shape, "members")?
+    let names = variants.split(" ")
+    let ty = m.name
+    let key = snake(ty)
+    if !fields.is_object() || fields.len() != names.len() ||
+        (!default_value.is_empty() && !names.contains(default_value)) {
+        fail Invalid { detail: "unsupported enum $ty" }
+    }
+    let wire = core_header(m.traits)?
+    let required = !default_value.is_empty()
+    let indent = if required { "    " } else { "        " }
+    let value = if required { "input.$key" } else { "v" }
+    let decl = if required { "$ty = .$default_value" } else { "Option<$ty> = .None" }
+    let cases = std.text.join(names, ", ")
+    src.extra.push("@derive(Copy, Eq, Show)\npub enum $ty { $cases }\n\n")
+    src.input.push("    pub $key: $decl\n")
+    if !required { src.headers.push("    if input.$key is .Some(v) {\n") }
+    src.headers.push("${indent}let $key = match $value {\n")
+    for name in names {
+        let variant = field(fields, name)?
+        let text = string_field(field(variant, "traits")?, "smithy.api#enumValue")?
+        if string_field(variant, "target")? != "smithy.api#Unit" || text != name {
+            fail Invalid { detail: "unexpected $ty.$name wire value" }
+        }
+        src.headers.push("$indent    .$name => \"$text\",\n")
+    }
+    src.headers.push("$indent}\n${indent}headers.push(aws.Header { name: \"$wire\", value: $key })\n")
+    if !required { src.headers.push("    }\n") }
+}
+
+priv fn json_query(shapes: std.json.Value, m: Member, kind: str, service: str,
+    mut src: RestJsonSource) fails { Invalid } {
+    let shape = json_binding(shapes, m, kind, "httpQuery")?
+    let wire = rest_binding(m.traits, "httpQuery")?
+    let key = snake(m.name)
+    let ty = if kind == "integer" { "u64" } else { "str" }
+    src.input.push("    pub $key: Option<$ty> = .None\n")
+    src.prepare.push("    if input.$key is .Some(v) {\n")
+    let text = if kind == "integer" {
+        let range = field(field(shape, "traits")?, "smithy.api#range")?
+        let min = field(range, "min")?.as_u64() ?? fail Invalid { detail: "missing minimum for $key" }
+        let max = field(range, "max")?.as_u64() ?? fail Invalid { detail: "missing maximum for $key" }
+        if max < min { fail Invalid { detail: "invalid range for $key" } }
+        src.prepare.push("        if v < $min || v > $max { fail aws.Error.Config { detail: \"invalid $service ${m.name}\" } }\n")
+        r#""$v""#
+    } else { "v.clone()" }
+    src.prepare.push("        query.push(aws.Header { name: \"$wire\", value: $text })\n    }\n")
+}
+
+// An open-ended enum on the response is a string to keep future wire
+// values readable, including runtimes added after the model was pinned.
+priv fn json_record_list(shapes: std.json.Value, member: Member, ty: str, projection: str,
+    required: Vec<str>, enums: Vec<str>, service: str, mut src: RestJsonSource) fails { Invalid } {
+    let list = json_binding(shapes, member, "list", "")?
+    let target = string_field(field(list, "member")?, "target")?
+    let wire = json_key(member)?
+    let key = snake(member.name)
+    src.extra.push("@derive(Eq, Show)\npub struct $ty {\n")
+    src.output.push("    pub $key: Vec<$ty> = []\n")
+    src.decode.push("    let .Some(std.json.Value.List { items }) = doc.get_view(\"$wire\") else {\n")
+    src.decode.push("        fail aws.Error.InvalidResponse { detail: \"missing $service $wire array\" }\n    }\n")
+    src.decode.push("    let $key: Vec<$ty> = []\n    for i in 0..items.len() {\n        let item = items.get(i)\n        $key.push($ty {\n")
+    for m in projected_members(shapes, target, projection)? {
+        let kind = if enums.contains(m.name) { "enum" } else { "string" }
+        let _ = json_binding(shapes, m, kind, "")?
+        let name = snake(m.name)
+        let field_name = json_key(m)?
+        let decl = if required.contains(m.name) { "str" } else { "Option<str> = .None" }
+        let check = if required.contains(m.name) { " ?? fail aws.Error.InvalidResponse { detail: \"missing $field_name\" }" } else { "" }
+        src.extra.push("    pub $name: $decl\n")
+        src.decode.push("            $name: field(item, \"$field_name\")?$check,\n")
+    }
+    src.extra.push("}\n\n")
+    src.decode.push("        })\n    }\n")
+    src.values.push("        $key,\n")
+}
+
+priv fn json_response_header(shapes: std.json.Value, m: Member, mut src: RestJsonSource) fails { Invalid } {
+    let _ = json_binding(shapes, m, "string", "httpHeader")?
+    let wire = core_header(m.traits)?
+    let key = snake(m.name)
+    src.output.push("    pub $key: Option<str> = .None\n")
+    src.values.push("        $key: aws.header_value(resp.headers.view_of(), \"$wire\"),\n")
+}

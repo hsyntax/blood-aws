@@ -14,8 +14,24 @@ expect_failure() {
 }
 
 "$generator" sts
-test ! -e aws/s3 && test ! -e aws/dynamodb
+test ! -e aws/s3
+test ! -e aws/dynamodb
 "$generator" --check sts
+test ! -e aws/ec2
+test ! -e aws/lambda
+"$generator" ec2
+test -f aws/ec2/generated/run_instances.blood
+test ! -e aws/lambda
+"$generator" --check ec2
+"$generator" lambda
+test -f aws/lambda/generated/invoke.blood
+cases=aws/runtime/generated/lambda_replay_tests.blood
+echo '// changed' >>"$cases"
+expect_failure --check lambda
+grep -q "$cases needs regeneration" report
+"$generator" --check ec2
+"$generator" lambda
+"$generator" --check lambda
 "$generator"
 "$generator" --check
 cases=aws/runtime/generated/s3_replay_tests.blood

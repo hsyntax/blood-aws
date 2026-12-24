@@ -11,11 +11,11 @@ how to bootstrap the pinned compiler and its matching standard library.
 | --- | --- |
 | `blood test` | Offline unit, property, protocol, model and mock conformance tests |
 | `make models` | Run the 15 bounded model tests |
-| `make parity` | [Compare the 14 migrated bindings](codegen.md#protocol-compatibility) with their original wire contract and run AWS SDK for Go fixture tests |
+| `make parity` | [Compare the 19 migrated bindings](codegen.md#protocol-compatibility) with their original wire contract and run AWS SDK for Go fixture tests |
 | `make check-generated` | [Reproducibility, drift detection and generator tests](codegen.md) |
 | `make check` | Workspace type checks and SDK lint |
 | `make loopback` | Check mock behavior and verify live transport signatures, bytes, retries, redirects, limits and socket reuse on loopback |
-| `make interop` | Regenerate all 43 [AWS SDK for Go v2 fixtures](../aws/interop) in a temporary directory and compare byte-for-byte |
+| `make interop` | Regenerate all 51 [AWS SDK for Go v2 fixtures](../aws/interop) in a temporary directory and compare byte-for-byte |
 | `make install-test` | Build fresh Git consumers and check Linux dynamic linkage |
 | `make bench` | Alternate five rounds of 500 signed, sequential ListFunctions calls per backend after ten warmups per round |
 | `make verify` | All offline checks above except timing, after dependencies have been fetched |

@@ -31,6 +31,9 @@ test "EC2 classifiers handle dotted Query codes and retain the original service 
 test "Lambda classifiers use normalized REST JSON codes from headers and bodies" {
     let denied = aws.Response { status: 429,
         headers: [aws.Header { name: "x-amzn-errortype", value: "TooManyRequestsException:detail" }] }
+    let runtime = aws.Error.Service { status: 502, code: "InvalidRuntimeException", message: "runtime" }
+    assert lambda.InvokeError.classify(runtime) == .Some(.InvalidRuntimeException)
+    assert lambda.ListFunctionsError.classify(runtime) == .Some(.Other("InvalidRuntimeException"))
     let missing = aws.mock.text(404, r#"{"__type":"lambda#ResourceNotFoundException"}"#)
     provide { aws.mock.Backend([.Ok(denied), missing]), lambda.Live() } {
         let list = try lambda.Client.list_functions(lambda.ListFunctionsInput {})

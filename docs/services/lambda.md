@@ -37,6 +37,6 @@ optionally set `qualifier` or request a log tail with `log_type: .Some(.Tail)`.
 A synchronous call may return HTTP 200 with a function failure. Inspect
 `function_error` before using the response payload.
 
-[Inputs, outputs and service](../../aws/lambda/client.blood) ·
+[Inputs, outputs and service](../../aws/lambda/generated) ·
 [Shared example](../../examples/common/sample.blood) ·
 [Retry policy](../configuration.md#timeouts-and-retries)

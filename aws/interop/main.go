@@ -105,24 +105,7 @@ type MockWireResponse struct {
 	BodyText string       `json:"body_text,omitempty"`
 }
 
-type S3ProtocolCase struct {
-	Name        string              `json:"name"`
-	Operation   string              `json:"operation"`
-	Region      string              `json:"region"`
-	AccessKey   string              `json:"access_key"`
-	SecretKey   string              `json:"secret_key"`
-	SessionToken string             `json:"session_token"`
-	Request     CapturedWireRequest `json:"request"`
-	Response    MockWireResponse    `json:"response"`
-	Decoded     map[string]any      `json:"decoded"`
-}
-
-type S3ProtocolFixtureFile struct {
-	Generator string           `json:"generator"`
-	Cases     []S3ProtocolCase `json:"cases"`
-}
-
-type DynamoDBProtocolCase struct {
+type ProtocolCase struct {
 	Name         string              `json:"name"`
 	Operation    string              `json:"operation"`
 	Region       string              `json:"region"`
@@ -134,9 +117,9 @@ type DynamoDBProtocolCase struct {
 	Decoded      map[string]any      `json:"decoded"`
 }
 
-type DynamoDBProtocolFixtureFile struct {
-	Generator string                 `json:"generator"`
-	Cases     []DynamoDBProtocolCase `json:"cases"`
+type ProtocolFixtureFile struct {
+	Generator string         `json:"generator"`
+	Cases     []ProtocolCase `json:"cases"`
 }
 
 // logCapture intercepts v4.SignerOptions.LogSigning debug messages to extract
@@ -851,7 +834,7 @@ func extractAPIError(err error) map[string]any {
 	return out
 }
 
-func buildS3ProtocolCases() (S3ProtocolFixtureFile, error) {
+func buildS3ProtocolCases() (ProtocolFixtureFile, error) {
 	ctx := context.Background()
 	signTime := time.Unix(defaultUnixTime, 0).UTC()
 	endpoint := "http://127.0.0.1:9000"
@@ -872,7 +855,7 @@ func buildS3ProtocolCases() (S3ProtocolFixtureFile, error) {
 		})
 	}
 
-	var cases []S3ProtocolCase
+	var cases []ProtocolCase
 
 	// 1. PutObject with If-None-Match: * and binary payload
 	{
@@ -890,9 +873,9 @@ func buildS3ProtocolCases() (S3ProtocolFixtureFile, error) {
 			Body:        bytes.NewReader(body),
 		})
 		if err != nil {
-			return S3ProtocolFixtureFile{}, fmt.Errorf("s3 put_object: %w", err)
+			return ProtocolFixtureFile{}, fmt.Errorf("s3 put_object: %w", err)
 		}
-		cases = append(cases, S3ProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name:      "s3_put_object_create_only",
 			Operation: "PutObject",
 			Region:    region,
@@ -922,9 +905,9 @@ func buildS3ProtocolCases() (S3ProtocolFixtureFile, error) {
 			Body:        bytes.NewReader([]byte("dup")),
 		})
 		if err == nil {
-			return S3ProtocolFixtureFile{}, errors.New("s3 put_object_412: expected error")
+			return ProtocolFixtureFile{}, errors.New("s3 put_object_412: expected error")
 		}
-		cases = append(cases, S3ProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name:      "s3_put_object_precondition_failed",
 			Operation: "PutObject",
 			Region:    region,
@@ -951,14 +934,14 @@ func buildS3ProtocolCases() (S3ProtocolFixtureFile, error) {
 			Key:    aws.String("dir with spaces/plus+key/café.bin"),
 		})
 		if err != nil {
-			return S3ProtocolFixtureFile{}, fmt.Errorf("s3 get_object_full: %w", err)
+			return ProtocolFixtureFile{}, fmt.Errorf("s3 get_object_full: %w", err)
 		}
 		gotBody, err := io.ReadAll(out.Body)
 		_ = out.Body.Close()
 		if err != nil {
-			return S3ProtocolFixtureFile{}, err
+			return ProtocolFixtureFile{}, err
 		}
-		cases = append(cases, S3ProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name:      "s3_get_object_full_special_key",
 			Operation: "GetObject",
 			Region:    region,
@@ -991,14 +974,14 @@ func buildS3ProtocolCases() (S3ProtocolFixtureFile, error) {
 			Range:  aws.String("bytes=4-11"),
 		})
 		if err != nil {
-			return S3ProtocolFixtureFile{}, fmt.Errorf("s3 get_object_range: %w", err)
+			return ProtocolFixtureFile{}, fmt.Errorf("s3 get_object_range: %w", err)
 		}
 		gotBody, err := io.ReadAll(out.Body)
 		_ = out.Body.Close()
 		if err != nil {
-			return S3ProtocolFixtureFile{}, err
+			return ProtocolFixtureFile{}, err
 		}
-		cases = append(cases, S3ProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name:      "s3_get_object_range_206",
 			Operation: "GetObject",
 			Region:    region,
@@ -1029,9 +1012,9 @@ func buildS3ProtocolCases() (S3ProtocolFixtureFile, error) {
 			Key:    aws.String("missing/obj"),
 		})
 		if err == nil {
-			return S3ProtocolFixtureFile{}, errors.New("s3 get_object_404: expected error")
+			return ProtocolFixtureFile{}, errors.New("s3 get_object_404: expected error")
 		}
-		cases = append(cases, S3ProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name:      "s3_get_object_no_such_key",
 			Operation: "GetObject",
 			Region:    region,
@@ -1057,9 +1040,9 @@ func buildS3ProtocolCases() (S3ProtocolFixtureFile, error) {
 			Range:  aws.String("bytes=100-199"),
 		})
 		if err == nil {
-			return S3ProtocolFixtureFile{}, errors.New("s3 get_object_416: expected error")
+			return ProtocolFixtureFile{}, errors.New("s3 get_object_416: expected error")
 		}
-		cases = append(cases, S3ProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name:      "s3_get_object_invalid_range",
 			Operation: "GetObject",
 			Region:    region,
@@ -1106,7 +1089,7 @@ func buildS3ProtocolCases() (S3ProtocolFixtureFile, error) {
 			MaxKeys:           aws.Int32(2),
 		})
 		if err != nil {
-			return S3ProtocolFixtureFile{}, fmt.Errorf("s3 list_objects_v2: %w", err)
+			return ProtocolFixtureFile{}, fmt.Errorf("s3 list_objects_v2: %w", err)
 		}
 		objs := make([]map[string]any, 0, len(out.Contents))
 		for _, c := range out.Contents {
@@ -1117,7 +1100,7 @@ func buildS3ProtocolCases() (S3ProtocolFixtureFile, error) {
 				"etag":             aws.ToString(c.ETag),
 			})
 		}
-		cases = append(cases, S3ProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name:      "s3_list_objects_v2_paginated_xml_entities",
 			Operation: "ListObjectsV2",
 			Region:    region,
@@ -1148,9 +1131,9 @@ func buildS3ProtocolCases() (S3ProtocolFixtureFile, error) {
 			Key:    aws.String("projects/sample-1/reports/up-1/0"),
 		})
 		if err != nil {
-			return S3ProtocolFixtureFile{}, fmt.Errorf("s3 delete_object: %w", err)
+			return ProtocolFixtureFile{}, fmt.Errorf("s3 delete_object: %w", err)
 		}
-		cases = append(cases, S3ProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name:      "s3_delete_object_204",
 			Operation: "DeleteObject",
 			Region:    region,
@@ -1189,7 +1172,7 @@ func buildS3ProtocolCases() (S3ProtocolFixtureFile, error) {
 			},
 		})
 		if err != nil {
-			return S3ProtocolFixtureFile{}, fmt.Errorf("s3 delete_objects: %w", err)
+			return ProtocolFixtureFile{}, fmt.Errorf("s3 delete_objects: %w", err)
 		}
 		deleted := make([]string, 0, len(out.Deleted))
 		for _, d := range out.Deleted {
@@ -1203,7 +1186,7 @@ func buildS3ProtocolCases() (S3ProtocolFixtureFile, error) {
 				"message": aws.ToString(e.Message),
 			})
 		}
-		cases = append(cases, S3ProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name:      "s3_delete_objects_partial_error",
 			Operation: "DeleteObjects",
 			Region:    region,
@@ -1232,9 +1215,9 @@ func buildS3ProtocolCases() (S3ProtocolFixtureFile, error) {
 			Bucket: aws.String("example-bucket"), Key: aws.String("projects/sample 1.txt"), VersionId: aws.String("v+3"),
 		})
 		if err != nil {
-			return S3ProtocolFixtureFile{}, fmt.Errorf("s3 head_object: %w", err)
+			return ProtocolFixtureFile{}, fmt.Errorf("s3 head_object: %w", err)
 		}
-		cases = append(cases, S3ProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name: "s3_head_object_version", Operation: "HeadObject", Region: region,
 			AccessKey: testAccessKey, SecretKey: testSecretKey, Request: *mock.captured, Response: resp,
 			Decoded: map[string]any{
@@ -1244,7 +1227,7 @@ func buildS3ProtocolCases() (S3ProtocolFixtureFile, error) {
 		})
 	}
 
-	return S3ProtocolFixtureFile{
+	return ProtocolFixtureFile{
 		Generator: "aws-sdk-go-v2/service/s3",
 		Cases:     cases,
 	}, nil
@@ -1300,7 +1283,7 @@ func summarizeItem(item map[string]ddbtypes.AttributeValue) map[string]any {
 	return m
 }
 
-func buildDynamoDBProtocolCases() (DynamoDBProtocolFixtureFile, error) {
+func buildDynamoDBProtocolCases() (ProtocolFixtureFile, error) {
 	ctx := context.Background()
 	signTime := time.Unix(defaultUnixTime, 0).UTC()
 	endpoint := "http://127.0.0.1:8000"
@@ -1320,7 +1303,7 @@ func buildDynamoDBProtocolCases() (DynamoDBProtocolFixtureFile, error) {
 		})
 	}
 
-	var cases []DynamoDBProtocolCase
+	var cases []ProtocolCase
 
 	// 1. GetItem with ConsistentRead + all 10 AttributeValue types in response
 	{
@@ -1352,9 +1335,9 @@ func buildDynamoDBProtocolCases() (DynamoDBProtocolFixtureFile, error) {
 			ReturnConsumedCapacity: ddbtypes.ReturnConsumedCapacityTotal,
 		})
 		if err != nil {
-			return DynamoDBProtocolFixtureFile{}, fmt.Errorf("ddb get_item_all_types: %w", err)
+			return ProtocolFixtureFile{}, fmt.Errorf("ddb get_item_all_types: %w", err)
 		}
-		cases = append(cases, DynamoDBProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name:      "ddb_get_item_all_attribute_types",
 			Operation: "GetItem",
 			Region:    region,
@@ -1385,9 +1368,9 @@ func buildDynamoDBProtocolCases() (DynamoDBProtocolFixtureFile, error) {
 			},
 		})
 		if err != nil {
-			return DynamoDBProtocolFixtureFile{}, fmt.Errorf("ddb get_item_missing: %w", err)
+			return ProtocolFixtureFile{}, fmt.Errorf("ddb get_item_missing: %w", err)
 		}
-		cases = append(cases, DynamoDBProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name:      "ddb_get_item_missing",
 			Operation: "GetItem",
 			Region:    region,
@@ -1428,9 +1411,9 @@ func buildDynamoDBProtocolCases() (DynamoDBProtocolFixtureFile, error) {
 			},
 		})
 		if err != nil {
-			return DynamoDBProtocolFixtureFile{}, fmt.Errorf("ddb put_item: %w", err)
+			return ProtocolFixtureFile{}, fmt.Errorf("ddb put_item: %w", err)
 		}
-		cases = append(cases, DynamoDBProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name:      "ddb_put_item_conditional",
 			Operation: "PutItem",
 			Region:    region,
@@ -1459,9 +1442,9 @@ func buildDynamoDBProtocolCases() (DynamoDBProtocolFixtureFile, error) {
 			ConditionExpression: aws.String("attribute_not_exists(PK)"),
 		})
 		if err == nil {
-			return DynamoDBProtocolFixtureFile{}, errors.New("ddb put_item_conditional_failed: expected error")
+			return ProtocolFixtureFile{}, errors.New("ddb put_item_conditional_failed: expected error")
 		}
-		cases = append(cases, DynamoDBProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name:      "ddb_put_item_conditional_check_failed",
 			Operation: "PutItem",
 			Region:    region,
@@ -1496,9 +1479,9 @@ func buildDynamoDBProtocolCases() (DynamoDBProtocolFixtureFile, error) {
 			ReturnValues: ddbtypes.ReturnValueAllNew,
 		})
 		if err != nil {
-			return DynamoDBProtocolFixtureFile{}, fmt.Errorf("ddb update_item: %w", err)
+			return ProtocolFixtureFile{}, fmt.Errorf("ddb update_item: %w", err)
 		}
-		cases = append(cases, DynamoDBProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name:      "ddb_update_item_return_all_new",
 			Operation: "UpdateItem",
 			Region:    region,
@@ -1529,9 +1512,9 @@ func buildDynamoDBProtocolCases() (DynamoDBProtocolFixtureFile, error) {
 			ConditionExpression: aws.String("attribute_exists(PK)"),
 		})
 		if err != nil {
-			return DynamoDBProtocolFixtureFile{}, fmt.Errorf("ddb delete_item: %w", err)
+			return ProtocolFixtureFile{}, fmt.Errorf("ddb delete_item: %w", err)
 		}
-		cases = append(cases, DynamoDBProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name:      "ddb_delete_item_conditional",
 			Operation: "DeleteItem",
 			Region:    region,
@@ -1569,13 +1552,13 @@ func buildDynamoDBProtocolCases() (DynamoDBProtocolFixtureFile, error) {
 			},
 		})
 		if err != nil {
-			return DynamoDBProtocolFixtureFile{}, fmt.Errorf("ddb query: %w", err)
+			return ProtocolFixtureFile{}, fmt.Errorf("ddb query: %w", err)
 		}
 		items := make([]map[string]any, 0, len(out.Items))
 		for _, it := range out.Items {
 			items = append(items, summarizeItem(it))
 		}
-		cases = append(cases, DynamoDBProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name:      "ddb_query_gsi_paginated",
 			Operation: "Query",
 			Region:    region,
@@ -1624,9 +1607,9 @@ func buildDynamoDBProtocolCases() (DynamoDBProtocolFixtureFile, error) {
 			},
 		})
 		if err != nil {
-			return DynamoDBProtocolFixtureFile{}, fmt.Errorf("ddb batch_write_item: %w", err)
+			return ProtocolFixtureFile{}, fmt.Errorf("ddb batch_write_item: %w", err)
 		}
-		cases = append(cases, DynamoDBProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name:      "ddb_batch_write_item_unprocessed",
 			Operation: "BatchWriteItem",
 			Region:    region,
@@ -1678,7 +1661,7 @@ func buildDynamoDBProtocolCases() (DynamoDBProtocolFixtureFile, error) {
 			},
 		})
 		if err == nil {
-			return DynamoDBProtocolFixtureFile{}, errors.New("ddb transact_write_canceled: expected error")
+			return ProtocolFixtureFile{}, errors.New("ddb transact_write_canceled: expected error")
 		}
 		decoded := extractAPIError(err)
 		var cancelErr *ddbtypes.TransactionCanceledException
@@ -1689,7 +1672,7 @@ func buildDynamoDBProtocolCases() (DynamoDBProtocolFixtureFile, error) {
 			}
 			decoded["cancellation_reasons"] = reasons
 		}
-		cases = append(cases, DynamoDBProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name:      "ddb_transact_write_items_canceled",
 			Operation: "TransactWriteItems",
 			Region:    region,
@@ -1716,9 +1699,9 @@ func buildDynamoDBProtocolCases() (DynamoDBProtocolFixtureFile, error) {
 			},
 		})
 		if err == nil {
-			return DynamoDBProtocolFixtureFile{}, errors.New("ddb resource_not_found: expected error")
+			return ProtocolFixtureFile{}, errors.New("ddb resource_not_found: expected error")
 		}
-		cases = append(cases, DynamoDBProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name:      "ddb_get_item_resource_not_found",
 			Operation: "GetItem",
 			Region:    region,
@@ -1749,9 +1732,9 @@ func buildDynamoDBProtocolCases() (DynamoDBProtocolFixtureFile, error) {
 			ReturnConsumedCapacity: ddbtypes.ReturnConsumedCapacityTotal,
 		})
 		if err != nil {
-			return DynamoDBProtocolFixtureFile{}, fmt.Errorf("ddb batch_get_item: %w", err)
+			return ProtocolFixtureFile{}, fmt.Errorf("ddb batch_get_item: %w", err)
 		}
-		cases = append(cases, DynamoDBProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name: "ddb_batch_get_item_unprocessed", Operation: "BatchGetItem", Region: region,
 			AccessKey: testAccessKey, SecretKey: testSecretKey, Request: *mock.captured, Response: resp,
 			Decoded: map[string]any{
@@ -1781,9 +1764,9 @@ func buildDynamoDBProtocolCases() (DynamoDBProtocolFixtureFile, error) {
 			},
 		})
 		if err != nil {
-			return DynamoDBProtocolFixtureFile{}, fmt.Errorf("ddb scan: %w", err)
+			return ProtocolFixtureFile{}, fmt.Errorf("ddb scan: %w", err)
 		}
-		cases = append(cases, DynamoDBProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name: "ddb_scan_filtered_page", Operation: "Scan", Region: region,
 			AccessKey: testAccessKey, SecretKey: testSecretKey, Request: *mock.captured, Response: resp,
 			Decoded: map[string]any{
@@ -1815,13 +1798,13 @@ func buildDynamoDBProtocolCases() (DynamoDBProtocolFixtureFile, error) {
 			ReturnConsumedCapacity: ddbtypes.ReturnConsumedCapacityTotal,
 		})
 		if err != nil {
-			return DynamoDBProtocolFixtureFile{}, fmt.Errorf("ddb transact_get_items: %w", err)
+			return ProtocolFixtureFile{}, fmt.Errorf("ddb transact_get_items: %w", err)
 		}
 		items := make([]map[string]any, 0, len(out.Responses))
 		for _, r := range out.Responses {
 			items = append(items, summarizeItem(r.Item))
 		}
-		cases = append(cases, DynamoDBProtocolCase{
+		cases = append(cases, ProtocolCase{
 			Name: "ddb_transact_get_missing", Operation: "TransactGetItems", Region: region,
 			AccessKey: testAccessKey, SecretKey: testSecretKey, Request: *mock.captured, Response: resp,
 			Decoded: map[string]any{
@@ -1830,7 +1813,7 @@ func buildDynamoDBProtocolCases() (DynamoDBProtocolFixtureFile, error) {
 		})
 	}
 
-	return DynamoDBProtocolFixtureFile{
+	return ProtocolFixtureFile{
 		Generator: "aws-sdk-go-v2/service/dynamodb",
 		Cases:     cases,
 	}, nil
@@ -1886,6 +1869,19 @@ func main() {
 		os.Exit(1)
 	}
 
-	fmt.Printf("generated %d sigv4 vectors, %d s3 protocol cases, %d dynamodb protocol cases in %s\n",
-		len(sigv4Fixtures.Vectors), len(s3Fixtures.Cases), len(ddbFixtures.Cases), *outDir)
+	compute, err := buildComputeCases()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "compute fixtures: %v\n", err)
+		os.Exit(1)
+	}
+	for _, service := range []string{"ec2", "lambda"} {
+		filename := service + "_protocol_vectors.json"
+		if err := writeJSON(filepath.Join(*outDir, filename), compute[service]); err != nil {
+			fmt.Fprintf(os.Stderr, "write %s: %v\n", filename, err)
+			os.Exit(1)
+		}
+	}
+
+	fmt.Printf("generated %d sigv4 vectors, %d s3, %d dynamodb, %d ec2 and %d lambda protocol cases in %s\n",
+		len(sigv4Fixtures.Vectors), len(s3Fixtures.Cases), len(ddbFixtures.Cases), len(compute["ec2"].Cases), len(compute["lambda"].Cases), *outDir)
 }

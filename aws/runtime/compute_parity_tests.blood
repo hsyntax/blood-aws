@@ -1,0 +1,56 @@
+namespace aws.runtime
+
+// Recorded against the v0.2.0 clients. Keep form order, escaping, header
+// order and raw paths fixed even where another SDK uses equivalent bytes.
+test "protocol parity with handwritten EC2 and Lambda clients" {
+    provide { aws.mock.Backend([
+        aws.mock.text(200, "<DescribeInstancesResponse><nextToken>b+</nextToken></DescribeInstancesResponse>"),
+        aws.mock.text(200, "<RunInstancesResponse><instancesSet><item><instanceId>i-abc</instanceId></item></instancesSet></RunInstancesResponse>"),
+        aws.mock.text(200, "<TerminateInstancesResponse><instancesSet><item><instanceId>i-abc</instanceId><currentState><name>shutting-down</name></currentState></item></instancesSet></TerminateInstancesResponse>"),
+        aws.mock.text(200, r#"{"Functions":[],"NextMarker":"b+"}"#),
+        .Ok(aws.Response { status: 200, headers: [pair("x-amz-function-error", "Handled")], body: [255, 0] }),
+    ]), ec2.Live(), lambda.Live() } {
+        let page = ec2.Client.describe_instances(ec2.DescribeInstancesInput {
+            filters: [ec2.Filter { name: "tag:Name", values: ["a & b", "c+d"] }],
+            max_results: .Some(5), next_token: .Some("a+/="),
+        })?
+        assert page.next_token == .Some("b+")
+        let launch = ec2.Client.run_instances(ec2.RunInstancesInput {
+            launch_template_id: "lt-abc", version: .Some(r"$Latest"), subnet_id: .Some("subnet-1"),
+            associate_public_ip: .Some(false), security_group_ids: ["sg-1", "sg-2"], client_token: .Some("t+"),
+        })?
+        assert launch.instances[0].instance_id == "i-abc"
+        let stop = ec2.Client.terminate_instances(ec2.TerminateInstancesInput { instance_ids: ["i-abc"] })?
+        assert stop.instances[0].state == .Some("shutting-down")
+        let list = lambda.Client.list_functions(lambda.ListFunctionsInput { marker: .Some("a+/="), max_items: .Some(2) })?
+        assert list.next_marker == .Some("b+")
+        let result = lambda.Client.invoke(lambda.InvokeInput {
+            function_name: "sample", qualifier: .Some("v1"), payload: [0, 255], log_type: .Some(.Tail),
+        })?
+        assert result.function_error == .Some("Handled") && result.payload == [255, 0]
+
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 5
+        for req in sent { assert req.max_response_bytes == 8_388_608 }
+        let forms = [
+            "Action=DescribeInstances&Version=2016-11-15&Filter.1.Name=tag%3AName&Filter.1.Value.1=a%20%26%20b&Filter.1.Value.2=c%2Bd&MaxResults=5&NextToken=a%2B%2F%3D",
+            "Action=RunInstances&Version=2016-11-15&MinCount=1&MaxCount=1&LaunchTemplate.LaunchTemplateId=lt-abc&LaunchTemplate.Version=%24Latest&ClientToken=t%2B&NetworkInterface.1.DeviceIndex=0&NetworkInterface.1.SubnetId=subnet-1&NetworkInterface.1.AssociatePublicIpAddress=false&NetworkInterface.1.SecurityGroupId.1=sg-1&NetworkInterface.1.SecurityGroupId.2=sg-2",
+            "Action=TerminateInstances&Version=2016-11-15&InstanceId.1=i-abc",
+        ]
+        for i in 0..forms.len() {
+            let req = sent[i]
+            assert req.service_name == "ec2" && req.method == "POST" && req.path == "/"
+            assert req.query.is_empty() && req.retryable && req.body == std.bytes.of_str(forms[i])
+            assert req.headers == [pair("content-type", "application/x-www-form-urlencoded")]
+        }
+        let get = sent[3]
+        assert get.service_name == "lambda" && get.method == "GET" && get.path == "/2015-03-31/functions/"
+        assert get.query == [pair("Marker", "a+/="), pair("MaxItems", "2")]
+        assert get.retryable && get.headers.is_empty() && get.body.is_empty()
+        let post = sent[4]
+        assert post.service_name == "lambda" && post.method == "POST" && post.path == "/2015-03-31/functions/sample/invocations"
+        assert post.query == [pair("Qualifier", "v1")] && !post.retryable && post.body == [0, 255]
+        assert post.headers == [pair("content-type", "application/json"),
+            pair("x-amz-invocation-type", "RequestResponse"), pair("x-amz-log-type", "Tail")]
+    }
+}

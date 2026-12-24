@@ -45,12 +45,12 @@ links system libc on Linux.
 
 The [Smithy generator](codegen.md) runs in its own workspace. Selected service
 operations become regular Blood types and protocol functions. One generated
-`Client` and `Live()` layer per service use the same transport as EC2 and Lambda.
+`Client` and `Live()` layer per service use the shared `aws.Transport` interface.
 The compiler can build consumers from the SDK packages alone.
 
 ## Adding a service
 
-To add a service, register its regional endpoint and overrides, implement a
-typed service and layer over `aws.Transport`, and add request, response,
-pagination and retry cases. Leave application ownership, leases, resource
+To add a service, register its regional endpoint and overrides, pin its model,
+and extend the [generator](codegen.md#update-a-model) for the selected operations.
+Add request, response, pagination and retry cases. Leave application ownership, leases, resource
 provisioning and reconciliation in consumers. See [source acknowledgements](../THIRD-PARTY-NOTICES.md).
