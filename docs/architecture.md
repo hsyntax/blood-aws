@@ -24,7 +24,11 @@ flowchart TD
     Clients --> T["aws.Transport"]
     T --> Mock["aws.mock.Backend<br/>script and recorder"]
     T --> Runtime["aws.runtime<br/>endpoints, deadline, retry policy"]
-    Runtime --> Credentials["aws.CredentialProvider<br/>environment, ECS or IMDSv2"]
+    Runtime -->|SigV4| Credentials["aws.CredentialProvider"]
+    Credentials --> Default["Environment, ECS or IMDSv2"]
+    Credentials --> Cache["aws.runtime.CachedCredentials"]
+    Cache --> Roles["aws.roles<br/>AssumeRole or web identity"]
+    Roles --> STS["sts.Live on the base transport"]
     Runtime --> Attempt["aws.runtime.Attempt"]
     Attempt --> Curl["aws.curl.Signed<br/>pooled libcurl handles"]
     Attempt --> Native["aws.native.Signed<br/>Blood SigV4 and pooled HTTP reactor"]
@@ -40,6 +44,13 @@ limits. The only C file binds the variadic curl API and bounded callbacks.
 It has no service routing, environment lookup, controller actions or business
 logic. The native and mock executables use the normal Blood runtime, which
 links system libc on Linux.
+
+The optional [role sources](credentials.md#refreshing-sts-roles) share the
+runtime cache with the same refresh rules as ECS and EC2. Each layer owns a
+separate session. The base transport signs AssumeRole using its own provider.
+Only the validated AssumeRoleWithWebIdentity form can bypass SigV4. It uses
+the same endpoint, deadline, connection pool and redirect restrictions.
+The default runtime has no dependency on the STS client or token file reader.
 
 ## Code generation
 

@@ -130,6 +130,7 @@ APP
         echo "Installing $backend from $sdk"
         blood pkg lock
         reject_dependency verify
+        if [ -z "${1-}" ]; then reject_dependency aws.roles; fi
         for other in mock curl native; do
             if [ "$other" != "$backend" ]; then reject_dependency "aws.$other"; fi
         done
@@ -149,3 +150,27 @@ APP
         fi
     )
 done
+
+# The optional role providers postdate v0.2.0. Exercise their composition
+# separately so the mock-only installation still excludes aws.runtime.
+if [ -z "${1-}" ]; then
+    backend=roles
+    mkdir "$root/roles"
+    cd "$root/roles"
+    cp "$fixtures/roles_consumer_tests.blood" .
+    cat >package.blood <<MANIFEST
+Package {
+    name: "consumer"
+    deps: [
+        Dep { name: "aws", source: .Git { $sdk, path: "aws/core" } }
+        Dep { name: "sts", source: .Git { $sdk, path: "aws/sts" } }
+        Dep { name: "aws.runtime", source: .Git { $sdk, path: "aws/runtime" }, caps: [.Env, .Clock, .Random, .Scheduler] }
+        Dep { name: "aws.roles", source: .Git { $sdk, path: "aws/roles" }, caps: [.Env, .Fs, .Clock, .Random, .Scheduler] }
+    ]
+}
+MANIFEST
+    echo "Installing optional role providers"
+    blood pkg lock
+    for dep in aws.mock aws.curl aws.native http tls tls.io verify; do reject_dependency "$dep"; done
+    blood test -k 'installed '
+fi

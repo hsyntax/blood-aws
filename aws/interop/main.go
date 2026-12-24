@@ -1869,19 +1869,26 @@ func main() {
 		os.Exit(1)
 	}
 
-	compute, err := buildComputeCases()
+	protocols, err := buildComputeCases()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "compute fixtures: %v\n", err)
 		os.Exit(1)
 	}
-	for _, service := range []string{"ec2", "lambda"} {
+	stsFixtures, err := buildSTSCases()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "STS fixtures: %v\n", err)
+		os.Exit(1)
+	}
+	protocols["sts"] = &stsFixtures
+	for _, service := range []string{"ec2", "lambda", "sts"} {
 		filename := service + "_protocol_vectors.json"
-		if err := writeJSON(filepath.Join(*outDir, filename), compute[service]); err != nil {
+		if err := writeJSON(filepath.Join(*outDir, filename), protocols[service]); err != nil {
 			fmt.Fprintf(os.Stderr, "write %s: %v\n", filename, err)
 			os.Exit(1)
 		}
 	}
 
-	fmt.Printf("generated %d sigv4 vectors, %d s3, %d dynamodb, %d ec2 and %d lambda protocol cases in %s\n",
-		len(sigv4Fixtures.Vectors), len(s3Fixtures.Cases), len(ddbFixtures.Cases), len(compute["ec2"].Cases), len(compute["lambda"].Cases), *outDir)
+	fmt.Printf("generated %d sigv4 vectors, %d s3, %d dynamodb, %d ec2, %d lambda and %d sts protocol cases in %s\n",
+		len(sigv4Fixtures.Vectors), len(s3Fixtures.Cases), len(ddbFixtures.Cases),
+		len(protocols["ec2"].Cases), len(protocols["lambda"].Cases), len(stsFixtures.Cases), *outDir)
 }

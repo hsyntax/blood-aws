@@ -1,0 +1,30 @@
+namespace aws
+
+test "web identity authentication is restricted to a non-replayed STS token exchange" {
+    let prefix = "Action=AssumeRoleWithWebIdentity&Version=2011-06-15&RoleArn=demo&RoleSessionName=example&"
+    let req = Request {
+        service_name: "sts", method: "POST", auth: .StsWebIdentity,
+        headers: [Header { name: "content-type", value: "application/x-www-form-urlencoded" }],
+        body: std.bytes.of_str("${prefix}WebIdentityToken=synthetic"),
+    }
+    validate_request(req)?
+    let creds = Credentials { access_key: "test", secret_key: "test" }
+    assert (try sign(req, "sts.us-east-1.amazonaws.com", "us-east-1", creds, 0)) is .Err(Error.Config { .. })
+    for field in ["service", "path", "method", "headers", "query", "retry", "action", "token", "duplicate", "encoded", "empty"] {
+        let changed = req.clone()
+        match field {
+            "service" => changed.service_name = "s3",
+            "path" => changed.path = "/redirect",
+            "method" => changed.method = "GET",
+            "headers" => changed.headers.push(Header { name: "authorization", value: "unexpected" }),
+            "query" => changed.query.push(Header { name: "Action", value: "AssumeRole" }),
+            "retry" => changed.retryable = true,
+            "action" => changed.body = std.bytes.of_str("Action=AssumeRole&Version=2011-06-15&WebIdentityToken=test"),
+            "token" => changed.body = std.bytes.of_str("Action=AssumeRoleWithWebIdentity&Version=2011-06-15&"),
+            "empty" => changed.body = std.bytes.of_str("${prefix}WebIdentityToken="),
+            "encoded" => changed.body = std.bytes.of_str("${prefix}WebIdentityToken=test&%41ction=AssumeRole"),
+            _ => changed.body = std.bytes.of_str("${prefix}WebIdentityToken=test&Action=AssumeRole"),
+        }
+        assert (try validate_request(changed)) is .Err(Error.Config { .. })
+    }
+}

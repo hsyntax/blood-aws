@@ -1,0 +1,37 @@
+namespace roleexample
+
+// Only synthetic credentials are safe to send to the loopback test peer.
+priv const ROLE: str = "arn:aws:iam::123456789012:role/demo"
+
+priv layer SyntheticToken: aws.roles.TokenSource {
+    fn read() -> str fails { aws.Error } { "synthetic+/=token" }
+}
+
+priv fn application() needs { aws.Transport } fails { aws.Error } {
+    provide { sts.Live() } {
+        for _ in 0..2 {
+            let caller = sts.Client.get_caller_identity(sts.GetCallerIdentityInput {})?
+            assert caller.account == "123456789012"
+        }
+    }
+}
+
+// The first STS client retains the source transport. Each nested application
+// transport uses a separate cache while sharing the same HTTP connection pool.
+pub fn run(cfg: aws.Config) needs { aws.Transport, aws.runtime.Attempt, std.sys.Clock, std.sys.Random } fails { aws.Error } {
+    provide { sts.Live() } {
+        let input = sts.AssumeRoleInput {
+            role_arn: ROLE, role_session_name: "example", external_id: .Some("client+id"),
+        }
+        provide { aws.roles.AssumeRole(input), aws.runtime.CachedCredentials, aws.runtime.Live(cfg) } {
+            application()?
+        }
+        let web = aws.roles.WebIdentityConfig { role_arn: ROLE, role_session_name: "example" }
+        provide {
+            SyntheticToken, aws.roles.WebIdentityWithTokenSource(web),
+            aws.runtime.CachedCredentials, aws.runtime.Live(cfg),
+        } {
+            application()?
+        }
+    }
+}

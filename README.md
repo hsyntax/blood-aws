@@ -15,7 +15,8 @@
   <a href="docs/architecture.md">Architecture</a>
 </p>
 
-**v0.2.0** supports [31 operations across five services](#services). Use the same
+**v0.2.0** supports 31 operations across five services. The checkout adds
+[two STS role operations](docs/services/sts.md#temporary-credentials-checkout). Use the same
 typed calls with libcurl, pure Blood or a scripted mock. Install only the
 service clients and backend your application needs.
 
@@ -94,9 +95,9 @@ typed errors, pagination and replay policies.
 | [S3](docs/services/s3.md) | 15 | Objects, versions, metadata, copies, multipart transfers and bulk deletes |
 | [EC2](docs/services/ec2.md) | 3 | Describe, launch and terminate instances |
 | [Lambda](docs/services/lambda.md) | 2 | Invoke and list functions |
-| [STS](docs/services/sts.md) | 1 | GetCallerIdentity |
+| [STS](docs/services/sts.md) | 3 | GetCallerIdentity, AssumeRole and AssumeRoleWithWebIdentity |
 
-The [Blood Smithy generator](docs/codegen.md) produces all 31 operation
+The [Blood Smithy generator](docs/codegen.md) produces all 33 checkout operation
 bindings across the five services. Generated Blood sources
 ship with the SDK, so applications can build without running the generator.
 
@@ -104,9 +105,9 @@ ship with the SDK, so applications can build without running the generator.
 
 - **Credentials.** Both live backends check environment credentials (including
   temporary session tokens and Lambda execution roles), ECS task roles and
-  EC2 instance profiles via IMDSv2, in that order. You can supply a
-  [custom provider](docs/credentials.md). Profiles, SSO, web identity and
-  AssumeRole are outside the built-in chain.
+  EC2 instance profiles via IMDSv2, in that order. The optional
+  [`aws.roles` package](docs/credentials.md#refreshing-sts-roles) adds explicit
+  AssumeRole and web identity layers with shared, on-demand refresh.
 - **Requests.** Both live backends pool connections and support regional
   endpoints, endpoint overrides and deadlines. Every operation exposes a
   [typed error classifier and replay policy](docs/client-api.md#errors-and-retries).

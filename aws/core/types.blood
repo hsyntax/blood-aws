@@ -15,6 +15,10 @@ pub struct Header {
     pub value: str
 }
 
+/// SigV4 is the default. Only STS AssumeRoleWithWebIdentity authenticates with its form token.
+@derive(Copy, Eq, Show)
+pub enum RequestAuth { SigV4, StsWebIdentity }
+
 /// Paths and query names/values are raw. The signer escapes them exactly once.
 pub struct Request {
     pub service_name: str
@@ -23,6 +27,7 @@ pub struct Request {
     pub query: Vec<Header> = []
     pub headers: Vec<Header> = []
     pub body: Vec<u8> = []
+    pub auth: RequestAuth = .SigV4
     pub retryable: bool = false
     pub max_response_bytes: u64 = 8388608
 }

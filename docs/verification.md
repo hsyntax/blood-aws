@@ -28,6 +28,11 @@ The harnesses use Python 3, Make and Git. Fixture regeneration also uses the
 Go toolchain specified by [go.mod](../aws/interop/go.mod). Ordinary Blood tests
 use the committed fixtures and need no Go compiler. See the [benchmark guide](benchmarks.md) for timing details.
 
+The [loopback peer](../tests/loopback.py) also exercises both STS providers
+on each backend. It verifies the source signature, checks that web identity
+sends no AWS signing headers, and validates two signed requests per returned
+session. All six exchanges must share one connection.
+
 ## Consumer installation
 
 Both installation targets build separate mock, curl and native consumers on
@@ -37,6 +42,9 @@ checkout test packages the current sources in a temporary Git repository
 and runs [two external consumer tests](../tests/consumer_tests.blood) against
 the mock backend. They check the DynamoDB clock sample and the EC2 primary
 interface deletion flag without launching instances or contacting AWS.
+An [additional consumer](../tests/roles_consumer_tests.blood) exercises signed
+AssumeRole and file-based web identity through a scripted attempt layer,
+without installing a network backend.
 
 The release test fetches the public tag independently and covers the API
 available in that release. Run it separately from `make verify`. CI runs both.
@@ -108,8 +116,8 @@ Reachability assertions check that the scenarios of interest actually occur.
 The models use synthetic data and require no AWS access.
 
 The [Blood model verification job](../.github/workflows/models.yml) runs
-`make check-generated`, `make parity`, `make models`, `make test`, `make check`
-and both installation targets on pull requests, merge groups and pushes to
+`make check-generated`, `make parity`, `make models`, `make test`, `make check`,
+`make loopback` and both installation targets on pull requests, merge groups and pushes to
 main. It uses an isolated GitHub-hosted Linux runner,
 a checksum-pinned compiler and read-only repository permissions. It receives
 no AWS credentials. For local development with Blood Boiler, run
@@ -118,10 +126,11 @@ no AWS credentials. For local development with Blood Boiler, run
 | Model | Scope and checks |
 | --- | --- |
 | [Disposable S3 cleanup](../examples/mock/disposable_tests.blood) | Replay eleven histories through the real cleanup probe. Refuse foreign, versioned and unpinned objects, check conditional deletion and require confirmation after success. |
-| [Credential selection](../aws/runtime/credentials_selection_model_tests.blood) | Two lookups in each of 162 traces across 110 combinations of environment credentials, ECS settings and IMDS availability. Check temporary tokens, provider precedence, failures, recovery and cache hits. |
-| [ECS and IMDSv2 cache](../aws/runtime/credentials_model_tests.blood) | Two callers and two refresh generations. Compare the real cache and wait flags with the model across refresh, expiry, failure, cancellation and delayed wakeups. Progress assumes metadata calls finish and signalled waiters run. |
+| [Credential selection](../aws/runtime/credentials_selection_model_tests.blood) | Two lookups in each of 182 traces across 130 combinations of environment credentials, ECS settings and IMDS availability. Check the web identity metadata guard, temporary tokens, provider precedence, failures, recovery and cache hits. |
+| [STS, ECS and IMDSv2 cache](../aws/runtime/credentials_model_tests.blood) | Two callers and two refresh generations. Compare the real cache and wait flags with the model across refresh, expiry, failure, cancellation and delayed wakeups. Progress assumes source calls finish and signalled waiters run. |
+| [Web identity rotation](../aws/roles/rotation_model_tests.blood) | Twelve histories at cache hit, refresh and expiration. Exercise rotated and missing files, STS denial, an expired response and recovery with a fresh token. |
 | [Request lifecycle](../aws/runtime/retry_model_tests.blood) | One to three attempts. Replay terminal histories through the retry loop with a scripted clock, rotating credentials, cancellation and transport faults. Check the shared deadline, backoff and dispatch counts. |
-| [Replay safety](../aws/runtime/idempotency_model_tests.blood) | Explore up to three attempts per operation, including all three invocation modes. Check lost replies, 503s, denials, send counts and identical retry bytes. RunInstances varies omitted, false and true DeleteOnTermination, checks primary DeviceIndex and only replays with a token. |
+| [Replay safety](../aws/runtime/idempotency_model_tests.blood) | Explore up to three attempts per operation, including all three invocation modes. Check lost replies, 503s, denials, send counts and identical retry bytes. Both role exchanges send at most once. Web identity must skip AWS credential lookup. RunInstances varies omitted, false and true DeleteOnTermination, checks primary DeviceIndex and only replays with a token. |
 | [DynamoDB clock](../aws/runtime/clock_model_tests.blood) | Replay every pair of probes through the runtime. Accept 60 seconds and reject one nanosecond over, including both attempts and backoff. Missing or invalid dates, service errors and transport failures must never return a previous sample. |
 | [DynamoDB transactions](../aws/dynamodb/transaction_model_tests.blood) | Explore up to seven attempts with generated and supplied tokens. Check cancellation reason order, retry limits and ambiguous outcomes. |
 | [Batch processing](../aws/dynamodb/batch_model_tests.blood) | Explore partial reads and writes over three attempts, checking that retries include only outstanding work. |

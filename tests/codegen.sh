@@ -14,6 +14,8 @@ expect_failure() {
 }
 
 "$generator" sts
+test -f aws/sts/generated/assume_role.blood
+test -f aws/sts/generated/assume_role_with_web_identity.blood
 test ! -e aws/s3
 test ! -e aws/dynamodb
 "$generator" --check sts

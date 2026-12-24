@@ -65,7 +65,11 @@ priv fn generate(shapes: std.json.Value, op: Operation) -> str fails { Invalid }
         },
         "awsJson1_0" if op.service == "dynamodb" && op.name == "BatchGetItem" => emit_dynamodb(shapes, op)?,
         "awsJson1_0" if op.service == "dynamodb" => emit_dynamodb_core(shapes, op)?,
-        "awsQuery" if op.service == "sts" && op.name == "GetCallerIdentity" => emit_sts(shapes, op)?,
+        "awsQuery" if op.service == "sts" => match op.name {
+            "GetCallerIdentity" => emit_sts(shapes, op)?,
+            "AssumeRole" | "AssumeRoleWithWebIdentity" => emit_sts_role(shapes, op)?,
+            _ => fail Invalid { detail: "unsupported STS operation ${op.name}" },
+        },
         _ => fail Invalid { detail: "unsupported operation ${op.name} (${op.protocol})" },
     }
     if body.is_empty() { fail Invalid { detail: "empty output for ${op.name}" } }

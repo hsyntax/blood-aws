@@ -1,0 +1,101 @@
+/// Explicit STS sources for [[aws.runtime.CachedCredentials]]. Bind [[sts.Live]]
+/// to the base transport before layering the role provider and application transport.
+namespace aws.roles
+
+priv fn session(move value: sts.Credentials) -> aws.runtime.ExpiringCredentials {
+    aws.runtime.ExpiringCredentials {
+        creds: aws.Credentials {
+            access_key: move value.access_key_id,
+            secret_key: move value.secret_access_key,
+            session_token: move value.session_token,
+        },
+        expiration: value.expiration,
+    }
+}
+
+/// Signs each AssumeRole request using the base transport's credentials.
+/// Use [[sts.Client.assume_role]] directly for a one-time MFA code.
+pub layer AssumeRole(input: sts.AssumeRoleInput): aws.runtime.CredentialSource needs { sts.Client } {
+    fn load() -> aws.runtime.ExpiringCredentials fails { aws.Error } {
+        if input.serial_number.is_some() || input.token_code.is_some() {
+            fail aws.Error.Config { detail: "a refreshing role cannot reuse a fixed MFA code" }
+        }
+        let out = sts.Client.assume_role(input) ?? fail aws.Error.Credentials { detail: "STS AssumeRole failed" }
+        session(move out.credentials)
+    }
+}
+
+/// Identity and session settings stay fixed for the lifetime of a cache.
+/// Supply a trusted token_file for [[WebIdentity]] or leave it empty for
+/// [[WebIdentityWithTokenSource]]. The token itself is never stored here.
+pub struct WebIdentityConfig {
+    pub role_arn: str
+    pub role_session_name: str = "blood-aws"
+    pub token_file: str = ""
+    pub duration_seconds: Option<u64> = .None
+    pub provider_id: Option<str> = .None
+    pub policy: Option<str> = .None
+}
+
+priv fn nonblank(value: str) -> bool {
+    !value.trim().is_empty() && !value.contains("\0")
+}
+
+/// Capture AWS_ROLE_ARN, AWS_WEB_IDENTITY_TOKEN_FILE and optional AWS_ROLE_SESSION_NAME
+/// at the composition root. The file is first opened on credential resolution.
+pub fn web_identity_from_env() -> WebIdentityConfig needs { std.sys.Env } fails { aws.Error } {
+    let role = std.sys.Env.var("AWS_ROLE_ARN") ?? ""
+    let path = std.sys.Env.var("AWS_WEB_IDENTITY_TOKEN_FILE") ?? ""
+    let name = std.sys.Env.var("AWS_ROLE_SESSION_NAME") ?? "blood-aws"
+    if !nonblank(role) || !nonblank(path) || !nonblank(name) {
+        fail aws.Error.Config { detail: "missing or blank web identity configuration" }
+    }
+    WebIdentityConfig { role_arn: role, role_session_name: name, token_file: path }
+}
+
+priv fn exchange(cfg: WebIdentityConfig, move token: str) -> aws.runtime.ExpiringCredentials
+    needs { sts.Client } fails { aws.Error } {
+    let input = sts.AssumeRoleWithWebIdentityInput {
+        role_arn: cfg.role_arn.clone(), role_session_name: cfg.role_session_name.clone(),
+        web_identity_token: move token, duration_seconds: cfg.duration_seconds,
+        provider_id: cfg.provider_id.clone(), policy: cfg.policy.clone(),
+    }
+    defer std.text.zeroize(mut input.web_identity_token)
+    let out = sts.Client.assume_role_with_web_identity(input) ?? fail aws.Error.Credentials {
+        detail: "STS AssumeRoleWithWebIdentity failed",
+    }
+    session(move out.credentials)
+}
+
+/// Reopen a bounded regular file on every refresh. Follow projected volume
+/// symlinks so atomic token replacement is visible without rebuilding the layer.
+pub layer WebIdentity(config: WebIdentityConfig): aws.runtime.CredentialSource needs { sts.Client, std.sys.Fs } {
+    fn load() -> aws.runtime.ExpiringCredentials fails { aws.Error } {
+        if !nonblank(config.token_file) { fail aws.Error.Config { detail: "missing web identity token path" } }
+        // Allow the 20,000-byte token and a trailing CRLF.
+        let bytes = std.sys.Fs.read_regular_bounded(config.token_file, 20_002) ?? fail aws.Error.Credentials {
+            detail: "cannot read web identity token file",
+        }
+        defer bytes.zeroize()
+        let text = bytes.to_str() ?? fail aws.Error.Credentials { detail: "invalid web identity token file" }
+        defer std.text.zeroize(mut text)
+        exchange(config, move text.trim())?
+    }
+}
+
+/// Supply a fresh token on demand from an application-managed identity provider.
+pub shareable service TokenSource {
+    fn read() -> str fails { aws.Error }
+}
+
+/// Exchange tokens from [[TokenSource]] without filesystem or environment access.
+pub layer WebIdentityWithTokenSource(config: WebIdentityConfig): aws.runtime.CredentialSource
+    needs { sts.Client, TokenSource } {
+    fn load() -> aws.runtime.ExpiringCredentials fails { aws.Error } {
+        if !config.token_file.is_empty() {
+            fail aws.Error.Config { detail: "custom web identity source cannot also specify a token file" }
+        }
+        let token = TokenSource.read() ?? fail aws.Error.Credentials { detail: "cannot read web identity token" }
+        exchange(config, move token)?
+    }
+}

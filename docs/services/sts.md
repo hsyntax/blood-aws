@@ -16,4 +16,44 @@ priv fn account() -> str needs { sts.Client } fails { aws.Error } {
 
 The [shared example](../../examples/common/sample.blood) exercises this call
 with the mock and both loopback transports. Treat identity fields as private
-in logs. AssumeRole and web identity federation are outside this projection.
+in logs.
+
+## Temporary credentials (checkout)
+
+The [AssumeRole](../../aws/sts/generated/assume_role.blood) and
+[AssumeRoleWithWebIdentity](../../aws/sts/generated/assume_role_with_web_identity.blood)
+operations each issue one request. Use them directly when your application
+owns the session lifetime or supplies a one-time MFA code. For automatic
+renewal, use [the role provider layers](../credentials.md#refreshing-sts-roles).
+
+```blood
+priv fn session(role: str) -> sts.Credentials needs { sts.Client } fails { aws.Error } {
+    let reply = sts.Client.assume_role(sts.AssumeRoleInput {
+        role_arn: role, role_session_name: "worker", duration_seconds: .Some(900),
+    })?
+    move reply.credentials
+}
+```
+
+Both inputs take a role ARN, session name, optional duration in seconds
+(900–43,200) and optional inline session policy. The role's configured
+maximum and [AWS role chaining limits](https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html)
+can further restrict the duration.
+
+| Operation | Authentication | Other inputs |
+| --- | --- | --- |
+| `assume_role` | SigV4 with the current provider | Optional `external_id`, `source_identity` and paired MFA `serial_number` and `token_code` |
+| `assume_role_with_web_identity` | [Web token in the POST body](https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRoleWithWebIdentity.html), no AWS key lookup or SigV4 | Required `web_identity_token` and optional `provider_id` |
+
+Both return `credentials` with `access_key_id`, `secret_access_key`,
+`session_token` and absolute `expiration` as a `std.time.Timestamp`.
+The response may include `assumed_role_user` and `source_identity`. Web
+identity also exposes optional subject, provider and audience fields.
+The current projection omits managed policy ARN lists, session tags,
+transitive tag keys and provided contexts.
+
+Use `sts.AssumeRoleError.classify(err)` or
+`sts.AssumeRoleWithWebIdentityError.classify(err)` for direct service errors.
+The SDK keeps the HTTP status and error code and replaces the message to
+avoid echoing sensitive inputs. Treat the entire request and response body
+as secret, including when using a recording mock.

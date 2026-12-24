@@ -6,7 +6,8 @@ pub fn main() fails { aws.Error } {
             let cfg = sample.loopback()?
             let creds = sample.synthetic()
             provide { aws.curl.Signed, aws.runtime.StaticCredentials(creds), aws.runtime.Live(cfg) } {
-                sample.local()?
+                if std.sys.Env.var("SDK_TEST_ROLES") == .Some("1") { roleexample.run(cfg)? }
+                else { sample.local()? }
             }
         } else {
             let cfg = aws.runtime.from_env()?

@@ -74,6 +74,8 @@
       "protocol": "awsQuery",
       "sha256": "314eff1c27c0d7286a972e297842fd4f1a50631e2f863dc978bb89b298a9bfb5",
       "operations": [
+        "AssumeRole",
+        "AssumeRoleWithWebIdentity",
         "GetCallerIdentity"
       ]
     }

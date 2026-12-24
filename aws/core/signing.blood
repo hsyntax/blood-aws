@@ -334,6 +334,7 @@ pub fn sign(
     creds: Credentials,
     unix_seconds: u64,
 ) -> SignedRequest fails { Error } {
+    if req.auth != .SigV4 { fail Error.Config { detail: "web identity requests must not be signed" } }
     if !is_valid_scope_segment(creds.access_key) || creds.secret_key.is_empty() {
         fail Error.Credentials { detail: "invalid or missing AWS signing credentials" }
     }
@@ -487,8 +488,50 @@ pub fn sign(
     }
 }
 
+// Require the canonical action and reject ambiguous form keys (including
+// percent-encoded aliases). Inspect names only, without copying token values.
+priv fn web_identity_form(form: str) -> bool {
+    let prefix = "Action=AssumeRoleWithWebIdentity&Version=2011-06-15&"
+    if !form.starts_with(prefix) { return false }
+    let start = prefix.len()
+    let keys: Vec<str> = []
+    let in_value = false
+    for i in prefix.len()..form.len() {
+        let b = form.byte(i)
+        if b == '&' {
+            if !in_value { return false }
+            start = i + 1
+            in_value = false
+        } else if b == '=' {
+            if in_value || start == i || i + 1 >= form.len() || form.byte(i + 1) == '&' { return false }
+            let key = form[start..i].clone()
+            match key {
+                "RoleArn" | "RoleSessionName" | "WebIdentityToken" | "DurationSeconds" | "ProviderId" | "Policy" => {},
+                _ => return false,
+            }
+            if keys.contains(key) { return false }
+            keys.push(key)
+            in_value = true
+        }
+    }
+    in_value && keys.contains("RoleArn") && keys.contains("RoleSessionName") && keys.contains("WebIdentityToken")
+}
+
 /// Transport controls framing and credentials. Service clients supply only application headers.
 pub fn validate_request(req: Request) fails { Error } {
+    // This is a single AWS Query operation, never a general anonymous transport.
+    if req.auth == .StsWebIdentity {
+        if req.service_name != "sts" || req.method != "POST" || req.path != "/" ||
+            !req.query.is_empty() || req.retryable || req.headers.len() != 1 ||
+            header_value(req.headers, "content-type") != .Some("application/x-www-form-urlencoded") {
+            fail Error.Config { detail: "invalid web identity request" }
+        }
+        let form = std.text.from_utf8(req.body) ?? fail Error.Config { detail: "invalid web identity form" }
+        defer std.text.zeroize(mut form)
+        if !web_identity_form(form) {
+            fail Error.Config { detail: "invalid web identity action" }
+        }
+    }
     match req.method {
         "POST" | "GET" | "PUT" | "HEAD" | "DELETE" | "PATCH" | "OPTIONS" => {},
         _ => fail Error.Config { detail: "unsupported HTTP method" },

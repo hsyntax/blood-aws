@@ -18,7 +18,7 @@ signer encodes them exactly once.
 | Lambda | `AWS_ENDPOINT_URL_LAMBDA` |
 | STS | `AWS_ENDPOINT_URL_STS` |
 
-Only use trusted origins. They receive signed traffic and session tokens.
+Only use trusted origins. They can receive signed traffic, session tokens and web identity tokens.
 Overrides reject paths, userinfo, queries and fragments. Both transports
 disable redirects. Cleartext HTTP is restricted to explicit loopback hosts
 and the restricted metadata origins. The native default reactor blocks HTTP
@@ -43,12 +43,14 @@ describes whether the transport can resend exactly the same request.
 
 | Policy | Examples |
 | --- | --- |
-| `.Never` | Conditional writes, transaction writes, ordinary Lambda invocations and multipart completion |
+| `.Never` | STS role exchanges, conditional writes, transaction writes, ordinary Lambda invocations and multipart completion |
 | `.ReadOnly` | Reads, listings and Lambda DryRun |
 | `.Idempotent` | UploadPart with fixed bytes, upload ID and part number, or EC2 termination |
 | `.Tokenized` | RunInstances with a nonempty client token |
 
-Each attempt resolves credentials and signs afresh. Eligible requests
+Each SigV4 attempt resolves credentials and signs afresh. The STS web
+identity exchange uses its form token and skips credential resolution.
+A refresh has its own STS transport deadline. Eligible requests
 retry transient transport failures and HTTP 408, 429, 500, 502, 503 and 504
 with bounded full jitter and numeric `Retry-After`.
 
@@ -64,7 +66,9 @@ with bounded full jitter and numeric `Retry-After`.
 ## Errors
 
 Every operation exposes a [typed error classifier](client-api.md#errors-and-retries).
-The underlying error retains its full status, code and message.
+The underlying service error retains the status, code and message.
+STS role exchanges replace potentially sensitive service messages. The
+refresh cache also sanitizes credential source failures.
 
 | [`aws.Error`](../aws/core/types.blood) variant | What to check |
 | --- | --- |

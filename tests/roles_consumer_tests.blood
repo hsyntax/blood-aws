@@ -1,0 +1,60 @@
+// A fresh Git consumer with no HTTP backend. Observe credentials at the
+// attempt boundary on both the STS transport and the application transport.
+namespace consumer
+
+priv layer CheckSession(action: str): aws.runtime.Attempt {
+    fn execute(_cfg: aws.Config, _endpoint: aws.Endpoint, req: aws.Request, creds: aws.Credentials,
+        _deadline_ns: u64) -> aws.runtime.AttemptOutcome {
+        let body = std.text.from_utf8(req.body) ?? ""
+        let xml = if body.starts_with("Action=GetCallerIdentity&") {
+            assert req.auth == .SigV4 && creds.access_key == "ASIA0000000000000001" && creds.session_token == "session"
+            "<GetCallerIdentityResponse><GetCallerIdentityResult><Account>123456789012</Account><Arn>arn</Arn><UserId>id</UserId></GetCallerIdentityResult></GetCallerIdentityResponse>"
+        } else {
+            assert body.starts_with("Action=$action&")
+            if action == "AssumeRole" {
+                assert req.auth == .SigV4 && creds.access_key == "BASEKEY"
+            } else {
+                assert req.auth == .StsWebIdentity && creds.access_key.is_empty() && creds.secret_key.is_empty()
+                assert body.contains("WebIdentityToken=file-token")
+            }
+            "<${action}Response><${action}Result><Credentials><AccessKeyId>ASIA0000000000000001</AccessKeyId><SecretAccessKey>secret</SecretAccessKey><SessionToken>session</SessionToken><Expiration>2030-01-01T00:00:00Z</Expiration></Credentials></${action}Result></${action}Response>"
+        }
+        .Done { response: aws.Response { status: 200, body: std.bytes.of_str(xml) } }
+    }
+}
+
+test "installed signed role separates source and application credentials" {
+    let cfg = aws.Config.default_for_region("us-west-2")?
+    let input = sts.AssumeRoleInput { role_arn: "arn:aws:iam::123456789012:role/Example", role_session_name: "example" }
+    provide {
+        std.sys.Clock.Fixed, std.sys.Random.Fixed, CheckSession("AssumeRole"),
+        aws.runtime.StaticCredentials(aws.Credentials { access_key: "BASEKEY", secret_key: "base-secret" }),
+        aws.runtime.Live(cfg), sts.Live(),
+    } {
+        provide { aws.roles.AssumeRole(input), aws.runtime.CachedCredentials, aws.runtime.Live(cfg) } {
+            provide { sts.Live() } {
+                assert sts.Client.get_caller_identity(sts.GetCallerIdentityInput {})?.account == "123456789012"
+            }
+        }
+    }
+}
+
+test "installed token file role authenticates without source AWS credentials" {
+    let cfg = aws.Config.default_for_region("us-west-2")?
+    let env = std.sys.EnvMap.empty().set("AWS_ROLE_ARN", "arn:aws:iam::123456789012:role/Example")?
+    env = env.set("AWS_WEB_IDENTITY_TOKEN_FILE", "/token")?
+    provide {
+        std.sys.Env.Fixed(move env), std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed,
+        CheckSession("AssumeRoleWithWebIdentity"),
+        aws.runtime.StaticCredentials(aws.Credentials { access_key: "", secret_key: "" }),
+        aws.runtime.Live(cfg), sts.Live(),
+    } {
+        std.sys.write_text("/token", "file-token\n")?
+        let identity = aws.roles.web_identity_from_env()?
+        provide { aws.roles.WebIdentity(identity), aws.runtime.CachedCredentials, aws.runtime.Live(cfg) } {
+            provide { sts.Live() } {
+                assert sts.Client.get_caller_identity(sts.GetCallerIdentityInput {})?.account == "123456789012"
+            }
+        }
+    }
+}

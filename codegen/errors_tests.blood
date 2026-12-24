@@ -45,3 +45,17 @@ test "EC2 classifiers retain dotted wire names and flag newly modeled errors for
     let updated = std.json.Value.parse(r#"{"errors":[{"target":"ns#Denied"}]}"#)?
     assert (try emit_errors(shapes, op, updated)) is .Err(Invalid { .. })
 }
+
+test "AWS Query errors match wire codes and reject ambiguous aliases" {
+    let doc = r##"{
+        "ns#DeniedException":{"traits":{"smithy.api#error":"client","aws.protocols#awsQueryError":{"code":"Denied"}}},
+        "ns#Busy":{"traits":{"smithy.api#error":"server"}}
+    }"##
+    let shape = std.json.Value.parse(r#"{"errors":[{"target":"ns#DeniedException"},{"target":"ns#Busy"}]}"#)?
+    let code = emit_errors(std.json.Value.parse(doc)?, error_operation(), shape)?
+    assert code.contains("\"Denied\" => .Some(.DeniedException)")
+    for alias in ["Busy", "invalid-code", ""] {
+        let shapes = std.json.Value.parse(doc.replace("\"Denied\"", "\"$alias\""))?
+        assert (try emit_errors(shapes, error_operation(), shape)) is .Err(Invalid { .. })
+    }
+}
