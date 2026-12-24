@@ -1,0 +1,166 @@
+namespace s3
+
+priv layer SampleBytes(short: bool): UploadSource {
+    fn read(offset: u64, length: u64) -> Vec<u8> fails { aws.Error } {
+        if short { return [] }
+        let out: Vec<u8> = []
+        for i in 0..length { out.push((offset + i).to_u8()) }
+        out
+    }
+}
+
+priv layer VerifyBytes: DownloadSink {
+    fn write(offset: u64, data: [u8]) fails { aws.Error } {
+        for i in 0..data.len {
+            if data[i].to_u64() != offset + i { fail aws.Error.InvalidResponse { detail: "bad byte" } }
+        }
+    }
+}
+
+test "transfer pins the ETag, bounds ranges and detects replacement before writing" {
+    let head = aws.Response { status: 200, headers: [
+        aws.Header { name: "Content-Length", value: "3" }, aws.Header { name: "ETag", value: "old" },
+    ] }
+    let first = aws.Response { status: 206, body: [0, 1], headers: [
+        aws.Header { name: "content-length", value: "2" }, aws.Header { name: "content-range", value: "bytes 0-1/3" },
+    ] }
+    let last = aws.Response { status: 206, body: [2], headers: [
+        aws.Header { name: "content-length", value: "1" }, aws.Header { name: "content-range", value: "bytes 2-2/3" },
+    ] }
+    let changed = first.clone()
+    changed.headers.push(aws.Header { name: "etag", value: "new" })
+    provide { aws.mock.Backend([.Ok(head.clone()), .Ok(first), .Ok(last), .Ok(head), .Ok(changed)]),
+              Live(), ExtendedLive(), VerifyBytes } {
+        let input = Download { bucket: "src", key: "test", chunk_size: 2 }
+        assert download(input)? == 3
+        assert (try download(input)) is .Err(aws.Error.InvalidResponse { detail: "object changed during download" })
+        let requests = aws.mock.Recorder.requests()
+        assert requests.len() == 5
+        assert aws.header_value(requests[2].headers, "Range") == .Some("bytes=2-2")
+        assert aws.header_value(requests[2].headers, "If-Match") == .Some("old")
+    }
+}
+
+priv fn rejected_upload(input: Upload) -> bool needs { Client, Multipart, UploadSource } fails { aws.Error, UnfinishedUpload } {
+    try { let _ = upload(input)?; false } catch {
+        aws.Error.Config { .. } => true,
+        _ => ?,
+    }
+}
+
+test "single span upload, size validation and short source" {
+    let input = Upload { bucket: "dst", key: "test", size: 3 }
+    provide { aws.mock.Backend([aws.mock.text(200, "")]), Live(), MultipartLive(), SampleBytes(false) } {
+        let _ = upload(input)?
+        let invalid = input.clone()
+        invalid.part_size = 1024
+        assert rejected_upload(invalid)?
+        let requests = aws.mock.Recorder.requests()
+        assert requests.len() == 1 && requests[0].body == [0u8, 1, 2] && !requests[0].retryable
+    }
+    provide { aws.mock.Backend([]), Live(), MultipartLive(), SampleBytes(true) } {
+        assert rejected_upload(input)?
+        assert aws.mock.Recorder.requests().is_empty()
+    }
+}
+
+@derive(Eq, Hash)
+priv struct UploadTrace { phase: str = "start", actions: Vec<str> = [] }
+@derive(Copy)
+priv struct UploadModel {}
+
+impl verify.Named<str> for UploadModel {
+    fn action_name(_m: Self, action: str) -> str { action.clone() }
+}
+
+impl verify.Model<UploadTrace, str> for UploadModel {
+    fn init(_m: Self, mut out: Vec<UploadTrace>) { out.push(UploadTrace {}) }
+    fn actions(_m: Self, s: UploadTrace, mut out: Vec<str>) {
+        match s.phase {
+            "start" => { out.push("create"); out.push("failed") },
+            "upload" => { out.push("part"); out.push("lost part") },
+            "abort" => { out.push("aborted"); out.push("orphan") },
+            "finish" => { out.push("committed"); out.push("unknown") },
+            _ => {},
+        }
+    }
+    fn step(_m: Self, s: UploadTrace, action: str) -> Option<UploadTrace> {
+        let next = s.clone()
+        next.actions.push(action.clone())
+        next.phase = match action {
+            "create" => "upload",
+            "part" => if next.actions.len() == 3 { "finish" } else { "upload" },
+            "lost part" => "abort",
+            _ => action.clone(),
+        }
+        .Some(move next)
+    }
+}
+
+priv fn replay_upload() -> str needs { Multipart, UploadSource } fails { aws.Error, UnfinishedUpload } {
+    // Scale parts down to two bytes after the public size guard.
+    try {
+        let out = multipart_upload(Upload { bucket: "dst", key: "file", size: 3, part_size: 2 })?
+        if out.etag == .Some("final") { "committed" } else { "bad receipt" }
+    } catch {
+        UnfinishedUpload.CleanupFailed { upload_id: "id", .. } => "orphan",
+        UnfinishedUpload.CompletionUnconfirmed { upload_id: "id", .. } => "unknown",
+        aws.Error.Transport { detail: "lost part" } => "aborted",
+        aws.Error.Transport { detail: "failed" } => "failed",
+        _ => ?,
+    }
+}
+
+test "model: multipart cleanup and ambiguous completion" {
+    let graph = verify.spec<UploadModel, UploadTrace, str>(UploadModel {}).explore(.{ name: "multipart" })
+    let terminal: Vec<str> = []
+    for i in 0..graph.states_len() {
+        let s = graph.get_cloned(i) ?? continue
+        if s.phase == "start" || s.phase == "upload" || s.phase == "abort" || s.phase == "finish" { continue }
+        terminal.push(s.phase.clone())
+        let script: Vec<Result<aws.Response, aws.Error>> = []
+        for action in s.actions {
+            let reply: Result<aws.Response, aws.Error> = match action {
+                "create" => aws.mock.text(200, "<InitiateMultipartUploadResult><UploadId>id</UploadId></InitiateMultipartUploadResult>"),
+                "part" => .Ok(aws.Response { status: 200, headers: [aws.Header { name: "etag", value: "tag" }] }),
+                "committed" => aws.mock.text(200, "<CompleteMultipartUploadResult><ETag>final</ETag></CompleteMultipartUploadResult>"),
+                "aborted" => aws.mock.text(204, ""),
+                _ => .Err(aws.Error.Transport { detail: action.clone() }),
+            }
+            script.push(move reply)
+        }
+        provide { aws.mock.Backend(move script), SampleBytes(false), MultipartLive() } {
+            assert replay_upload()? == s.phase
+            let requests = aws.mock.Recorder.requests()
+            assert requests.len() == s.actions.len()
+            for j in 0..requests.len() {
+                let expected = match s.actions[j] {
+                    "part" | "lost part" => "PUT",
+                    "orphan" | "aborted" => "DELETE",
+                    _ => "POST",
+                }
+                assert requests[j].method == expected
+                if expected == "PUT" {
+                    let bytes: Vec<u8> = if j == 1 { [0, 1] } else { [2] }
+                    assert requests[j].body == bytes && requests[j].retryable
+                }
+            }
+        }
+    }
+    assert terminal.len() == 7
+}
+
+test "generated helpers preserve cursor pairs, options and unknown errors" {
+    let input = ListObjectVersionsInput { bucket: "bkt", prefix: .Some("dir"), max_keys: .Some(7) }
+    let page = ListObjectVersionsOutput { versions: [], delete_markers: [], is_truncated: true,
+        next_key_marker: .Some("k"), next_version_id_marker: .Some("v") }
+    let .Some(next) = input.next_page(page)? else { assert false; return }
+    assert next.max_keys == input.max_keys && next.prefix == input.prefix
+    assert next.key_marker == .Some("k") && next.version_id_marker == .Some("v")
+    assert (try next.next_page(page)) is .Err(aws.Error.InvalidResponse { .. })
+    page.is_truncated = false
+    assert next.next_page(page)?.is_none()
+    let future = aws.Error.Service { status: 400, code: "Future", message: "new" }
+    assert HeadObjectError.classify(future) == .Some(.Other("Future"))
+    assert HeadObjectError.classify(aws.Error.Transport { detail: "reset" }).is_none()
+}

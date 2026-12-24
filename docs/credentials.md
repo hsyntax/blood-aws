@@ -8,7 +8,8 @@ The mock backend skips credential lookup entirely.
 | Source | How the SDK selects it |
 | --- | --- |
 | Environment | `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, plus `AWS_SESSION_TOKEN` for temporary credentials |
-| EC2 instance profile | When all three environment values are absent or empty, request role credentials over IMDSv2 |
+| ECS task role | When static environment credentials are absent, use the task's `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` |
+| EC2 instance profile | When neither source above is configured, request role credentials over IMDSv2 |
 | Custom | Supply your own `aws.CredentialProvider` when wiring the lower-level runtime |
 
 ## Environment and execution roles
@@ -21,14 +22,24 @@ on its own, fail with `aws.Error.Credentials`.
 
 Keep secrets out of manifests, compiler arguments, logs and test fixtures.
 
-## EC2 instance profiles
+## ECS and EC2 roles
 
-The provider uses a dedicated metadata transport restricted to the IMDSv2
-origin and role paths. It caches credentials and shares a refresh among
-concurrent callers. If the refresh fails, callers can use the previous
-credentials only until they expire. The provider never falls back to IMDSv1.
+Both live backends cache temporary role credentials and share a refresh
+among concurrent callers. During an outage the provider can serve the last
+credentials only until they expire. Rebuild the provider when switching roles.
 
-Set `AWS_EC2_METADATA_DISABLED=true` to disable metadata lookup.
+On ECS or Fargate, assign a [task IAM role](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/security-iam-roles.html).
+ECS supplies `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`. The SDK accepts
+`/v2/credentials/<id>` with 1–256 ASCII letters, digits, hyphens or underscores
+in the ID. It sends a single-hop GET to `http://169.254.170.2` with that path.
+A malformed path, a failed ECS request or a standalone
+`AWS_CONTAINER_CREDENTIALS_FULL_URI` fails closed. The provider never switches
+to the EC2 instance role after an ECS failure.
+
+On EC2 the provider requests an IMDSv2 token and uses only the instance role
+metadata paths at `http://169.254.169.254`. There is no IMDSv1 fallback.
+Set `AWS_EC2_METADATA_DISABLED=true` to disable EC2 metadata lookup.
+This setting leaves ECS task credentials available.
 
 ## Explicit credentials
 
@@ -38,7 +49,7 @@ For static credentials or a custom refresh policy, provide
 loopback branches of the [curl](../examples/curl/main.blood) and
 [native](../examples/native/main.blood) examples for the wiring.
 
-Shared profiles, SSO, ECS credential endpoints, web identity and STS
+Shared profiles, SSO, arbitrary container endpoints, web identity and STS
 AssumeRole are outside the built-in chain. The optional
 [live test launcher](verification.md#opt-in-real-aws-checks) can export
 temporary credentials from an AWS CLI profile.

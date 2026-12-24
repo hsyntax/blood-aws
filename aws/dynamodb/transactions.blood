@@ -148,11 +148,7 @@ priv fn random_word() -> u64 needs { std.sys.Random, std.sys.Clock } {
 }
 
 /// Waits before the retry after 0-based `attempt`. Returns `false` when no retry should follow.
-priv fn wait_to_retry(attempt: u64) -> bool needs { std.sys.Clock, std.sys.Random } {
-    let policy = aws.RetryPolicy {
-        max_attempts: MAX_TRANSACTION_ATTEMPTS,
-        base_delay_ms: TRANSACTION_BASE_DELAY_MS,
-    }
+priv fn wait_to_retry(policy: aws.RetryPolicy, attempt: u64) -> bool needs { std.sys.Clock, std.sys.Random } {
     let .Some(delay_ms) = aws.compute_backoff_ms(policy, attempt, random_word(), .None) else {
         return false
     }
@@ -165,6 +161,10 @@ priv fn wait_to_retry(attempt: u64) -> bool needs { std.sys.Clock, std.sys.Rando
 
 priv fn exec_transaction(input: TransactWriteItemsInput) -> TransactWriteItemsOutput
     needs { aws.Transport, std.sys.Clock, std.sys.Random } fails { aws.Error, Canceled } {
+    let policy = aws.RetryPolicy {
+        max_attempts: MAX_TRANSACTION_ATTEMPTS,
+        base_delay_ms: TRANSACTION_BASE_DELAY_MS,
+    }
     let request: TransactWriteItemsInput = input.clone()
     if request.client_request_token is .None {
         request.client_request_token = .Some(new_request_token()?)
@@ -177,12 +177,12 @@ priv fn exec_transaction(input: TransactWriteItemsInput) -> TransactWriteItemsOu
         match decode_write_response(resp, request.transact_items.len())? {
             .Written(out) => return out,
             .Refused(err) => {
-                if !is_transient_error(err) || !wait_to_retry(attempt) {
+                if !is_transient_error(err) || !wait_to_retry(policy, attempt) {
                     fail err
                 }
             },
             .Canceled(canceled) => {
-                if !canceled.is_transient() || !wait_to_retry(attempt) {
+                if !canceled.is_transient() || !wait_to_retry(policy, attempt) {
                     fail canceled
                 }
             },

@@ -1,0 +1,30 @@
+namespace aws
+
+test "S3 presigning reproduces the AWS 20130524 query authentication example" {
+    let cfg = Config { r#region: "us-east-1", s3_endpoint: "https://examplebucket.s3.amazonaws.com" }
+    let req = Request { service_name: "s3", method: "GET", path: "/test.txt" }
+    let creds = Credentials {
+        access_key: "AKIAIOSFODNN7EXAMPLE",
+        secret_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    }
+    let url = presign_s3(cfg, req, creds, 1_369_353_600, 86_400)?
+    assert url == "https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404"
+}
+
+test "S3 presigning rejects invalid credentials and requests with unsigned constraints" {
+    let cfg = Config { r#region: "us-east-1" }
+    let req = Request { service_name: "s3", method: "GET", path: "/b/k" }
+    let creds = Credentials { access_key: "AKIA", secret_key: "secret", session_token: "invalid\ntoken" }
+    assert (try presign_s3(cfg, req, creds, 0, 1)) is .Err(.Credentials { .. })
+    creds.session_token = ""
+    assert (try presign_s3(cfg, req, creds, std.u64.MAX, 1)) is .Err(.Config { .. })
+    req.method = "DELETE"
+    assert (try presign_s3(cfg, req, creds, 0, 1)) is .Err(.Config { .. })
+    req.method = "PUT"
+    req.headers.push(Header { name: "if-none-match", value: "*" })
+    assert (try presign_s3(cfg, req, creds, 0, 1)) is .Err(.Config { .. })
+    req.headers.clear()
+    req.method = "GET"
+    req.query.push(Header { name: "X-Amz-Signature", value: "injected" })
+    assert (try presign_s3(cfg, req, creds, 0, 1)) is .Err(.Config { .. })
+}

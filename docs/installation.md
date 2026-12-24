@@ -6,6 +6,12 @@ Run these commands from the directory containing your application's
 `package.blood`. Blood fetches the packages directly from the public GitHub
 repository. Use the same release for every package.
 
+The v0.1.0 examples install the original four clients. To use the generated
+operations before the next release, use a local checkout and workspace
+dependencies as in [the examples](../examples/common/package.blood), or pin
+all packages to the same Git revision containing the changes. The new STS
+package lives at `aws/sts` and uses the XML dependency.
+
 ## 1. Add the core and your service clients
 
 Start with the shared types and transport interface.
@@ -25,7 +31,7 @@ blood pkg add "$sdk" --path aws/ec2
 blood pkg add "$sdk" --path aws/lambda
 ```
 
-For `dynamodb.TransactionsLive()`, append `--caps Clock,Random` to the
+For `dynamodb.TransactionsLive()` and the batch retry helpers, append `--caps Clock,Random` to the
 DynamoDB command. S3 and EC2 pull in the XML parser automatically.
 
 ## 2. Add a backend

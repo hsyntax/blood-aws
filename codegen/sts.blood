@@ -1,0 +1,24 @@
+namespace codegen
+
+// The first AWS Query projection is a read with no input parameters and
+// string result members. Require review before expanding this subset.
+priv fn emit_sts(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
+    if !members(shapes, op.input)?.is_empty() { fail Invalid { detail: "unsupported Query inputs" } }
+    let fields = ""
+    let decode = ""
+    for member in members(shapes, op.output)? {
+        if string_field(field(shapes, member.target)?, "type")? != "string" || member.traits.get_view("smithy.api#xmlName").is_some() {
+            fail Invalid { detail: "unsupported Query member ${member.name}" }
+        }
+        let name = snake(member.name)
+        fields.push("    pub $name: str\n")
+        decode.push("        $name: required_value(values, \"${member.name}\")?,\n")
+    }
+    let name = op.name
+    let method = snake(name)
+    let out = "/// Input for $name. The active credentials identify the caller.\n@derive(Copy)\npub struct ${name}Input {}\n\n"
+    out.push("@derive(Eq, Show)\npub struct ${name}Output {\n$fields}\n\n")
+    out.push("priv fn op_$method(_input: ${name}Input) -> ${name}Output needs { aws.Transport } fails { aws.Error } {\n")
+    out.push("    let values = query(\"$name\", \"${op.version}\")?\n    ${name}Output {\n$decode    }\n}\n")
+    out
+}

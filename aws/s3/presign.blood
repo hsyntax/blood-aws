@@ -1,0 +1,54 @@
+namespace s3
+
+pub struct PresignGetObjectInput {
+    pub bucket: str
+    pub key: str
+    pub version_id: Option<str> = .None
+    pub expires_seconds: u64 = 900
+}
+
+pub struct PresignPutObjectInput {
+    pub bucket: str
+    pub key: str
+    pub expires_seconds: u64 = 900
+}
+
+/// URLs are bearer credentials. Never log them.
+pub shareable service Presigner {
+    fn get_object(input: PresignGetObjectInput) -> str fails { aws.Error }
+    fn put_object(input: PresignPutObjectInput) -> str fails { aws.Error }
+}
+
+priv fn sign_object_url(cfg: aws.Config, bucket: str, key: str, method: str, query: Vec<aws.Header>, ttl: u64)
+    -> str needs { aws.CredentialProvider, std.sys.Clock } fails { aws.Error } {
+    validate_bucket(bucket)?
+    validate_key(key)?
+    if ttl == 0 || ttl > aws.S3_MAX_PRESIGN_SECONDS {
+        fail aws.Error.Config { detail: "S3 expiration must be 1 to 604800 seconds" }
+    }
+    let req = aws.Request { service_name: SERVICE_NAME, method: method.clone(), path: "/$bucket/$key", query: query.clone() }
+    let creds = aws.CredentialProvider.resolve()?
+    defer {
+        std.text.zeroize(mut creds.secret_key)
+        std.text.zeroize(mut creds.session_token)
+    }
+    let ns = std.sys.Clock.wall().ns
+    if ns < 0 { fail aws.Error.Config { detail: "invalid signing time" } }
+    aws.presign_s3(cfg, req, creds, ns.to_u64() / 1_000_000_000, ttl)?
+}
+
+/// Explicit opt-in to Blood's unaudited native signer, independent of HTTP
+/// backend. No object request is sent. Resolving credentials may involve I/O.
+pub layer NativePresigner(cfg: aws.Config): Presigner needs { aws.CredentialProvider, std.sys.Clock } {
+    fn get_object(input: PresignGetObjectInput) -> str fails { aws.Error } {
+        let query: Vec<aws.Header> = []
+        if input.version_id is .Some(id) {
+            if id.is_empty() { fail aws.Error.Config { detail: "empty S3 version ID" } }
+            query.push(aws.Header { name: "versionId", value: id.clone() })
+        }
+        sign_object_url(cfg, input.bucket, input.key, "GET", query, input.expires_seconds)?
+    }
+    fn put_object(input: PresignPutObjectInput) -> str fails { aws.Error } {
+        sign_object_url(cfg, input.bucket, input.key, "PUT", [], input.expires_seconds)?
+    }
+}

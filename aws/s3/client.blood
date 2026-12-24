@@ -73,6 +73,7 @@ priv fn op_get_object(input: GetObjectInput) -> GetObjectOutput needs { aws.Tran
     validate_key(input.key)?
 
     let headers: Vec<aws.Header> = []
+    if input.if_match is .Some(value) { rest_header(mut headers, "If-Match", value.clone())? }
     let end_opt: Option<u64> = match input.range {
         .Some(r) => {
             let end_inclusive: u64 = validate_byte_range(r)?
@@ -85,6 +86,7 @@ priv fn op_get_object(input: GetObjectInput) -> GetObjectOutput needs { aws.Tran
     let req = aws.Request {
         service_name: SERVICE_NAME,
         method: "GET",
+        query: version_query(input.version_id)?,
         path: "/${input.bucket}/${input.key}",
         headers,
         retryable: true,
@@ -96,6 +98,7 @@ priv fn op_get_object(input: GetObjectInput) -> GetObjectOutput needs { aws.Tran
     }
 
     let etag: Option<str> = find_unique_header(resp.headers.view_of(), "etag")?
+    let version_id = find_unique_header(resp.headers.view_of(), "x-amz-version-id")?
     match input.range {
         .Some(r) => {
             let end_inclusive: u64 = end_opt ?? 0
@@ -103,6 +106,7 @@ priv fn op_get_object(input: GetObjectInput) -> GetObjectOutput needs { aws.Tran
             GetObjectOutput {
                 body: resp.body,
                 content_length: cl,
+                version_id,
                 content_range: .Some(cr),
                 etag,
             }
@@ -112,6 +116,7 @@ priv fn op_get_object(input: GetObjectInput) -> GetObjectOutput needs { aws.Tran
             GetObjectOutput {
                 body: resp.body,
                 content_length: cl,
+                version_id,
                 content_range: .None,
                 etag,
             }
@@ -220,6 +225,7 @@ priv fn op_delete_object(input: DeleteObjectInput) -> DeleteObjectOutput
     let req = aws.Request {
         service_name: SERVICE_NAME,
         method: "DELETE",
+        query: version_query(input.version_id)?,
         path: "/${input.bucket}/${input.key}",
         retryable: false,
         max_response_bytes: DEFAULT_CONTROL_MAX_RESPONSE_BYTES,

@@ -1,0 +1,17 @@
+namespace codegen
+
+test "DynamoDB rejects a change to a nested collection or key requiredness" {
+    let shapes = std.json.Value.parse(r#"{"com.amazonaws.dynamodb#KeyList":{"type":"list","member":{"target":"com.amazonaws.dynamodb#Key"}},"com.amazonaws.dynamodb#Request":{"type":"structure","members":{"Keys":{"target":"com.amazonaws.dynamodb#KeyList"}}}}"#)?
+    check_ddb_collection(shapes, "KeyList", "", "Key")?
+    assert (try check_ddb_collection(shapes, "KeyList", "", "AttributeMap")) is .Err(Invalid { .. })
+    assert (try ddb_structure(shapes, "com.amazonaws.dynamodb#Request", true, true)) is .Err(Invalid { .. })
+}
+
+test "DynamoDB binds modeled names through the JSON writer and reader" {
+    let shapes = std.json.Value.parse(r#"{"com.amazonaws.dynamodb#ConsistentRead":{"type":"boolean"},"com.amazonaws.dynamodb#Flags":{"type":"structure","members":{"RequireConsistency":{"target":"com.amazonaws.dynamodb#ConsistentRead"}}}}"#)?
+    let source = ddb_structure(shapes, "com.amazonaws.dynamodb#Flags", true, true)?
+    assert source.contains("pub require_consistency: bool = false")
+    assert source.contains("input.require_consistency")
+    assert source.contains("w.field_bool(\"RequireConsistency\"")
+    assert source.contains("decode_batch_consistency(doc, \"RequireConsistency\")")
+}

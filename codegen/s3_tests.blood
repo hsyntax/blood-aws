@@ -1,0 +1,30 @@
+namespace codegen
+
+test "REST XML derives labels, query names, response headers and success status from Smithy" {
+    let model = r##"{
+        "com.amazonaws.s3#AbortMultipartUpload":{"traits":{"smithy.api#http":{"code":202}}},
+        "Str":{"type":"string"},
+        "In":{"type":"structure","members":{
+            "Bucket":{"target":"Str","traits":{"smithy.api#required":{},"smithy.api#httpLabel":{}}},
+            "Key":{"target":"Str","traits":{"smithy.api#required":{},"smithy.api#httpLabel":{}}},
+            "UploadId":{"target":"Str","traits":{"smithy.api#required":{},"smithy.api#httpQuery":"binding-id"}},
+            "ExpectedBucketOwner":{"target":"Str","traits":{"smithy.api#httpHeader":"test-owner"}}
+        }},
+        "Out":{"type":"structure","traits":{"smithy.api#output":{}},"members":{
+            "VersionId":{"target":"Str","traits":{"smithy.api#httpHeader":"test-version"}}
+        }}
+    }"##
+    let op = Operation { name: "AbortMultipartUpload", input: "In", output: "Out", method: "DELETE",
+        uri: "/{Bucket}/{Key+}?x-id=AbortMultipartUpload", service: "s3", version: "1", protocol: "restXml" }
+    let shapes = std.json.Value.parse(model)?
+    let code = emit_s3(shapes, op)?
+    assert code.contains("rest_query(mut query, \"binding-id\", input.upload_id)")
+    assert code.contains("rest_header(mut headers, \"test-owner\"")
+    assert code.contains("find_unique_header(resp.headers.view_of(), \"test-version\")")
+    assert code.contains("rest_status(resp, 202)")
+    assert code.contains("validate_bucket(input.bucket)?") && code.contains("validate_key(input.key)?")
+    let changed = std.json.Value.parse(model.replace("binding-id", "invalid name"))?
+    assert (try emit_s3(changed, op)) is .Err(Invalid { .. })
+    op.uri = "/{Unrecognized}"
+    assert (try emit_s3(shapes, op)) is .Err(Invalid { .. })
+}

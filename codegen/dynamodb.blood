@@ -1,0 +1,140 @@
+namespace codegen
+
+// Adapters for DynamoDB's existing lossless AttributeValue codecs. Each
+// binding owns a Blood type and the two directions supported by its role.
+priv struct DdbBinding {
+    declaration: str
+    write: str = ""
+    read: str = ""
+}
+
+// Collection internals must match the codecs reused by these bindings.
+// Treat changes to these nested shapes as an unsupported protocol change.
+priv fn check_ddb_collection(shapes: std.json.Value, id: str, key: str, value: str) fails { Invalid } {
+    let shape = field(shapes, "com.amazonaws.dynamodb#$id")?
+    let kind = if key.is_empty() { "list" } else { "map" }
+    let member = if key.is_empty() { "member" } else { "value" }
+    if string_field(shape, "type")? != kind
+        || string_field(field(shape, member)?, "target")? != "com.amazonaws.dynamodb#$value"
+        || (!key.is_empty() && string_field(field(shape, "key")?, "target")? != "com.amazonaws.dynamodb#$key") {
+        fail Invalid { detail: "unsupported DynamoDB collection $id" }
+    }
+}
+
+priv fn ddb_binding(shapes: std.json.Value, m: Member) -> DdbBinding fails { Invalid } {
+    let name = m.name
+    let value = "input.${snake(name)}"
+    let shape = field(shapes, m.target)?
+    let kind = string_field(shape, "type")?
+    let wire = "\"$name\""
+    let arg = "doc, $wire"
+    match m.target {
+        "com.amazonaws.dynamodb#BatchGetRequestMap" if kind == "map" => {
+            DdbBinding {
+                declaration: if m.required { "Map<str, KeysAndAttributes>" } else { "Map<str, KeysAndAttributes> = Map.new()" },
+                write: "w.key($wire)\n    write_batch_get_map(mut w, $value)?",
+                read: "decode_batch_get_map($arg)?",
+            }
+        },
+        "com.amazonaws.dynamodb#ReturnConsumedCapacity" if kind == "enum" => DdbBinding {
+            declaration: "Option<ReturnConsumedCapacity> = .None",
+            write: "if $value is .Some(rc) { w.field_str($wire, return_consumed_capacity_wire(rc)) }",
+        },
+        "com.amazonaws.dynamodb#BatchGetResponseMap" if kind == "map" => DdbBinding {
+            declaration: "Map<str, Vec<Map<str, AttributeValue>>> = Map.new()",
+            read: "decode_batch_results($arg)?",
+        },
+        "com.amazonaws.dynamodb#ConsumedCapacityMultiple" if kind == "list" && name == "ConsumedCapacity" => DdbBinding {
+            declaration: "Vec<ConsumedCapacity> = []",
+            read: "decode_opt_consumed_capacity_list(doc)?",
+        },
+        "com.amazonaws.dynamodb#KeyList" if kind == "list" && m.required => DdbBinding {
+            declaration: "Vec<Map<str, AttributeValue>>",
+            write: "w.key($wire)\n    write_batch_keys(mut w, $value)?",
+            read: "decode_batch_keys($arg)?",
+        },
+        "com.amazonaws.dynamodb#AttributeNameList" if kind == "list" => DdbBinding {
+            declaration: "Vec<str> = []",
+            write: "if !$value.is_empty() { w.key($wire); w.begin_array(); for name in $value { w.str(name) }; w.end_array() }",
+            read: "decode_batch_attributes($arg)?",
+        },
+        "com.amazonaws.dynamodb#ConsistentRead" if kind == "boolean" => DdbBinding {
+            declaration: "bool = false",
+            write: "if $value { w.field_bool($wire, true) }",
+            read: "decode_batch_consistency($arg)?",
+        },
+        "com.amazonaws.dynamodb#ProjectionExpression" if kind == "string" => DdbBinding {
+            declaration: "Option<str> = .None",
+            write: "if $value is .Some(expr) { w.field_str($wire, expr) }",
+            read: "decode_batch_projection($arg)?",
+        },
+        "com.amazonaws.dynamodb#ExpressionAttributeNameMap" if kind == "map" => DdbBinding {
+            declaration: "Map<str, str> = Map.new()",
+            write: "if $value.len() > 0 { w.key($wire); write_str_map(mut w, $value) }",
+            read: "decode_batch_names($arg)?",
+        },
+        _ => fail Invalid { detail: "unsupported DynamoDB member $name: ${m.target} ($kind)" },
+    }
+}
+
+priv fn ddb_structure(shapes: std.json.Value, id: str, encode: bool, decode: bool) -> str fails { Invalid } {
+    let parts = id.split("#")
+    if parts.len() != 2 { fail Invalid { detail: "bad structure ID $id" } }
+    let name = parts[1]
+    let suffix = snake(name)
+    let out = "@derive(Eq)\npub struct $name {\n"
+    let writer = ""
+    let reader = ""
+    for m in members(shapes, id)? {
+        let binding = ddb_binding(shapes, m)?
+        let required = m.target == "com.amazonaws.dynamodb#KeyList"
+            || (encode && m.target == "com.amazonaws.dynamodb#BatchGetRequestMap")
+        if (encode && binding.write.is_empty()) || (decode && binding.read.is_empty())
+            || m.required != required {
+            fail Invalid { detail: "unsupported binding for $id.${m.name}" }
+        }
+        let key = snake(m.name)
+        out.push("    pub $key: ${binding.declaration}\n")
+        writer.push("    ${binding.write}\n")
+        reader.push("        $key: ${binding.read},\n")
+    }
+    out.push("}\n\n")
+    if encode {
+        out.push("priv fn write_${suffix}(mut w: std.json.Writer, input: $name) fails { aws.Error } {\n    w.begin_object()\n${writer}    w.end_object()\n}\n\n")
+    }
+    if decode {
+        out.push("priv fn decode_${suffix}(doc: std.json.Value) -> $name fails { aws.Error } {\n    $name {\n${reader}    }\n}\n\n")
+    }
+    out
+}
+
+priv fn emit_dynamodb(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
+    if op.name != "BatchGetItem" { fail Invalid { detail: "unsupported DynamoDB operation ${op.name}" } }
+    if op.input != "com.amazonaws.dynamodb#BatchGetItemInput" || op.output != "com.amazonaws.dynamodb#BatchGetItemOutput" {
+        fail Invalid { detail: "unexpected BatchGetItem input or output" }
+    }
+    check_ddb_collection(shapes, "BatchGetRequestMap", "TableArn", "KeysAndAttributes")?
+    check_ddb_collection(shapes, "BatchGetResponseMap", "TableArn", "ItemList")?
+    check_ddb_collection(shapes, "ExpressionAttributeNameMap", "ExpressionAttributeNameVariable", "AttributeName")?
+    check_ddb_collection(shapes, "KeyList", "", "Key")?
+    check_ddb_collection(shapes, "Key", "AttributeName", "AttributeValue")?
+    check_ddb_collection(shapes, "ItemList", "", "AttributeMap")?
+    check_ddb_collection(shapes, "AttributeMap", "AttributeName", "AttributeValue")?
+    check_ddb_collection(shapes, "AttributeNameList", "", "AttributeName")?
+    check_ddb_collection(shapes, "ConsumedCapacityMultiple", "", "ConsumedCapacity")?
+    let name = op.name
+    let suffix = snake(name)
+    let list = field(shapes, "com.amazonaws.dynamodb#KeyList")?
+    let length = field(field(list, "traits")?, "smithy.api#length")?
+    let limit = field(length, "max")?.as_u64() ?? fail Invalid { detail: "expected KeyList max" }
+    if limit == 0 { fail Invalid { detail: "invalid KeyList max" } }
+    let out = "pub const MAX_BATCH_GET_ITEMS: u64 = $limit\n\n"
+    out.push(ddb_structure(shapes, "com.amazonaws.dynamodb#KeysAndAttributes", true, true)?)
+    out.push(ddb_structure(shapes, op.input, true, false)?)
+    out.push(ddb_structure(shapes, op.output, false, true)?)
+    out.push("priv fn exec_${suffix}(input: ${name}Input) -> ${name}Output needs { aws.Transport } fails { aws.Error } {\n")
+    out.push("    let w = std.json.Writer.new()\n    write_${suffix}_input(mut w, input)?\n")
+    out.push("    let body = std.bytes.Bytes.into_vec(move std.json.Writer.finish_bytes(move w))\n")
+    out.push("    let doc = send_operation(\"$name\", move body, true)?\n    decode_${suffix}_output(doc)?\n}\n")
+    out
+}

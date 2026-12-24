@@ -1,0 +1,22 @@
+namespace sts
+
+test "GetCallerIdentity uses the regional Query endpoint and direct result fields" {
+    let xml_body = r#"<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult><Arn>arn:aws:iam::123456789012:user/test</Arn><Account>123456789012</Account><UserId>a&amp;b</UserId></GetCallerIdentityResult><ResponseMetadata><Account>ignore</Account></ResponseMetadata></GetCallerIdentityResponse>"#
+    provide { aws.mock.Backend([aws.mock.text(200, xml_body)]), Live() } {
+        let identity = Client.get_caller_identity(GetCallerIdentityInput {})?
+        assert identity.account == "123456789012" && identity.user_id == "a&b"
+        assert identity.arn == "arn:aws:iam::123456789012:user/test"
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 1 && sent[0].method == "POST" && sent[0].service_name == "sts" && sent[0].retryable
+        assert std.text.from_utf8(sent[0].body)? == "Action=GetCallerIdentity&Version=2011-06-15"
+    }
+}
+
+test "STS preserves service errors and rejects malformed identities" {
+    let denied = "<ErrorResponse><Error><Code>ExpiredToken</Code><Message>expired</Message></Error></ErrorResponse>"
+    let malformed = "<GetCallerIdentityResponse><GetCallerIdentityResult><Account>1</Account><Account>2</Account><Arn>x</Arn><UserId>y</UserId></GetCallerIdentityResult></GetCallerIdentityResponse>"
+    provide { aws.mock.Backend([aws.mock.text(403, denied), aws.mock.text(200, malformed)]), Live() } {
+        assert (try Client.get_caller_identity(GetCallerIdentityInput {})) is .Err(aws.Error.Service { status: 403, code: "ExpiredToken", message: "expired" })
+        assert (try Client.get_caller_identity(GetCallerIdentityInput {})) is .Err(aws.Error.InvalidResponse { .. })
+    }
+}

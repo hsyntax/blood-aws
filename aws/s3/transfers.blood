@@ -1,0 +1,141 @@
+namespace s3
+
+/// Supply exactly length bytes for the requested span. The manager reads each
+/// span once. A transport retry uses those same buffered bytes.
+pub service UploadSource {
+    fn read(offset: u64, length: u64) -> Vec<u8> fails { aws.Error }
+}
+
+/// Called in ascending offset order after each range has been validated.
+/// On failure the caller owns any partial output.
+pub service DownloadSink {
+    fn write(offset: u64, data: [u8]) fails { aws.Error }
+}
+
+pub struct Upload {
+    pub bucket: str
+    pub key: str
+    pub size: u64
+    pub content_type: Option<str> = .None
+    pub part_size: u64 = 8_388_608
+}
+
+pub struct Download {
+    pub bucket: str
+    pub key: str
+    pub version_id: Option<str> = .None
+    pub chunk_size: u64 = 8_388_608
+}
+
+/// Preserve the upload ID for reconciliation when automatic cleanup failed
+/// or CompleteMultipartUpload may already have committed.
+@derive(Eq, Show)
+pub enum UnfinishedUpload {
+    CleanupFailed { upload_id: str, cause: aws.Error, cleanup: aws.Error }
+    CompletionUnconfirmed { upload_id: str, cause: aws.Error }
+}
+
+priv fn read_span(offset: u64, length: u64) -> Vec<u8> needs { UploadSource } fails { aws.Error } {
+    if std.tasks.scope_cancelled() { fail aws.Error.Transport { detail: "upload cancelled" } }
+    let bytes = UploadSource.read(offset, length)?
+    if bytes.len() != length { fail aws.Error.Config { detail: "unexpected upload source length" } }
+    bytes
+}
+
+priv fn upload_parts(input: Upload, id: str) -> Vec<CompletedPart>
+    needs { UploadSource, Multipart } fails { aws.Error } {
+    let parts: Vec<CompletedPart> = []
+    let offset: u64 = 0
+    while offset < input.size {
+        let length = std.num.min(input.part_size, input.size - offset)
+        let number = parts.len() + 1
+        let part = Multipart.upload_part(UploadPartInput {
+            bucket: input.bucket.clone(), key: input.key.clone(), upload_id: id.clone(),
+            part_number: number, body: read_span(offset, length)?,
+        })?
+        if part.etag.is_empty() { fail aws.Error.InvalidResponse { detail: "empty part ETag" } }
+        parts.push(CompletedPart { part_number: number, etag: part.etag })
+        offset += length
+    }
+    if std.tasks.scope_cancelled() { fail aws.Error.Transport { detail: "upload cancelled" } }
+    parts
+}
+
+/// Bounded-memory upload. Small objects use one PutObject. After the multipart
+/// commit begins, never automatically abort or issue another commit.
+pub fn upload(input: Upload) -> PutObjectOutput
+    needs { Client, Multipart, UploadSource } fails { aws.Error, UnfinishedUpload } {
+    validate_bucket(input.bucket)?
+    validate_key(input.key)?
+    if input.part_size < 5_242_880 || input.part_size > 5_368_709_120 || input.size > 10000 * input.part_size {
+        fail aws.Error.Config { detail: "S3 needs 5 MiB to 5 GiB per part and at most 10000 parts" }
+    }
+    if input.size <= input.part_size {
+        return Client.put_object(PutObjectInput {
+            bucket: input.bucket.clone(), key: input.key.clone(), content_type: input.content_type.clone(),
+            body: read_span(0, input.size)?,
+        })?
+    }
+    multipart_upload(input)?
+}
+
+priv fn multipart_upload(input: Upload) -> PutObjectOutput
+    needs { Multipart, UploadSource } fails { aws.Error, UnfinishedUpload } {
+    let created = Multipart.create_multipart_upload(CreateMultipartUploadInput {
+        bucket: input.bucket.clone(), key: input.key.clone(), content_type: input.content_type.clone(),
+    })?
+    let id = created.upload_id
+    let parts = try { upload_parts(input, id)? } catch {
+        cause => {
+            let abort = try Multipart.abort_multipart_upload(AbortMultipartUploadInput {
+                bucket: input.bucket.clone(), key: input.key.clone(), upload_id: id.clone(),
+            })
+            if abort is .Err(cleanup) {
+                fail UnfinishedUpload.CleanupFailed { upload_id: id.clone(), cause, cleanup }
+            }
+            fail cause
+        },
+    }
+    let completed = try Multipart.complete_multipart_upload(CompleteMultipartUploadInput {
+        bucket: input.bucket.clone(), key: input.key.clone(), upload_id: id.clone(), parts: move parts,
+    })
+    match completed {
+        .Ok(done) => PutObjectOutput { etag: .Some(done.etag) },
+        .Err(cause) => fail UnfinishedUpload.CompletionUnconfirmed { upload_id: id.clone(), cause },
+    }
+}
+
+/// Pin a version or ETag before streaming consecutive ranges into the sink.
+/// Backpressure is synchronous. At most one range is in flight.
+pub fn download(input: Download) -> u64
+    needs { Client, ExtendedClient, DownloadSink } fails { aws.Error } {
+    if input.chunk_size == 0 { fail aws.Error.Config { detail: "zero S3 chunk size" } }
+    let meta = ExtendedClient.head_object(HeadObjectInput {
+        bucket: input.bucket.clone(), key: input.key.clone(), version_id: input.version_id.clone(),
+    })?
+    let total = meta.content_length ?? fail aws.Error.InvalidResponse { detail: "missing S3 object length" }
+    if input.version_id.is_some() && meta.version_id.is_some() && input.version_id != meta.version_id {
+        fail aws.Error.InvalidResponse { detail: "unexpected S3 version" }
+    }
+    let version = if meta.version_id.is_some() { meta.version_id.clone() } else { input.version_id.clone() }
+    if total > 0 && (version.is_none() || version == .Some("null")) && (meta.etag.is_none() || meta.etag == .Some("")) {
+        fail aws.Error.InvalidResponse { detail: "unversioned download requires an ETag" }
+    }
+    let offset: u64 = 0
+    while offset < total {
+        if std.tasks.scope_cancelled() { fail aws.Error.Transport { detail: "download cancelled" } }
+        let length = std.num.min(input.chunk_size, total - offset)
+        let page = Client.get_object(GetObjectInput {
+            bucket: input.bucket.clone(), key: input.key.clone(), version_id: version.clone(),
+            if_match: meta.etag.clone(), range: .Some(ByteRange { offset, length }),
+        })?
+        if !(page.content_range is .Some(cr) && cr.total == total) || page.body.len() != length ||
+            (meta.etag.is_some() && page.etag.is_some() && meta.etag != page.etag) ||
+            (version.is_some() && page.version_id.is_some() && version != page.version_id) {
+            fail aws.Error.InvalidResponse { detail: "object changed during download" }
+        }
+        DownloadSink.write(offset, page.body.view_of())?
+        offset += length
+    }
+    total
+}

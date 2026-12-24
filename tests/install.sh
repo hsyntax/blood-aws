@@ -42,6 +42,7 @@ Package {
         Dep { name: "lambda", source: .Git { url: "file://$root/sdk", tag: "v0.1.0", path: "aws/lambda" } }
         Dep { name: "s3", source: .Git { url: "file://$root/sdk", tag: "v0.1.0", path: "aws/s3" } }
         Dep { name: "dynamodb", source: .Git { url: "file://$root/sdk", tag: "v0.1.0", path: "aws/dynamodb" } }
+        Dep { name: "sts", source: .Git { url: "file://$root/sdk", tag: "v0.1.0", path: "aws/sts" } }
         Dep { name: "ec2", source: .Git { url: "file://$root/sdk", tag: "v0.1.0", path: "aws/ec2" } }
         Dep { name: "aws.$backend", source: .Git { url: "file://$root/sdk", tag: "v0.1.0", path: "aws/$backend" }$extra }
     ]
@@ -53,7 +54,14 @@ MANIFEST
 namespace consumer
 
 priv fn example() needs { aws.Transport } fails { aws.Error } {
-    provide { lambda.Live() } {
+    provide { lambda.Live(), s3.ExtendedLive(), sts.Live(), dynamodb.BatchLive() } {
+        let _ = s3.ExtendedClient.head_object(s3.HeadObjectInput { bucket: "sample", key: "key" })?
+        let _ = sts.Client.get_caller_identity(sts.GetCallerIdentityInput {})?
+        let tables: Map<str, dynamodb.KeysAndAttributes> = Map.new()
+        let key: Map<str, dynamodb.AttributeValue> = Map.new()
+        key.insert("id", .S("sample"))
+        tables.insert("items", dynamodb.KeysAndAttributes { keys: [key] })
+        let _ = dynamodb.BatchClient.batch_get_item(dynamodb.BatchGetItemInput { request_items: tables })?
         let _ = lambda.Client.list_functions(lambda.ListFunctionsInput {})?
     }
 }
@@ -61,7 +69,12 @@ APP
         if [ "$backend" = mock ]; then
             cat >>main.blood <<'APP'
 pub fn main() fails { aws.Error } {
-    provide { aws.mock.Backend([aws.mock.text(200, r#"{"Functions":[]}"#)]) } { example()? }
+    provide { aws.mock.Backend([
+        aws.mock.text(200, ""),
+        aws.mock.text(200, "<GetCallerIdentityResponse><GetCallerIdentityResult><Account>123456789012</Account><Arn>arn</Arn><UserId>id</UserId></GetCallerIdentityResult></GetCallerIdentityResponse>"),
+        aws.mock.text(200, "{}"),
+        aws.mock.text(200, r#"{"Functions":[]}"#),
+    ]) } { example()? }
 }
 APP
         else

@@ -73,18 +73,26 @@ blood pkg lock
 
 ## Services
 
-The SDK supports **19 operations** across four services.
+The SDK supports **31 operations** across five services in this checkout.
+The [Smithy generator](docs/codegen.md) produces 12 of them. Generated sources
+are committed. The installation example above uses the earlier v0.1.0 release.
 
 | API reference | Operations | Highlights |
 | --- | ---: | --- |
-| [DynamoDB](docs/services/dynamodb.md) | 9 | Items, queries, scans, batches and transactions |
-| [S3](docs/services/s3.md) | 5 | Objects, byte ranges, listings and bulk deletes |
+| [DynamoDB](docs/services/dynamodb.md) | 10 | Items, queries, scans, batch reads and writes, transactions |
+| [S3](docs/services/s3.md) | 15 | Objects, versions, metadata, copies, multipart transfers and bulk deletes |
 | [EC2](docs/services/ec2.md) | 3 | Describe, launch and terminate instances |
 | [Lambda](docs/services/lambda.md) | 2 | Invoke and list functions |
+| [STS](docs/services/sts.md) | 1 | GetCallerIdentity |
+
+[Presigned S3 URLs](docs/presigning.md) require explicit opt-in to the experimental
+native signer, including when the HTTP backend is curl.
 
 ## Verification
 
-**109 tests** · **8 exhaustive models** · **39 AWS SDK for Go fixtures**
+**133 SDK tests** · **11 exhaustive models** · **41 AWS SDK for Go fixtures**
+
+Run `make check-generated` to check reproducibility and run the separate generator suite.
 
 Run `blood test` for the offline suite or `make models` for the finite-state checks.
 

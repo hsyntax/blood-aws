@@ -11,6 +11,8 @@ test "interim headers are discarded and duplicates in the final response stay or
 test "IMDS rejects invalid tokens, role paths and TTL before any I/O" {
     provide { Raw, std.sys.Clock.Fixed, Metadata } {
         assert (try aws.runtime.MetadataTransport.put_token(0)) is .Err(aws.Error.Credentials { .. })
+        assert (try aws.runtime.MetadataTransport.get_metadata("/v2/credentials/task", "imds-token", 1024)) is .Err(aws.Error.Credentials { .. })
+        assert (try aws.runtime.MetadataTransport.get_metadata("/v2/credentials/../task", "", 1024)) is .Err(aws.Error.Credentials { .. })
         assert (try aws.runtime.MetadataTransport.get_metadata("/latest/user-data", "test", 1024)) is .Err(aws.Error.Credentials { .. })
         assert (try aws.runtime.MetadataTransport.get_metadata(aws.runtime.IMDS_SECURITY_CREDENTIALS_PREFIX, "bad\nvalue", 1024)) is .Err(aws.Error.Credentials { .. })
     }

@@ -1,0 +1,46 @@
+namespace aws
+
+/// SigV4 signing keys are valid for at most seven days.
+pub const S3_MAX_PRESIGN_SECONDS: u64 = 604_800
+
+/// Experimental native SigV4 query signer for S3. Signs the host and an
+/// unsigned payload. The caller supplies a raw object path and, for GET,
+/// optionally a single raw versionId. No request is sent.
+pub fn presign_s3(cfg: Config, req: Request, creds: Credentials, unix_seconds: u64, expires_seconds: u64)
+    -> str fails { Error } {
+    if req.service_name != "s3" || (req.method != "GET" && req.method != "PUT")
+        || !req.headers.is_empty() || !req.body.is_empty() || !req.path.starts_with("/") || req.path == "/" {
+        fail Error.Config { detail: "expected a headerless S3 GET or PUT with a raw object path" }
+    }
+    if !req.query.is_empty() && (req.method != "GET" || req.query.len() != 1
+        || req.query[0].name != "versionId" || req.query[0].value.is_empty()) {
+        fail Error.Config { detail: "only a GET versionId may be supplied when presigning" }
+    }
+    if expires_seconds == 0 || expires_seconds > S3_MAX_PRESIGN_SECONDS {
+        fail Error.Config { detail: "S3 expiration must be 1 to 604800 seconds" }
+    }
+    if !is_valid_scope_segment(creds.access_key) || creds.secret_key.is_empty() || !is_valid_header_value(creds.session_token) {
+        fail Error.Credentials { detail: "invalid or missing AWS signing credentials" }
+    }
+
+    let endpoint = resolve_endpoint(cfg, "s3")?
+    let (date, timestamp) = format_sigv4_dates(unix_seconds)?
+    let scope = "$date/${cfg.r#region}/s3/$SIGV4_TERMINATOR"
+    let params = req.query.clone()
+    params.push(Header { name: "X-Amz-Algorithm", value: SIGV4_ALGORITHM })
+    params.push(Header { name: "X-Amz-Credential", value: "${creds.access_key}/$scope" })
+    params.push(Header { name: "X-Amz-Date", value: timestamp.clone() })
+    params.push(Header { name: "X-Amz-Expires", value: "$expires_seconds" })
+    params.push(Header { name: "X-Amz-SignedHeaders", value: "host" })
+    if !creds.session_token.is_empty() {
+        params.push(Header { name: "X-Amz-Security-Token", value: creds.session_token.clone() })
+    }
+
+    let path = encoded_path(req.path)
+    let query = build_canonical_query(params.view_of())
+    let canonical = "${req.method}\n$path\n$query\nhost:${endpoint.host_header}\n\nhost\nUNSIGNED-PAYLOAD"
+    let message = "$SIGV4_ALGORITHM\n$timestamp\n$scope\n${sha256_hex(canonical)}"
+    let signing_scope = SigV4Scope { date_stamp: date, r#region: cfg.r#region.clone(), service_name: "s3" }
+    let signature = compute_sigv4_signature(creds.secret_key, signing_scope, message)
+    "${endpoint.origin}$path?$query&X-Amz-Signature=$signature"
+}

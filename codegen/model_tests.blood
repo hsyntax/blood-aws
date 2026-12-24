@@ -1,0 +1,35 @@
+namespace codegen
+
+test "Smithy structures emit stable field order and requiredness" {
+    let shapes = std.json.Value.parse(r#"{"S":{"type":"structure","members":{"Value":{"target":"string"},"Id":{"target":"string","traits":{"smithy.api#required":{}}}}}}"#)?
+    let fields = members(shapes, "S")?
+    assert fields.len() == 2 && fields[0].name == "Id" && fields[0].required
+    assert fields[1].name == "Value" && !fields[1].required
+    assert (try members(shapes, "Missing")) is .Err(Invalid { .. })
+    assert snake("ListObjectVersions") == "list_object_versions"
+    assert snake("HTTPStatus") == "http_status"
+}
+
+test "model digest and schema guard against incompatible updates" {
+    let pin = Pin { service: "sts", shape: "test", version: "1", sha256: "", operations: ["Test"], protocol: "awsQuery" }
+    let doc = r#"{"smithy":"1.0","shapes":{}}"#
+    assert (try validate_model(pin, doc)) is .Err(Invalid { detail }) && detail.contains("digest")
+    pin.sha256 = std.enc.hex_32(std.crypto.sha256(doc))
+    assert (try validate_model(pin, doc)) is .Err(Invalid { detail: "expected Smithy 2.0" })
+}
+
+test "unsupported Query shapes and operations fail generation" {
+    let shapes = std.json.Value.parse(r#"{"In":{"type":"structure","members":{}},"Out":{"type":"structure","members":{"Arn":{"target":"Text"}}},"Text":{"type":"string"}}"#)?
+    let op = Operation { name: "GetCallerIdentity", input: "In", output: "Out", method: "POST", uri: "/", service: "sts", version: "1", protocol: "awsQuery" }
+    assert emit_sts(shapes, op)?.contains("pub arn: str")
+    op.input = "Out"
+    assert (try emit_sts(shapes, op)) is .Err(Invalid { .. })
+    op.name = "Unsupported"
+    assert (try generate(shapes, op)) is .Err(Invalid { .. })
+}
+
+test "invalid or conflicting generated identifiers are rejected" {
+    let bad = std.json.Value.parse(r#"{"S":{"type":"structure","members":{"URL":{"target":"Text"},"Url":{"target":"Text"}}}}"#)?
+    assert (try members(bad, "S")) is .Err(Invalid { .. })
+    assert !valid_name("../object") && !valid_name("9bad") && valid_name("CreateMultipartUpload")
+}

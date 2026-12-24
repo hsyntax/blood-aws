@@ -1,0 +1,315 @@
+namespace codegen
+
+// Select a supported projection of each operation. Bindings come from Smithy,
+// while retry eligibility remains an explicit SDK policy.
+priv struct RestProjection {
+    inputs: str
+    outputs: str
+    retry: bool = false
+}
+
+priv fn s3_projection(name: str) -> RestProjection fails { Invalid } {
+    match name {
+        "HeadObject" => RestProjection {
+            inputs: "Bucket Key VersionId IfMatch IfNoneMatch ExpectedBucketOwner",
+            outputs: "ContentLength ETag VersionId ContentType ContentEncoding LastModified Metadata DeleteMarker CacheControl ChecksumSHA256",
+            retry: true,
+        },
+        "CopyObject" => RestProjection {
+            inputs: "Bucket Key CopySource CopySourceIfMatch CopySourceIfNoneMatch IfMatch IfNoneMatch ExpectedBucketOwner ExpectedSourceBucketOwner",
+            outputs: "VersionId CopySourceVersionId CopyObjectResult",
+        },
+        "ListObjectVersions" => RestProjection {
+            inputs: "Bucket Prefix KeyMarker VersionIdMarker MaxKeys ExpectedBucketOwner",
+            outputs: "Versions DeleteMarkers IsTruncated NextKeyMarker NextVersionIdMarker",
+            retry: true,
+        },
+        "CreateMultipartUpload" => RestProjection {
+            inputs: "Bucket Key ContentType ContentEncoding CacheControl ExpectedBucketOwner",
+            outputs: "UploadId",
+        },
+        "UploadPart" => RestProjection {
+            inputs: "Bucket Key UploadId PartNumber Body ExpectedBucketOwner",
+            outputs: "ETag",
+            retry: true,
+        },
+        "UploadPartCopy" => RestProjection {
+            inputs: "Bucket Key UploadId PartNumber CopySource CopySourceRange CopySourceIfMatch ExpectedBucketOwner ExpectedSourceBucketOwner",
+            outputs: "CopySourceVersionId CopyPartResult",
+        },
+        "CompleteMultipartUpload" => RestProjection {
+            inputs: "Bucket Key UploadId MultipartUpload IfMatch IfNoneMatch ExpectedBucketOwner",
+            outputs: "ETag Location VersionId",
+        },
+        "AbortMultipartUpload" => RestProjection {
+            inputs: "Bucket Key UploadId ExpectedBucketOwner",
+            outputs: "VersionId",
+        },
+        "ListParts" => RestProjection {
+            inputs: "Bucket Key UploadId MaxParts PartNumberMarker ExpectedBucketOwner",
+            outputs: "Parts IsTruncated NextPartNumberMarker",
+            retry: true,
+        },
+        "ListMultipartUploads" => RestProjection {
+            inputs: "Bucket Prefix MaxUploads KeyMarker UploadIdMarker ExpectedBucketOwner",
+            outputs: "Uploads IsTruncated NextKeyMarker NextUploadIdMarker",
+            retry: true,
+        },
+        _ => fail Invalid { detail: "unsupported S3 operation $name" },
+    }
+}
+
+priv fn s3_select(shapes: std.json.Value, id: str, names: str) -> Vec<Member> fails { Invalid } {
+    let fields = members(shapes, id)?
+    let wanted = names.split(" ")
+    let selected: Vec<Member> = []
+    for name in wanted {
+        let found = for m in fields {
+            if m.name == name { selected.push(m.clone()); break true }
+        } else { false }
+        if !found { fail Invalid { detail: "missing S3 member $id.$name" } }
+    }
+    for m in fields {
+        if m.required && !wanted.contains(m.name) {
+            fail Invalid { detail: "unhandled required S3 member $id.${m.name}" }
+        }
+    }
+    selected
+}
+
+priv fn s3_kind(shapes: std.json.Value, m: Member) -> str fails { Invalid } {
+    string_field(field(shapes, m.target)?, "type")?
+}
+
+priv fn s3_field(m: Member) -> str {
+    if m.name == "ETag" { "etag" } else { snake(m.name) }
+}
+
+// S3 currently uses only ASCII identifiers for these bindings. Reject
+// unsupported names before interpolating them into generated Blood source.
+priv fn rest_wire_name(name: str) -> str fails { Invalid } {
+    if name.is_empty() { fail Invalid { detail: "empty S3 wire name" } }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !upper(b) && !(b >= 'a' && b <= 'z') && !(b >= '0' && b <= '9') && b != '-' {
+            fail Invalid { detail: "unsupported character in S3 binding $name" }
+        }
+    }
+    name.clone()
+}
+
+priv fn rest_binding(traits: std.json.Value, key: str) -> str fails { Invalid } {
+    rest_wire_name(string_field(traits, "smithy.api#$key")?)?
+}
+
+priv fn s3_tag(m: Member) -> str fails { Invalid } {
+    if m.traits.get_view("smithy.api#xmlName").is_some() { return rest_binding(m.traits, "xmlName")? }
+    rest_wire_name(m.name)?
+}
+
+priv struct RestSource {
+    extra: str = ""
+    input: str = ""
+    output: str = ""
+    prepare: str = ""
+    payload: str = ""
+    decode: str = ""
+    values: str = ""
+    finish: str = ""
+    records: Vec<str> = []
+    root: str = ""
+    has_xml_scalars: bool = false
+}
+
+priv fn emit_rest_input(shapes: std.json.Value, m: Member, mut src: RestSource) fails { Invalid } {
+    let name = s3_field(m)
+    let kind = s3_kind(shapes, m)?
+    let ty = match kind {
+        "string" if m.name == "CopySource" => "CopySource",
+        "string" => "str",
+        "integer" => "u64",
+        "blob" if m.name == "Body" => "Vec<u8>",
+        "structure" if m.name == "MultipartUpload" => "Vec<CompletedPart>",
+        _ => fail Invalid { detail: "unsupported S3 input ${m.name} ($kind)" },
+    }
+    let payload = m.traits.get_view("smithy.api#httpPayload").is_some()
+    let required = m.required || payload
+    let decl = if required { ty.clone() } else { "Option<$ty> = .None" }
+    let field_name = if m.name == "MultipartUpload" { "parts" } else { name.clone() }
+    src.input.push("    pub $field_name: $decl\n")
+    if m.traits.get_view("smithy.api#httpLabel").is_some() {
+        if !required || (name != "bucket" && name != "key") { fail Invalid { detail: "unexpected S3 label $name" } }
+        src.prepare.push("    validate_$name(input.$name)?\n")
+        return
+    }
+    if payload {
+        if m.name == "Body" { src.payload = "body: input.body.clone(), " }
+        else if m.name == "MultipartUpload" {
+            let parts = s3_select(shapes, m.target, "Parts")?
+            let part = s3_tag(parts[0])?
+            let root = s3_tag(m)?
+            if parts[0].traits.get_view("smithy.api#xmlFlattened").is_none() {
+                fail Invalid { detail: "expected flattened S3 completion parts" }
+            }
+            let target = string_field(field(field(shapes, parts[0].target)?, "member")?, "target")?
+            for item in s3_select(shapes, target, "PartNumber ETag")? {
+                let expected = if item.name == "PartNumber" { "integer" } else { "string" }
+                if s3_kind(shapes, item)? != expected || s3_tag(item)? != item.name {
+                    fail Invalid { detail: "unsupported XML binding for completed part ${item.name}" }
+                }
+            }
+            src.prepare.push("    headers.push(aws.Header { name: \"Content-Type\", value: \"application/xml\" })\n")
+            src.payload = "body: completion_xml(input.parts, \"$root\", \"$part\")?, "
+        } else { fail Invalid { detail: "unexpected S3 payload $name" } }
+        return
+    }
+    let value = if required { "input.$name" } else { "v" }
+    let indent = if required { "    " } else { "        " }
+    if !required { src.prepare.push("    if input.$name is .Some(v) {\n") }
+    if m.traits.get_view("smithy.api#httpHeader").is_some() {
+        let header = rest_binding(m.traits, "httpHeader")?
+        let text = if ty == "CopySource" { "copy_source_header($value)?" } else { "$value.clone()" }
+        src.prepare.push("${indent}rest_header(mut headers, \"$header\", $text)?\n")
+    } else {
+        let key = rest_binding(m.traits, "httpQuery")?
+        if ty == "u64" {
+            let max = if m.name == "PartNumber" { "10000" } else { "1000" }
+            src.prepare.push("${indent}rest_number(mut query, \"$key\", $value, $max)?\n")
+        } else {
+            src.prepare.push("${indent}rest_query(mut query, \"$key\", $value)?\n")
+        }
+    }
+    if !required { src.prepare.push("    }\n") }
+}
+
+priv fn emit_rest_xml_scalar(shapes: std.json.Value, m: Member, row: str,
+    mut fields: str, mut values: str, pad: str) fails { Invalid } {
+    let key = s3_tag(m)?
+    let field_name = s3_field(m)
+    let kind = s3_kind(shapes, m)?
+    let (ty, read) = match kind {
+        "string" if m.name.starts_with("Next") || m.name == "Location" =>
+            ("Option<str>", "$row.lookup(\"$key\")"),
+        "string" => ("str", "rest_required($row, \"$key\")?"),
+        "boolean" => ("bool", "rest_bool(rest_required($row, \"$key\")?)?"),
+        "integer" | "long" => ("u64", "rest_u64(rest_required($row, \"$key\")?)?"),
+        "timestamp" => ("u64", "parse_rfc3339_ms(rest_required($row, \"$key\")?)?"),
+        _ => fail Invalid { detail: "unsupported XML scalar ${m.name}" },
+    }
+    let suffix = if kind == "timestamp" { "_ms" } else { "" }
+    fields.push("    pub $field_name$suffix: $ty\n")
+    values.push("$pad$field_name$suffix: $read,\n")
+}
+
+priv fn emit_rest_list(shapes: std.json.Value, m: Member, mut src: RestSource) fails { Invalid } {
+    let (ty, projection) = match m.name {
+        "Versions" => ("ObjectVersion", "Key VersionId IsLatest LastModified ETag Size"),
+        "DeleteMarkers" => ("DeleteMarkerEntry", "Key VersionId IsLatest LastModified"),
+        "Parts" => ("Part", "PartNumber ETag Size LastModified"),
+        "Uploads" => ("MultipartUpload", "Key UploadId Initiated"),
+        _ => fail Invalid { detail: "unsupported S3 list ${m.name}" },
+    }
+    if m.traits.get_view("smithy.api#xmlFlattened").is_none() {
+        fail Invalid { detail: "expected flattened S3 list ${m.name}" }
+    }
+    let id = string_field(field(field(shapes, m.target)?, "member")?, "target")?
+    let name = s3_field(m)
+    let tag = s3_tag(m)?
+    let values = ""
+    src.extra.push("pub struct $ty {\n")
+    for field in s3_select(shapes, id, projection)? {
+        emit_rest_xml_scalar(shapes, field, "row", mut src.extra, mut values, "            ")?
+    }
+    src.extra.push("}\n\n")
+    src.output.push("    pub $name: Vec<$ty>\n")
+    src.records.push("\"$tag\"")
+    src.decode.push("    let $name: Vec<$ty> = []\n    for item in doc.records {\n        if item.tag != \"$tag\" { continue }\n")
+    src.decode.push("        let row = item.values.clone()\n        $name.push($ty {\n$values        })\n    }\n")
+    src.values.push("        $name,\n")
+}
+
+priv fn emit_rest_output(shapes: std.json.Value, m: Member, part: bool, mut src: RestSource) fails { Invalid } {
+    let name = s3_field(m)
+    let kind = s3_kind(shapes, m)?
+    if m.traits.get_view("smithy.api#httpHeader").is_some() {
+        let key = rest_binding(m.traits, "httpHeader")?
+        let base = "find_unique_header(resp.headers.view_of(), \"$key\")?"
+        let (ty, read) = match kind {
+            "string" if m.name == "ETag" && part => ("str", "$base ?? fail aws.Error.InvalidResponse { detail: \"missing ETag\" }"),
+            "string" | "timestamp" => ("Option<str>", base.clone()),
+            "long" => ("Option<u64>", "rest_length($base)?"),
+            "boolean" => ("Option<bool>", "rest_flag($base)?"),
+            _ => fail Invalid { detail: "unsupported S3 response header $name" },
+        }
+        src.output.push("    pub $name: $ty\n")
+        src.values.push("        $name: $read,\n")
+    } else if kind == "map" {
+        let prefix = rest_binding(m.traits, "httpPrefixHeaders")?
+        src.output.push("    pub $name: Map<str, str>\n")
+        src.values.push("        $name: rest_metadata(resp.headers, \"$prefix\")?,\n")
+    } else if kind == "structure" && m.traits.get_view("smithy.api#httpPayload").is_some() {
+        src.root = s3_tag(m)?
+        for field in s3_select(shapes, m.target, "ETag LastModified")? {
+            emit_rest_xml_scalar(shapes, field, "doc.values", mut src.output, mut src.values, "        ")?
+        }
+    } else if kind == "list" {
+        emit_rest_list(shapes, m, mut src)?
+    } else {
+        src.has_xml_scalars = true
+        emit_rest_xml_scalar(shapes, m, "doc.values", mut src.output, mut src.values, "        ")?
+    }
+}
+
+priv fn emit_s3(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
+    let name = op.name
+    let projection = s3_projection(name)?
+    let src = RestSource {}
+    let shape = field(shapes, "com.amazonaws.s3#$name")?
+    let http = field(field(shape, "traits")?, "smithy.api#http")?
+    let status = field(http, "code")?.as_u64() ?? fail Invalid { detail: "missing S3 HTTP success code" }
+    if status < 200 || status > 299 { fail Invalid { detail: "invalid S3 HTTP success code" } }
+    let method = rest_wire_name(op.method)?
+    let target = op.uri.split("?")
+    if target.len() > 2 { fail Invalid { detail: "unsupported S3 URI ${op.uri}" } }
+    let path = match target[0] {
+        "/{Bucket}/{Key+}" => r"/${input.bucket}/${input.key}",
+        "/{Bucket}" => r"/${input.bucket}",
+        _ => fail Invalid { detail: "unsupported S3 URI ${op.uri}" },
+    }
+    if target.len() == 2 {
+        let param = target[1].split("=")
+        if param.len() > 2 { fail Invalid { detail: "unsupported S3 query ${op.uri}" } }
+        let key = rest_wire_name(param[0])?
+        let value = if param.len() == 2 { rest_wire_name(param[1])? } else { "" }
+        src.prepare.push("    query.push(aws.Header { name: \"$key\", value: \"$value\" })\n")
+    }
+    for m in s3_select(shapes, op.input, projection.inputs)? { emit_rest_input(shapes, m, mut src)? }
+    let traits = field(field(shapes, op.output)?, "traits")?
+    if traits.get_view("smithy.api#xmlName").is_some() { src.root = rest_binding(traits, "xmlName")? }
+    for m in s3_select(shapes, op.output, projection.outputs)? { emit_rest_output(shapes, m, name == "UploadPart", mut src)? }
+    if src.root.is_empty() && (src.has_xml_scalars || !src.records.is_empty()) {
+        fail Invalid { detail: "missing S3 XML root on $name" }
+    }
+    if !src.root.is_empty() {
+        let tags = std.text.join(src.records, ", ")
+        src.decode = "    let doc = rest_document(resp, \"${src.root}\", [$tags])?\n${src.decode}"
+    }
+    if projection.outputs.contains("IsTruncated") {
+        let (first, second) = cursor_binding(op, shape)?
+        if first.is_empty() { fail Invalid { detail: "unsupported pagination on $name" } }
+        let before = if second.is_empty() { ".None" } else { "input.$second" }
+        let after = if second.is_empty() { ".None" } else { "out.next_$second" }
+        if !second.is_empty() {
+            src.prepare.push("    if $before.is_some() && input.$first.is_none() { fail aws.Error.Config { detail: \"missing S3 key marker\" } }\n")
+        }
+        src.finish.push("    rest_cursor(out.is_truncated, input.$first, $before, out.next_$first, $after)?\n")
+    }
+    let cap = if src.records.is_empty() { "DEFAULT_CONTROL_MAX_RESPONSE_BYTES" } else { "DEFAULT_XML_MAX_RESPONSE_BYTES" }
+    let code = "${src.extra}pub struct ${name}Input {\n${src.input}}\n\npub struct ${name}Output {\n${src.output}}\n\n"
+    code.push("priv fn op_${snake(name)}(input: ${name}Input) -> ${name}Output needs { aws.Transport } fails { aws.Error } {\n")
+    code.push("    let query: Vec<aws.Header> = []\n    let headers: Vec<aws.Header> = []\n${src.prepare}")
+    code.push("    let resp = aws.Transport.send(aws.Request {\n        service_name: SERVICE_NAME, method: \"$method\", path: \"$path\",\n")
+    code.push("        query, headers, ${src.payload}retryable: ${projection.retry}, max_response_bytes: $cap,\n    })?\n")
+    code.push("    rest_status(resp, $status)?\n${src.decode}    let out = ${name}Output {\n${src.values}    }\n${src.finish}    out\n}\n")
+    code
+}
