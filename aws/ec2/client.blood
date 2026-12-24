@@ -33,8 +33,14 @@ priv fn response_root(doc: aws.xmlcodec.Document, name: str) -> u64 fails { aws.
     doc.root(name, XML_NAMESPACE) ?? doc.root(name, "${XML_NAMESPACE}/")?
 }
 
+priv const RESPONSE_LIMIT: u64 = 8_388_608
+
+// Populated EC2 elements average more than 16 bytes, so real pages reach the
+// byte limit first. The element cap only bounds the index for dense input.
+priv const ELEMENT_LIMIT: u64 = RESPONSE_LIMIT / 16
+
 priv fn query_body(reply: aws.Response, action: str) -> aws.xmlcodec.Document fails { aws.Error } {
-    let limits = aws.xmlcodec.Limits { max_bytes: 8_388_608, max_depth: 64, max_elements: 200_000, max_attributes: 64 }
+    let limits = aws.xmlcodec.Limits { max_bytes: RESPONSE_LIMIT, max_depth: 64, max_elements: ELEMENT_LIMIT, max_attributes: 64 }
     if reply.status != 200 {
         let fallback = ("Unknown", "EC2 $action failed")
         let (code, message) = try {

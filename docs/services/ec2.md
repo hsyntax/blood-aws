@@ -23,6 +23,10 @@ Set `max_results` between 5 and 1,000 when listing without explicit instance
 IDs. Call `input.next_page(page)?` to forward `next_token` and keep filters
 unchanged. The client rejects an immediately repeated token. Each result
 has an `instance_id`. Fields such as `state` and `subnet_id` may be absent.
+An element that EC2 sends empty decodes to `.Some("")`.
+
+A response can hold up to 8 MiB and 524,288 XML elements. Lower
+`max_results` if a page of heavily tagged instances exceeds the byte limit.
 
 ## Launches
 
