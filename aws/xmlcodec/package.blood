@@ -1,0 +1,8 @@
+Package {
+    name: "aws.xmlcodec"
+    version: "0.2.0"
+    deps: [
+        Dep { name: "aws" }
+        Dep { name: "xml", source: .Blood }
+    ]
+}

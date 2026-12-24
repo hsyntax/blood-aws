@@ -1,0 +1,60 @@
+namespace aws.xmlcodec
+
+priv fn read_xml(raw: str, limits: Limits) -> Document fails { aws.Error } {
+    let bytes = std.bytes.of_str(raw)
+    parse(bytes.view_of(), limits)?
+}
+
+test "XML reader enforces byte, element, attribute and depth limits at their boundaries" {
+    let raw = "<r a='1' b='2'><c/><d/></r>"
+    let exact = Limits { max_bytes: raw.len(), max_depth: 2, max_elements: 3, max_attributes: 2 }
+    let doc = read_xml(raw, exact)?
+    assert doc.root("r", "")? == 0
+    for limits in [Limits { max_bytes: raw.len() - 1 }, Limits { max_depth: 1 },
+        Limits { max_elements: 2 }, Limits { max_attributes: 1 }] {
+        assert (try read_xml(raw, limits)) is .Err(.InvalidResponse { .. })
+    }
+}
+
+test "XML reader rejects malformed documents, entities and unbound namespaces" {
+    for raw in ["", "   ", "<r>", "<r/><r/>", "<r/>extra", "<r></R>", "<!DOCTYPE r><r/>",
+        "<r a='x' a='y'/>", "<r>&unknown;</r>", "<r>&#0;</r>", "<r>&invalid&amp;</r>",
+        "<r>&#xD800;</r>", "<r a='&bad;'/>", "<r>&</r>", "<r/><![CDATA[ ]]>",
+        "<r><x:y/></r>", "<r x:a='b'/>", "<r xmlns:x=''><x:y/></r>", "<r xmlns:xml='other'/>",
+        "<r xmlns:a='urn:test'><a:b:c/></r>", "<r><:child/></r>", "<r><child:/></r>"] {
+        assert (try read_xml(raw, Limits {})) is .Err(.InvalidResponse { .. })
+    }
+}
+
+test "XML reader resolves scoped names and returns repeated children in wire order" {
+    let raw = r#"<?xml version="1.0"?><r xmlns="urn:one"><item>a&amp;<![CDATA[b]]></item><item xmlns="urn:two">other</item><item xmlns="">empty namespace</item><group><item>nested</item></group><a:item xmlns:a="urn:one">c&#43;</a:item><item/></r>"#
+    let doc = read_xml(raw, Limits {})?
+    assert (try doc.root("r", "urn:two")) is .Err(.InvalidResponse { .. })
+    let root = doc.root("r", "urn:one")?
+    let items = doc.children(root, "item")?
+    assert items.len() == 3
+    assert doc.text(items[0])? == "a&b" && doc.text(items[1])? == "c+" && doc.text(items[2])? == ""
+    assert (try doc.optional(root, "item")) is .Err(.InvalidResponse { .. })
+    assert (try doc.text(root)) is .Err(.InvalidResponse { .. })
+    assert doc.required_text(doc.required(root, "group")?, "item")? == "nested"
+    assert doc.optional_text(root, "missing")?.is_none()
+    assert (try doc.required_text(root, "missing")) is .Err(.InvalidResponse { .. })
+    doc.clear()
+    assert (try doc.text(items[0])) is .Err(.InvalidResponse { .. })
+}
+
+test "XML reader rejects mixed content in a decoded structure and nested scalar tags" {
+    let doc = read_xml("<r><structure>bad<v/></structure><field><x/></field></r>", Limits {})?
+    let root = doc.root("r", "")?
+    assert (try doc.children(doc.required(root, "structure")?, "v")) is .Err(.InvalidResponse { .. })
+    assert (try doc.optional_text(root, "field")) is .Err(.InvalidResponse { .. })
+}
+
+test "AWS Query errors use only a direct error and a single code" {
+    let raw = "<ErrorResponse><Error><Future><Code>hidden</Code></Future><Code>Denied</Code></Error></ErrorResponse>"
+    let bytes = std.bytes.of_str(raw)
+    let (code, message) = query_error(bytes.view_of(), Limits {}, "")?
+    assert code == "Denied" && message.is_none()
+    let bad = std.bytes.of_str(raw.replace("</Error>", "<Code/></Error>"))
+    assert (try query_error(bad.view_of(), Limits {}, "")) is .Err(.InvalidResponse { .. })
+}

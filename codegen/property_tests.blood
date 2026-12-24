@@ -1,7 +1,7 @@
 namespace codegen
 
-// Exercise the complete operation emitter on small models. Number the
-// members with single digits so numeric order is also lexicographic order.
+// Exercise the complete operation emitter on small models, varying the
+// XML names independently of the stable public projection.
 priv fn identity_shapes(fields: Vec<str>) -> str {
     let rows = std.text.join(fields, ",")
     let template = r##"{
@@ -20,11 +20,11 @@ test "property: Query generation is stable across member permutations and reject
     let members_json: Vec<str> = []
     let fields = ""
     let decode = ""
-    for i in 0..(2 + t.pick(8)) {
-        let suffix = t.pick(10000)
-        members_json.push("\"Field${i}Id$suffix\":{\"target\":\"Text\"}")
-        fields.push("    pub field${i}_id$suffix: str\n")
-        decode.push("        field${i}_id$suffix: required_value(values, \"Field${i}Id$suffix\")?,\n")
+    for name in ["Account", "Arn", "UserId"] {
+        let tag = "wire-$name-${t.pick(10000)}"
+        members_json.push("\"$name\":{\"target\":\"Text\",\"traits\":{\"smithy.api#xmlName\":\"$tag\"}}")
+        fields.push("    pub ${snake(name)}: str\n")
+        decode.push("        ${snake(name)}: doc.required_text(node, \"$tag\")?,\n")
     }
     let shapes = std.json.Value.parse(identity_shapes(members_json))?
     let code = generate(shapes, op)?
@@ -40,8 +40,8 @@ test "property: Query generation is stable across member permutations and reject
     let selected = shuffled[t.pick(shuffled.len())]
     for mutation in [
         selected.replace("Text", "Missing"),
-        selected.replace("\"target\"", r##""traits":{"smithy.api#xmlName":"Renamed"},"target""##),
-        selected.replace("Field", "bad-name"),
+        selected.replace("xmlName", "xmlAttribute"),
+        selected.replace("wire-", "../invalid/"),
     ] {
         let changed = std.json.Value.parse(source.replace(selected, mutation))?
         assert (try generate(changed, op)) is .Err(Invalid { .. })

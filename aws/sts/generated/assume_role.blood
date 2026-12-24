@@ -36,11 +36,14 @@ priv fn op_assume_role(input: AssumeRoleInput) -> AssumeRoleOutput needs { aws.T
     if input.policy is .Some(v) { role_param(mut body, "Policy", v, 1, 2048)? }
     if input.serial_number is .Some(v) { role_param(mut body, "SerialNumber", v, 9, 256)? }
     if input.token_code is .Some(v) { role_param(mut body, "TokenCode", v, 6, 6)? }
-    let values = send_query("AssumeRole", body, .SigV4, input.replay_policy())?
+    let doc = send_query("AssumeRole", body, .SigV4, input.replay_policy())?
+    defer doc.clear()
+    let root = doc.root("AssumeRoleResponse", XML_NAMESPACE)?
+    let node = doc.required(root, "AssumeRoleResult")?
     AssumeRoleOutput {
-        credentials: decode_credentials(values)?,
-        assumed_role_user: decode_assumed_role_user(values)?,
-        source_identity: values.lookup("SourceIdentity"),
+        credentials: decode_credentials(doc, doc.required(node, "Credentials")?)?,
+        assumed_role_user: if doc.optional(node, "AssumedRoleUser")? is .Some(child) { .Some(decode_assumed_role_user(doc, child)?) } else { .None },
+        source_identity: doc.optional_text(node, "SourceIdentity")?,
     }
 }
 

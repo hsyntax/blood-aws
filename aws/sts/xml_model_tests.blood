@@ -1,0 +1,59 @@
+namespace sts
+
+// Exercise namespace scope restoration and duplicate detection in both
+// generated role decoders. A sibling can temporarily rebind the prefix, or
+// contain a modeled token deeper in the tree. Neither supplies a credential.
+@derive(Copy)
+priv struct TokenScopeModel {}
+
+impl verify.Named<str> for TokenScopeModel {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+impl verify.Model<str, str> for TokenScopeModel {
+    fn init(_m: Self, mut out: Vec<str>) { out.push("") }
+
+    fn actions(_m: Self, history: str, mut out: Vec<str>) {
+        if history.len() < 3 {
+            for a in ["T", "F", "N", "E"] { out.push(a.clone()) }
+        }
+    }
+
+    fn step(_m: Self, history: str, a: str) -> Option<str> { .Some("$history$a") }
+}
+
+test "model: STS XML accepts exactly one direct session token in scope" {
+    let spec = verify.spec<TokenScopeModel, str, str>(TokenScopeModel {})
+    let graph = spec.explore(.{ name: "STS credential namespace scope" })
+    let accepted: u64 = 0
+    let rejected: u64 = 0
+    for i in 0..graph.states_len() {
+        let history = graph.get_cloned(i) ?? continue
+        if history.len() != 3 { continue }
+        let tokens = ""
+        let count: u64 = 0
+        for action in history.chars() {
+            match action {
+                'T' => {
+                    tokens.push("<s:SessionToken>session-secret</s:SessionToken>")
+                    count += 1
+                },
+                'F' => tokens.push("<s:SessionToken xmlns:s=\"urn:other\">foreign-secret</s:SessionToken>"),
+                'N' => tokens.push("<Future xmlns:s=\"urn:other\"><SessionToken>nested-secret</SessionToken></Future>"),
+                _ => tokens.push("<s:SessionToken xmlns:s=\"urn:other\"/>"),
+            }
+        }
+        let fields = ROLE_FIELDS.replace("<SessionToken>ab&amp;c=</SessionToken>", tokens)
+        let credentials = "<Credentials>$fields</Credentials>"
+        for web in [false, true] {
+            if count == 1 {
+                assert xml_session(web, credentials)?.session_token == "session-secret"
+                accepted += 1
+            } else {
+                reject_xml_session(web, credentials)
+                rejected += 1
+            }
+        }
+    }
+    assert accepted == 54 && rejected == 74
+}

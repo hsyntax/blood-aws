@@ -1,0 +1,127 @@
+namespace sts
+
+// Independent of the generated constant so namespace drift breaks these fixtures.
+priv const STS_URI: str = "https://sts.amazonaws.com/doc/2011-06-15/"
+
+priv fn xml_identity(body: str) -> GetCallerIdentityOutput fails { aws.Error } {
+    provide { aws.mock.Backend([aws.mock.text(200, body)]), Live() } {
+        Client.get_caller_identity(GetCallerIdentityInput {})?
+    }
+}
+
+test "STS XML binds expanded names and rejects malformed qualified envelopes" {
+    let root = "<s:GetCallerIdentityResponse xmlns:s=\"$STS_URI\" xmlns:t=\"$STS_URI\" xmlns:x=\"urn:other\">"
+    let fields = "<x:Account>wrong</x:Account><t:Account>right</t:Account><s:Arn>arn</s:Arn><t:UserId>a<![CDATA[<&]]>b</t:UserId>"
+    let result = "<s:GetCallerIdentityResult>$fields</s:GetCallerIdentityResult>"
+    let body = "$root$result</s:GetCallerIdentityResponse>"
+    let caller = xml_identity(body)?
+    assert caller.account == "right" && caller.user_id == "a<&b"
+    for bad in [
+        body.replace("s:GetCallerIdentityResponse", "s:AssumeRoleResponse"),
+        body.replace("s:GetCallerIdentityResult", "x:GetCallerIdentityResult"),
+        body.replace("s:GetCallerIdentityResponse", "x:GetCallerIdentityResponse"),
+        body.replace("t:Account", "undeclared:Account"),
+        body.replace("</t:Account>", "</s:Account>"),
+        body.replace("<t:Account>right</t:Account>", ""),
+        body.replace("x:Account", "s:Account"),
+        body.replace(result, "$result$result"),
+        body.replace("a<![CDATA[<&]]>b", "bad&unknown;"),
+        "$body$body",
+    ] {
+        assert (try xml_identity(bad)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+}
+
+priv fn xml_session(web: bool, fields: str) -> Credentials fails { aws.Error } {
+    let action = if web { "AssumeRoleWithWebIdentity" } else { "AssumeRole" }
+    let root = "<${action}Response xmlns=\"$STS_URI\" xmlns:s=\"$STS_URI\">"
+    let body = "$root<${action}Result>$fields</${action}Result></${action}Response>"
+    provide { aws.mock.Backend([aws.mock.text(200, body)]), Live() } {
+        if web {
+            let out = Client.assume_role_with_web_identity(AssumeRoleWithWebIdentityInput {
+                role_arn: TEST_ROLE, role_session_name: "test", web_identity_token: "request-secret",
+            })?
+            return move out.credentials
+        }
+        let out = Client.assume_role(AssumeRoleInput { role_arn: TEST_ROLE, role_session_name: "test" })?
+        move out.credentials
+    }
+}
+
+priv fn reject_xml_session(web: bool, fields: str) {
+    let result = try xml_session(web, fields)
+    assert result is .Err(.InvalidResponse { detail }) && !detail.contains("secret") && !detail.contains("ab&c=")
+}
+
+test "STS XML validates credentials and optional structures without exposing rejected secrets" {
+    let valid = "<Credentials>$ROLE_FIELDS</Credentials>"
+    let user = "<AssumedRoleUser><Arn>a</Arn><AssumedRoleId>u</AssumedRoleId></AssumedRoleUser>"
+    for web in [false, true] {
+        for fields in [
+            valid.replace("abc+def/ghi", "invalid&#10;secret"),
+            valid.replace("ab&amp;c=", "invalid&#13;secret"),
+            valid.replace("ASIA0123456789ABCDEF", "invalid/secret"),
+            valid.replace("2030-01-01T00:00:00.125Z", "secret"),
+            "$valid$user$user",
+            "$valid<AssumedRoleUser><Arn>secret</Arn></AssumedRoleUser>",
+            "$valid<SourceIdentity>one</SourceIdentity><SourceIdentity>two</SourceIdentity>",
+        ] {
+            reject_xml_session(web, fields)
+        }
+    }
+    reject_xml_session(true, "$valid<Audience>one</Audience><s:Audience>two</s:Audience>")
+}
+
+test "STS XML binds only direct error codes and redacts role error messages" {
+    let root = "<e:ErrorResponse xmlns:e=\"$STS_URI\" xmlns:x=\"urn:other\">"
+    let extension = "<x:Code>foreign-secret</x:Code><e:Future><e:Code>nested-secret</e:Code></e:Future>"
+    let code = "<e:Code>InvalidIdentityToken</e:Code>"
+    let body = "$root<e:Error>$extension$code<e:Message>request-secret</e:Message></e:Error></e:ErrorResponse>"
+    let input = AssumeRoleWithWebIdentityInput {
+        role_arn: TEST_ROLE, role_session_name: "test", web_identity_token: "request-secret",
+    }
+    provide { aws.mock.Backend([
+        aws.mock.text(400, body),
+        aws.mock.text(400, body.replace(code, "")),
+        aws.mock.text(400, body.replace(code, "$code$code")),
+    ]), Live() } {
+        for expected in ["InvalidIdentityToken", "Unknown", "Unknown"] {
+            let result = try Client.assume_role_with_web_identity(input)
+            assert result is .Err(.Service { status: 400, code, message }) && code == expected && !message.contains("secret")
+        }
+    }
+}
+
+test "property: STS XML each credential member must appear exactly once at the modeled path" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let web = t.pick(2) == 0
+    let tags = ["AccessKeyId", "SecretAccessKey", "SessionToken", "Expiration"]
+    let values = ["ASIA0123456789ABCDEF", "test-secret", "token-secret", "2030-01-01T00:00:00.125Z"]
+    let selected = t.pick(tags.len())
+    let offset = t.pick(tags.len())
+    let before = "<Credentials>"
+    let after = ""
+    let member = ""
+    for i in 0..tags.len() {
+        let index = (i + offset) % tags.len()
+        let name = tags[index]
+        let value = values[index]
+        let label = if t.pick(2) == 0 { "s:$name" } else { name.clone() }
+        let element = "<$label>$value</$label>"
+        if index == selected {
+            member = element.clone()
+            before.push("<Extension>$element</Extension><Credentials.$name>$value</Credentials.$name>")
+        } else if member.is_empty() {
+            before.push(element)
+        } else {
+            after.push(element)
+        }
+    }
+    after.push("</Credentials>")
+    let creds = xml_session(web, "$before$member$after")?
+    assert creds.access_key_id == values[0] && creds.secret_access_key == values[1]
+    assert creds.session_token == values[2] && creds.expiration == std.time.parse_rfc3339(values[3])?
+    // The unknown wrapper keeps the missing member's value in the payload.
+    reject_xml_session(web, "$before$after")
+    reject_xml_session(web, "$before$member$member$after")
+}

@@ -1,0 +1,159 @@
+namespace aws.xmlcodec
+
+/// Independent limits cap both input and the size of the element index.
+/// A caller can use a smaller response budget than the transport.
+@derive(Copy)
+pub struct Limits {
+    pub max_bytes: u64 = 65_536
+    pub max_depth: u64 = 16
+    pub max_elements: u64 = 4096
+    pub max_attributes: u64 = 32
+}
+
+priv struct Binding {
+    prefix: str
+    uri: str
+}
+
+priv struct Frame {
+    index: u64
+    qualified: str
+    bindings_before: u64
+}
+
+priv const XML_URI: str = "http://www.w3.org/XML/1998/namespace"
+
+// The scanner deliberately preserves malformed entities verbatim. AWS
+// response fields must not accept those as plausible credential bytes.
+priv fn check_entities(raw: [u8]) fails { aws.Error } {
+    let i: u64 = 0
+    while i < raw.len {
+        if raw[i] == '&' {
+            let start = i
+            i += 1
+            while i < raw.len && raw[i] != ';' {
+                if raw[i] == '&' { fail invalid() }
+                i += 1
+            }
+            if i == raw.len || xml.decode(raw[start..(i + 1)]).len() >= i + 1 - start { fail invalid() }
+        }
+        i += 1
+    }
+}
+
+priv fn check_name(qualified: str, prefix: str, local: str) fails { aws.Error } {
+    if local.is_empty() || prefix.contains(":") || local.contains(":") || qualified.starts_with(":") { fail invalid() }
+    if !prefix.is_empty() {
+        let b = local.byte(0)
+        if b == '-' || b == '.' || (b >= '0' && b <= '9') { fail invalid() }
+    }
+}
+
+priv fn bind_attributes(mut bindings: Vec<Binding>, token: xml.Token, buf: [u8]) fails { aws.Error } {
+    let attrs = token.attrs(buf)
+    loop {
+        let attr = attrs.next(buf) ?? break
+        let qname = xml.decode(attr.qualified(buf))
+        let prefix = xml.decode(attr.prefix(buf))
+        let local = xml.decode(attr.local(buf))
+        check_name(qname, prefix, local)?
+        check_entities(attr.raw_value(buf))?
+        if qname != "xmlns" && prefix != "xmlns" { continue }
+        let name = if prefix == "xmlns" { local.clone() } else { "" }
+        let uri = attr.value(buf)
+        if name == "xmlns" || uri == "http://www.w3.org/2000/xmlns/" ||
+            (name == "xml") != (uri == XML_URI) || (!name.is_empty() && uri.is_empty()) {
+            fail invalid()
+        }
+        bindings.push(Binding { prefix: name, uri })
+    }
+    // An attribute can use a namespace declared later on this same tag.
+    attrs = token.attrs(buf)
+    loop {
+        let attr = attrs.next(buf) ?? break
+        let prefix = xml.decode(attr.prefix(buf))
+        if !prefix.is_empty() && prefix != "xmlns" { let _ = resolve(bindings, prefix)? }
+    }
+}
+
+priv fn resolve(bindings: Vec<Binding>, prefix: str) -> u64 fails { aws.Error } {
+    let i = bindings.len()
+    while i > 0 {
+        i -= 1
+        if bindings[i].prefix == prefix { return i }
+    }
+    fail invalid()
+}
+
+priv fn scan(mut doc: Document, bytes: [u8], limits: Limits) fails { aws.Error } {
+    if bytes.len == 0 || bytes.len > limits.max_bytes { fail invalid() }
+    let scanner = xml.Scanner.with_options(xml.Options {
+        max_buffer_bytes: limits.max_bytes, max_token_bytes: limits.max_bytes,
+        max_attributes: limits.max_attributes, reject_duplicate_attrs: true,
+    })
+    scanner.try_push(bytes) catch { _ => fail invalid() }
+    scanner.finish()
+    let stack: Vec<Frame> = []
+    let bindings: Vec<Binding> = [Binding { prefix: "", uri: "" }, Binding { prefix: "xml", uri: XML_URI }]
+    loop {
+        let step = scanner.next() ?? fail invalid()
+        if step is .Eof { break }
+        let .Token { token } = step else { fail invalid() }
+        let buf = scanner.buffer()
+        if token.kind is .Declaration { fail invalid() }
+        if token.kind is .Text || token.kind is .Cdata {
+            let raw = token.content(buf)
+            if stack.is_empty() {
+                if token.kind is .Cdata { fail invalid() }
+                for i in 0..raw.len {
+                    if raw[i] != ' ' && raw[i] != '\t' && raw[i] != '\n' && raw[i] != '\r' { fail invalid() }
+                }
+                continue
+            }
+            let index = stack[stack.len() - 1].index
+            if token.kind is .Text { check_entities(raw)? }
+            let value = if token.kind is .Text { xml.decode(raw) }
+                else { std.text.from_utf8_slice(raw) ?? fail invalid() }
+            defer std.text.zeroize(mut value)
+            doc.elements[index].value.push(value)
+        } else if token.kind is .StartTag || token.kind is .EmptyTag {
+            let index = doc.elements.len()
+            if stack.len() >= limits.max_depth || index >= limits.max_elements ||
+                (stack.is_empty() && index != 0) { fail invalid() }
+            let qualified = xml.decode(token.qualified(buf))
+            let prefix = xml.decode(token.prefix(buf))
+            let name = xml.decode(token.local(buf))
+            check_name(qualified, prefix, name)?
+            let before = bindings.len()
+            bind_attributes(mut bindings, token, buf)?
+            let binding = resolve(bindings, prefix)?
+            if stack.is_empty() {
+                doc.root_uri = bindings[binding].uri.clone()
+            } else {
+                let parent = stack[stack.len() - 1].index
+                doc.elements[parent].children.push(index)
+            }
+            let same_namespace = bindings[binding].uri == doc.root_uri
+            doc.elements.push(Element { name, same_namespace })
+            if token.kind is .StartTag {
+                stack.push(Frame { index, qualified, bindings_before: before })
+            } else { bindings.truncate(before) }
+        } else if token.kind is .EndTag {
+            let frame = stack.pop() ?? fail invalid()
+            if frame.qualified != xml.decode(token.qualified(buf)) { fail invalid() }
+            bindings.truncate(frame.bindings_before)
+        }
+    }
+    if !stack.is_empty() || doc.elements.is_empty() { fail invalid() }
+}
+
+pub fn parse(bytes: [u8], limits: Limits) -> Document fails { aws.Error } {
+    let doc = Document {}
+    scan(mut doc, bytes, limits) catch {
+        e => {
+            doc.clear()
+            fail e
+        },
+    }
+    doc
+}

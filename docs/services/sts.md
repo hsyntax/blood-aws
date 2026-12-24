@@ -7,6 +7,13 @@
 operation returns the caller's account ID, ARN and user ID. It uses the
 regional STS endpoint and AWS Query protocol.
 
+The [generated decoders](../codegen.md#generated-xml-response-decoders)
+accept the modeled STS namespace with any bound prefix or a default
+namespace. They also accept namespace-free responses for compatible
+endpoints and mocks. A field must be a direct child in the root namespace.
+Missing required fields, duplicate scalar fields and malformed successful
+responses raise `aws.Error.InvalidResponse`.
+
 ```blood
 priv fn account() -> str needs { sts.Client } fails { aws.Error } {
     let caller = sts.Client.get_caller_identity(sts.GetCallerIdentityInput {})?

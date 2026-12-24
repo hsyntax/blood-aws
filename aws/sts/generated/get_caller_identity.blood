@@ -14,11 +14,14 @@ pub struct GetCallerIdentityOutput {
 }
 
 priv fn op_get_caller_identity(input: GetCallerIdentityInput) -> GetCallerIdentityOutput needs { aws.Transport } fails { aws.Error } {
-    let values = query("GetCallerIdentity", "2011-06-15", input.replay_policy())?
+    let doc = query("GetCallerIdentity", "2011-06-15", input.replay_policy())?
+    defer doc.clear()
+    let root = doc.root("GetCallerIdentityResponse", XML_NAMESPACE)?
+    let node = doc.required(root, "GetCallerIdentityResult")?
     GetCallerIdentityOutput {
-        account: required_value(values, "Account")?,
-        arn: required_value(values, "Arn")?,
-        user_id: required_value(values, "UserId")?,
+        account: doc.required_text(node, "Account")?,
+        arn: doc.required_text(node, "Arn")?,
+        user_id: doc.required_text(node, "UserId")?,
     }
 }
 

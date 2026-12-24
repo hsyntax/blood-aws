@@ -1,94 +1,8 @@
 namespace sts
 
-priv fn required_value(values: Map<str, str>, name: str) -> str fails { aws.Error } {
-    let value = values.get(name) ?? ""
-    if value.is_empty() { fail aws.Error.InvalidResponse { detail: "missing STS $name" } }
-    value
-}
+priv const RESPONSE_LIMIT: u64 = 65_536
 
-// Only read modeled paths. In particular, neither ResponseMetadata nor
-// an unknown wrapper can supply a credential, even via a dotted XML name.
-priv fn scalar_key(stack: Vec<str>, result: str, name: str) -> Option<str> {
-    if stack.len() < 2 || stack[1] != result { return .None }
-    if stack.len() == 2 {
-        if result == "Error" {
-            if name == "Code" || name == "Message" { return .Some(name.clone()) }
-        } else if result == "GetCallerIdentityResult" {
-            if name == "Account" || name == "UserId" || name == "Arn" { return .Some(name.clone()) }
-        } else if name == "SourceIdentity" || name == "SubjectFromWebIdentityToken" || name == "Provider" || name == "Audience" {
-            return .Some(name.clone())
-        }
-    }
-    if stack.len() == 3 && stack[2] == "Credentials" {
-        if name == "AccessKeyId" || name == "SecretAccessKey" || name == "SessionToken" || name == "Expiration" {
-            return .Some("Credentials.$name")
-        }
-    }
-    if stack.len() == 3 && stack[2] == "AssumedRoleUser" && (name == "Arn" || name == "AssumedRoleId") {
-        return .Some("AssumedRoleUser.$name")
-    }
-    .None
-}
-
-priv fn parse_fields(body: Vec<u8>, root: str, result: str) -> Map<str, str> fails { aws.Error } {
-    let invalid = aws.Error.InvalidResponse { detail: "invalid STS XML" }
-    let scanner = xml.Scanner.with_options(xml.Options { max_buffer_bytes: 65536, reject_duplicate_attrs: true })
-    scanner.try_push(body.view_of()) catch { _ => fail invalid }
-    scanner.finish()
-    let fields: Map<str, str> = Map.new()
-    let stack: Vec<str> = []
-    let seen = false
-    let found = false
-    let key: Option<str> = .None
-    let value = ""
-    loop {
-        let step = scanner.next() ?? fail invalid
-        if step is .Eof { break }
-        let .Token { token } = step else { fail invalid }
-        let buf = scanner.buffer()
-        if token.kind is .Declaration { fail invalid }
-        if token.kind is .Text || token.kind is .Cdata {
-            let text = if token.kind is .Text { xml.decode(token.content(buf)) }
-                else { std.text.from_utf8_slice(token.content(buf)) ?? fail invalid }
-            let container = stack.len() <= 1 || (stack.len() == 2 && stack[1] == result) ||
-                (stack.len() == 3 && stack[1] == result && (stack[2] == "Credentials" || stack[2] == "AssumedRoleUser"))
-            if container && !text.trim().is_empty() { fail invalid }
-            if key.is_some() { value.push(text) }
-        } else if token.kind is .StartTag || token.kind is .EmptyTag {
-            if key.is_some() || stack.len() >= 16 { fail invalid }
-            let name = xml.decode(token.local(buf))
-            if stack.is_empty() {
-                if seen || name != root { fail invalid }
-                seen = true
-            }
-            if stack.len() == 1 && name == result {
-                if found { fail invalid }
-                found = true
-            }
-            if stack.len() == 2 && stack[1] == result && (name == "Credentials" || name == "AssumedRoleUser") {
-                if fields.contains(name) { fail invalid }
-                fields.insert(name.clone(), "")
-            }
-            if scalar_key(stack, result, name) is .Some(field) {
-                if fields.contains(field) { fail invalid }
-                if token.kind is .EmptyTag { fields.insert(field.clone(), "") }
-                else { key = .Some(field.clone()) }
-            }
-            if token.kind is .StartTag { stack.push(name) }
-        } else if token.kind is .EndTag {
-            let name = stack.pop() ?? fail invalid
-            if name != xml.decode(token.local(buf)) { fail invalid }
-            if key is .Some(field) {
-                fields.insert(field.clone(), std.mem.take(mut value))
-                key = .None
-            }
-        }
-    }
-    if !found || !stack.is_empty() { fail invalid }
-    fields
-}
-
-priv fn query(action: str, version: str, replay: aws.ReplayPolicy) -> Map<str, str> needs { aws.Transport } fails { aws.Error } {
+priv fn query(action: str, version: str, replay: aws.ReplayPolicy) -> aws.xmlcodec.Document needs { aws.Transport } fails { aws.Error } {
     send_query(action, "Action=$action&Version=$version", .SigV4, replay)?
 }
 
@@ -105,23 +19,24 @@ priv fn role_error_code(code: str, body: str) -> str {
 }
 
 priv fn send_query(action: str, body: str, auth: aws.RequestAuth, replay: aws.ReplayPolicy)
-    -> Map<str, str> needs { aws.Transport } fails { aws.Error } {
+    -> aws.xmlcodec.Document needs { aws.Transport } fails { aws.Error } {
     let req = aws.Request {
-        service_name: "sts", method: "POST", auth, retryable: replay.allows_retry(), max_response_bytes: 65536,
+        service_name: "sts", method: "POST", auth, retryable: replay.allows_retry(), max_response_bytes: RESPONSE_LIMIT,
         headers: [aws.Header { name: "content-type", value: "application/x-www-form-urlencoded" }],
         body: std.bytes.of_str(body),
     }
     defer req.body.zeroize()
     let response = aws.Transport.send(req)?
     defer response.body.zeroize()
+    let limits = aws.xmlcodec.Limits { max_bytes: RESPONSE_LIMIT }
     if response.status != 200 {
-        let fields = parse_fields(response.body, "ErrorResponse", "Error") ?? Map.new()
-        // Validation messages may echo web tokens, MFA codes or a session policy.
-        let code = fields.get("Code") ?? "Unknown"
+        let (code, message) = aws.xmlcodec.query_error(response.body.view_of(), limits, XML_NAMESPACE)
+            ?? ("Unknown", .None)
         if action == "GetCallerIdentity" {
-            fail aws.Error.Service { status: response.status, code, message: fields.get("Message") ?? "STS request failed" }
+            fail aws.Error.Service { status: response.status, code, message: message ?? "STS request failed" }
         }
+        // Validation messages may echo web tokens, MFA codes or a session policy.
         fail aws.Error.Service { status: response.status, code: role_error_code(code, body), message: "STS role request failed" }
     }
-    parse_fields(response.body, "${action}Response", "${action}Result")?
+    aws.xmlcodec.parse(response.body.view_of(), limits)?
 }

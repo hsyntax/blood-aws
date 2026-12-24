@@ -1,0 +1,77 @@
+namespace codegen
+
+priv fn fixture_fields(shapes: std.json.Value) -> XmlFields fails { Invalid } {
+    xml_fields(shapes, "Owner", members(shapes, "Owner")?, [], [], "member")?
+}
+
+test "XML projections distinguish wrapped rows, flattened lists and optional scalars" {
+    let source = r##"{
+        "Owner":{"type":"structure","members":{
+            "Rows":{"target":"Rows","traits":{"smithy.api#xmlName":"rows"}},
+            "Tags":{"target":"Tags","traits":{"smithy.api#xmlFlattened":{},"smithy.api#xmlName":"Tag"}},
+            "Ends":{"target":"Date"}
+        }},
+        "Rows":{"type":"list","member":{"target":"Record","traits":{"smithy.api#xmlName":"item"}}},
+        "Tags":{"type":"list","member":{"target":"Text"}},
+        "Record":{"type":"structure","members":{}},
+        "Text":{"type":"string"},
+        "Date":{"type":"timestamp"}
+    }"##
+    let src = fixture_fields(std.json.Value.parse(source)?)?
+    assert src.declarations.contains("rows: Option<Vec<Record>>") && src.declarations.contains("tags: Option<Vec<str>>")
+    assert src.values.contains("doc.optional(node, \"rows\")?") && src.values.contains("doc.children(wrapper, \"item\")?")
+    assert src.values.contains("decode_record(doc, item)?") && src.values.contains("doc.children(node, \"Tag\")?")
+    assert src.values.contains("doc.timestamp(node, \"Ends\")?") && src.values.contains("doc.text(item)?")
+    for changed in [
+        source.replace("Tag\"", "rows\""),
+        source.replace("xmlFlattened", "xmlAttribute"),
+        source.replace("xmlFlattened", "xmlNamespace"),
+        source.replace("xmlFlattened", "sparse"),
+        source.replace("timestamp", "integer"),
+    ] {
+        assert (try fixture_fields(std.json.Value.parse(changed)?)) is .Err(Invalid { .. })
+    }
+}
+
+test "XML sensitivity overrides apply to unmarked tokens and enclosing structures" {
+    let source = r##"{"Owner":{"type":"structure","members":{"Token":{"target":"Text"}}},"Text":{"type":"string"}}"##
+    let shapes = std.json.Value.parse(source)?
+    let fields = members(shapes, "Owner")?
+    assert xml_struct("Public", fixture_fields(std.json.Value.parse(source)?)?, true).contains("Show")
+    let secret = xml_fields(shapes, "Owner", fields, [], ["Token"], "member")?
+    assert !xml_struct("Hidden", secret, true).contains("Show")
+    for marker in ["string", "structure"] {
+        let binding = source.replace("\"$marker\"", "\"$marker\",\"traits\":{\"smithy.api#sensitive\":{}}")
+        assert !xml_struct("Hidden", fixture_fields(std.json.Value.parse(binding)?)?, true).contains("Show")
+    }
+}
+
+test "STS nested credential fields and validation hooks are projected from Smithy" {
+    let source = r##"{
+        "com.amazonaws.sts#Credentials":{"type":"structure","members":{
+            "AccessKeyId":{"target":"Text","traits":{"smithy.api#required":{}}},
+            "SessionToken":{"target":"Text","traits":{"smithy.api#required":{},"smithy.api#xmlName":"token"}},
+            "SecretAccessKey":{"target":"Secret","traits":{"smithy.api#required":{}}},
+            "Expiration":{"target":"Date","traits":{"smithy.api#required":{}}}
+        }},
+        "Text":{"type":"string"},
+        "Secret":{"type":"string","traits":{"smithy.api#sensitive":{}}},
+        "Date":{"type":"timestamp"}
+    }"##
+    let code = sts_nested(std.json.Value.parse(source)?, "Credentials")?
+    assert code.contains("doc.required_text(node, \"token\")?")
+    assert code.contains("doc.timestamp(node, \"Expiration\")?") && !code.contains("Show")
+    assert code.contains("validate_credentials(move value)?")
+    for model in [
+        source.replace("required", "documentation"),
+        source.replace("sensitive", "documentation"),
+        source.replace("sensitive\":{}", "sensitive\":false"),
+        source.replace("timestamp", "string"),
+        source.replace("\"token\"", "\"Expiration\""),
+        source.replace("\"timestamp\"", r##""timestamp","traits":{"smithy.api#timestampFormat":"epoch-seconds"}"##),
+        source.replace("\"structure\"", r##""structure","traits":{"smithy.api#xmlName":"nested"}"##),
+        source.replace("\"structure\"", r##""structure","traits":{"smithy.api#xmlNamespace":{"uri":"other"}}"##),
+    ] {
+        assert (try sts_nested(std.json.Value.parse(model)?, "Credentials")) is .Err(Invalid { .. })
+    }
+}
