@@ -43,7 +43,7 @@ priv fn submit_core_operation(op: str) -> bool
     writes.insert("demo", [.Delete { key: key.clone() }])
     match op {
         "GetItem" => dynamodb.Client.get_item(dynamodb.GetItemInput {
-            table_name: "demo", key: key.clone(), consistent_read: true, projection_expression: .Some(""),
+            table_name: "demo", key: key.clone(), consistent_read: true,
         })? == dynamodb.GetItemOutput { item: .Some(key) },
         "PutItem" => dynamodb.Client.put_item(dynamodb.PutItemInput {
             table_name: "demo", item: key.clone(), return_values: .Some(.AllOld),

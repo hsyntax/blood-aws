@@ -35,10 +35,10 @@ priv fn encode_query_input(input: QueryInput) -> Vec<u8> fails { aws.Error } {
     let w = std.json.Writer.new()
     w.begin_object()
     w.field_str("TableName", input.table_name)
-    if input.index_name is .Some(v) && !v.is_empty() { w.field_str("IndexName", v) }
-    if input.key_condition_expression is .Some(v) && !v.is_empty() { w.field_str("KeyConditionExpression", v) }
-    if input.filter_expression is .Some(v) && !v.is_empty() { w.field_str("FilterExpression", v) }
-    if input.projection_expression is .Some(v) && !v.is_empty() { w.field_str("ProjectionExpression", v) }
+    write_nonblank(mut w, "IndexName", "index_name", input.index_name)?
+    write_nonblank(mut w, "KeyConditionExpression", "key_condition_expression", input.key_condition_expression)?
+    write_nonblank(mut w, "FilterExpression", "filter_expression", input.filter_expression)?
+    write_nonblank(mut w, "ProjectionExpression", "projection_expression", input.projection_expression)?
     if input.expression_attribute_names.len() > 0 { w.key("ExpressionAttributeNames"); write_str_map(mut w, input.expression_attribute_names) }
     if input.expression_attribute_values.len() > 0 { w.key("ExpressionAttributeValues"); write_attr_map(mut w, input.expression_attribute_values, 0)? }
     if input.consistent_read { w.field_bool("ConsistentRead", true) }

@@ -248,9 +248,7 @@ priv fn write_transact_get_item(mut w: std.json.Writer, item: TransactGetItem, i
     w.field_str("TableName", item.table_name)
     w.key("Key")
     write_attr_map(mut w, item.key, 0)?
-    if item.projection_expression is .Some(pe) && pe.len() > 0 {
-        w.field_str("ProjectionExpression", pe)
-    }
+    write_nonblank(mut w, "ProjectionExpression", "projection_expression", item.projection_expression)?
     if item.expression_attribute_names.len() > 0 {
         w.key("ExpressionAttributeNames")
         write_str_map(mut w, item.expression_attribute_names)
@@ -280,13 +278,14 @@ priv fn decode_item_responses(doc: std.json.Value, field: str, expected_count: u
     responses
 }
 
-// Only an absent expression authorizes an unconditional write.
-priv fn write_condition_expression(mut w: std.json.Writer, condition: Option<str>) fails { aws.Error } {
-    let .Some(expr) = condition else { return }
-    if expr.trim().is_empty() {
-        fail aws.Error.Config { detail: "condition_expression cannot be blank when set" }
+// Only an absent option may be left out. Dropping a blank one would widen the
+// request: an unconditional write, an unfiltered read or a base table scan.
+priv fn write_nonblank(mut w: std.json.Writer, wire: str, name: str, value: Option<str>) fails { aws.Error } {
+    let .Some(text) = value else { return }
+    if text.trim().is_empty() {
+        fail aws.Error.Config { detail: "$name cannot be blank when set" }
     }
-    w.field_str("ConditionExpression", expr)
+    w.field_str(wire, text)
 }
 
 priv fn write_transact_write_item(mut w: std.json.Writer, item: TransactWriteItem, idx: u64) fails { aws.Error } {
@@ -338,7 +337,7 @@ priv fn write_transact_write_item(mut w: std.json.Writer, item: TransactWriteIte
             w.field_str("TableName", p.table_name)
             w.key("Item")
             write_attr_map(mut w, p.item, 0)?
-            write_condition_expression(mut w, p.condition_expression)?
+            write_nonblank(mut w, "ConditionExpression", "condition_expression", p.condition_expression)?
             if p.expression_attribute_names.len() > 0 {
                 w.key("ExpressionAttributeNames")
                 write_str_map(mut w, p.expression_attribute_names)
@@ -367,7 +366,7 @@ priv fn write_transact_write_item(mut w: std.json.Writer, item: TransactWriteIte
             w.field_str("TableName", d.table_name)
             w.key("Key")
             write_attr_map(mut w, d.key, 0)?
-            write_condition_expression(mut w, d.condition_expression)?
+            write_nonblank(mut w, "ConditionExpression", "condition_expression", d.condition_expression)?
             if d.expression_attribute_names.len() > 0 {
                 w.key("ExpressionAttributeNames")
                 write_str_map(mut w, d.expression_attribute_names)
@@ -400,7 +399,7 @@ priv fn write_transact_write_item(mut w: std.json.Writer, item: TransactWriteIte
             w.key("Key")
             write_attr_map(mut w, u.key, 0)?
             w.field_str("UpdateExpression", u.update_expression)
-            write_condition_expression(mut w, u.condition_expression)?
+            write_nonblank(mut w, "ConditionExpression", "condition_expression", u.condition_expression)?
             if u.expression_attribute_names.len() > 0 {
                 w.key("ExpressionAttributeNames")
                 write_str_map(mut w, u.expression_attribute_names)

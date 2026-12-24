@@ -22,7 +22,7 @@ test "property: GetItem escapes keys and omits defaults while decoding only mode
     if t.pick(2) == 1 {
         input.projection_expression = .Some("PK")
         expected.push(",\"ProjectionExpression\":\"PK\"")
-    } else if t.pick(2) == 1 { input.projection_expression = .Some("") }
+    }
     expected.push("}")
     let state = new_fake_transport()
     defer Shared.release_mutex(move state)
@@ -102,4 +102,76 @@ test "property: segmented Scan carries composite keys across filtered pages and 
     let sent = recorded_requests(state)
     assert sent.len() == pages + 1
     for i in 0..pages { assert req_body_str(sent[i]) == bodies[i] }
+}
+
+// Draw an absent, blank or usable option and record what the wire must show.
+priv fn draw_option(mut t: std.Tape, name: str, mut wire: str, mut blank: bool) -> Option<str> {
+    let choice = t.pick(8)
+    if choice == 0 {
+        blank = true
+        return .Some(["", " ", "\t\n"][t.pick(3)].clone())
+    }
+    if choice < 4 { return .None }
+    wire.push(",\"$name\":\"${name}_$choice\"")
+    .Some("${name}_$choice")
+}
+
+test "property: DynamoDB text options are sent verbatim, omitted when absent or rejected when blank" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let key: Map<str, AttributeValue> = Map.new()
+    key.insert("PK", .S("a"))
+    let wire_key = "{\"PK\":{\"S\":\"a\"}}"
+    for op in 0..5 {
+        let wire = "{\"TableName\":\"rows\""
+        let blank = false
+        let state = new_fake_transport()
+        defer Shared.release_mutex(move state)
+        queue_json_response(state, 200, if op == 4 { "{\"Responses\":[{}]}" } else { "{}" })
+        provide { FakeTransport(state.share()), Live() } {
+            let failure: Option<aws.Error> = .None
+            if op == 0 {
+                let input = ScanInput { table_name: "rows" }
+                input.index_name = draw_option(mut t, "IndexName", mut wire, mut blank)
+                input.filter_expression = draw_option(mut t, "FilterExpression", mut wire, mut blank)
+                input.projection_expression = draw_option(mut t, "ProjectionExpression", mut wire, mut blank)
+                if (try Client.scan(input)) is .Err(e) { failure = .Some(e.clone()) }
+            } else if op == 1 {
+                let input = QueryInput { table_name: "rows" }
+                input.index_name = draw_option(mut t, "IndexName", mut wire, mut blank)
+                input.key_condition_expression = draw_option(mut t, "KeyConditionExpression", mut wire, mut blank)
+                input.filter_expression = draw_option(mut t, "FilterExpression", mut wire, mut blank)
+                input.projection_expression = draw_option(mut t, "ProjectionExpression", mut wire, mut blank)
+                if (try Client.query(input)) is .Err(e) { failure = .Some(e.clone()) }
+            } else {
+                wire.push(",\"Key\":$wire_key")
+                if op == 2 {
+                    let input = UpdateItemInput { table_name: "rows", key: key.clone() }
+                    input.update_expression = draw_option(mut t, "UpdateExpression", mut wire, mut blank)
+                    input.condition_expression = draw_option(mut t, "ConditionExpression", mut wire, mut blank)
+                    if (try Client.update_item(input)) is .Err(e) { failure = .Some(e.clone()) }
+                } else {
+                    let projection = draw_option(mut t, "ProjectionExpression", mut wire, mut blank)
+                    if op == 3 {
+                        let input = GetItemInput { table_name: "rows", key: key.clone(), projection_expression: projection }
+                        if (try Client.get_item(input)) is .Err(e) { failure = .Some(e.clone()) }
+                    } else {
+                        let item = TransactGetItem { table_name: "rows", key: key.clone(), projection_expression: projection }
+                        if (try Client.transact_get_items(TransactGetItemsInput { transact_items: [item] })) is .Err(e) {
+                            failure = .Some(e.clone())
+                        }
+                    }
+                }
+            }
+            wire.push("}")
+            if op == 4 { wire = "{\"TransactItems\":[{\"Get\":$wire}]}" }
+            let sent = recorded_requests(state)
+            if blank {
+                assert failure is .Some(aws.Error.Config { .. })
+                assert sent.is_empty()
+            } else {
+                assert failure.is_none() && sent.len() == 1
+                assert req_body_str(sent[0]) == wire
+            }
+        }
+    }
 }
