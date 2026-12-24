@@ -1,0 +1,50 @@
+namespace s3
+
+priv layer ExampleKeys: aws.CredentialProvider {
+    fn resolve() -> aws.Credentials fails { aws.Error } {
+        aws.Credentials {
+            access_key: "AKIAIOSFODNN7EXAMPLE",
+            secret_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            session_token: "t/+=",
+        }
+    }
+}
+
+// Independent signatures from AWS CLI 2.38.0's botocore.auth.S3SigV4QueryAuth
+// with a UTC clock fixed at the Unix epoch.
+test "S3 presigned GET and PUT match Botocore with temporary credentials" {
+    let cfg = aws.Config { r#region: "us-west-2" }
+    provide { ExampleKeys, std.sys.Clock.Fixed, NativePresigner(cfg) } {
+        let url = Presigner.get_object(PresignGetObjectInput {
+            bucket: "bucket", key: "a//a +é?#%", version_id: .Some("Q/+ ="),
+        })?
+        assert url == "https://s3.us-west-2.amazonaws.com/bucket/a//a%20%2B%C3%A9%3F%23%25?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F19700101%2Fus-west-2%2Fs3%2Faws4_request&X-Amz-Date=19700101T000000Z&X-Amz-Expires=900&X-Amz-Security-Token=t%2F%2B%3D&X-Amz-SignedHeaders=host&versionId=Q%2F%2B%20%3D&X-Amz-Signature=eb07c615e18ce0cfdfeadc342cb63fd794b04eaa9c867fe97437f6afe9d22a02"
+    }
+    cfg.s3_endpoint = "https://example.test:8443"
+    provide { ExampleKeys, std.sys.Clock.Fixed, NativePresigner(cfg) } {
+        let url = Presigner.put_object(PresignPutObjectInput {
+            bucket: "bucket", key: "a//a +é?#%", expires_seconds: 604_800,
+        })?
+        assert url == "https://example.test:8443/bucket/a//a%20%2B%C3%A9%3F%23%25?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F19700101%2Fus-west-2%2Fs3%2Faws4_request&X-Amz-Date=19700101T000000Z&X-Amz-Expires=604800&X-Amz-Security-Token=t%2F%2B%3D&X-Amz-SignedHeaders=host&X-Amz-Signature=f3775de6dbffb886adff3656b31452fa6588f34d6011734ca71041f9f0fad185"
+    }
+}
+
+test "S3 presigning validates object identity and the expiration bounds" {
+    provide { ExampleKeys, std.sys.Clock.Fixed, NativePresigner(aws.Config { r#region: "us-west-2" }) } {
+        let get = PresignGetObjectInput { bucket: "bucket", key: "k", expires_seconds: 1 }
+        assert Presigner.get_object(get)?.contains("X-Amz-Expires=1&")
+        get.expires_seconds = 0
+        assert (try Presigner.get_object(get)) is .Err(aws.Error.Config { .. })
+        get.expires_seconds = 900
+        get.version_id = .Some("")
+        assert (try Presigner.get_object(get)) is .Err(aws.Error.Config { .. })
+        let put = PresignPutObjectInput { bucket: "bucket", key: "k", expires_seconds: 604_801 }
+        assert (try Presigner.put_object(put)) is .Err(aws.Error.Config { .. })
+        put.expires_seconds = 30
+        put.bucket = "bucket/other"
+        assert (try Presigner.put_object(put)) is .Err(aws.Error.Config { .. })
+        put.bucket = "bucket"
+        put.key = ""
+        assert (try Presigner.put_object(put)) is .Err(aws.Error.Config { .. })
+    }
+}

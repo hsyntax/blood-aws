@@ -41,6 +41,8 @@ pub struct ContentRange {
 pub struct GetObjectInput {
     pub bucket: str
     pub key: str
+    pub version_id: Option<str> = .None
+    pub if_match: Option<str> = .None
     pub range: Option<ByteRange> = .None
     /// Optional override for `aws.Request.max_response_bytes` (`0` uses the safe default).
     pub max_response_bytes: u64 = 0
@@ -51,6 +53,7 @@ pub struct GetObjectInput {
 pub struct GetObjectOutput {
     pub body: Vec<u8>
     pub content_length: u64
+    pub version_id: Option<str> = .None
     pub content_range: Option<ContentRange> = .None
     pub etag: Option<str> = .None
 }
@@ -103,6 +106,7 @@ pub struct ListObjectsV2Output {
 /// Input for [[Client.delete_object]].
 @derive(Eq, Show)
 pub struct DeleteObjectInput {
+    pub version_id: Option<str> = .None
     pub bucket: str
     pub key: str
 }

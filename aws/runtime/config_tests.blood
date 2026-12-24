@@ -123,15 +123,17 @@ test "from_env rejects malformed and non-loopback cleartext endpoint overrides" 
     }
 }
 
-test "EC2 and Lambda support independent validated overrides" {
+test "EC2, Lambda and STS support independent validated overrides" {
     let env = env_map_of([
         ("AWS_REGION", "us-east-2"),
         ("AWS_ENDPOINT_URL_EC2", "https://EC2.example.org:443"),
+        ("AWS_ENDPOINT_URL_STS", "https://sts.example.org"),
         ("AWS_ENDPOINT_URL_LAMBDA", "http://127.0.0.1:7070/"),
     ])
     provide { std.sys.Env.Fixed(move env) } {
         let cfg = from_env()?
         assert aws.resolve_endpoint(cfg, "ec2")?.origin == "https://ec2.example.org"
+        assert aws.resolve_endpoint(cfg, "sts")?.origin == "https://sts.example.org"
         assert aws.resolve_endpoint(cfg, "lambda")?.origin == "http://127.0.0.1:7070"
     }
     let bad = env_map_of([("AWS_REGION", "us-west-1"), ("AWS_ENDPOINT_URL_LAMBDA", "http://example.com")])

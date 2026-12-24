@@ -16,11 +16,12 @@ signer encodes them exactly once.
 | S3 | `AWS_ENDPOINT_URL_S3` |
 | EC2 | `AWS_ENDPOINT_URL_EC2` |
 | Lambda | `AWS_ENDPOINT_URL_LAMBDA` |
+| STS | `AWS_ENDPOINT_URL_STS` |
 
 Only use trusted origins. They receive signed traffic and session tokens.
 Overrides reject paths, userinfo, queries and fragments. Both transports
 disable redirects. Cleartext HTTP is restricted to explicit loopback hosts
-and the separate metadata origin. The native default reactor blocks HTTP
+and the restricted metadata origins. The native default reactor blocks HTTP
 and private IPs. The [native loopback example](../examples/native/main.blood)
 uses an explicit reactor configuration and synthetic keys.
 
@@ -45,6 +46,7 @@ with bounded full jitter and numeric `Retry-After`.
 - Ordinary [Lambda invocations](services/lambda.md), [S3 writes](services/s3.md)
   and ordinary [DynamoDB writes](services/dynamodb.md) are never automatically
   replayed by the transport.
+- UploadPart may replay identical bytes with the same upload ID and part number.
 - The DynamoDB Transactions layer owns a separate retry budget and preserves
   the request token. A lost response or 5xx leaves the outcome unknown.
   Reconcile ambiguous writes before issuing another one.
@@ -61,5 +63,5 @@ with bounded full jitter and numeric `Retry-After`.
 
 Avoid logging signed headers, payloads and untrusted service messages.
 
-The initial release omits streaming request signatures, multipart transfers,
+The SDK omits streaming request signatures,
 SigV4a, specialized endpoint variants and automatic cross-region redirects.

@@ -16,6 +16,8 @@ priv fn send_rpc(op: str, move payload: Vec<u8>, retryable: bool) -> aws.Respons
         query: [],
         headers: move headers,
         body: move payload,
+        // A batch read can return 16 MiB of items before wire encoding.
+        max_response_bytes: if op == "BatchGetItem" { 33_554_432 } else { 8_388_608 },
         retryable,
     }
     aws.Transport.send(req)?

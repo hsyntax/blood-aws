@@ -571,3 +571,30 @@ test "dynamodb.ExtendedClient UpdateItem, DeleteItem, Query, BatchWriteItem, and
         _ => std.test.fail_msg("expected TransactionCanceledException from TransactWriteItems"),
     }
 }
+
+test "BatchGetItem matches AWS Go SDK v2 and returns partial results" {
+    let doc = provide { std.sys.Host } { interop_read_ddb_fixture()? }
+    let c = interop_find_case(doc, "ddb_batch_get_item_unprocessed")?
+    let .Some(req) = c.get_view("request") else { std.test.fail_msg("missing request"); return }
+    let expected = std.json.Value.parse(interop_json_str(req, "body_text")?)?
+    let state = Shared.new_mutex(InteropDdbTransportState { response: interop_wire_response(c)? })
+    defer state.release_mutex()
+    let a: Map<str, AttributeValue> = Map.new()
+    let b: Map<str, AttributeValue> = Map.new()
+    a.insert("PK", .S("a"))
+    b.insert("PK", .S("b"))
+    let tables: Map<str, KeysAndAttributes> = Map.new()
+    tables.insert("rows", KeysAndAttributes { keys: [a.clone(), b.clone()], consistent_read: true })
+    let out = provide { InteropDdbTransport(state.share()), BatchLive() } {
+        BatchClient.batch_get_item(BatchGetItemInput { request_items: tables, return_consumed_capacity: .Some(.Total) })?
+    }
+    let .Some(sent) = state.with_mutex { st => st.captured.clone() } else {
+        std.test.fail_msg("missing request")
+        return
+    }
+    assert_wire_envelope(sent, "BatchGetItem", true)
+    assert sent.max_response_bytes >= 16_777_216
+    assert interop_json_eq(std.json.Value.parse_bytes(sent.body.view_of())?, expected)
+    assert out.responses.get_cloned("rows") == .Some([a.clone()])
+    assert out.unprocessed_keys.get_cloned("rows") == .Some(KeysAndAttributes { keys: [b.clone()], consistent_read: true })
+}

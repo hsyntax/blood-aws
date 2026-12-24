@@ -1,0 +1,82 @@
+namespace codegen
+
+@derive(Show)
+priv struct Invalid { detail: str }
+
+priv struct Operation {
+    name: str
+    input: str
+    output: str
+    method: str
+    uri: str
+    service: str
+    version: str
+    protocol: str
+}
+
+priv struct Member {
+    name: str
+    target: str
+    required: bool
+    traits: std.json.Value
+}
+
+priv fn field(v: std.json.Value, key: str) -> std.json.Value fails { Invalid } {
+    let .Some(item) = v.get_view(key) else { fail Invalid { detail: "missing field $key" } }
+    item.to_owned()
+}
+
+priv fn string_field(v: std.json.Value, key: str) -> str fails { Invalid } {
+    field(v, key)?.as_str() ?? fail Invalid { detail: "expected string for $key" }
+}
+
+priv fn members(shapes: std.json.Value, id: str) -> Vec<Member> fails { Invalid } {
+    let shape = field(shapes, id)?
+    if string_field(shape, "type")? != "structure" { fail Invalid { detail: "expected structure $id" } }
+    let fields = field(shape, "members")?
+    let .Object { keys, .. } = fields else { fail Invalid { detail: "expected members of $id" } }
+    let names: Vec<str> = []
+    for i in 0..keys.len() { names.push(keys.get(i).clone()) }
+    names.sort()
+    let result: Vec<Member> = []
+    let identifiers = Set.new<str>()
+    for name in names {
+        if !valid_name(name) || !identifiers.insert(snake(name)) {
+            fail Invalid { detail: "invalid or conflicting member $id.$name" }
+        }
+        let member = field(fields, name)?
+        let traits = field(member, "traits") ?? std.json.Value.Null
+        if !traits.is_null() && !traits.is_object() { fail Invalid { detail: "invalid traits on $id.$name" } }
+        let required = traits.get_view("smithy.api#required").is_some()
+        result.push(Member { name: name.clone(), target: string_field(member, "target")?, required, traits })
+    }
+    result
+}
+
+priv fn upper(b: u8) -> bool { b >= 'A' && b <= 'Z' }
+
+priv fn snake(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if upper(b) {
+            if i > 0 && (!upper(name.byte(i - 1)) ||
+                (i + 1 < name.len() && name.byte(i + 1) >= 'a' && name.byte(i + 1) <= 'z')) {
+                out.push_byte('_')
+            }
+            out.push_byte(b + 32u8)
+        } else { out.push_byte(b) }
+    }
+    out.to_str() ?? ""
+}
+
+// Names enter both Blood identifiers and quoted wire labels. Reject model
+// changes that would emit ambiguous fields or raw source punctuation.
+priv fn valid_name(name: str) -> bool {
+    if name.is_empty() { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !upper(b) && !(b >= 'a' && b <= 'z') && b != '_' && !(i > 0 && b >= '0' && b <= '9') { return false }
+    }
+    true
+}

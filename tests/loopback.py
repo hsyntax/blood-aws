@@ -50,6 +50,9 @@ LIST = ("GET", "/2015-03-31/functions/?MaxItems=1", "lambda")
 CASES = [
     ("POST", "/", "dynamodb", 503, b"{}", {}),
     ("POST", "/", "dynamodb", 200, b"{}", {}),
+    ("POST", "/", "dynamodb", 200, b'{"Responses":{"items":[{"id":{"S":"sample"}}]}}', {}),
+    ("POST", "/", "sts", 200, b"<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>arn:aws:iam::123456789012:user/test</Arn><Account>123456789012</Account><UserId>test</UserId></GetCallerIdentityResult></GetCallerIdentityResponse>", {}),
+    ("HEAD", "/bucket/a?versionId=a%2Bb", "s3", 200, b"hello", {"ETag": "v1"}),
     ("GET", "/bucket/a//../a%20%2B%25/b", "s3", 200, b"hello", {}),
     ("PUT", "/bucket/a", "s3", 200, b"", {"ETag": "test"}),
     ("POST", "/", "ec2", 200, b"<DescribeInstancesResponse/>", {}),
@@ -81,8 +84,15 @@ class Peer(BaseHTTPRequestHandler):
                 method, target, service, status, reply, headers = CASES[state.calls]
                 verify(self, body, service)
                 if service == "dynamodb":
-                    assert self.headers["x-amz-target"] == "DynamoDB_20120810.GetItem"
-                    assert json.loads(body)["Key"] == {"id": {"S": "sample"}}
+                    key = {"id": {"S": "sample"}}
+                    if state.calls == 2:
+                        assert self.headers["x-amz-target"] == "DynamoDB_20120810.BatchGetItem"
+                        assert json.loads(body) == {"RequestItems": {"items": {"Keys": [key]}}}
+                    else:
+                        assert self.headers["x-amz-target"] == "DynamoDB_20120810.GetItem"
+                        assert json.loads(body)["Key"] == key
+                if service == "sts":
+                    assert body == b"Action=GetCallerIdentity&Version=2011-06-15"
                 if service == "ec2":
                     assert body == b"Action=DescribeInstances&Version=2016-11-15&MaxResults=5"
                 if method == "PUT":
@@ -94,12 +104,13 @@ class Peer(BaseHTTPRequestHandler):
             for name, value in headers.items():
                 self.send_header(name, value)
             self.end_headers()
-            self.wfile.write(reply)
+            if method != "HEAD":
+                self.wfile.write(reply)
         except Exception as error:
             state.errors.append(error)
             self.close_connection = True
 
-    do_POST = do_PUT = do_GET
+    do_HEAD = do_POST = do_PUT = do_GET
 
 
 def run(backend, iterations):

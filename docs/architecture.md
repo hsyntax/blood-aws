@@ -24,7 +24,7 @@ flowchart TD
     Clients --> T["aws.Transport"]
     T --> Mock["aws.mock.Backend<br/>script and recorder"]
     T --> Runtime["aws.runtime<br/>endpoints, deadline, retry policy"]
-    Runtime --> Credentials["aws.CredentialProvider<br/>environment or cached IMDSv2"]
+    Runtime --> Credentials["aws.CredentialProvider<br/>environment, ECS or IMDSv2"]
     Runtime --> Attempt["aws.runtime.Attempt"]
     Attempt --> Curl["aws.curl.Signed<br/>pooled libcurl handles"]
     Attempt --> Native["aws.native.Signed<br/>Blood SigV4 and pooled HTTP reactor"]
@@ -40,6 +40,13 @@ limits. The only C file binds the variadic curl API and bounded callbacks.
 It has no service routing, environment lookup, controller actions or business
 logic. The native and mock executables use the normal Blood runtime, which
 links system libc on Linux.
+
+## Code generation
+
+The [Smithy generator](codegen.md) runs in its own workspace. Selected service
+operations become regular Blood types and protocol functions. Handwritten
+layers call them through the same transport used by existing clients.
+The compiler can build consumers from the SDK packages alone.
 
 ## Adding a service
 

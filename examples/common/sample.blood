@@ -10,11 +10,19 @@ pub fn run() needs { aws.Transport, std.sys.Stdio } fails { aws.Error } {
 
 /// Only the synthetic loopback harness and mock call this function.
 pub fn conformance() needs { aws.Transport } fails { aws.Error } {
-    provide { s3.Live(), dynamodb.Live(), ec2.Live(), lambda.Live() } {
+    provide { s3.Live(), s3.ExtendedLive(), dynamodb.Live(), dynamodb.BatchLive(), ec2.Live(), lambda.Live(), sts.Live() } {
         let key: Map<str, dynamodb.AttributeValue> = Map.new()
         key.insert("id", .S("sample"))
-        let row = dynamodb.Client.get_item(dynamodb.GetItemInput { table_name: "items", key })?
+        let row = dynamodb.Client.get_item(dynamodb.GetItemInput { table_name: "items", key: key.clone() })?
         assert row.item.is_none()
+        let groups: Map<str, dynamodb.KeysAndAttributes> = Map.new()
+        groups.insert("items", dynamodb.KeysAndAttributes { keys: [key] })
+        let batch = dynamodb.BatchClient.batch_get_item(dynamodb.BatchGetItemInput { request_items: groups })?
+        assert batch.responses.len() == 1 && batch.unprocessed_keys.len() == 0
+        let identity = sts.Client.get_caller_identity(sts.GetCallerIdentityInput {})?
+        assert identity.account == "123456789012"
+        let head = s3.ExtendedClient.head_object(s3.HeadObjectInput { bucket: "bucket", key: "a", version_id: .Some("a+b") })?
+        assert head.content_length == .Some(5) && head.etag == .Some("v1")
         let obj = s3.Client.get_object(s3.GetObjectInput { bucket: "bucket", key: "a//../a +%/b" })?
         assert obj.body == std.bytes.of_str("hello")
         let uploaded = s3.Client.put_object(s3.PutObjectInput { bucket: "bucket", key: "a", body: [0, 255, 1] })?
@@ -42,7 +50,7 @@ pub fn loopback() -> aws.Config needs { std.sys.Env } fails { aws.Error } {
     let _ = aws.parse_endpoint(origin)?
     aws.Config {
         r#region: "us-east-1", s3_endpoint: origin.clone(), dynamodb_endpoint: origin.clone(),
-        ec2_endpoint: origin.clone(), lambda_endpoint: origin.clone(), timeout_ms: 3000,
+        ec2_endpoint: origin.clone(), sts_endpoint: origin.clone(), lambda_endpoint: origin.clone(), timeout_ms: 3000,
     }
 }
 
@@ -69,7 +77,9 @@ pub fn local() needs { aws.Transport, std.sys.Env, std.sys.Clock, std.sys.Stdio 
 /// Small read-only probes, with no resource creation or function invocation.
 pub fn live() needs { aws.Transport, std.sys.Stdio, std.sys.Env } fails { aws.Error } {
     run()?
-    provide { ec2.Live(), s3.Live(), dynamodb.ExtendedLive() } {
+    provide { ec2.Live(), s3.Live(), dynamodb.ExtendedLive(), sts.Live() } {
+        let _ = sts.Client.get_caller_identity(sts.GetCallerIdentityInput {})?
+        std.sys.Stdio.eprintln("GetCallerIdentity passed")
         let _ = ec2.Client.describe_instances(ec2.DescribeInstancesInput { max_results: .Some(5) })?
         std.sys.Stdio.eprintln("DescribeInstances passed")
         if std.sys.Env.var("SDK_TEST_BUCKET") is .Some(bucket) {

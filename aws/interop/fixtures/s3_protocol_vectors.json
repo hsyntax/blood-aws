@@ -649,6 +649,80 @@
         ],
         "ok": true
       }
+    },
+    {
+      "name": "s3_head_object_version",
+      "operation": "HeadObject",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "HEAD",
+        "host": "127.0.0.1:9000",
+        "escaped_path": "/example-bucket/projects/sample%201.txt",
+        "raw_query": "versionId=v%2B3",
+        "target": "/example-bucket/projects/sample%201.txt?versionId=v%2B3",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;host;x-amz-content-sha256;x-amz-date, Signature=5ad688d38eef38c1fac8dabe55fdf278dc77d2a2a74114c306a98458ef52186c"
+          },
+          {
+            "name": "x-amz-content-sha256",
+            "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;host;x-amz-content-sha256;x-amz-date, Signature=5ad688d38eef38c1fac8dabe55fdf278dc77d2a2a74114c306a98458ef52186c",
+        "amz_date": "20231114T221320Z",
+        "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          {
+            "name": "ETag",
+            "value": "\"abc\""
+          },
+          {
+            "name": "Content-Type",
+            "value": "text/plain"
+          },
+          {
+            "name": "Content-Length",
+            "value": "1234"
+          },
+          {
+            "name": "X-Amz-Version-Id",
+            "value": "v+3"
+          }
+        ],
+        "body_hex": ""
+      },
+      "decoded": {
+        "content_length": 1234,
+        "content_type": "text/plain",
+        "etag": "\"abc\"",
+        "version_id": "v+3"
+      }
     }
   ]
 }

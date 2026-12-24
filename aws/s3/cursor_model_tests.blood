@@ -1,0 +1,109 @@
+namespace s3
+
+// A key can span pages, and an opaque version/upload marker can be reused
+// under another key. Check both dimensions independently, including moving
+// from a pair to a bare key without retaining a stale secondary marker.
+@derive(Eq, Hash)
+priv struct PairState {
+    key: Option<str> = .None
+    secondary: Option<str> = .None
+    pages: u64 = 0
+    terminal: bool = false
+    fault: str = ""
+}
+
+@derive(Copy)
+priv struct PairModel {}
+
+impl verify.Named<str> for PairModel {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+priv fn version_cursor(s: PairState, more: bool, key: Option<str>, id: Option<str>) -> str {
+    let input = ListObjectVersionsInput {
+        bucket: "files", prefix: .Some("p/"), max_keys: .Some(3),
+        key_marker: s.key.clone(), version_id_marker: s.secondary.clone(),
+    }
+    let page = ListObjectVersionsOutput {
+        versions: [], delete_markers: [], is_truncated: more,
+        next_key_marker: key.clone(), next_version_id_marker: id.clone(),
+    }
+    match try input.next_page(page) {
+        .Ok(.None) => "end",
+        .Ok(.Some(next)) if next.key_marker == key && next.version_id_marker == id &&
+            next.bucket == input.bucket && next.prefix == input.prefix && next.max_keys == input.max_keys => "advance",
+        .Err(.InvalidResponse { .. }) => "reject",
+        _ => "bad version cursor",
+    }
+}
+
+priv fn upload_cursor(s: PairState, more: bool, key: Option<str>, id: Option<str>) -> str {
+    let input = ListMultipartUploadsInput {
+        bucket: "files", prefix: .Some("p/"), max_uploads: .Some(3),
+        key_marker: s.key.clone(), upload_id_marker: s.secondary.clone(),
+    }
+    let page = ListMultipartUploadsOutput {
+        uploads: [], is_truncated: more, next_key_marker: key.clone(), next_upload_id_marker: id.clone(),
+    }
+    match try input.next_page(page) {
+        .Ok(.None) => "end",
+        .Ok(.Some(next)) if next.key_marker == key && next.upload_id_marker == id &&
+            next.bucket == input.bucket && next.prefix == input.prefix && next.max_uploads == input.max_uploads => "advance",
+        .Err(.InvalidResponse { .. }) => "reject",
+        _ => "bad upload cursor",
+    }
+}
+
+impl verify.Model<PairState, str> for PairModel {
+    fn init(_m: Self, mut out: Vec<PairState>) { out.push(PairState {}) }
+
+    fn actions(_m: Self, s: PairState, mut out: Vec<str>) {
+        if s.terminal { return }
+        out.push("end")
+        out.push("missing key")
+        if s.pages < 2 {
+            for a in ["a", "a/1", "a/2", "b", "b/1", "b/2"] { out.push(a.clone()) }
+        }
+    }
+
+    fn step(_m: Self, s: PairState, a: str) -> Option<PairState> {
+        let key: Option<str> = match a {
+            "missing key" | "end" => .None,
+            "a" | "a/1" | "a/2" => .Some("p/a+"),
+            _ => .Some("p/b+"),
+        }
+        let id: Option<str> = match a {
+            "a" | "b" | "end" => .None,
+            "a/1" | "b/1" | "missing key" => .Some("v+1"),
+            _ => .Some("v/2"),
+        }
+        let expected = if a == "end" { "end" }
+            else if a == "missing key" || (s.key == key && s.secondary == id) { "reject" }
+            else { "advance" }
+        let version = version_cursor(s, a != "end", key, id)
+        let upload = upload_cursor(s, a != "end", key, id)
+        let fault = if version != expected { "version expected $expected got $version" }
+            else if upload != expected { "upload expected $expected got $upload" }
+            else { "" }
+        .Some(PairState { key, secondary: id, pages: s.pages + 1, terminal: expected != "advance", fault })
+    }
+
+    fn check(_m: Self, s: PairState, mut broken: Vec<verify.FailureId>) {
+        if !s.fault.is_empty() { broken.push(verify.FailureId.invariant("cursor", .Custom(s.fault.clone()))) }
+    }
+}
+
+test "model: S3 paired cursors advance independently and preserve request options" {
+    let graph = verify.spec<PairModel, PairState, str>(PairModel {}).explore(.{ name: "paired cursor" })
+    let advanced = false
+    let rejected = false
+    let ended = false
+    for i in 0..graph.states_len() {
+        let s = graph.get_cloned(i) ?? continue
+        if s.pages == 2 && s.key.is_some() && s.secondary.is_some() {
+            if s.terminal { rejected = true } else { advanced = true }
+        }
+        if s.pages == 3 && s.terminal && s.key.is_none() && s.secondary.is_none() { ended = true }
+    }
+    assert advanced && rejected && ended
+}

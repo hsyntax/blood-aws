@@ -58,6 +58,7 @@ pub fn Config.default_for_region(r#region: str) -> Config fails { Error } {
         s3_endpoint: default_endpoint("s3", r#region)?,
         dynamodb_endpoint: default_endpoint("dynamodb", r#region)?,
         lambda_endpoint: default_endpoint("lambda", r#region)?,
+        sts_endpoint: default_endpoint("sts", r#region)?,
         ec2_endpoint: default_endpoint("ec2", r#region)?,
     }
 }

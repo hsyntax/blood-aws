@@ -15,7 +15,7 @@ priv fn imds_timeout() -> http.ClientTimeout {
 }
 
 /// [[aws.runtime.MetadataTransport]] adapter backed by an `http.Client`, strictly pinning all requests to
-/// `http://169.254.169.254` and allowed IMDSv2 IAM credential paths.
+/// fixed ECS and EC2 link-local addresses and allowed role credential paths.
 pub layer HttpMetadata: aws.runtime.MetadataTransport needs { http.Client } {
     fn put_token(ttl_seconds: u64) -> str fails { aws.Error } {
         if ttl_seconds == 0 || ttl_seconds > aws.runtime.IMDS_TOKEN_TTL_SECONDS {
@@ -55,49 +55,41 @@ pub layer HttpMetadata: aws.runtime.MetadataTransport needs { http.Client } {
     }
 
     fn get_metadata(path: str, token: str, max_bytes: u64) -> str fails { aws.Error } {
-        if !aws.runtime.is_allowed_imds_metadata_path(path) {
-            fail aws.Error.Credentials { detail: "disallowed IMDSv2 metadata path" }
-        }
-        if token.is_empty() || !aws.runtime.is_valid_secret_header_value(token) {
-            fail aws.Error.Credentials { detail: "invalid IMDSv2 session token" }
-        }
+        let url = aws.runtime.metadata_get_url(path, token)?
         let limit: u64 = if max_bytes == 0 || max_bytes > aws.runtime.IMDS_MAX_CRED_BYTES {
             aws.runtime.IMDS_MAX_CRED_BYTES
         } else {
             max_bytes
         }
-        let req: http.ClientRequest = http.ClientRequest.get("${aws.runtime.IMDS_BASE_URL}$path")
+        let req: http.ClientRequest = http.ClientRequest.get(url)
             .with_timeout(imds_timeout())
             .with_max_response_bytes(limit)
-        let req: http.ClientRequest = try {
-            req.with_header("X-aws-ec2-metadata-token", token)?
-        } catch {
-            http.InvalidHeader.EmptyName
-                | http.InvalidHeader.BadNameByte { .. }
-                | http.InvalidHeader.BadValueByte { .. }
-                | http.InvalidHeader.EmptyBearerToken =>
-                fail aws.Error.Credentials { detail: "failed to attach IMDSv2 session token" },
+        let req: http.ClientRequest = if token.is_empty() {
+            move req
+        } else {
+            req.with_header("X-aws-ec2-metadata-token", token)
+                ?? fail aws.Error.Credentials { detail: "failed to attach IMDSv2 session token" }
         }
         let resp: http.ClientResponse = try {
             http.Client.execute(req)?
         } catch {
             http.ClientError.Request { .. } | http.ClientError.Response { .. } =>
-                fail aws.Error.Credentials { detail: "failed to fetch EC2 IMDSv2 metadata" },
+                fail aws.Error.Credentials { detail: "failed to fetch role metadata" },
         }
         if resp.status != 200u16 {
-            fail aws.Error.Credentials { detail: "IMDSv2 metadata endpoint returned HTTP ${resp.status}" }
+            fail aws.Error.Credentials { detail: "role metadata endpoint returned HTTP ${resp.status}" }
         }
         try {
             std.text.from_utf8(resp.body)?
         } catch {
-            std.Malformed { .. } => fail aws.Error.Credentials { detail: "IMDSv2 metadata response was not valid UTF-8" },
+            std.Malformed { .. } => fail aws.Error.Credentials { detail: "role metadata response was not valid UTF-8" },
         }
     }
 }
 
 /// Production restricted [[aws.runtime.MetadataTransport]] layer using a locally-scoped single-hop
 /// `http.ClientFetch` paired with `http.LiteralLookup` (no DNS, no redirects) solely for
-/// `http://169.254.169.254`, keeping the caller's general `http.Client` fail-closed.
+/// the ECS or EC2 metadata endpoint, keeping the caller's general `http.Client` fail-closed.
 pub layer Metadata: aws.runtime.MetadataTransport needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } {
     fn put_token(ttl_seconds: u64) -> str fails { aws.Error } {
         provide {

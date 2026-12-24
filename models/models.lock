@@ -1,0 +1,44 @@
+{
+  "revision": "2db75858fb106a3570a7f936172e785c7b2f12c1",
+  "models": [
+    {
+      "service": "dynamodb",
+      "shape": "com.amazonaws.dynamodb#DynamoDB_20120810",
+      "version": "2012-08-10",
+      "protocol": "awsJson1_0",
+      "sha256": "a6e190a308307a5ad3f6514771fb25866db4e1755425fd6e3c1a690c364b7ca3",
+      "operations": [
+        "BatchGetItem"
+      ]
+    },
+    {
+      "service": "s3",
+      "shape": "com.amazonaws.s3#AmazonS3",
+      "version": "2006-03-01",
+      "protocol": "restXml",
+      "sha256": "1e10ed99d1ae61dac51ba16cb1159b94284aa20d2ff6783a53bc49e74cb2bfb5",
+      "operations": [
+        "AbortMultipartUpload",
+        "CompleteMultipartUpload",
+        "CopyObject",
+        "CreateMultipartUpload",
+        "HeadObject",
+        "ListMultipartUploads",
+        "ListObjectVersions",
+        "ListParts",
+        "UploadPart",
+        "UploadPartCopy"
+      ]
+    },
+    {
+      "service": "sts",
+      "shape": "com.amazonaws.sts#AWSSecurityTokenServiceV20110615",
+      "version": "2011-06-15",
+      "protocol": "awsQuery",
+      "sha256": "314eff1c27c0d7286a972e297842fd4f1a50631e2f863dc978bb89b298a9bfb5",
+      "operations": [
+        "GetCallerIdentity"
+      ]
+    }
+  ]
+}

@@ -22,7 +22,7 @@ priv fn new_log(events: Vec<str>) -> Mutex<AttemptLog> {
 
 priv fn drop_log(move log: Mutex<AttemptLog>) { let _ = Mutex.into_inner(move log) }
 
-priv layer Scenario(events: Vec<str>): Recorded, RequestScope, aws.CredentialProvider, Attempt, std.sys.Clock, std.sys.Random {
+priv layer Scenario(events: Vec<str>, success: aws.Response): Recorded, RequestScope, aws.CredentialProvider, Attempt, std.sys.Clock, std.sys.Random {
     let state: Mutex<AttemptLog> = new_log(events)
     defer drop_log(move state)
 
@@ -67,14 +67,7 @@ priv layer Scenario(events: Vec<str>): Recorded, RequestScope, aws.CredentialPro
             event
         }
         match event {
-            "success" => {
-                let body = match req.service_name {
-                    "ec2" => "<RunInstancesResponse><instancesSet><item><instanceId>i-abc</instanceId></item></instancesSet></RunInstancesResponse>",
-                    "dynamodb" => "{}",
-                    _ => "",
-                }
-                .Done { response: aws.Response { status: 200, body: std.bytes.of_str(body) } }
-            },
+            "success" => .Done { response: success.clone() },
             "denied" => .Done { response: aws.Response { status: 403 } },
             "lost" => .RetryError { error: aws.Error.Transport { detail: "lost" } },
             "busy" | "expire backoff" | "cancel backoff" => .Done { response: aws.Response { status: 503 } },
@@ -111,7 +104,7 @@ impl verify.Named<str> for RetryModel {
 // from the first attempt. A retry interrupted during backoff preserves the
 // previous response. Interruption during credential resolution has no response.
 priv fn replay_request(limit: u64, events: Vec<str>, last: str) -> str {
-    provide { Scenario(events) } {
+    provide { Scenario(events, aws.Response { status: 200 }) } {
         let req = aws.Request { service_name: "s3", method: "GET", retryable: true }
         let result = try send_in_scope(scenario_config(limit), req)
         let log = Recorded.log()

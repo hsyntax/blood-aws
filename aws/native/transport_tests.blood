@@ -350,7 +350,8 @@ test "aws.resolve_endpoint and client_reactor_config handle AWS defaults vs loop
     assert ddb_ep.origin == "https://dynamodb.eu-central-1.amazonaws.com"
     assert !ddb_ep.loopback
 
-    assert (try aws.resolve_endpoint(default_cfg, "sts")) is .Err(aws.Error.Config { .. })
+    assert aws.resolve_endpoint(default_cfg, "sts")?.origin == "https://sts.eu-central-1.amazonaws.com"
+    assert (try aws.resolve_endpoint(default_cfg, "unknown")) is .Err(aws.Error.Config { .. })
 
     let aws_rc: http.ClientReactorConfig = client_reactor_config(default_cfg)?
     assert aws_rc == aws_client_reactor_config()

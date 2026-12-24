@@ -1,0 +1,166 @@
+namespace s3
+
+// Cancel the actual task scope as an effect returns. A handshake selects
+// the exact boundary. The only permitted subsequent effect is best-effort cleanup.
+priv service TransferEvents {
+    fn events() -> Vec<str>
+}
+
+priv fn release_events(move events: Mutex<Vec<str>>) { let _ = Mutex.into_inner(move events) }
+
+priv shareable service CancelTransfer {
+    fn stop()
+    fn await_stop() -> bool
+    fn acknowledge()
+}
+
+priv layer Handshake: CancelTransfer {
+    let request: std.sync.WaitFlag = std.sync.WaitFlag.new()
+    let ack: std.sync.WaitFlag = std.sync.WaitFlag.new()
+    defer std.sync.WaitFlag.close(move request)
+    defer std.sync.WaitFlag.close(move ack)
+
+    fn stop() {
+        request.notify_all()
+        let _ = ack.wait_timeout(5_000_000_000)
+    }
+    fn await_stop() -> bool { request.wait_timeout(5_000_000_000) }
+    fn acknowledge() { ack.notify_all() }
+}
+
+priv fn checkpoint(events: Mutex<Vec<str>>, stop: u64, event: str) needs { CancelTransfer } {
+    let n = Mutex.with(events) { mut log => log.push(event.clone()); log.len() }
+    if n == stop { CancelTransfer.stop() }
+}
+
+priv layer Interrupt(stop: u64, cleanup_fails: bool): aws.Transport, UploadSource, DownloadSink, TransferEvents
+    needs { CancelTransfer } {
+    let log: Mutex<Vec<str>> = Mutex.new([])
+    defer release_events(move log)
+
+    fn events() -> Vec<str> { Mutex.with(log) { mut v => v.clone() } }
+    fn read(offset: u64, _length: u64) -> Vec<u8> fails { aws.Error } {
+        checkpoint(log, stop, "read $offset")
+        [offset.to_u8()]
+    }
+    fn write(offset: u64, _data: [u8]) fails { aws.Error } {
+        checkpoint(log, stop, "write $offset")
+    }
+    fn send(req: aws.Request) -> aws.Response fails { aws.Error } {
+        let event = if req.method == "POST" {
+            if req.body.is_empty() { "create" } else { "commit" }
+        } else { req.method.clone() }
+        checkpoint(log, stop, event)
+        match event {
+            "HEAD" => aws.Response { status: 200, headers: [
+                aws.Header { name: "Content-Length", value: "2" }, aws.Header { name: "ETag", value: "v" },
+            ] },
+            "GET" => {
+                let i = if aws.header_value(req.headers, "range") == .Some("bytes=0-0") { 0u64 } else { 1u64 }
+                aws.Response { status: 206, body: [i.to_u8()], headers: [
+                    aws.Header { name: "Content-Range", value: "bytes $i-$i/2" },
+                    aws.Header { name: "Content-Length", value: "1" },
+                ] }
+            },
+            "create" => aws.Response { status: 200, body: std.bytes.of_str("<InitiateMultipartUploadResult><UploadId>u</UploadId></InitiateMultipartUploadResult>") },
+            "PUT" => aws.Response { status: 200, headers: [aws.Header { name: "ETag", value: "part" }] },
+            "commit" => aws.Response { status: 200, body: std.bytes.of_str("<CompleteMultipartUploadResult><ETag>done</ETag></CompleteMultipartUploadResult>") },
+            "DELETE" if !cleanup_fails => aws.Response { status: 204 },
+            _ => fail aws.Error.Transport { detail: "request cancelled" },
+        }
+    }
+}
+
+priv struct InterruptModel { kind: str, effects: Vec<str> }
+
+@derive(Eq, Hash)
+priv struct InterruptState { count: u64 = 0, outcome: str = "" }
+
+impl verify.Named<str> for InterruptModel {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+impl verify.Model<InterruptState, str> for InterruptModel {
+    fn init(_m: Self, mut out: Vec<InterruptState>) { out.push(InterruptState {}) }
+    fn actions(m: Self, s: InterruptState, mut out: Vec<str>) {
+        if !s.outcome.is_empty() { return }
+        if s.count < m.effects.len() {
+            out.push(m.effects[s.count].clone())
+        } else { out.push("finish") }
+        out.push("cancel")
+        if m.kind == "multipart" && s.count > 0 && s.count < m.effects.len() { out.push("cleanup failed") }
+    }
+    fn step(_m: Self, s: InterruptState, a: str) -> Option<InterruptState> {
+        if a == "cancel" || a == "cleanup failed" || a == "finish" {
+            return .Some(InterruptState { count: s.count, outcome: a.clone() })
+        }
+        .Some(InterruptState { count: s.count + 1 })
+    }
+}
+
+priv fn run_interrupt(kind: str) -> str needs { Client, ExtendedClient, Multipart, DownloadSink, UploadSource }
+    fails { aws.Error, UnfinishedUpload } {
+    try {
+        if kind == "download" {
+            let _ = download(Download { bucket: "src", key: "key", chunk_size: 1 })?
+        } else if kind == "multipart" {
+            let _ = multipart_upload(Upload { bucket: "dst", key: "key", part_size: 1, size: 2 })?
+        } else {
+            let _ = upload(Upload { bucket: "dst", key: "key", size: 1 })?
+        }
+        "finish"
+    } catch {
+        aws.Error.Transport { detail: "upload cancelled" | "download cancelled" } => "cancel",
+        UnfinishedUpload.CleanupFailed { upload_id: "u", cause: aws.Error.Transport { detail: "upload cancelled" },
+            cleanup: aws.Error.Transport { detail: "request cancelled" } } => "cleanup failed",
+        _ => ?,
+    }
+}
+
+priv fn check_interrupt(m: InterruptModel, s: InterruptState, stop: u64, expected: Vec<str>, done: bool) -> bool needs { std.tasks.Tasks, CancelTransfer } {
+    scope {
+        let token = std.tasks.scope_token()
+        if stop == 0 { token.cancel() }
+        let canceller = fork {
+            if stop > 0 && stop != std.u64.MAX && CancelTransfer.await_stop() {
+                token.cancel()
+                CancelTransfer.acknowledge()
+            }
+        }
+        let (result, actual) = provide { Interrupt(stop, s.outcome == "cleanup failed"), Live(), ExtendedLive(), MultipartLive() } {
+            let result = run_interrupt(m.kind) ?? "unexpected error"
+            (result, TransferEvents.events())
+        }
+        let _ = std.tasks.Task.join<(), std.tasks.NoError>(move canceller)
+        result == (if done { "finish" } else { s.outcome.clone() }) &&
+            actual == expected && std.tasks.scope_cancelled() == (stop != std.u64.MAX)
+    }
+}
+
+test "model: S3 transfer cancellation stops new work and preserves unfinished upload IDs" {
+    for m in [
+        InterruptModel { kind: "download", effects: ["HEAD", "GET", "write 0", "GET", "write 1"] },
+        InterruptModel { kind: "single", effects: ["read 0", "PUT"] },
+        InterruptModel { kind: "multipart", effects: ["create", "read 0", "PUT", "read 1", "PUT", "commit"] },
+    ] {
+        let graph = verify.spec<InterruptModel, InterruptState, str>(m.clone()).explore(.{ name: m.kind.clone() })
+        let cancelled: u64 = 0
+        let failed: u64 = 0
+        for i in 0..graph.states_len() {
+            let s = graph.get_cloned(i) ?? continue
+            if s.outcome.is_empty() { continue }
+            let stop = if s.outcome == "finish" { std.u64.MAX } else { s.count }
+            if s.outcome == "cancel" { cancelled += 1 }
+            if s.outcome == "cleanup failed" { failed += 1 }
+            let expected = m.effects.slice(0, s.count)
+            // A completed PUT, commit or final sink write wins a late cancel.
+            let done = s.count == m.effects.len()
+            if m.kind == "multipart" && !done && s.count > 0 { expected.push("DELETE") }
+            provide { std.tasks.PoolTasks, Handshake } {
+                assert check_interrupt(m, s, stop, expected, done)
+            }
+        }
+        assert cancelled == m.effects.len() + 1
+        assert failed == (if m.kind == "multipart" { 5u64 } else { 0u64 })
+    }
+}

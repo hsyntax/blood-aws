@@ -1,0 +1,85 @@
+namespace sts
+
+pub shareable service Client {
+    fn get_caller_identity(input: GetCallerIdentityInput) -> GetCallerIdentityOutput fails { aws.Error }
+}
+
+pub layer Live(): Client needs { aws.Transport } {
+    fn get_caller_identity(input: GetCallerIdentityInput) -> GetCallerIdentityOutput fails { aws.Error } {
+        op_get_caller_identity(input)?
+    }
+}
+
+priv fn required_value(values: Map<str, str>, name: str) -> str fails { aws.Error } {
+    let value = values.get(name) ?? ""
+    if value.is_empty() { fail aws.Error.InvalidResponse { detail: "missing STS $name" } }
+    value
+}
+
+// AWS Query envelopes contain result fields alongside ResponseMetadata.
+// Only collect direct children of the expected result (or Error) element.
+priv fn parse_fields(body: Vec<u8>, root: str, result: str) -> Map<str, str> fails { aws.Error } {
+    let invalid = aws.Error.InvalidResponse { detail: "invalid STS XML" }
+    let scanner = xml.Scanner.with_options(xml.Options { max_buffer_bytes: 65536, reject_duplicate_attrs: true })
+    scanner.try_push(body.view_of()) catch { _ => fail invalid }
+    scanner.finish()
+    let fields: Map<str, str> = Map.new()
+    let stack: Vec<str> = []
+    let seen = false
+    let found = false
+    let value = ""
+    loop {
+        let step = scanner.next() ?? fail invalid
+        if step is .Eof { break }
+        let .Token { token } = step else { fail invalid }
+        let buf = scanner.buffer()
+        if token.kind is .Declaration { fail invalid }
+        if token.kind is .Text || token.kind is .Cdata {
+            let text = if token.kind is .Text { xml.decode(token.content(buf)) }
+                else { std.text.from_utf8_slice(token.content(buf)) ?? fail invalid }
+            if stack.is_empty() && !text.trim().is_empty() { fail invalid }
+            if stack.len() == 3 && stack[1] == result { value.push(text) }
+        } else if token.kind is .StartTag || token.kind is .EmptyTag {
+            let name = xml.decode(token.local(buf))
+            if stack.is_empty() {
+                if seen || name != root { fail invalid }
+                seen = true
+            }
+            if stack.len() == 1 && name == result {
+                if found { fail invalid }
+                found = true
+            }
+            if stack.len() == 3 && stack[1] == result && (stack[2] == "Account" || stack[2] == "UserId" || stack[2] == "Arn") {
+                fail invalid
+            }
+            if stack.len() == 2 && stack[1] == result {
+                if fields.contains(name) { fail invalid }
+                value = ""
+                if token.kind is .EmptyTag { fields.insert(name.clone(), "") }
+            }
+            if stack.len() >= 16 { fail invalid }
+            if token.kind is .StartTag { stack.push(name) }
+        } else if token.kind is .EndTag {
+            let name = stack.pop() ?? fail invalid
+            if name != xml.decode(token.local(buf)) { fail invalid }
+            if stack.len() == 2 && stack[1] == result { fields.insert(name, std.mem.take(mut value)) }
+        }
+    }
+    if !found || !stack.is_empty() { fail invalid }
+    fields
+}
+
+priv fn query(action: str, version: str) -> Map<str, str> needs { aws.Transport } fails { aws.Error } {
+    let response = aws.Transport.send(aws.Request {
+        service_name: "sts", method: "POST", retryable: true, max_response_bytes: 65536,
+        headers: [aws.Header { name: "content-type", value: "application/x-www-form-urlencoded" }],
+        body: std.bytes.of_str("Action=$action&Version=$version"),
+    })?
+    if response.status != 200 {
+        let fields = parse_fields(response.body, "ErrorResponse", "Error") ?? Map.new()
+        fail aws.Error.Service {
+            status: response.status, code: fields.get("Code") ?? "Unknown", message: fields.get("Message") ?? "STS request failed",
+        }
+    }
+    parse_fields(response.body, "${action}Response", "${action}Result")?
+}

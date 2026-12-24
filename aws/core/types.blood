@@ -39,6 +39,7 @@ pub struct Config {
     pub dynamodb_endpoint: str = ""
     pub ec2_endpoint: str = ""
     pub lambda_endpoint: str = ""
+    pub sts_endpoint: str = ""
     pub max_attempts: u64 = 3
     pub timeout_ms: u64 = 30000
 }

@@ -9,6 +9,9 @@ pub fn main() fails { aws.Error } {
 test "shared protocol conformance without network or credentials" {
     let script: Vec<Result<aws.Response, aws.Error>> = [
         aws.mock.text(200, "{}"),
+        aws.mock.text(200, r#"{"Responses":{"items":[{"id":{"S":"sample"}}]}}"#),
+        aws.mock.text(200, "<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>arn:aws:iam::123456789012:user/test</Arn><Account>123456789012</Account><UserId>test</UserId></GetCallerIdentityResult></GetCallerIdentityResponse>"),
+        .Ok(aws.Response { status: 200, headers: [aws.Header { name: "ETag", value: "v1" }, aws.Header { name: "Content-Length", value: "5" }] }),
         aws.mock.text(200, "hello"),
         .Ok(aws.Response { status: 200, headers: [aws.Header { name: "ETag", value: "test" }] }),
         aws.mock.text(200, "<DescribeInstancesResponse/>"),

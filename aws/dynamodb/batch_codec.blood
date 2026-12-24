@@ -1,0 +1,103 @@
+namespace dynamodb
+
+priv fn write_batch_get_map(mut w: std.json.Writer, tables: Map<str, KeysAndAttributes>) fails { aws.Error } {
+    if tables.len() == 0 { fail aws.Error.Config { detail: "BatchGetItem requires request_items" } }
+    let names: Vec<str> = []
+    tables.for_each { table, _ => names.push(table.clone()) }
+    names.sort()
+    w.begin_object()
+    let count: u64 = 0
+    for name in names {
+        if name.is_empty() { fail aws.Error.Config { detail: "empty BatchGetItem table" } }
+        if tables.get_view(name) is .Some(table) {
+            count += table.keys.len()
+            if table.keys.is_empty() || count > MAX_BATCH_GET_ITEMS {
+                fail aws.Error.Config { detail: "BatchGetItem requires keys per table and at most $MAX_BATCH_GET_ITEMS keys total" }
+            }
+            if table.projection_expression.is_some() && !table.attributes_to_get.is_empty() {
+                fail aws.Error.Config { detail: "choose ProjectionExpression or AttributesToGet" }
+            }
+            w.key(name)
+            write_keys_and_attributes(mut w, table)?
+        }
+    }
+    w.end_object()
+}
+
+priv fn write_batch_keys(mut w: std.json.Writer, keys: Vec<Map<str, AttributeValue>>) fails { aws.Error } {
+    w.begin_array()
+    for i in 0..keys.len() {
+        if keys[i].len() == 0 { fail aws.Error.Config { detail: "BatchGetItem key cannot be empty" } }
+        for j in 0..i {
+            if keys[i] == keys[j] { fail aws.Error.Config { detail: "duplicate BatchGetItem key" } }
+        }
+        write_attr_map(mut w, keys[i], 0)?
+    }
+    w.end_array()
+}
+
+priv fn decode_batch_keys(doc: std.json.Value, name: str) -> Vec<Map<str, AttributeValue>> fails { aws.Error } {
+    let keys = decode_opt_attr_map_list(doc, name)?
+    if keys.is_empty() || keys.len() > MAX_BATCH_GET_ITEMS {
+        fail aws.Error.InvalidResponse { detail: "invalid BatchGetItem Keys" }
+    }
+    for key in keys {
+        if key.len() == 0 { fail aws.Error.InvalidResponse { detail: "empty BatchGetItem key" } }
+    }
+    keys
+}
+
+priv fn decode_batch_names(doc: std.json.Value, name: str) -> Map<str, str> fails { aws.Error } {
+    let names: Map<str, str> = Map.new()
+    let .Some(v) = doc.get_view(name) else { return names }
+    let .Object { keys, values } = v else { fail aws.Error.InvalidResponse { detail: "expected $name map" } }
+    for i in 0..keys.len() {
+        let value = values.get(i).as_str() ?? fail aws.Error.InvalidResponse { detail: "expected $name string" }
+        names.insert(keys.get(i).clone(), value)
+    }
+    names
+}
+
+priv fn decode_batch_attributes(doc: std.json.Value, name: str) -> Vec<str> fails { aws.Error } {
+    let .Some(v) = doc.get_view(name) else { return [] }
+    let .List { items } = v else { fail aws.Error.InvalidResponse { detail: "expected $name list" } }
+    let names: Vec<str> = []
+    for i in 0..items.len() {
+        let value = items.get(i).as_str() ?? fail aws.Error.InvalidResponse { detail: "expected $name string" }
+        names.push(value)
+    }
+    names
+}
+
+priv fn decode_batch_projection(doc: std.json.Value, name: str) -> Option<str> fails { aws.Error } {
+    let .Some(v) = doc.get_view(name) else { return .None }
+    let value = v.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected $name string" }
+    .Some(value)
+}
+
+priv fn decode_batch_consistency(doc: std.json.Value, name: str) -> bool fails { aws.Error } {
+    let .Some(v) = doc.get_view(name) else { return false }
+    let .Bool { value } = v else { fail aws.Error.InvalidResponse { detail: "expected $name boolean" } }
+    value
+}
+
+priv fn decode_batch_get_map(doc: std.json.Value, name: str) -> Map<str, KeysAndAttributes> fails { aws.Error } {
+    let out: Map<str, KeysAndAttributes> = Map.new()
+    let .Some(v) = doc.get_view(name) else { return out }
+    let .Object { keys, values } = v else { fail aws.Error.InvalidResponse { detail: "expected $name map" } }
+    for i in 0..keys.len() {
+        out.insert(keys.get(i).clone(), decode_keys_and_attributes(values.get(i))?)
+    }
+    out
+}
+
+priv fn decode_batch_results(doc: std.json.Value, name: str) -> Map<str, Vec<Map<str, AttributeValue>>> fails { aws.Error } {
+    let out: Map<str, Vec<Map<str, AttributeValue>>> = Map.new()
+    let .Some(v) = doc.get_view(name) else { return out }
+    let .Object { keys, values } = v else { fail aws.Error.InvalidResponse { detail: "expected $name map" } }
+    for i in 0..keys.len() {
+        if !(values.get(i) is .List { .. }) { fail aws.Error.InvalidResponse { detail: "expected $name item list" } }
+        out.insert(keys.get(i).clone(), decode_opt_attr_map_list(v, keys.get(i))?)
+    }
+    out
+}

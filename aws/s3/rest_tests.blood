@@ -1,0 +1,115 @@
+namespace s3
+
+test "S3 versions preserve both cursor components, delete markers and versioned reads and deletes" {
+    let first = "<ListVersionsResult><IsTruncated>true</IsTruncated><NextKeyMarker>a&amp;b</NextKeyMarker><NextVersionIdMarker>v+2</NextVersionIdMarker><Version><Key>a&amp;b</Key><VersionId>v+2</VersionId><IsLatest>false</IsLatest><LastModified>2026-01-01T00:00:00Z</LastModified><Owner><Key>wrong</Key></Owner><ETag>abc</ETag><Size>7</Size></Version><DeleteMarker><Key>a&amp;b</Key><VersionId>v3</VersionId><IsLatest>true</IsLatest><LastModified>2026-01-01T00:01:00Z</LastModified></DeleteMarker></ListVersionsResult>"
+    let last = "<ListVersionsResult><IsTruncated>false</IsTruncated></ListVersionsResult>"
+    let get = aws.Response { status: 200, body: [1], headers: [aws.Header { name: "X-Amz-Version-Id", value: "v+2" }] }
+    provide { aws.mock.Backend([aws.mock.text(200, first), aws.mock.text(200, last),
+            aws.mock.text(200, first), .Ok(move get), aws.mock.text(204, "")]), Live(), ExtendedLive() } {
+        let initial = ListObjectVersionsInput { bucket: "src", prefix: .Some("a") }
+        let page = ExtendedClient.list_object_versions(initial)?
+        assert page.versions[0].key == "a&b" && page.versions[0].size == 7
+        assert page.delete_markers[0].version_id == "v3" && page.delete_markers[0].is_latest
+        let .Some(next) = initial.next_page(page)? else { std.test.fail_msg("missing version cursor"); return }
+        assert next.next_page(ExtendedClient.list_object_versions(next)?)?.is_none()
+        assert (try ExtendedClient.list_object_versions(next)) is .Err(aws.Error.InvalidResponse { .. })
+        let read = Client.get_object(GetObjectInput { bucket: "src", key: "a&b", version_id: .Some("v+2"), if_match: .Some("abc") })?
+        assert read.version_id == .Some("v+2")
+        let _ = Client.delete_object(DeleteObjectInput { bucket: "src", key: "a&b", version_id: .Some("v+2") })?
+        let sent = aws.mock.Recorder.requests()
+        assert aws.request_target(sent[1]) == "/src?key-marker=a%26b&prefix=a&version-id-marker=v%2B2&versions="
+        assert aws.request_target(sent[3]) == "/src/a%26b?versionId=v%2B2"
+        assert sent[3].headers[0].name == "if-match"
+        assert aws.request_target(sent[4]) == aws.request_target(sent[3]) && !sent[4].retryable
+    }
+}
+
+test "S3 copy encodes source once, rejects malformed XML and recognizes embedded failures" {
+    let ok = "<s:CopyObjectResult xmlns:s=\"urn:test\"><s:ETag>&quot;tag&quot;</s:ETag><s:LastModified>2026-01-01T00:00:00Z</s:LastModified></s:CopyObjectResult>"
+    let err = "<Error><Code>SlowDown</Code><Message>retry later</Message></Error>"
+    provide { aws.mock.Backend([aws.mock.text(200, ok), aws.mock.text(200, err), aws.mock.text(200, "<CopyObjectResult>")]), ExtendedLive() } {
+        let input = CopyObjectInput {
+            bucket: "dst", key: "to", copy_source: CopySource { bucket: "src", key: "a//b +", version_id: .Some("x+1") },
+        }
+        assert ExtendedClient.copy_object(input)?.etag == "\"tag\""
+        assert (try ExtendedClient.copy_object(input)) is .Err(aws.Error.Service { code: "SlowDown", status: 200, .. })
+        assert (try ExtendedClient.copy_object(input)) is .Err(aws.Error.InvalidResponse { .. })
+        let sent = aws.mock.Recorder.requests()
+        assert !sent[0].retryable && sent[0].headers[0].value == "/src/a//b%20%2B?versionId=x%2B1"
+    }
+}
+
+test "S3 multipart request bindings, part pagination, escaping, embedded completion failures and abort" {
+    let create = "<InitiateMultipartUploadResult><UploadId>u+</UploadId></InitiateMultipartUploadResult>"
+    let part = aws.Response { status: 200, headers: [aws.Header { name: "ETag", value: "t&1" }] }
+    let copy = "<CopyPartResult><ETag>t2</ETag><LastModified>2026-01-01T00:00:00Z</LastModified></CopyPartResult>"
+    let parts = "<ListPartsResult><IsTruncated>true</IsTruncated><NextPartNumberMarker>1</NextPartNumberMarker><Part><PartNumber>1</PartNumber><LastModified>2026-01-01T00:00:00Z</LastModified><Size>1</Size><ETag>t&amp;1</ETag></Part></ListPartsResult>"
+    let uploads = "<ListMultipartUploadsResult><IsTruncated>false</IsTruncated><Upload><Key>obj</Key><UploadId>u+</UploadId><Initiated>2026-01-01T00:00:00Z</Initiated></Upload></ListMultipartUploadsResult>"
+    let complete = "<CompleteMultipartUploadResult><ETag>multi</ETag></CompleteMultipartUploadResult>"
+    let err = "<Error><Code>InvalidPart</Code><Message>bad</Message></Error>"
+    provide { aws.mock.Backend([aws.mock.text(200, create), .Ok(move part), aws.mock.text(200, copy), aws.mock.text(200, parts),
+            aws.mock.text(200, uploads), aws.mock.text(200, complete), aws.mock.text(200, err), aws.mock.text(204, "")]), MultipartLive() } {
+        let created = Multipart.create_multipart_upload(CreateMultipartUploadInput { bucket: "dst", key: "obj" })?
+        assert created.upload_id == "u+"
+        let upload = UploadPartInput { bucket: "dst", key: "obj", upload_id: "u+", part_number: 1, body: [23] }
+        assert Multipart.upload_part(upload)?.etag == "t&1"
+        let copied = Multipart.upload_part_copy(UploadPartCopyInput {
+            bucket: "dst", key: "obj", upload_id: "u+", part_number: 2, copy_source: CopySource { bucket: "src", key: "a" },
+        })?
+        assert copied.etag == "t2"
+        let initial = ListPartsInput { bucket: "dst", key: "obj", upload_id: "u+" }
+        let page = Multipart.list_parts(initial)?
+        assert initial.next_page(page)? is .Some(n) && n.part_number_marker == .Some("1") && n.upload_id == "u+"
+        assert page.next_part_number_marker == .Some("1") && page.parts[0].etag == "t&1"
+        let open = Multipart.list_multipart_uploads(ListMultipartUploadsInput { bucket: "dst" })?
+        assert open.uploads[0].upload_id == "u+" && !open.is_truncated
+        let final_input = CompleteMultipartUploadInput { bucket: "dst", key: "obj", upload_id: "u+",
+            parts: [CompletedPart { part_number: 1, etag: "t&1" }, CompletedPart { part_number: 2, etag: "t2" }] }
+        assert Multipart.complete_multipart_upload(final_input)?.etag == "multi"
+        assert (try Multipart.complete_multipart_upload(final_input)) is .Err(aws.Error.Service { code: "InvalidPart", .. })
+        let _ = Multipart.abort_multipart_upload(AbortMultipartUploadInput { bucket: "dst", key: "obj", upload_id: "u+" })?
+        upload.part_number = 0
+        assert (try Multipart.upload_part(upload)) is .Err(aws.Error.Config { .. })
+        final_input.parts.push(CompletedPart { part_number: 2, etag: "t3" })
+        assert (try Multipart.complete_multipart_upload(final_input)) is .Err(aws.Error.Config { .. })
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 8 && aws.request_target(sent[0]) == "/dst/obj?uploads="
+        assert aws.request_target(sent[1]) == "/dst/obj?partNumber=1&uploadId=u%2B&x-id=UploadPart"
+        assert sent[1].body == [23u8] && sent[1].retryable && !sent[2].retryable
+        assert !sent[0].retryable && !sent[5].retryable && !sent[7].retryable
+        assert std.text.from_utf8(sent[5].body)?.contains("<ETag>t&amp;1</ETag><PartNumber>1</PartNumber>")
+        assert sent[7].method == "DELETE"
+    }
+}
+
+test "S3 HEAD preserves user metadata, maps bodyless errors and rejects conflicting headers" {
+    let meta = aws.Response { status: 200, headers: [
+        aws.Header { name: "X-Amz-Meta-Origin", value: "https://example.test" },
+        aws.Header { name: "x-amz-delete-marker", value: "false" },
+        aws.Header { name: "content-length", value: "0" },
+    ] }
+    let bad = meta.clone()
+    bad.headers.push(aws.Header { name: "Content-Length", value: "8" })
+    provide { aws.mock.Backend([.Ok(move meta), .Ok(move bad), aws.mock.text(404, "")]), ExtendedLive() } {
+        let input = HeadObjectInput { bucket: "src", key: "k" }
+        let out = ExtendedClient.head_object(input)?
+        assert out.metadata.lookup("origin") == .Some("https://example.test")
+        assert out.delete_marker == .Some(false) && out.content_length == .Some(0u64)
+        assert (try ExtendedClient.head_object(input)) is .Err(aws.Error.InvalidResponse { .. })
+        let result = try ExtendedClient.head_object(input)
+        assert result is .Err(err) && HeadObjectError.classify(err) == .Some(.NotFound)
+    }
+}
+
+test "S3 versions reject duplicate and missing pagination fields on truncated responses" {
+    let bad = "<ListVersionsResult><IsTruncated>true</IsTruncated><IsTruncated>false</IsTruncated></ListVersionsResult>"
+    let missing = "<ListVersionsResult><IsTruncated>true</IsTruncated><NextVersionIdMarker>v</NextVersionIdMarker></ListVersionsResult>"
+    provide { aws.mock.Backend([aws.mock.text(200, bad), aws.mock.text(200, missing)]), ExtendedLive() } {
+        let input = ListObjectVersionsInput { bucket: "src" }
+        for _ in 0..2 {
+            assert (try ExtendedClient.list_object_versions(input)) is .Err(aws.Error.InvalidResponse { .. })
+        }
+        input.version_id_marker = .Some("orphan")
+        assert (try ExtendedClient.list_object_versions(input)) is .Err(aws.Error.Config { .. })
+    }
+}

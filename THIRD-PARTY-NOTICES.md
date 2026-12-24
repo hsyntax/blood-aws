@@ -24,3 +24,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## AWS API models
+
+The [Smithy JSON models](models/) are unmodified files from
+[aws/api-models-aws](https://github.com/aws/api-models-aws/tree/2db75858fb106a3570a7f936172e785c7b2f12c1).
+The Blood sources under each service's `generated/` directory adapt selected
+operations from these models. See the [Apache 2.0 license](models/LICENSE)
+and [upstream notice](models/NOTICE).
+
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

@@ -1,0 +1,182 @@
+namespace dynamodb
+
+priv fn batch_key(id: str) -> Map<str, AttributeValue> {
+    let key: Map<str, AttributeValue> = Map.new()
+    key.insert("PK", .S(id.clone()))
+    key
+}
+
+priv fn batch_read(pair: bool) -> BatchGetItemInput {
+    let names: Map<str, str> = Map.new()
+    names.insert("#p", "PK")
+    let items: Map<str, KeysAndAttributes> = Map.new()
+    let keys: Vec<Map<str, AttributeValue>> = if pair { [batch_key("a"), batch_key("b")] } else { [batch_key("b")] }
+    items.insert("rows", KeysAndAttributes {
+        keys, consistent_read: true, projection_expression: .Some("#p"), expression_attribute_names: names,
+    })
+    BatchGetItemInput { request_items: items }
+}
+
+priv fn batch_write(pair: bool) -> BatchWriteItemInput {
+    let items: Map<str, Vec<WriteRequest>> = Map.new()
+    let writes: Vec<WriteRequest> = []
+    if pair { writes.push(.Delete { key: batch_key("a") }) }
+    writes.push(.Delete { key: batch_key("b") })
+    items.insert("rows", writes)
+    BatchWriteItemInput { request_items: items }
+}
+
+test "BatchGetItem checks total key count across tables before dispatch" {
+    let req = batch_read(true)
+    let keys: Vec<Map<str, AttributeValue>> = []
+    for i in 0..99 { keys.push(batch_key("$i")) }
+    req.request_items.insert("extra", KeysAndAttributes { keys })
+    let state = new_fake_transport()
+    defer state.release_mutex()
+    provide { FakeTransport(state.share()), BatchLive() } {
+        assert (try BatchClient.batch_get_item(req)) is .Err(aws.Error.Config { .. })
+        req.request_items.insert("extra", KeysAndAttributes { keys: [batch_key("x"), batch_key("x")] })
+        assert (try BatchClient.batch_get_item(req)) is .Err(aws.Error.Config { .. })
+    }
+    assert recorded_requests(state).is_empty()
+}
+
+@derive(Eq, Hash)
+priv struct BatchState {
+    events: Vec<str> = []
+    pair: bool = true
+    terminal: bool = false
+}
+
+@derive(Copy)
+priv struct BatchModel {}
+
+impl verify.Named<str> for BatchModel {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+impl verify.Model<BatchState, str> for BatchModel {
+    fn init(_m: Self, mut out: Vec<BatchState>) { out.push(BatchState {}) }
+    fn actions(_m: Self, s: BatchState, mut out: Vec<str>) {
+        if s.terminal { return }
+        if s.pair { out.push("partial") }
+        for a in ["all pending", "done", "lost", "injected"] { out.push(a.clone()) }
+    }
+    fn step(_m: Self, s: BatchState, a: str) -> Option<BatchState> {
+        let next = s.clone()
+        next.events.push(a.clone())
+        if a == "partial" { next.pair = false }
+        next.terminal = next.events.len() == 3 || (a != "partial" && a != "all pending")
+        .Some(next)
+    }
+}
+
+priv fn batch_reply(write: bool, pair: bool, event: str) -> str {
+    let a = r#"{"PK":{"S":"a"}}"#
+    let b = r#"{"PK":{"S":"b"}}"#
+    let keys: Vec<str> = []
+    if event == "injected" { keys.push(r#"{"PK":{"S":"x"}}"#) }
+    if event == "all pending" && pair { keys.push(a.clone()) }
+    if event == "partial" || event == "all pending" { keys.push(b.clone()) }
+    if write {
+        if keys.is_empty() { return "{}" }
+        let writes: Vec<str> = []
+        for key in keys { writes.push("{\"DeleteRequest\":{\"Key\":$key}}") }
+        let pending = std.text.join(writes, ",")
+        return "{\"UnprocessedItems\":{\"rows\":[$pending]}}"
+    }
+    let items = if event == "partial" { a.clone() } else if event == "done" {
+        if pair { "$a,$b" } else { b.clone() }
+    } else { "" }
+    let pending = std.text.join(keys, ",")
+    let tail = if keys.is_empty() { "" } else { ",\"UnprocessedKeys\":{\"rows\":{\"Keys\":[$pending]}}" }
+    "{\"ConsumedCapacity\":[{\"TableName\":\"rows\"}],\"Responses\":{\"rows\":[$items]}$tail}"
+}
+
+test "model: batches retry only explicit pending work across partial results and failures" {
+    let graph = verify.spec<BatchModel, BatchState, str>(BatchModel {}).explore(.{ name: "batch" })
+    let outcomes: Vec<str> = []
+    for i in 0..graph.states_len() {
+        let s = graph.get_cloned(i) ?? continue
+        if !s.terminal { continue }
+        let last = s.events[s.events.len() - 1]
+        if s.events.len() == 3 { outcomes.push(last.clone()) }
+        for write in [true, false] {
+            let state = new_fake_transport()
+            defer state.release_mutex()
+            let pair = true
+            for a in s.events {
+                if a == "lost" { queue_error(state, aws.Error.Transport { detail: "lost" }) }
+                else { queue_json_response(state, 200, batch_reply(write, pair, a)) }
+                if a == "partial" { pair = false }
+            }
+            let policy = aws.RetryPolicy { max_attempts: 3, base_delay_ms: 0 }
+            provide { FakeTransport(state.share()), BatchLive(), ExtendedLive(), std.sys.Clock.Test, std.sys.Random.Fixed } {
+                if write {
+                    let result = try batch_write_all(batch_write(true), policy)
+                    match last {
+                        "lost" => assert result is .Err(aws.Error.Transport { detail: "lost" }),
+                        "injected" => assert result is .Err(aws.Error.InvalidResponse { .. }),
+                        _ => {
+                            let out = result?
+                            if last == "done" { assert out.unprocessed_items.len() == 0 }
+                            else { assert out.unprocessed_items == batch_write(pair).request_items }
+                        },
+                    }
+                } else {
+                    let result = try batch_get_all(batch_read(true), policy)
+                    match last {
+                        "lost" => assert result is .Err(aws.Error.Transport { detail: "lost" }),
+                        "injected" => assert result is .Err(aws.Error.InvalidResponse { .. }),
+                        _ => {
+                            let out = result?
+                            assert out.consumed_capacity.len() == s.events.len()
+                            let items = out.responses.get_cloned("rows") ?? []
+                            if last == "done" {
+                                assert out.unprocessed_keys.len() == 0
+                                assert items == [batch_key("a"), batch_key("b")]
+                            } else {
+                                assert out.unprocessed_keys == batch_read(pair).request_items
+                                assert items.len() == (if pair { 0u64 } else { 1u64 })
+                            }
+                        },
+                    }
+                }
+            }
+            let sent = recorded_requests(state)
+            assert sent.len() == s.events.len()
+            pair = true
+            for j in 0..sent.len() {
+                assert sent[j].retryable != write
+                let body = req_body_str(sent[j])
+                assert body.contains("\"a\"") == pair && body.contains("\"b\"")
+                if !write { assert body.contains("ProjectionExpression") && body.contains("ConsistentRead") }
+                if s.events[j] == "partial" { pair = false }
+            }
+        }
+    }
+    for end in ["all pending", "done", "lost", "injected", "partial"] { assert outcomes.contains(end) }
+}
+
+test "BatchGetItem round-trips projection options and rejects malformed response fields" {
+    let input = batch_read(true)
+    input.request_items.insert("legacy", KeysAndAttributes { keys: [batch_key("a")], attributes_to_get: ["PK"] })
+    let w = std.json.Writer.new()
+    write_batch_get_map(mut w, input.request_items)?
+    let data = std.json.Writer.finish_bytes(move w)
+    let payload = data.to_str()?
+    let doc = std.json.Value.parse("{\"UnprocessedKeys\":$payload}")?
+    let out = decode_batch_get_item_output(doc)?
+    assert out.unprocessed_keys == input.request_items
+    for raw in [
+        r#"{"UnprocessedKeys":{"rows":{"Keys":[]}}}"#,
+        r#"{"UnprocessedKeys":{"rows":{"Keys":[{}]}}}"#,
+        r#"{"UnprocessedKeys":{"rows":{"Keys":[{"PK":{"N":"1"}}],"ConsistentRead":"yes"}}}"#,
+        r#"{"Responses":{"rows":false}}"#,
+    ] {
+        let invalid = std.json.Value.parse(raw)?
+        assert (try decode_batch_get_item_output(invalid)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+    let throttle = aws.Error.Service { status: 400, code: "ThrottlingException", message: "slow down" }
+    assert BatchGetItemError.classify(throttle) == .Some(.ThrottlingException)
+}

@@ -1219,6 +1219,31 @@ func buildS3ProtocolCases() (S3ProtocolFixtureFile, error) {
 		})
 	}
 
+	// HEAD returns metadata without an object body.
+	{
+		resp := makeMockResp(200, []HeaderPair{
+			{Name: "ETag", Value: `"abc"`},
+			{Name: "Content-Type", Value: "text/plain"},
+			{Name: "Content-Length", Value: "1234"},
+			{Name: "X-Amz-Version-Id", Value: "v+3"},
+		}, nil)
+		mock := &mockHTTPClient{resp: resp}
+		out, err := newClient(mock).HeadObject(ctx, &s3.HeadObjectInput{
+			Bucket: aws.String("example-bucket"), Key: aws.String("projects/sample 1.txt"), VersionId: aws.String("v+3"),
+		})
+		if err != nil {
+			return S3ProtocolFixtureFile{}, fmt.Errorf("s3 head_object: %w", err)
+		}
+		cases = append(cases, S3ProtocolCase{
+			Name: "s3_head_object_version", Operation: "HeadObject", Region: region,
+			AccessKey: testAccessKey, SecretKey: testSecretKey, Request: *mock.captured, Response: resp,
+			Decoded: map[string]any{
+				"etag": aws.ToString(out.ETag), "content_length": aws.ToInt64(out.ContentLength),
+				"content_type": aws.ToString(out.ContentType), "version_id": aws.ToString(out.VersionId),
+			},
+		})
+	}
+
 	return S3ProtocolFixtureFile{
 		Generator: "aws-sdk-go-v2/service/s3",
 		Cases:     cases,
@@ -1702,6 +1727,37 @@ func buildDynamoDBProtocolCases() (DynamoDBProtocolFixtureFile, error) {
 			Request:   *mock.captured,
 			Response:  resp,
 			Decoded:   extractAPIError(err),
+		})
+	}
+
+	// BatchGetItem may return both results and unprocessed keys with HTTP 200.
+	{
+		resp := makeMockResp(200, []HeaderPair{
+			{Name: "Content-Type", Value: "application/x-amz-json-1.0"},
+		}, []byte(`{"Responses":{"rows":[{"PK":{"S":"a"}}]},"UnprocessedKeys":{"rows":{"Keys":[{"PK":{"S":"b"}}],"ConsistentRead":true}}}`))
+		mock := &mockHTTPClient{resp: resp}
+		out, err := newClient(mock).BatchGetItem(ctx, &dynamodb.BatchGetItemInput{
+			RequestItems: map[string]ddbtypes.KeysAndAttributes{
+				"rows": {
+					Keys: []map[string]ddbtypes.AttributeValue{
+						{"PK": &ddbtypes.AttributeValueMemberS{Value: "a"}},
+						{"PK": &ddbtypes.AttributeValueMemberS{Value: "b"}},
+					},
+					ConsistentRead: aws.Bool(true),
+				},
+			},
+			ReturnConsumedCapacity: ddbtypes.ReturnConsumedCapacityTotal,
+		})
+		if err != nil {
+			return DynamoDBProtocolFixtureFile{}, fmt.Errorf("ddb batch_get_item: %w", err)
+		}
+		cases = append(cases, DynamoDBProtocolCase{
+			Name: "ddb_batch_get_item_unprocessed", Operation: "BatchGetItem", Region: region,
+			AccessKey: testAccessKey, SecretKey: testSecretKey, Request: *mock.captured, Response: resp,
+			Decoded: map[string]any{
+				"item":            summarizeItem(out.Responses["rows"][0]),
+				"unprocessed_key": summarizeItem(out.UnprocessedKeys["rows"].Keys[0]),
+			},
 		})
 	}
 

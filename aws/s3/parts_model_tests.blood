@@ -1,0 +1,103 @@
+namespace s3
+
+// ListParts markers are numeric. A finite set straddles a decimal boundary
+// and reaches the last legal part, so strict progress bounds the whole walk.
+@derive(Eq, Hash)
+priv struct PartsState {
+    marker: u64 = 0
+    pages: u64 = 0
+    stopped: str = ""
+    fault: str = ""
+}
+
+@derive(Copy)
+priv struct PartsModel {}
+
+impl verify.Named<str> for PartsModel {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+impl verify.Model<PartsState, str> for PartsModel {
+    fn init(_m: Self, mut out: Vec<PartsState>) { out.push(PartsState {}) }
+
+    fn actions(_m: Self, s: PartsState, mut out: Vec<str>) {
+        if !s.stopped.is_empty() { return }
+        for a in ["1", "9", "10", "10000", "end", "end with garbage", "missing", "", "0",
+                  "01", " 2", "+2", "NaN", "10001", "18446744073709551616"] {
+            out.push(a.clone())
+        }
+    }
+
+    fn step(_m: Self, s: PartsState, a: str) -> Option<PartsState> {
+        // Classify the literal test alphabet independently of the wire parser.
+        let candidate: u64 = match a {
+            "1" => 1, "9" => 9, "10" => 10, "10000" => 10000,
+            _ => 0,
+        }
+        let more = a != "end" && a != "end with garbage"
+        let token: Option<str> = match a {
+            "end" | "missing" => .None,
+            "end with garbage" => .Some("garbage"),
+            _ => .Some(a.clone()),
+        }
+        let advance = candidate > s.marker
+        let fault = check_parts_page(s.marker, more, token, advance)
+        .Some(PartsState {
+            marker: if advance { candidate } else { s.marker },
+            pages: s.pages + 1,
+            stopped: if advance { "" } else if !more { "end" } else if candidate == 0 { "invalid" }
+                else if candidate == s.marker { "repeat" } else { "backwards" },
+            fault,
+        })
+    }
+
+    fn check(_m: Self, s: PartsState, mut broken: Vec<verify.FailureId>) {
+        if !s.fault.is_empty() { broken.push(verify.FailureId.invariant("ListParts", .Custom(s.fault.clone()))) }
+    }
+}
+
+priv fn check_parts_page(marker: u64, more: bool, token: Option<str>, advance: bool) -> str {
+    let input = ListPartsInput {
+        bucket: "dst", key: "dir/file", upload_id: "id+", max_parts: .Some(3),
+        expected_bucket_owner: .Some("123456789012"),
+        part_number_marker: if marker == 0 { .None } else { .Some("$marker") },
+    }
+    let element = if token is .Some(t) { "<NextPartNumberMarker>$t</NextPartNumberMarker>" } else { "" }
+    let body = "<ListPartsResult><IsTruncated>$more</IsTruncated>$element</ListPartsResult>"
+    provide { aws.mock.Backend([aws.mock.text(200, body)]), MultipartLive() } {
+        let result = try Multipart.list_parts(input)
+        let sent = aws.mock.Recorder.requests()
+        let query = if marker == 0 { "" } else { "part-number-marker=$marker&" }
+        if sent.len() != 1 || sent[0].method != "GET" || !sent[0].retryable ||
+            aws.request_target(sent[0]) != "/dst/dir/file?max-parts=3&${query}uploadId=id%2B&x-id=ListParts" ||
+            aws.header_value(sent[0].headers, "x-amz-expected-bucket-owner") != input.expected_bucket_owner {
+            return "incorrect request"
+        }
+        if more && !advance {
+            // Also exercise callers supplying their own page, bypassing XML.
+            let supplied = ListPartsOutput { parts: [], is_truncated: true, next_part_number_marker: token.clone() }
+            if !(result is .Err(.InvalidResponse { .. })) { return "bad marker accepted on wire" }
+            if !((try input.next_page(supplied)) is .Err(.InvalidResponse { .. })) { return "bad marker accepted by helper" }
+            return ""
+        }
+        let .Ok(page) = result else { return "rejected valid page" }
+        if page.is_truncated != more || page.next_part_number_marker != token { return "wrong decoded marker" }
+        match try input.next_page(page) {
+            .Ok(.None) if !more => "",
+            .Ok(.Some(n)) if advance && n.part_number_marker == token && n.bucket == input.bucket &&
+                n.key == input.key && n.upload_id == input.upload_id && n.max_parts == input.max_parts &&
+                n.expected_bucket_owner == input.expected_bucket_owner => "",
+            _ => "next page did not preserve options or terminate",
+        }
+    }
+}
+
+test "model: ListParts advances numerically, preserves options and terminates" {
+    let graph = verify.spec<PartsModel, PartsState, str>(PartsModel {}).explore(.{ name: "S3 ListParts" })
+    let exits: Set<str> = Set.new()
+    for i in 0..graph.states_len() {
+        let s = graph.get_cloned(i) ?? continue
+        if s.pages == 5 && s.marker == 10000 { let _ = exits.insert(s.stopped.clone()) }
+    }
+    for exit in ["end", "invalid", "repeat", "backwards"] { assert exits.contains(exit) }
+}

@@ -17,6 +17,7 @@ pub fn from_env() -> aws.Config needs { std.sys.Env } fails { aws.Error } {
     cfg.s3_endpoint = endpoint("AWS_ENDPOINT_URL_S3", cfg.s3_endpoint)?
     cfg.dynamodb_endpoint = endpoint("AWS_ENDPOINT_URL_DYNAMODB", cfg.dynamodb_endpoint)?
     cfg.lambda_endpoint = endpoint("AWS_ENDPOINT_URL_LAMBDA", cfg.lambda_endpoint)?
+    cfg.sts_endpoint = endpoint("AWS_ENDPOINT_URL_STS", cfg.sts_endpoint)?
     cfg.ec2_endpoint = endpoint("AWS_ENDPOINT_URL_EC2", cfg.ec2_endpoint)?
     cfg
 }

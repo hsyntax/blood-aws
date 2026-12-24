@@ -384,3 +384,26 @@ test "s3.Client ListObjectsV2, DeleteObject, and DeleteObjects match AWS Go SDK 
     assert out_batch.errors[0].code == interop_json_str(we0, "code")?
     assert out_batch.errors[0].message == interop_json_str(we0, "message")?
 }
+
+test "generated S3 HeadObject matches AWS Go SDK v2 versioned request and metadata" {
+    let doc = provide { std.sys.Host } { interop_read_s3_fixture()? }
+    let c = interop_find_case(doc, "s3_head_object_version")?
+    let .Some(req) = c.get_view("request") else { std.test.fail_msg("missing request"); return }
+    let .Some(dec) = c.get_view("decoded") else { std.test.fail_msg("missing decoded"); return }
+    let state = Shared.new_mutex(InteropTransportState { response: interop_wire_response(c)? })
+    defer Shared.release_mutex(move state)
+    let out = provide { InteropS3Transport(state.share()), ExtendedLive() } {
+        ExtendedClient.head_object(HeadObjectInput {
+            bucket: "example-bucket", key: "projects/sample 1.txt", version_id: .Some("v+3"),
+        })?
+    }
+    let .Some(sent) = state.with_mutex { st => st.captured.clone() } else {
+        std.test.fail_msg("missing HeadObject request"); return
+    }
+    assert sent.method == interop_json_str(req, "method")? && sent.retryable
+    assert interop_sign_captured(c, sent)?.target == interop_json_str(req, "target")?
+    assert out.content_length == .Some(interop_json_u64(dec, "content_length")?)
+    assert out.content_type == .Some(interop_json_str(dec, "content_type")?)
+    assert out.etag == .Some(interop_json_str(dec, "etag")?)
+    assert out.version_id == .Some(interop_json_str(dec, "version_id")?)
+}
