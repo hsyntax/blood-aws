@@ -56,6 +56,7 @@ uint64_t blood_aws_perform(uint64_t id, const char *url, const char *method,
     struct handle *h = (void *)(uintptr_t)id;
     struct buffer head = {headers, 0, cap, cap};
     struct curl_slist *list = NULL;
+    CURLU *target = NULL;
     CURLcode rc = CURLE_BAD_FUNCTION_ARGUMENT;
     long code = 0;
     h->body.limit = limit;
@@ -69,10 +70,17 @@ uint64_t blood_aws_perform(uint64_t id, const char *url, const char *method,
         fields_len -= (size_t)(end - fields) + 1;
         fields = end + 1;
     }
-    SET(URL, url);
+    // Preserve literal S3 dot segments at parse time. Recent libcurl rejects
+    // CURLOPT_PATH_AS_IS together with its SigV4 signer.
+    target = curl_url();
+    if (!target) { rc = CURLE_OUT_OF_MEMORY; goto done; }
+    if (curl_url_set(target, CURLUPART_URL, url, CURLU_PATH_AS_IS)) {
+        rc = CURLE_URL_MALFORMAT;
+        goto done;
+    }
+    SET(CURLU, target);
     SET(NOPROXY, "*");
     SET(NOSIGNAL, 1L);
-    SET(PATH_AS_IS, 1L);
     SET(FOLLOWLOCATION, 0L);
     SET(CONNECTTIMEOUT_MS, (long)(timeout_ms < 10000 ? timeout_ms : 10000));
     SET(TIMEOUT_MS, (long)timeout_ms);
@@ -100,6 +108,7 @@ done:
     *body_len = h->body.used;
     if (rc) blood_aws_body(id, NULL, 0);
     curl_easy_reset(h->easy);
+    curl_url_cleanup(target);
     curl_slist_free_all(list);
     return rc;
 }

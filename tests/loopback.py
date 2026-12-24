@@ -29,7 +29,7 @@ def verify(request, body, service, access="TESTONLY", secret="test-secret", toke
     assert auth.startswith(f"{ALGORITHM} Credential={access}/{scope}, "), auth
     names, signature = auth.split("SignedHeaders=")[1].split(", Signature=")
     fields = names.split(";")
-    assert fields == sorted(fields) and "host" in fields
+    assert fields == sorted(fields) and "host" in fields, f"Invalid SigV4 header order: {names}"
     canonical = "".join(f"{name}:{' '.join(headers[name].split())}\n" for name in fields)
     path, _, query = request.path.partition("?")
     if service != "s3":
@@ -43,6 +43,7 @@ def verify(request, body, service, access="TESTONLY", secret="test-secret", toke
         key = hmac.digest(key, part.encode(), "sha256")
     expected = hmac.digest(key, to_sign.encode(), "sha256").hex()
     assert hmac.compare_digest(expected, signature), (request.path, message, auth)
+    return fields
 
 
 # The first read must be retried. Invoke must reach the server only once.
@@ -107,6 +108,17 @@ class Peer(BaseHTTPRequestHandler):
             if state.roles:
                 method, target = "POST", "/"
                 status, reply, headers = 200, role_reply(self, body, state.calls), {}
+            elif state.conditional_copy:
+                method, target = "PUT", "/bucket/copy?x-id=CopyObject"
+                fields = verify(self, body, "s3")
+                assert not body
+                assert self.headers["If-None-Match"] == "*"
+                assert self.headers["x-amz-copy-source"] == "/bucket/a"
+                assert self.headers["x-amz-copy-source-if-match"] == '"v1"'
+                assert {"x-amz-copy-source", "x-amz-copy-source-if-match"} <= set(fields)
+                status, headers = 200, {}
+                reply = (b'<CopyObjectResult><ETag>"v2"</ETag>'
+                         b'<LastModified>2026-01-01T00:00:00Z</LastModified></CopyObjectResult>')
             elif state.benchmark:
                 method, target, service = LIST
                 status, reply, headers = 200, b'{"Functions":[]}', {}
@@ -143,16 +155,19 @@ class Peer(BaseHTTPRequestHandler):
     do_HEAD = do_POST = do_PUT = do_GET
 
 
-def run(backend, iterations, roles=False):
+def run(backend, iterations, roles=False, conditional_copy=False):
     with ThreadingHTTPServer(("127.0.0.1", 0), Peer) as server:
         server.calls, server.ports, server.errors = 0, set(), []
         server.benchmark = bool(iterations)
         server.roles = roles
+        server.conditional_copy = conditional_copy
         thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
         thread.start()
         env = {"SDK_TEST_PORT": str(server.server_port)}
         if roles:
             env["SDK_TEST_ROLES"] = "1"
+        if conditional_copy:
+            env["SDK_TEST_COPY"] = "1"
         if "LD_LIBRARY_PATH" in os.environ:
             env["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
         if iterations:
@@ -167,16 +182,23 @@ def run(backend, iterations, roles=False):
             raise server.errors[0]
         assert result.returncode == 0, result.stderr
         expected = iterations + 10 if iterations else len(CASES)
+        if conditional_copy:
+            expected = 1
         assert server.calls == (6 if roles else expected), server.calls
         assert len(server.ports) == 1, f"expected connection reuse, got {len(server.ports)} sockets"
         if iterations:
             return int(re.search(r"elapsed_ns=(\d+)", result.stderr)[1]) / (iterations * 1000)
+        if conditional_copy:
+            print(f"{backend} passed conditional S3 copy")
+            return
         mode = "role" if roles else "signed"
         print(f"{backend} passed all {server.calls} {mode} exchanges on one connection")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--conditional-copy", action="store_true",
+                        help="also require correct signing of S3 copy source preconditions")
     parser.add_argument("--bench", type=int, default=0, help="calls per round after 10 warmups")
     parser.add_argument("--rounds", type=int, default=5)
     args = parser.parse_args()
@@ -186,6 +208,8 @@ def main():
     for backend in samples:
         run(backend, 0)
         run(backend, 0, roles=True)
+        if args.conditional_copy:
+            run(backend, 0, conditional_copy=True)
     if args.bench:
         for i in range(args.rounds):
             for backend in list(samples)[::1 if i % 2 == 0 else -1]:
