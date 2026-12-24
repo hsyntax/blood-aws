@@ -89,6 +89,7 @@ test "S3 Client rejects drift in flattened XML and cursor traits before using it
     let code = emit_s3_core(std.json.Value.parse(model)?, op)?
     assert code.contains("page-limit") && code.contains("next-page") && code.contains("list-type")
     assert code.contains("decode_list_objects_v2_xml") && code.contains("retryable: input.replay_policy().allows_retry()")
+    assert code.contains("truncated ?? next_continuation_token.is_some()")
     let renamed = model.replace(r##""Key":{"target":"Str"}"##, r##""Key":{"target":"Str","traits":{"smithy.api#xmlName":"ObjectKey"}}"##)
     assert emit_s3_core(std.json.Value.parse(renamed)?, op)?.contains("doc.required_text(row, \"ObjectKey\")")
     for bad in [renamed.replace("ObjectKey", "Size"), renamed.replace("ObjectKey", "../Key"),

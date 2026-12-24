@@ -105,7 +105,9 @@ priv fn core_xml_decoder(op: Operation, src: RestSource) -> str {
     code.push(s3_xml_start(src.root, "body", true))
     code.push(src.decode)
     if listing {
-        code.push(r##"    if is_truncated && next_continuation_token.is_none() {
+        code.push(r##"    // Some S3-compatible servers omit IsTruncated. A token means more pages.
+    let is_truncated = truncated ?? next_continuation_token.is_some()
+    if is_truncated && next_continuation_token.is_none() {
         fail aws.Error.InvalidResponse { detail: "S3 truncated page without continuation token" }
     }
 "##)

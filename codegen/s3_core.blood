@@ -178,7 +178,7 @@ priv fn core_output(shapes: std.json.Value, m: Member, mut src: RestSource) fail
         "Deleted" | "Errors" | "Contents" => core_xml_rows(shapes, m, mut src)?,
         "IsTruncated" | "NextContinuationToken" | "KeyCount" | "EncodingType" => {
             let (xml_kind, ty, decode) = match m.name {
-                "IsTruncated" => ("boolean", "bool", "rest_bool(raw.trim())?"),
+                "IsTruncated" => ("boolean", "bool", ".Some(rest_bool(raw.trim())?)"),
                 "KeyCount" => ("integer", "Option<u64> = .None", ".Some(rest_u64(raw.trim())?)"),
                 "NextContinuationToken" => ("string", "Option<str> = .None", "nonempty(.Some(raw.clone()))"),
                 _ => ("enum", "", ""),
@@ -190,10 +190,12 @@ priv fn core_output(shapes: std.json.Value, m: Member, mut src: RestSource) fail
             if m.name == "EncodingType" {
                 src.decode.push("    if $read is .Some(raw) && !raw.trim().is_empty() { fail aws.Error.InvalidResponse { detail: \"unexpected S3 EncodingType\" } }\n")
             } else {
-                let default = if m.name == "IsTruncated" { "false" } else { ".None" }
-                let plain = if m.name == "IsTruncated" { "bool" } else { ty.replace(" = .None", "") }
+                // The listing decoder resolves an absent flag from the token.
+                let flag = m.name == "IsTruncated"
+                let local = if flag { "truncated" } else { name.clone() }
+                let plain = if flag { "Option<bool>" } else { ty.replace(" = .None", "") }
                 src.output.push("    pub $name: $ty\n")
-                src.decode.push("    let $name: $plain = if $read is .Some(raw) { $decode } else { $default }\n")
+                src.decode.push("    let $local: $plain = if $read is .Some(raw) { $decode } else { .None }\n")
                 src.values.push("        $name,\n")
             }
         },

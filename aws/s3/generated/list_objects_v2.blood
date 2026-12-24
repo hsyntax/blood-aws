@@ -46,10 +46,12 @@ priv fn decode_list_objects_v2_xml(body: [u8], expected_prefix: Option<str>) -> 
         }
         contents.push(move entry)
     }
-    let is_truncated: bool = if doc.optional_text(root, "IsTruncated")? is .Some(raw) { rest_bool(raw.trim())? } else { false }
+    let truncated: Option<bool> = if doc.optional_text(root, "IsTruncated")? is .Some(raw) { .Some(rest_bool(raw.trim())?) } else { .None }
     let next_continuation_token: Option<str> = if doc.optional_text(root, "NextContinuationToken")? is .Some(raw) { nonempty(.Some(raw.clone())) } else { .None }
     let key_count: Option<u64> = if doc.optional_text(root, "KeyCount")? is .Some(raw) { .Some(rest_u64(raw.trim())?) } else { .None }
     if doc.optional_text(root, "EncodingType")? is .Some(raw) && !raw.trim().is_empty() { fail aws.Error.InvalidResponse { detail: "unexpected S3 EncodingType" } }
+    // Some S3-compatible servers omit IsTruncated. A token means more pages.
+    let is_truncated = truncated ?? next_continuation_token.is_some()
     if is_truncated && next_continuation_token.is_none() {
         fail aws.Error.InvalidResponse { detail: "S3 truncated page without continuation token" }
     }

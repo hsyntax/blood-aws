@@ -38,3 +38,38 @@ test "property: CopyObject escapes source paths and versions separately and requ
         assert aws.header_value(sent[0].headers, "x-amz-copy-source-if-match") == input.copy_source_if_match
     }
 }
+
+test "property: ListObjectsV2 visits every page whether or not servers send IsTruncated" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let pages = 1 + t.pick(6)
+    let replies: Vec<Result<aws.Response, aws.Error>> = []
+    let expected: Vec<str> = []
+    for i in 0..pages {
+        let more = i + 1 < pages
+        let flag = if t.pick(2) == 0 { "<IsTruncated>$more</IsTruncated>" } else { "" }
+        let token = if more { "<NextContinuationToken>t&amp;$i</NextContinuationToken>" }
+            else if t.pick(2) == 0 { "<NextContinuationToken/>" } else { "" }
+        let rows = ""
+        for j in 0..t.pick(4) {
+            rows.push("<Contents><Key>p/$i-$j</Key><Size>$j</Size></Contents>")
+            expected.push("p/$i-$j")
+        }
+        let body = if t.pick(2) == 0 { "$flag$rows$token" } else { "$token$rows$flag" }
+        replies.push(aws.mock.text(200, "<ListBucketResult>$body</ListBucketResult>"))
+    }
+    provide { aws.mock.Backend(move replies), Live() } {
+        let input = ListObjectsV2Input { bucket: "example", prefix: .Some("p/"), max_keys: .Some(3) }
+        let got: Vec<str> = []
+        for i in 0..pages {
+            let page = Client.list_objects_v2(input)?
+            for entry in page.contents { got.push(entry.key.clone()) }
+            let next = input.next_page(page)?
+            assert next.is_some() == (i + 1 < pages)
+            if next is .Some(req) {
+                assert req.continuation_token == .Some("t&$i")
+                input = req.clone()
+            }
+        }
+        assert got == expected && aws.mock.Recorder.requests().len() == pages
+    }
+}
