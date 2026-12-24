@@ -41,10 +41,12 @@ priv fn op_complete_multipart_upload(input: CompleteMultipartUploadInput) -> Com
         query, headers, body: completion_xml(input.parts, "CompleteMultipartUpload", "Part")?, retryable: input.replay_policy().allows_retry(), max_response_bytes: DEFAULT_CONTROL_MAX_RESPONSE_BYTES,
     })?
     rest_status(resp, 200)?
-    let doc = rest_document(resp, "CompleteMultipartUploadResult", [])?
+    let doc = s3_document(resp.body.view_of())?
+    defer doc.clear()
+    let root = doc.named_root("CompleteMultipartUploadResult")?
     let out = CompleteMultipartUploadOutput {
-        etag: rest_required(doc.values, "ETag")?,
-        location: doc.values.lookup("Location"),
+        etag: doc.required_text(root, "ETag")?,
+        location: doc.optional_text(root, "Location")?,
         version_id: find_unique_header(resp.headers.view_of(), "x-amz-version-id")?,
     }
     out

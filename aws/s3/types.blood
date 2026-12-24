@@ -29,20 +29,3 @@ pub struct ContentRange {
     pub end: u64
     pub total: u64
 }
-
-/// One object entry returned in a `ListObjectsV2` page.
-@derive(Eq, Show)
-pub struct ObjectSummary {
-    pub key: str
-    pub size: u64
-    pub last_modified_ms: u64
-    pub etag: Option<str> = .None
-}
-
-/// One per-key failure reported inside a `200 OK` `<DeleteResult>` response.
-@derive(Eq, Show)
-pub struct DeleteError {
-    pub key: str
-    pub code: str
-    pub message: str
-}

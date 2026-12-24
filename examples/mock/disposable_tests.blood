@@ -13,21 +13,23 @@ priv fn object(status: u16, data: str) -> Result<aws.Response, aws.Error> {
 }
 
 test "disposable S3 uses a conditional PUT, pinned range and conditional cleanup" {
+    let listing = "<ListBucketResult><KeyCount>1</KeyCount><IsTruncated>false</IsTruncated><Contents><Key>$RUN</Key><Size>32</Size><ETag>&quot;v1&quot;</ETag><LastModified>2025-01-01T00:00:00Z</LastModified></Contents></ListBucketResult>"
     provide { aws.mock.Backend([
-        object(200, ""), object(206, "23456789"), object(200, RUN), aws.mock.text(204, ""),
+        object(200, ""), object(206, "23456789"), aws.mock.text(200, listing), object(200, RUN), aws.mock.text(204, ""),
         aws.mock.text(404, "<Error><Code>NoSuchKey</Code></Error>"),
     ]) } {
         sample.probe("s3", RUN, ACCOUNT)?
         sample.probe("clean-s3", RUN, ACCOUNT)?
         let sent = aws.mock.Recorder.requests()
-        assert sent.len() == 5
-        for req in sent { assert req.path == "/blood-aws-it-$RUN/$RUN" }
+        assert sent.len() == 6
+        for i in [0u64, 1, 3, 4, 5] { assert sent[i].path == "/blood-aws-it-$RUN/$RUN" }
+        assert aws.request_target(sent[2]) == "/blood-aws-it-$RUN?list-type=2&max-keys=1&prefix=$RUN"
         assert sent[0].method == "PUT" && sent[0].body == std.bytes.of_str(RUN)
         assert sent[0].headers[0] == aws.Header { name: "if-none-match", value: "*" }
         assert sent[1].headers[0] == aws.Header { name: "if-match", value: "\"v1\"" }
-        assert sent[3].method == "DELETE" && !sent[3].retryable
-        assert sent[3].headers[0] == aws.Header { name: "if-match", value: "\"v1\"" }
-        assert sent[3].headers[1] == aws.Header { name: "x-amz-expected-bucket-owner", value: ACCOUNT }
+        assert sent[4].method == "DELETE" && !sent[4].retryable
+        assert sent[4].headers[0] == aws.Header { name: "if-match", value: "\"v1\"" }
+        assert sent[4].headers[1] == aws.Header { name: "x-amz-expected-bucket-owner", value: ACCOUNT }
     }
 }
 

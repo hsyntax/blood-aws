@@ -58,3 +58,12 @@ test "AWS Query errors use only a direct error and a single code" {
     let bad = std.bytes.of_str(raw.replace("</Error>", "<Code/></Error>"))
     assert (try query_error(bad.view_of(), Limits {}, "")) is .Err(.InvalidResponse { .. })
 }
+
+test "XML reader caps tokens and accumulated scalar bytes across CDATA" {
+    let raw = "<r>ab<![CDATA[c]]>d</r>"
+    let doc = read_xml(raw, Limits { max_tokens: 5, max_text_bytes: 4 })?
+    assert doc.text(doc.named_root("r")?)? == "abcd"
+    for limits in [Limits { max_tokens: 4 }, Limits { max_token_bytes: 8 }, Limits { max_text_bytes: 3 }] {
+        assert (try read_xml(raw, limits)) is .Err(.InvalidResponse { .. })
+    }
+}

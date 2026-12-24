@@ -62,8 +62,7 @@ priv fn s3_field(m: Member) -> str {
 }
 
 priv fn s3_tag(m: Member) -> str fails { Invalid } {
-    if m.traits.get_view("smithy.api#xmlName").is_some() { return rest_binding(m.traits, "xmlName")? }
-    rest_wire_name(m.name)?
+    xml_label(m.traits, m.name)?
 }
 
 priv struct RestSource {
@@ -75,7 +74,7 @@ priv struct RestSource {
     decode: str = ""
     values: str = ""
     finish: str = ""
-    records: Vec<str> = []
+    has_rows: bool = false
     root: str = ""
     has_xml_scalars: bool = false
 }
@@ -148,11 +147,11 @@ priv fn emit_rest_xml_scalar(shapes: std.json.Value, m: Member, row: str,
     let kind = s3_kind(shapes, m)?
     let (ty, read) = match kind {
         "string" if m.name.starts_with("Next") || m.name == "Location" =>
-            ("Option<str> = .None", "$row.lookup(\"$key\")"),
-        "string" => ("str", "rest_required($row, \"$key\")?"),
-        "boolean" => ("bool", "rest_bool(rest_required($row, \"$key\")?)?"),
-        "integer" | "long" => ("u64", "rest_u64(rest_required($row, \"$key\")?)?"),
-        "timestamp" => ("u64", "parse_rfc3339_ms(rest_required($row, \"$key\")?)?"),
+            ("Option<str> = .None", "doc.optional_text($row, \"$key\")?"),
+        "string" => ("str", "doc.required_text($row, \"$key\")?"),
+        "boolean" => ("bool", "rest_bool(doc.required_text($row, \"$key\")?)?"),
+        "integer" | "long" => ("u64", "rest_u64(doc.required_text($row, \"$key\")?)?"),
+        "timestamp" => ("u64", "parse_rfc3339_ms(doc.required_text($row, \"$key\")?)?"),
         _ => fail Invalid { detail: "unsupported XML scalar ${m.name}" },
     }
     let suffix = if kind == "timestamp" { "_ms" } else { "" }
@@ -176,14 +175,14 @@ priv fn emit_rest_list(shapes: std.json.Value, m: Member, mut src: RestSource) f
     let tag = s3_tag(m)?
     let values = ""
     src.extra.push("@derive(Eq)\npub struct $ty {\n")
-    for field in projected_members(shapes, id, projection)? {
+    for field in s3_xml_members(shapes, id, projection)? {
         emit_rest_xml_scalar(shapes, field, "row", mut src.extra, mut values, "            ")?
     }
     src.extra.push("}\n\n")
     src.output.push("    pub $name: Vec<$ty> = []\n")
-    src.records.push("\"$tag\"")
-    src.decode.push("    let $name: Vec<$ty> = []\n    for item in doc.records {\n        if item.tag != \"$tag\" { continue }\n")
-    src.decode.push("        let row = item.values.clone()\n        $name.push($ty {\n$values        })\n    }\n")
+    src.has_rows = true
+    src.decode.push(s3_xml_rows(name, ty, tag))
+    src.decode.push("        $name.push($ty {\n$values        })\n    }\n")
     src.values.push("        $name,\n")
 }
 
@@ -208,14 +207,14 @@ priv fn emit_rest_output(shapes: std.json.Value, m: Member, part: bool, mut src:
         src.values.push("        $name: rest_metadata(resp.headers, \"$prefix\")?,\n")
     } else if kind == "structure" && m.traits.get_view("smithy.api#httpPayload").is_some() {
         src.root = s3_tag(m)?
-        for field in projected_members(shapes, m.target, "ETag LastModified")? {
-            emit_rest_xml_scalar(shapes, field, "doc.values", mut src.output, mut src.values, "        ")?
+        for field in s3_xml_members(shapes, m.target, "ETag LastModified")? {
+            emit_rest_xml_scalar(shapes, field, "root", mut src.output, mut src.values, "        ")?
         }
     } else if kind == "list" {
         emit_rest_list(shapes, m, mut src)?
     } else {
         src.has_xml_scalars = true
-        emit_rest_xml_scalar(shapes, m, "doc.values", mut src.output, mut src.values, "        ")?
+        emit_rest_xml_scalar(shapes, m, "root", mut src.output, mut src.values, "        ")?
     }
 }
 
@@ -263,13 +262,13 @@ priv fn emit_s3(shapes: std.json.Value, op: Operation) -> str fails { Invalid } 
     for m in projected_members(shapes, op.input, projection.inputs)? { emit_rest_input(shapes, m, mut src)? }
     let traits = field(field(shapes, op.output)?, "traits")?
     if traits.get_view("smithy.api#xmlName").is_some() { src.root = rest_binding(traits, "xmlName")? }
-    for m in projected_members(shapes, op.output, projection.outputs)? { emit_rest_output(shapes, m, name == "UploadPart", mut src)? }
-    if src.root.is_empty() && (src.has_xml_scalars || !src.records.is_empty()) {
+    for m in s3_xml_members(shapes, op.output, projection.outputs)? { emit_rest_output(shapes, m, name == "UploadPart", mut src)? }
+    if src.root.is_empty() && (src.has_xml_scalars || src.has_rows) {
         fail Invalid { detail: "missing S3 XML root on $name" }
     }
     if !src.root.is_empty() {
-        let tags = std.text.join(src.records, ", ")
-        src.decode = "    let doc = rest_document(resp, \"${src.root}\", [$tags])?\n${src.decode}"
+        let start = s3_xml_start(src.root, "resp.body.view_of()", src.has_rows)
+        src.decode = "$start${src.decode}"
     }
     if projection.outputs.contains("IsTruncated") {
         let (first, second) = cursor_binding(op, shape)?
@@ -279,7 +278,7 @@ priv fn emit_s3(shapes: std.json.Value, op: Operation) -> str fails { Invalid } 
         }
         src.finish.push(cursor_check(first, second, "out"))
     }
-    let cap = if src.records.is_empty() { "DEFAULT_CONTROL_MAX_RESPONSE_BYTES" } else { "DEFAULT_XML_MAX_RESPONSE_BYTES" }
+    let cap = if !src.has_rows { "DEFAULT_CONTROL_MAX_RESPONSE_BYTES" } else { "DEFAULT_XML_MAX_RESPONSE_BYTES" }
     let code = "${src.extra}@derive(Eq)\npub struct ${name}Input {\n${src.input}}\n\n@derive(Eq)\npub struct ${name}Output {\n${src.output}}\n\n"
     code.push(rest_send(name, method, path, src, cap))
     code.push("    rest_status(resp, $status)?\n${src.decode}    let out = ${name}Output {\n${src.values}    }\n${src.finish}    out\n}\n")

@@ -53,12 +53,14 @@ priv fn op_copy_object(input: CopyObjectInput) -> CopyObjectOutput needs { aws.T
         query, headers, retryable: input.replay_policy().allows_retry(), max_response_bytes: DEFAULT_CONTROL_MAX_RESPONSE_BYTES,
     })?
     rest_status(resp, 200)?
-    let doc = rest_document(resp, "CopyObjectResult", [])?
+    let doc = s3_document(resp.body.view_of())?
+    defer doc.clear()
+    let root = doc.named_root("CopyObjectResult")?
     let out = CopyObjectOutput {
         version_id: find_unique_header(resp.headers.view_of(), "x-amz-version-id")?,
         copy_source_version_id: find_unique_header(resp.headers.view_of(), "x-amz-copy-source-version-id")?,
-        etag: rest_required(doc.values, "ETag")?,
-        last_modified_ms: parse_rfc3339_ms(rest_required(doc.values, "LastModified")?)?,
+        etag: doc.required_text(root, "ETag")?,
+        last_modified_ms: parse_rfc3339_ms(doc.required_text(root, "LastModified")?)?,
     }
     out
 }

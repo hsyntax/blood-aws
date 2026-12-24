@@ -78,7 +78,14 @@ and wrapped or flattened lists of strings or structures. Member
 `xmlName` traits control wire labels independently of Blood field names.
 Each service selects its envelope, list item convention, public projection
 and validation hooks. Unsupported bindings and ambiguous wire names fail
-generation. S3 still uses its existing response readers.
+generation.
+
+The [S3 projection](../codegen/s3_xml.blood) decodes the nine XML success
+responses under their modeled roots. It distinguishes flattened list
+siblings from singleton fields and generates the object summary and
+per-key delete error types. The [S3 runtime](../aws/s3/xml_codec.blood)
+handles the error envelope, including errors embedded in HTTP 200 replies.
+Request XML escaping, checksums and binary response handling stay separate.
 
 The EC2 projection reads wrapped collections in wire order. DescribeInstances
 flattens reservations into the public instance list. TerminateInstances reads

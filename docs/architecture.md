@@ -58,7 +58,7 @@ The [Smithy generator](codegen.md) runs in its own workspace. Selected service
 operations become regular Blood types and protocol functions. One generated
 `Client` and `Live()` layer per service use the shared `aws.Transport` interface.
 The compiler can build consumers from the SDK packages alone.
-The [STS and EC2 decoders](codegen.md#generated-xml-response-decoders) share a
+The [STS, EC2 and S3 decoders](codegen.md#generated-xml-response-decoders) share a
 bounded [XML reader](../aws/xmlcodec) with no network, filesystem or FFI
 dependencies. Packages that only need the core transport or JSON clients
 can omit it.

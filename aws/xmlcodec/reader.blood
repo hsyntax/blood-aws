@@ -8,6 +8,9 @@ pub struct Limits {
     pub max_depth: u64 = 16
     pub max_elements: u64 = 4096
     pub max_attributes: u64 = 32
+    pub max_tokens: u64 = std.u64.MAX
+    pub max_token_bytes: u64 = std.u64.MAX
+    pub max_text_bytes: u64 = std.u64.MAX
 }
 
 priv struct Binding {
@@ -88,17 +91,20 @@ priv fn resolve(bindings: Vec<Binding>, prefix: str) -> u64 fails { aws.Error } 
 priv fn scan(mut doc: Document, bytes: [u8], limits: Limits) fails { aws.Error } {
     if bytes.len == 0 || bytes.len > limits.max_bytes { fail invalid() }
     let scanner = xml.Scanner.with_options(xml.Options {
-        max_buffer_bytes: limits.max_bytes, max_token_bytes: limits.max_bytes,
+        max_buffer_bytes: limits.max_bytes, max_token_bytes: std.num.min(limits.max_bytes, limits.max_token_bytes),
         max_attributes: limits.max_attributes, reject_duplicate_attrs: true,
     })
     scanner.try_push(bytes) catch { _ => fail invalid() }
     scanner.finish()
+    let count: u64 = 0
     let stack: Vec<Frame> = []
     let bindings: Vec<Binding> = [Binding { prefix: "", uri: "" }, Binding { prefix: "xml", uri: XML_URI }]
     loop {
         let step = scanner.next() ?? fail invalid()
         if step is .Eof { break }
         let .Token { token } = step else { fail invalid() }
+        count += 1
+        if count > limits.max_tokens { fail invalid() }
         let buf = scanner.buffer()
         if token.kind is .Declaration { fail invalid() }
         if token.kind is .Text || token.kind is .Cdata {
@@ -115,6 +121,7 @@ priv fn scan(mut doc: Document, bytes: [u8], limits: Limits) fails { aws.Error }
             let value = if token.kind is .Text { xml.decode(raw) }
                 else { std.text.from_utf8_slice(raw) ?? fail invalid() }
             defer std.text.zeroize(mut value)
+            if value.len() > limits.max_text_bytes - doc.elements[index].value.len() { fail invalid() }
             doc.elements[index].value.push(value)
         } else if token.kind is .StartTag || token.kind is .EmptyTag {
             let index = doc.elements.len()

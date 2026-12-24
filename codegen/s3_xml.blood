@@ -1,0 +1,115 @@
+namespace codegen
+
+// Validate wire names at each parent, including the flattened row names.
+// Unexpected scalar/list changes must fail before writing a decoder.
+priv fn s3_xml_members(shapes: std.json.Value, owner: str, projection: str) -> Vec<Member> fails { Invalid } {
+    let fields = projected_members(shapes, owner, projection)?
+    let seen = Set.new<str>()
+    for m in fields {
+        if m.traits.get_view("smithy.api#httpHeader").is_some() ||
+            m.traits.get_view("smithy.api#httpPrefixHeaders").is_some() { continue }
+        let list = s3_kind(shapes, m)? == "list"
+        xml_traits(m.traits, list)?
+        let tag = xml_label(m.traits, m.name)?
+        if !seen.insert(tag) { fail Invalid { detail: "duplicate S3 XML member ${m.name}" } }
+        let target = field(shapes, m.target)?
+        let _ = xml_shape_traits(target)?
+        if list {
+            if m.traits.get_view("smithy.api#xmlFlattened").is_none() {
+                fail Invalid { detail: "expected flattened S3 XML list ${m.name}" }
+            }
+            let item = field(target, "member")?
+            let traits = field(item, "traits") ?? std.json.Value.Null
+            xml_traits(traits, false)?
+            if traits.get_view("smithy.api#xmlName").is_some() {
+                fail Invalid { detail: "competing S3 list item name" }
+            }
+        }
+    }
+    fields
+}
+
+priv fn s3_xml_start(root: str, body: str, lists: bool) -> str {
+    let code = "    let doc = s3_document($body)?\n    defer doc.clear()\n    let root = doc.named_root(\"$root\")?\n"
+    if lists { code.push("    let records: u64 = 0\n") }
+    code
+}
+
+priv fn s3_xml_rows(name: str, ty: str, tag: str) -> str {
+    "    let $name: Vec<$ty> = []\n    for row in doc.children(root, \"$tag\")? {\n        records += 1\n        if records > 1000 { fail aws.Error.InvalidResponse { detail: \"too many S3 records\" } }\n"
+}
+
+// ListObjectsV2 keeps its optional timestamp and ETag, plus prefix validation.
+// DeleteObjects exposes successful keys and per-key failures independently.
+priv fn core_xml_rows(shapes: std.json.Value, m: Member, mut src: RestSource) fails { Invalid } {
+    let (ty, projection) = match m.name {
+        "Contents" => ("ObjectSummary", "Key Size LastModified ETag"),
+        "Errors" => ("DeleteError", "Key Code Message"),
+        "Deleted" => ("str", "Key"),
+        _ => fail Invalid { detail: "unexpected S3 row" },
+    }
+    if s3_kind(shapes, m)? != "list" || m.traits.get_view("smithy.api#httpHeader").is_some() {
+        fail Invalid { detail: "expected S3 XML list ${m.name}" }
+    }
+    let id = string_field(field(field(shapes, m.target)?, "member")?, "target")?
+    let name = s3_field(m)
+    src.output.push("    pub $name: Vec<$ty> = []\n")
+    src.decode.push(s3_xml_rows(name, ty, s3_tag(m)?))
+    let values = ""
+    let declarations = ""
+    for member in s3_xml_members(shapes, id, projection)? {
+        let tag = s3_tag(member)?
+        let key = s3_field(member)
+        let required = "doc.required_text(row, \"$tag\")?"
+        let optional = "doc.optional_text(row, \"$tag\")?"
+        let (kind, field_type, value) = match member.name {
+            "Key" if m.name == "Errors" => ("string", "str", "$optional ?? \"\""),
+            "Key" => ("string", "str", required.clone()),
+            "Size" => ("long", "u64", "rest_u64($required.trim())?"),
+            "LastModified" => ("timestamp", "u64", "if $optional is .Some(raw) { parse_rfc3339_ms(raw)? } else { 0 }"),
+            "ETag" => ("string", "Option<str> = .None", "nonempty($optional)"),
+            "Code" => ("string", "str", required.clone()),
+            "Message" => ("string", "str", "$optional ?? \"\""),
+            _ => fail Invalid { detail: "unexpected S3 field $key" },
+        }
+        if s3_kind(shapes, member)? != kind || member.traits.get_view("smithy.api#httpHeader").is_some() {
+            fail Invalid { detail: "unexpected S3 XML binding for $key" }
+        }
+        if m.name == "Deleted" {
+            src.decode.push("        deleted.push($value)\n")
+        } else {
+            let suffix = if kind == "timestamp" { "_ms" } else { "" }
+            declarations.push("    pub $key$suffix: $field_type\n")
+            values.push("            $key$suffix: $value,\n")
+        }
+    }
+    if m.name != "Deleted" {
+        src.extra.push("@derive(Eq, Show)\npub struct $ty {\n$declarations}\n\n")
+        src.decode.push("        let entry = $ty {\n$values        }\n")
+        if m.name == "Contents" {
+            src.decode.push(r##"        if expected_prefix is .Some(prefix) && !entry.key.starts_with(prefix) {
+            fail aws.Error.InvalidResponse { detail: "S3 object outside requested prefix" }
+        }
+"##)
+        }
+        src.decode.push("        $name.push(move entry)\n")
+    }
+    src.decode.push("    }\n")
+    src.values.push("        $name,\n")
+}
+
+priv fn core_xml_decoder(op: Operation, src: RestSource) -> str {
+    let listing = op.name == "ListObjectsV2"
+    let param = if listing { ", expected_prefix: Option<str>" } else { "" }
+    let code = "priv fn decode_${snake(op.name)}_xml(body: [u8]$param) -> ${op.name}Output fails { aws.Error } {\n"
+    code.push(s3_xml_start(src.root, "body", true))
+    code.push(src.decode)
+    if listing {
+        code.push(r##"    if is_truncated && next_continuation_token.is_none() {
+        fail aws.Error.InvalidResponse { detail: "S3 truncated page without continuation token" }
+    }
+"##)
+    }
+    code.push("    ${op.name}Output {\n${src.values}    }\n}\n\n")
+    code
+}

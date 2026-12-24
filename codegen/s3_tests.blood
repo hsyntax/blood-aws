@@ -68,7 +68,7 @@ test "S3 Client rejects drift in flattened XML and cursor traits before using it
             "smithy.api#paginated":{"inputToken":"ContinuationToken","outputToken":"NextContinuationToken","pageSize":"MaxKeys"}
         }},
         "Str":{"type":"string"}, "Int":{"type":"integer"}, "Long":{"type":"long"},
-        "Bool":{"type":"boolean"}, "Time":{"type":"timestamp"},
+        "Bool":{"type":"boolean"}, "Time":{"type":"timestamp"}, "Encoding":{"type":"enum"},
         "In":{"type":"structure","members":{
             "Bucket":{"target":"Str","traits":{"smithy.api#required":{},"smithy.api#httpLabel":{}}},
             "Prefix":{"target":"Str","traits":{"smithy.api#httpQuery":"prefix"}},
@@ -77,7 +77,7 @@ test "S3 Client rejects drift in flattened XML and cursor traits before using it
         }},
         "Out":{"type":"structure","traits":{"smithy.api#xmlName":"ListBucketResult"},"members":{
             "Contents":{"target":"Rows","traits":{"smithy.api#xmlFlattened":{}}},
-            "IsTruncated":{"target":"Bool"}, "NextContinuationToken":{"target":"Str"}, "KeyCount":{"target":"Int"}
+            "IsTruncated":{"target":"Bool"}, "NextContinuationToken":{"target":"Str"}, "KeyCount":{"target":"Int"}, "EncodingType":{"target":"Encoding"}
         }},
         "Rows":{"type":"list","member":{"target":"Row"}},
         "Row":{"type":"structure","members":{
@@ -89,6 +89,13 @@ test "S3 Client rejects drift in flattened XML and cursor traits before using it
     let code = emit_s3_core(std.json.Value.parse(model)?, op)?
     assert code.contains("page-limit") && code.contains("next-page") && code.contains("list-type")
     assert code.contains("decode_list_objects_v2_xml") && code.contains("retryable: input.replay_policy().allows_retry()")
+    let renamed = model.replace(r##""Key":{"target":"Str"}"##, r##""Key":{"target":"Str","traits":{"smithy.api#xmlName":"ObjectKey"}}"##)
+    assert emit_s3_core(std.json.Value.parse(renamed)?, op)?.contains("doc.required_text(row, \"ObjectKey\")")
+    for bad in [renamed.replace("ObjectKey", "Size"), renamed.replace("ObjectKey", "../Key"),
+                renamed.replace("xmlFlattened", "xmlAttribute"), renamed.replace("xmlFlattened", "xmlNamespace")] {
+        let incompatible = std.json.Value.parse(bad)?
+        assert (try emit_s3_core(incompatible, op)) is .Err(Invalid { .. })
+    }
     let nested = std.json.Value.parse(model.replace("xmlFlattened", "nested"))?
     assert (try emit_s3_core(nested, op)) is .Err(Invalid { .. })
     let cursor = std.json.Value.parse(model.replace("outputToken", "renamed"))?

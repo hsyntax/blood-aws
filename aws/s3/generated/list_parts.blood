@@ -48,22 +48,25 @@ priv fn op_list_parts(input: ListPartsInput) -> ListPartsOutput needs { aws.Tran
         query, headers, retryable: input.replay_policy().allows_retry(), max_response_bytes: DEFAULT_XML_MAX_RESPONSE_BYTES,
     })?
     rest_status(resp, 200)?
-    let doc = rest_document(resp, "ListPartsResult", ["Part"])?
+    let doc = s3_document(resp.body.view_of())?
+    defer doc.clear()
+    let root = doc.named_root("ListPartsResult")?
+    let records: u64 = 0
     let parts: Vec<Part> = []
-    for item in doc.records {
-        if item.tag != "Part" { continue }
-        let row = item.values.clone()
+    for row in doc.children(root, "Part")? {
+        records += 1
+        if records > 1000 { fail aws.Error.InvalidResponse { detail: "too many S3 records" } }
         parts.push(Part {
-            part_number: rest_u64(rest_required(row, "PartNumber")?)?,
-            etag: rest_required(row, "ETag")?,
-            size: rest_u64(rest_required(row, "Size")?)?,
-            last_modified_ms: parse_rfc3339_ms(rest_required(row, "LastModified")?)?,
+            part_number: rest_u64(doc.required_text(row, "PartNumber")?)?,
+            etag: doc.required_text(row, "ETag")?,
+            size: rest_u64(doc.required_text(row, "Size")?)?,
+            last_modified_ms: parse_rfc3339_ms(doc.required_text(row, "LastModified")?)?,
         })
     }
     let out = ListPartsOutput {
         parts,
-        is_truncated: rest_bool(rest_required(doc.values, "IsTruncated")?)?,
-        next_part_number_marker: doc.values.lookup("NextPartNumberMarker"),
+        is_truncated: rest_bool(doc.required_text(root, "IsTruncated")?)?,
+        next_part_number_marker: doc.optional_text(root, "NextPartNumberMarker")?,
     }
     rest_parts_cursor(out.is_truncated, input.part_number_marker, out.next_part_number_marker)?
     out

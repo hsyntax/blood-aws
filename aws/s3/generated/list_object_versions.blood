@@ -65,37 +65,40 @@ priv fn op_list_object_versions(input: ListObjectVersionsInput) -> ListObjectVer
         query, headers, retryable: input.replay_policy().allows_retry(), max_response_bytes: DEFAULT_XML_MAX_RESPONSE_BYTES,
     })?
     rest_status(resp, 200)?
-    let doc = rest_document(resp, "ListVersionsResult", ["Version", "DeleteMarker"])?
+    let doc = s3_document(resp.body.view_of())?
+    defer doc.clear()
+    let root = doc.named_root("ListVersionsResult")?
+    let records: u64 = 0
     let versions: Vec<ObjectVersion> = []
-    for item in doc.records {
-        if item.tag != "Version" { continue }
-        let row = item.values.clone()
+    for row in doc.children(root, "Version")? {
+        records += 1
+        if records > 1000 { fail aws.Error.InvalidResponse { detail: "too many S3 records" } }
         versions.push(ObjectVersion {
-            key: rest_required(row, "Key")?,
-            version_id: rest_required(row, "VersionId")?,
-            is_latest: rest_bool(rest_required(row, "IsLatest")?)?,
-            last_modified_ms: parse_rfc3339_ms(rest_required(row, "LastModified")?)?,
-            etag: rest_required(row, "ETag")?,
-            size: rest_u64(rest_required(row, "Size")?)?,
+            key: doc.required_text(row, "Key")?,
+            version_id: doc.required_text(row, "VersionId")?,
+            is_latest: rest_bool(doc.required_text(row, "IsLatest")?)?,
+            last_modified_ms: parse_rfc3339_ms(doc.required_text(row, "LastModified")?)?,
+            etag: doc.required_text(row, "ETag")?,
+            size: rest_u64(doc.required_text(row, "Size")?)?,
         })
     }
     let delete_markers: Vec<DeleteMarkerEntry> = []
-    for item in doc.records {
-        if item.tag != "DeleteMarker" { continue }
-        let row = item.values.clone()
+    for row in doc.children(root, "DeleteMarker")? {
+        records += 1
+        if records > 1000 { fail aws.Error.InvalidResponse { detail: "too many S3 records" } }
         delete_markers.push(DeleteMarkerEntry {
-            key: rest_required(row, "Key")?,
-            version_id: rest_required(row, "VersionId")?,
-            is_latest: rest_bool(rest_required(row, "IsLatest")?)?,
-            last_modified_ms: parse_rfc3339_ms(rest_required(row, "LastModified")?)?,
+            key: doc.required_text(row, "Key")?,
+            version_id: doc.required_text(row, "VersionId")?,
+            is_latest: rest_bool(doc.required_text(row, "IsLatest")?)?,
+            last_modified_ms: parse_rfc3339_ms(doc.required_text(row, "LastModified")?)?,
         })
     }
     let out = ListObjectVersionsOutput {
         versions,
         delete_markers,
-        is_truncated: rest_bool(rest_required(doc.values, "IsTruncated")?)?,
-        next_key_marker: doc.values.lookup("NextKeyMarker"),
-        next_version_id_marker: doc.values.lookup("NextVersionIdMarker"),
+        is_truncated: rest_bool(doc.required_text(root, "IsTruncated")?)?,
+        next_key_marker: doc.optional_text(root, "NextKeyMarker")?,
+        next_version_id_marker: doc.optional_text(root, "NextVersionIdMarker")?,
     }
     rest_cursor(out.is_truncated, input.key_marker, input.version_id_marker, out.next_key_marker, out.next_version_id_marker)?
     out

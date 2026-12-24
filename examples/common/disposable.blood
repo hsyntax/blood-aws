@@ -52,9 +52,17 @@ priv fn write_object(bucket: str, id: str) needs { s3.Client } fails { aws.Error
         bucket: bucket.clone(), key: id.clone(), if_match: .Some(tag.clone()),
         range: .Some(s3.ByteRange { offset: 2, length: 8 }),
     })?
-    if part.etag != .Some(tag) || part.body != std.bytes.of_str(id[2..10]) ||
+    if part.etag != .Some(tag.clone()) || part.body != std.bytes.of_str(id[2..10]) ||
         part.content_range != .Some(s3.ContentRange { start: 2, end: 9, total: id.len() }) {
         fail aws.Error.InvalidResponse { detail: "S3 range mismatch" }
+    }
+    let listing = s3.Client.list_objects_v2(s3.ListObjectsV2Input {
+        bucket: bucket.clone(), prefix: .Some(id.clone()), max_keys: .Some(1),
+    })?
+    if listing.contents.len() != 1 || listing.key_count != .Some(1) || listing.is_truncated ||
+        listing.contents[0].key != id || listing.contents[0].size != id.len() ||
+        listing.contents[0].etag != .Some(tag) || listing.contents[0].last_modified_ms == 0 {
+        fail aws.Error.InvalidResponse { detail: "S3 listing mismatch" }
     }
 }
 
