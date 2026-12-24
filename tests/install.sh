@@ -2,6 +2,13 @@
 # Exercise Git package resolution in fresh consumers, including transitive capability grants.
 set -eu
 export BLOOD_PKG_ALLOW_LOCAL=1
+tag=v0.2.0
+for manifest in aws/*/package.blood; do
+    if ! grep -Fq "version: \"${tag#v}\"" "$manifest"; then
+        echo "$manifest does not match $tag" >&2
+        exit 1
+    fi
+done
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 mkdir "$root/sdk"
@@ -11,7 +18,7 @@ cp -R aws workspace.blood examples "$root/sdk/"
     git init -q
     git add .
     git -c user.name=fixture -c user.email=fixture@example.invalid commit -qm fixture
-    git tag v0.1.0
+    git tag "$tag"
 )
 for backend in mock curl native; do
     mkdir "$root/$backend"
@@ -19,7 +26,7 @@ for backend in mock curl native; do
         cd "$root/$backend"
         runtime=""
         if [ "$backend" != mock ]; then
-            runtime="Dep { name: \"aws.runtime\", source: .Git { url: \"file://$root/sdk\", tag: \"v0.1.0\", path: \"aws/runtime\" }, caps: [.Env, .Clock, .Random, .Scheduler] }"
+            runtime="Dep { name: \"aws.runtime\", source: .Git { url: \"file://$root/sdk\", tag: \"$tag\", path: \"aws/runtime\" }, caps: [.Env, .Clock, .Random, .Scheduler] }"
         fi
         case $backend in
             mock) extra=''; grants='';;
@@ -37,14 +44,14 @@ Package {
     name: "consumer"
     entry: "consumer.main"
     deps: [
-        Dep { name: "aws", source: .Git { url: "file://$root/sdk", tag: "v0.1.0", path: "aws/core" } }
+        Dep { name: "aws", source: .Git { url: "file://$root/sdk", tag: "$tag", path: "aws/core" } }
         $runtime
-        Dep { name: "lambda", source: .Git { url: "file://$root/sdk", tag: "v0.1.0", path: "aws/lambda" } }
-        Dep { name: "s3", source: .Git { url: "file://$root/sdk", tag: "v0.1.0", path: "aws/s3" } }
-        Dep { name: "dynamodb", source: .Git { url: "file://$root/sdk", tag: "v0.1.0", path: "aws/dynamodb" } }
-        Dep { name: "sts", source: .Git { url: "file://$root/sdk", tag: "v0.1.0", path: "aws/sts" } }
-        Dep { name: "ec2", source: .Git { url: "file://$root/sdk", tag: "v0.1.0", path: "aws/ec2" } }
-        Dep { name: "aws.$backend", source: .Git { url: "file://$root/sdk", tag: "v0.1.0", path: "aws/$backend" }$extra }
+        Dep { name: "lambda", source: .Git { url: "file://$root/sdk", tag: "$tag", path: "aws/lambda" } }
+        Dep { name: "s3", source: .Git { url: "file://$root/sdk", tag: "$tag", path: "aws/s3" } }
+        Dep { name: "dynamodb", source: .Git { url: "file://$root/sdk", tag: "$tag", path: "aws/dynamodb" } }
+        Dep { name: "sts", source: .Git { url: "file://$root/sdk", tag: "$tag", path: "aws/sts" } }
+        Dep { name: "ec2", source: .Git { url: "file://$root/sdk", tag: "$tag", path: "aws/ec2" } }
+        Dep { name: "aws.$backend", source: .Git { url: "file://$root/sdk", tag: "$tag", path: "aws/$backend" }$extra }
     ]
     grants: [$grants
     ]

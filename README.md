@@ -15,10 +15,19 @@
   <a href="docs/architecture.md">Architecture</a>
 </p>
 
+**v0.2.0** supports [31 operations across five services](#services). Use the same
+typed calls with libcurl, pure Blood or a scripted mock. Install only the
+service clients and backend your application needs.
+
+**Upgrading from v0.1.0?** The split clients have been combined and several
+fields have changed. Follow the [migration guide](docs/client-api.md#migrating-from-the-split-clients)
+and pin all SDK packages to the same tag.
+
 ## Quickstart
 
-From the SDK checkout, list Lambda functions using a scripted response. The demo
-needs no AWS credentials and makes no AWS calls.
+Use a [compatible Blood compiler](docs/verification.md). From the SDK checkout,
+list Lambda functions using a scripted response. The demo needs no AWS
+credentials and makes no AWS calls.
 
 ```sh
 blood pkg fetch
@@ -51,6 +60,8 @@ Provide one `aws.Transport` layer at the application root. Backends never switch
 
 > [!WARNING]
 > Native TLS and cryptography are pre-alpha and unaudited. Keep `aws.native` out of production.
+> [S3 presigning](docs/presigning.md) also uses the experimental native signer,
+> even when curl handles HTTPS.
 
 <details>
 <summary><strong>Install Lambda and curl in your project</strong></summary>
@@ -59,7 +70,7 @@ Install libcurl development headers with AWS SigV4 support on the build machine.
 Run these commands beside your application's `package.blood`.
 
 ```sh
-sdk=github:hsyntax/blood-aws@v0.1.0
+sdk=github:hsyntax/blood-aws@v0.2.0
 blood pkg add "$sdk" --name aws --path aws/core
 blood pkg add "$sdk" --path aws/lambda
 blood pkg add "$sdk" --name aws.runtime --path aws/runtime --caps Env,Clock,Random,Scheduler
@@ -77,10 +88,6 @@ Each service has one `Client` and one `Live()` layer. See the
 [client API and migration guide](docs/client-api.md) for breaking changes,
 typed errors, pagination and replay policies.
 
-The SDK supports **31 operations** across five services in this checkout.
-The [Smithy generator](docs/codegen.md) produces all 26 S3, DynamoDB and STS bindings. Generated sources
-are committed. The installation example above uses the earlier v0.1.0 release.
-
 | API reference | Operations | Highlights |
 | --- | ---: | --- |
 | [DynamoDB](docs/services/dynamodb.md) | 10 | Items, queries, scans, batch reads and writes, transactions |
@@ -89,16 +96,40 @@ are committed. The installation example above uses the earlier v0.1.0 release.
 | [Lambda](docs/services/lambda.md) | 2 | Invoke and list functions |
 | [STS](docs/services/sts.md) | 1 | GetCallerIdentity |
 
-[Presigned S3 URLs](docs/presigning.md) require explicit opt-in to the experimental
-native signer, including when the HTTP backend is curl.
+The [Blood Smithy generator](docs/codegen.md) produces all 26 S3, DynamoDB
+and STS bindings. EC2 and Lambda are handwritten. Generated Blood sources
+ship with the SDK, so applications can build without running the generator.
+
+## Working with AWS
+
+- **Credentials.** Both live backends check environment credentials (including
+  temporary session tokens and Lambda execution roles), ECS task roles and
+  EC2 instance profiles via IMDSv2, in that order. You can supply a
+  [custom provider](docs/credentials.md). Profiles, SSO, web identity and
+  AssumeRole are outside the built-in chain.
+- **Requests.** Both live backends pool connections and support regional
+  endpoints, endpoint overrides and deadlines. Every operation exposes a
+  [typed error classifier and replay policy](docs/client-api.md#errors-and-retries).
+  The [retry policy](docs/configuration.md#timeouts-and-retries) limits eligible
+  requests to three attempts by default.
+- **Pagination.** All eight paginated operations offer
+  [`input.next_page(page)?`](docs/client-api.md#pagination). The helper keeps
+  filters and page size, rejects an immediately repeated cursor and returns
+  `.None` at the end.
+- **S3 transfers.** [Upload and download helpers](docs/services/s3.md#streaming-transfers)
+  process one span at a time using multipart uploads and version- or ETag-checked
+  range reads. Transfers are sequential. Use the client directly for resumable uploads.
+- **DynamoDB.** [Batch helpers](docs/services/dynamodb.md#pages-and-batches) retry
+  only unprocessed entries. [Transactional writes](docs/services/dynamodb.md#transactional-writes)
+  reuse the same request token on retries and report cancellation reasons in input order.
 
 ## Verification
 
-**147 SDK tests** · **15 bounded model tests** · **43 AWS SDK for Go fixtures**
+**149 SDK tests** (including **15 bounded model tests**) · **18 generator tests** · **43 AWS SDK for Go fixtures**
 
 Run `make check-generated` to check reproducibility and run the generator suite.
-Use `make parity` to check wire compatibility against the handwritten clients
-and AWS SDK for Go fixtures.
+Use `make parity` to compare generated requests and responses with the
+original wire contract and AWS SDK for Go fixtures.
 
 Run `blood test` for the offline suite or `make models` for the finite-state checks.
 

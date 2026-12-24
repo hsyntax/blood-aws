@@ -6,18 +6,17 @@ Run these commands from the directory containing your application's
 `package.blood`. Blood fetches the packages directly from the public GitHub
 repository. Use the same release for every package.
 
-The v0.1.0 examples install the original four clients. To use the generated
-operations before the next release, use a local checkout and workspace
-dependencies as in [the examples](../examples/common/package.blood), or pin
-all packages to the same Git revision containing the changes. The new STS
-package lives at `aws/sts` and uses the XML dependency.
+Use a [compatible Blood compiler](verification.md) with support for the
+current package hash format. If upgrading from v0.1.0, follow the
+[client migration guide](client-api.md#migrating-from-the-split-clients)
+before rebuilding your application.
 
 ## 1. Add the core and your service clients
 
 Start with the shared types and transport interface.
 
 ```sh
-sdk=github:hsyntax/blood-aws@v0.1.0
+sdk=github:hsyntax/blood-aws@v0.2.0
 blood pkg add "$sdk" --name aws --path aws/core
 ```
 
@@ -29,10 +28,11 @@ blood pkg add "$sdk" --path aws/s3
 blood pkg add "$sdk" --path aws/dynamodb
 blood pkg add "$sdk" --path aws/ec2
 blood pkg add "$sdk" --path aws/lambda
+blood pkg add "$sdk" --path aws/sts
 ```
 
 For `dynamodb.TransactionsLive()` and the batch retry helpers, append `--caps Clock,Random` to the
-DynamoDB command. S3 and EC2 pull in the XML parser automatically.
+DynamoDB command. S3, EC2 and STS pull in the XML parser automatically.
 
 ## 2. Add a backend
 
@@ -41,7 +41,7 @@ DynamoDB command. S3 and EC2 pull in the XML parser automatically.
 Install the libcurl development headers
 with [AWS SigV4 support](https://curl.se/libcurl/c/CURLOPT_AWS_SIGV4.html)
 on the build machine (`libcurl4-openssl-dev` on Ubuntu). The SDK was tested
-with Blood 0.0.19, Clang 18 and libcurl 8.5 on Linux x86-64.
+with Clang 18 and libcurl 8.5 on Linux x86-64.
 
 ```sh
 blood pkg add "$sdk" --name aws.runtime --path aws/runtime --caps Env,Clock,Random,Scheduler
@@ -65,9 +65,9 @@ Use `aws.runtime` and `aws.native` together. Add the following entries to
 `deps` in `package.blood` in place of the curl installation commands.
 
 ```blood
-Dep { name: "aws.runtime", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.1.0", path: "aws/runtime" },
+Dep { name: "aws.runtime", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.2.0", path: "aws/runtime" },
     caps: [.Env, .Clock, .Random, .Scheduler] }
-Dep { name: "aws.native", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.1.0", path: "aws/native" },
+Dep { name: "aws.native", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.2.0", path: "aws/native" },
     caps: [.Env, .Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
 ```
 

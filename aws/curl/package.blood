@@ -1,6 +1,6 @@
 Package {
     name: "aws.curl"
-    version: "0.1.0"
+    version: "0.2.0"
     test_deps: [Dep { name: "verify", source: .Blood }]
     deps: [
         Dep { name: "aws" }
