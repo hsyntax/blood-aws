@@ -19,13 +19,13 @@ priv fn core_projection(name: str) -> RestProjection fails { Invalid } {
         },
         "ListObjectsV2" => RestProjection {
             inputs: "Bucket Prefix ContinuationToken MaxKeys",
-            outputs: "Contents IsTruncated NextContinuationToken KeyCount",
+            outputs: "Contents IsTruncated NextContinuationToken KeyCount EncodingType",
         },
         _ => fail Invalid { detail: "unsupported S3 Client operation $name" },
     }
 }
 
-// The bounded streaming XML codecs expect these exact tags and scalar kinds.
+// The handwritten DeleteObjects request encoder expects these tags and scalar kinds.
 // Reject model drift before the codec can silently miss a renamed member.
 priv fn core_xml_member(shapes: std.json.Value, m: Member, tag: str, kind: str) fails { Invalid } {
     if s3_tag(m)? != tag || s3_kind(shapes, m)? != kind ||
@@ -175,26 +175,27 @@ priv fn core_output(shapes: std.json.Value, m: Member, mut src: RestSource) fail
             else { src.decode.push(read) }
             src.values.push("        $name,\n")
         },
-        "Deleted" => {
-            core_xml_list(shapes, m, "Deleted", "Key")?
-            src.output.push("    pub deleted: Vec<str> = []\n")
-        },
-        "Errors" => {
-            core_xml_list(shapes, m, "Error", "Key Code Message")?
-            src.output.push("    /// Per-key failures may occur even on HTTP 200.\n    pub errors: Vec<DeleteError> = []\n")
-        },
-        "Contents" => {
-            core_xml_list(shapes, m, "Contents", "Key Size LastModified ETag")?
-            src.output.push("    pub $name: Vec<ObjectSummary> = []\n")
-        },
-        "IsTruncated" | "NextContinuationToken" | "KeyCount" => {
-            let (xml_kind, ty) = match m.name {
-                "IsTruncated" => ("boolean", "bool"),
-                "KeyCount" => ("integer", "Option<u64> = .None"),
-                _ => ("string", "Option<str> = .None"),
+        "Deleted" | "Errors" | "Contents" => core_xml_rows(shapes, m, mut src)?,
+        "IsTruncated" | "NextContinuationToken" | "KeyCount" | "EncodingType" => {
+            let (xml_kind, ty, decode) = match m.name {
+                "IsTruncated" => ("boolean", "bool", "rest_bool(raw.trim())?"),
+                "KeyCount" => ("integer", "Option<u64> = .None", ".Some(rest_u64(raw.trim())?)"),
+                "NextContinuationToken" => ("string", "Option<str> = .None", "nonempty(.Some(raw.clone()))"),
+                _ => ("enum", "", ""),
             }
-            core_xml_member(shapes, m, m.name, xml_kind)?
-            src.output.push("    pub $name: $ty\n")
+            if kind != xml_kind || m.traits.get_view("smithy.api#httpHeader").is_some() {
+                fail Invalid { detail: "unexpected S3 XML binding for $name" }
+            }
+            let read = "doc.optional_text(root, \"${s3_tag(m)?}\")?"
+            if m.name == "EncodingType" {
+                src.decode.push("    if $read is .Some(raw) && !raw.trim().is_empty() { fail aws.Error.InvalidResponse { detail: \"unexpected S3 EncodingType\" } }\n")
+            } else {
+                let default = if m.name == "IsTruncated" { "false" } else { ".None" }
+                let plain = if m.name == "IsTruncated" { "bool" } else { ty.replace(" = .None", "") }
+                src.output.push("    pub $name: $ty\n")
+                src.decode.push("    let $name: $plain = if $read is .Some(raw) { $decode } else { $default }\n")
+                src.values.push("        $name,\n")
+            }
         },
         _ => fail Invalid { detail: "unexpected S3 output $name" },
     }
@@ -215,6 +216,7 @@ priv fn emit_s3_core(shapes: std.json.Value, op: Operation) -> str fails { Inval
         if rest_binding(field(field(shapes, op.output)?, "traits")?, "xmlName")? != root {
             fail Invalid { detail: "unexpected XML root for $name" }
         }
+        src.root = root.clone()
         if name == "DeleteObjects" {
             let checksum = field(traits, "aws.protocols#httpChecksum")?
             if field(checksum, "requestChecksumRequired")?.as_bool() != .Some(true) {
@@ -238,12 +240,15 @@ priv fn emit_s3_core(shapes: std.json.Value, op: Operation) -> str fails { Inval
         } else { core_input(shapes, m, mut src)? }
     }
     src.prepare.push(version.prepare)
-    for m in projected_members(shapes, op.output, projection.outputs)? { core_output(shapes, m, mut src)? }
+    let outputs = if xml { s3_xml_members(shapes, op.output, projection.outputs)? }
+        else { projected_members(shapes, op.output, projection.outputs)? }
+    for m in outputs { core_output(shapes, m, mut src)? }
     let cap = if xml { "DEFAULT_XML_MAX_RESPONSE_BYTES" }
         else if name == "GetObject" { "get_object_max_response_bytes(input)" }
         else { "DEFAULT_CONTROL_MAX_RESPONSE_BYTES" }
-    let code = "@derive(Eq, Show)\npub struct ${name}Input {\n${src.input}}\n\n"
+    let code = "${src.extra}@derive(Eq, Show)\npub struct ${name}Input {\n${src.input}}\n\n"
     code.push("@derive(Eq, Show)\npub struct ${name}Output {\n${src.output}}\n\n")
+    if xml { code.push(core_xml_decoder(op, src)) }
     code.push(rest_send(name, method, path, src, cap))
     code.push("    if resp.status < 200 || resp.status >= 300 { fail decode_s3_error(resp) }\n")
     if name == "GetObject" {

@@ -3,6 +3,13 @@
 namespace s3
 
 @derive(Eq, Show)
+pub struct DeleteError {
+    pub key: str
+    pub code: str
+    pub message: str
+}
+
+@derive(Eq, Show)
 pub struct DeleteObjectsInput {
     pub bucket: str
     pub keys: Vec<str>
@@ -13,8 +20,35 @@ pub struct DeleteObjectsInput {
 @derive(Eq, Show)
 pub struct DeleteObjectsOutput {
     pub deleted: Vec<str> = []
-    /// Per-key failures may occur even on HTTP 200.
     pub errors: Vec<DeleteError> = []
+}
+
+priv fn decode_delete_objects_xml(body: [u8]) -> DeleteObjectsOutput fails { aws.Error } {
+    let doc = s3_document(body)?
+    defer doc.clear()
+    let root = doc.named_root("DeleteResult")?
+    let records: u64 = 0
+    let deleted: Vec<str> = []
+    for row in doc.children(root, "Deleted")? {
+        records += 1
+        if records > 1000 { fail aws.Error.InvalidResponse { detail: "too many S3 records" } }
+        deleted.push(doc.required_text(row, "Key")?)
+    }
+    let errors: Vec<DeleteError> = []
+    for row in doc.children(root, "Error")? {
+        records += 1
+        if records > 1000 { fail aws.Error.InvalidResponse { detail: "too many S3 records" } }
+        let entry = DeleteError {
+            key: doc.optional_text(row, "Key")? ?? "",
+            code: doc.required_text(row, "Code")?,
+            message: doc.optional_text(row, "Message")? ?? "",
+        }
+        errors.push(move entry)
+    }
+    DeleteObjectsOutput {
+        deleted,
+        errors,
+    }
 }
 
 priv fn op_delete_objects(input: DeleteObjectsInput) -> DeleteObjectsOutput needs { aws.Transport } fails { aws.Error } {

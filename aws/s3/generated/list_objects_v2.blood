@@ -3,6 +3,14 @@
 namespace s3
 
 @derive(Eq, Show)
+pub struct ObjectSummary {
+    pub key: str
+    pub size: u64
+    pub last_modified_ms: u64
+    pub etag: Option<str> = .None
+}
+
+@derive(Eq, Show)
 pub struct ListObjectsV2Input {
     pub bucket: str
     pub prefix: Option<str> = .None
@@ -16,6 +24,41 @@ pub struct ListObjectsV2Output {
     pub is_truncated: bool
     pub next_continuation_token: Option<str> = .None
     pub key_count: Option<u64> = .None
+}
+
+priv fn decode_list_objects_v2_xml(body: [u8], expected_prefix: Option<str>) -> ListObjectsV2Output fails { aws.Error } {
+    let doc = s3_document(body)?
+    defer doc.clear()
+    let root = doc.named_root("ListBucketResult")?
+    let records: u64 = 0
+    let contents: Vec<ObjectSummary> = []
+    for row in doc.children(root, "Contents")? {
+        records += 1
+        if records > 1000 { fail aws.Error.InvalidResponse { detail: "too many S3 records" } }
+        let entry = ObjectSummary {
+            key: doc.required_text(row, "Key")?,
+            size: rest_u64(doc.required_text(row, "Size")?.trim())?,
+            last_modified_ms: if doc.optional_text(row, "LastModified")? is .Some(raw) { parse_rfc3339_ms(raw)? } else { 0 },
+            etag: nonempty(doc.optional_text(row, "ETag")?),
+        }
+        if expected_prefix is .Some(prefix) && !entry.key.starts_with(prefix) {
+            fail aws.Error.InvalidResponse { detail: "S3 object outside requested prefix" }
+        }
+        contents.push(move entry)
+    }
+    let is_truncated: bool = if doc.optional_text(root, "IsTruncated")? is .Some(raw) { rest_bool(raw.trim())? } else { false }
+    let next_continuation_token: Option<str> = if doc.optional_text(root, "NextContinuationToken")? is .Some(raw) { nonempty(.Some(raw.clone())) } else { .None }
+    let key_count: Option<u64> = if doc.optional_text(root, "KeyCount")? is .Some(raw) { .Some(rest_u64(raw.trim())?) } else { .None }
+    if doc.optional_text(root, "EncodingType")? is .Some(raw) && !raw.trim().is_empty() { fail aws.Error.InvalidResponse { detail: "unexpected S3 EncodingType" } }
+    if is_truncated && next_continuation_token.is_none() {
+        fail aws.Error.InvalidResponse { detail: "S3 truncated page without continuation token" }
+    }
+    ListObjectsV2Output {
+        contents,
+        is_truncated,
+        next_continuation_token,
+        key_count,
+    }
 }
 
 priv fn op_list_objects_v2(input: ListObjectsV2Input) -> ListObjectsV2Output needs { aws.Transport } fails { aws.Error } {

@@ -52,8 +52,9 @@ separate requests. Concurrent changes between them cannot be ruled out.
 The CLI manages the resources. The Blood SDK performs these checks.
 
 - S3 conditionally writes one 32-byte object, pins a range read to the
-  upload ETag and verifies the returned bytes and range. Cleanup reads the
-  full body, checks ownership and deletes only the matching unversioned
+  upload ETag and verifies the returned bytes and range. A prefix-scoped
+  ListObjectsV2 call checks the key, size, ETag, modification timestamp,
+  key count and truncation flag against the upload. Cleanup reads the full body, checks ownership and deletes only the matching unversioned
   object. It sends `If-Match` and the expected owner through the signed Blood
   transport because the generated delete input lacks `If-Match`. A final GET
   must report `NoSuchKey`, which requires `s3:ListBucket` to distinguish

@@ -23,12 +23,18 @@ pub fn Document.clear(mut doc: Document) {
     doc.elements.clear()
 }
 
+/// S3-compatible endpoints can supply a vendor namespace. Child matching
+/// still uses the root's actual namespace, including any scoped rebinding.
+pub fn Document.named_root(doc: Document, name: str) -> u64 fails { aws.Error } {
+    if doc.elements.is_empty() || doc.elements[0].name != name { fail invalid() }
+    0
+}
+
 /// Accept an unqualified document or one in the service's modeled namespace.
 /// All modeled descendants must use the same namespace as the root.
 pub fn Document.root(doc: Document, name: str, uri: str) -> u64 fails { aws.Error } {
-    if doc.elements.is_empty() || doc.elements[0].name != name ||
-        (!doc.root_uri.is_empty() && doc.root_uri != uri) { fail invalid() }
-    0
+    if !doc.root_uri.is_empty() && doc.root_uri != uri { fail invalid() }
+    doc.named_root(name)?
 }
 
 priv fn container(doc: Document, node: u64) fails { aws.Error } {

@@ -122,3 +122,33 @@ test "delete markers distinguish omission from false and reject malformed header
         assert (try Client.delete_object(input)) is .Err(aws.Error.InvalidResponse { .. })
     }
 }
+
+test "S3 generated XML readers ignore foreign siblings and reject duplicate or nested scalar values" {
+    let row = "<Contents><Key>item</Key><x:Key>foreign</x:Key><Size>7</Size><Owner><Key>other</Key></Owner></Contents>"
+    let page = "<ListBucketResult xmlns:x=\"urn:other\">$row<IsTruncated>false</IsTruncated></ListBucketResult>"
+    let input = ListObjectsV2Input { bucket: "example" }
+    provide { aws.mock.Backend([aws.mock.text(200, page)]), Live() } {
+        let out = Client.list_objects_v2(input)?
+        assert out.contents.len() == 1 && out.contents[0].key == "item"
+    }
+    for bad in [page.replace("x:Key", "Key"), page.replace("<Key>item</Key>", ""),
+        page.replace("item", "<value>text</value>"), page.replace("</Size>", "</Size><Size>8</Size>"),
+        page.replace("</IsTruncated>", "</IsTruncated><IsTruncated>true</IsTruncated>")] {
+        provide { aws.mock.Backend([aws.mock.text(200, bad)]), Live() } {
+            assert (try Client.list_objects_v2(input)) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+}
+
+test "S3 embedded errors and per-key errors use distinct envelopes" {
+    let input = DeleteObjectsInput { bucket: "example", keys: ["a"] }
+    let embedded = "<Error><Detail><Code>hidden</Code></Detail><Code>SlowDown</Code></Error>"
+    let duplicate = "<DeleteResult><Error><Code>Denied</Code><Code>Other</Code></Error></DeleteResult>"
+    let under = "<DeleteResult><Error><Key>a</Key><Code>Denied</Code></Error></DeleteResult>"
+    provide { aws.mock.Backend([aws.mock.text(200, embedded), aws.mock.text(200, duplicate), aws.mock.text(200, under)]), Live() } {
+        assert (try Client.delete_objects(input)) is .Err(aws.Error.Service { status: 200, code: "SlowDown", .. })
+        assert (try Client.delete_objects(input)) is .Err(aws.Error.InvalidResponse { .. })
+        let out = Client.delete_objects(input)?
+        assert out.deleted.is_empty() && out.errors == [DeleteError { key: "a", code: "Denied", message: "" }]
+    }
+}

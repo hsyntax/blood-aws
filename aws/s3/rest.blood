@@ -86,11 +86,6 @@ priv fn rest_parts_cursor(more: bool, current: Option<str>, next: Option<str>) f
     }
 }
 
-priv fn rest_required(values: Map<str, str>, name: str) -> str fails { aws.Error } {
-    if values.lookup(name) is .Some(v) && !v.is_empty() { return v.clone() }
-    fail aws.Error.InvalidResponse { detail: "missing S3 $name" }
-}
-
 priv fn rest_u64(raw: str) -> u64 fails { aws.Error } {
     parse_canonical_u64(raw) ?? fail aws.Error.InvalidResponse { detail: "invalid S3 integer" }
 }
@@ -122,96 +117,4 @@ priv fn rest_metadata(headers: Vec<aws.Header>, prefix: str) -> Map<str, str> fa
         }
     }
     values
-}
-
-// Only direct scalar children and flattened records participate in the
-// projection. Nested Owner/Initiator and future structures must not shadow
-// their parent fields. The scanner enforces the same limits as ListObjectsV2.
-priv struct RestRecord {
-    tag: str
-    values: Map<str, str> = Map.new()
-}
-
-priv struct RestDocument {
-    values: Map<str, str> = Map.new()
-    records: Vec<RestRecord> = []
-}
-
-priv fn rest_document(resp: aws.Response, root: str, records: Vec<str>) -> RestDocument fails { aws.Error } {
-    let scanner = xml.Scanner.with_options(xml.Options {
-        max_token_bytes: XML_MAX_TOKEN_BYTES, max_attributes: XML_MAX_ATTRIBUTES,
-        max_buffer_bytes: DEFAULT_XML_MAX_RESPONSE_BYTES, reject_duplicate_attrs: true,
-    })
-    scanner.try_push(strip_utf8_bom(resp.body.view_of())) catch { e => fail xml_err(root, e) }
-    scanner.finish()
-    let doc = RestDocument {}
-    let stack: Vec<str> = []
-    let row = RestRecord { tag: "" }
-    let text = std.bytes.Bytes.new()
-    let leaf = false
-    let seen = false
-    let tokens: u64 = 0
-    loop {
-        let step = try { scanner.next()? } catch { e => fail xml_err(root, e) }
-        if step is .Eof { break }
-        let .Token { token } = step else { fail aws.Error.InvalidResponse { detail: "truncated S3 XML" } }
-        tokens += 1
-        if tokens > XML_MAX_TOKENS { fail aws.Error.InvalidResponse { detail: "too many S3 XML tokens" } }
-        let buf = scanner.buffer()
-        match token.kind {
-            .Pi | .Comment => continue,
-            .Declaration => fail aws.Error.InvalidResponse { detail: "unexpected S3 XML declaration" },
-            .Text | .Cdata => {
-                let raw = token.content(buf)
-                if stack.is_empty() && (token.kind is .Cdata || !is_xml_whitespace(raw)) {
-                    fail aws.Error.InvalidResponse { detail: "unexpected text outside S3 XML root" }
-                }
-                if leaf {
-                    if token.kind is .Text { append_xml_text(mut text, raw, XML_MAX_TEXT_BYTES, root)? }
-                    else { append_xml_cdata(mut text, raw, XML_MAX_TEXT_BYTES, root)? }
-                }
-                continue
-            },
-            .StartTag | .EmptyTag => {
-                let name = xml_name_str(token.local(buf))?
-                if stack.is_empty() {
-                    // S3 can report a failed copy or completion in an HTTP 200.
-                    if !seen && name == "Error" { fail decode_s3_error(resp) }
-                    if seen || name != root { fail aws.Error.InvalidResponse { detail: "unexpected S3 XML root" } }
-                    seen = true
-                }
-                if stack.len() >= XML_MAX_DEPTH { fail aws.Error.InvalidResponse { detail: "S3 XML too deep" } }
-                stack.push(xml_name_str(token.qualified(buf))?)
-                leaf = if row.tag.is_empty() { stack.len() == 2 } else { stack.len() == 3 }
-                if stack.len() == 2 && records.contains(name) {
-                    row = RestRecord { tag: name.clone() }
-                    leaf = false
-                }
-                text.clear()
-                if token.kind is .StartTag { continue }
-            },
-            .EndTag => {},
-        }
-        let qname = stack.pop() ?? fail aws.Error.InvalidResponse { detail: "unexpected S3 XML closing tag" }
-        if qname != xml_name_str(token.qualified(buf))? { fail aws.Error.InvalidResponse { detail: "mismatched S3 XML tags" } }
-        if leaf {
-            let name = xml_name_str(token.local(buf))?
-            let value = take_xml_text(mut text, root)?
-            // ObjectVersion may contain a flattened list of checksum algorithms.
-            // Other scalar fields in these projections are singletons.
-            if name != "ChecksumAlgorithm" {
-                let duplicate = if row.tag.is_empty() { doc.values.contains(name) } else { row.values.contains(name) }
-                if duplicate { fail aws.Error.InvalidResponse { detail: "duplicate S3 XML element $name" } }
-                if row.tag.is_empty() { doc.values.insert(name, value) }
-                else { row.values.insert(name, value) }
-            }
-            leaf = false
-        }
-        if stack.len() == 1 && !row.tag.is_empty() {
-            if doc.records.len() >= 1000 { fail aws.Error.InvalidResponse { detail: "too many S3 records" } }
-            doc.records.push(std.mem.replace(mut row, RestRecord { tag: "" }))
-        }
-    }
-    if !seen || !stack.is_empty() { fail aws.Error.InvalidResponse { detail: "incomplete S3 XML" } }
-    doc
 }
