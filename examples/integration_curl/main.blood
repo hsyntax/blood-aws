@@ -1,0 +1,11 @@
+namespace integration_curl
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, aws.curl.Raw } {
+        let (cfg, creds) = sample.disposable_settings("curl") ?? return 1
+        provide { aws.curl.Signed, aws.runtime.StaticCredentials(creds), aws.runtime.Live(cfg) } {
+            sample.disposable() ?? return 1
+        }
+    }
+    0
+}

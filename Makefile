@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := test
-.PHONY: generator generate check-generated test parity models properties check build verify interop loopback install-test install-release-test bench
+.PHONY: integration-build generator generate check-generated test parity models properties check build verify interop loopback install-test install-release-test bench
 
 generator:
 	mkdir -p target
@@ -14,6 +14,7 @@ check-generated: generator
 	cd codegen && blood test && blood check && blood lint .
 
 test:
+	python3 tests/test_integration.py
 	blood test
 
 parity:
@@ -58,3 +59,9 @@ install-test:
 	sh tests/install.sh
 
 verify: check-generated test check interop loopback install-test
+
+# Build only. No Make target runs the real AWS probes.
+integration-build:
+	mkdir -p target
+	blood build integration_curl.main -o target/integration-curl
+	blood build integration_native.main -o target/integration-experimental-native

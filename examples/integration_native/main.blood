@@ -1,0 +1,12 @@
+namespace integration_native
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let (cfg, creds) = sample.disposable_settings("experimental-native") ?? return 1
+        let policy = aws.native.aws_client_reactor_config()
+        provide { std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(policy), aws.native.Signed, aws.runtime.StaticCredentials(creds), aws.runtime.Live(cfg) } {
+            sample.disposable() ?? return 1
+        }
+    }
+    0
+}

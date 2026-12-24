@@ -10,6 +10,7 @@ Linux x86-64 release archive against a pinned SHA-256 digest before extraction.
 
 | Command | Coverage |
 | --- | --- |
+| `make test` | Simulate disposable AWS setup and cleanup offline, then run `blood test` |
 | `blood test` | Offline unit, property, protocol, model and mock conformance tests |
 | `make properties` | Run seeded properties in both the SDK and generator workspaces |
 | `make models` | Explore the bounded SDK models |
@@ -116,6 +117,7 @@ no AWS credentials. For local development with Blood Boiler, run
 
 | Model | Scope and checks |
 | --- | --- |
+| [Disposable S3 cleanup](../examples/mock/disposable_tests.blood) | Replay eleven histories through the real cleanup probe. Refuse foreign, versioned and unpinned objects, check conditional deletion and require confirmation after success. |
 | [Credential selection](../aws/runtime/credentials_selection_model_tests.blood) | Two lookups in each of 162 traces across 110 combinations of environment credentials, ECS settings and IMDS availability. Check temporary tokens, provider precedence, failures, recovery and cache hits. |
 | [ECS and IMDSv2 cache](../aws/runtime/credentials_model_tests.blood) | Two callers and two refresh generations. Compare the real cache and wait flags with the model across refresh, expiry, failure, cancellation and delayed wakeups. Progress assumes metadata calls finish and signalled waiters run. |
 | [Request lifecycle](../aws/runtime/retry_model_tests.blood) | One to three attempts. Replay terminal histories through the retry loop with a scripted clock, rotating credentials, cancellation and transport faults. Check the shared deadline, backoff and dispatch counts. |
@@ -154,3 +156,8 @@ identity fields. It performs reads only, including a count-only scan limited
 to one evaluated item. Requests may incur AWS charges. It defaults to
 curl. Only use `--experimental-native` with disposable credentials in a test
 account. The live checks are excluded from every automatic test target.
+
+For opt-in **write** checks, follow the [disposable S3 and DynamoDB
+guide](integration.md). The separate launcher creates and removes tagged
+resources in a test account. It requires temporary credentials, an expected
+account ID and explicit permission to create resources.
