@@ -118,11 +118,24 @@ priv fn successful_reply(operation: str) -> aws.Response {
 }
 
 priv fn replay_operation(m: ReplayCase, events: Vec<str>, last: str) -> str
-    needs { Recorded, ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client } {
+    needs { Recorded, aws.Captured, ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client } {
     let result = try submit_operation(m.operation, m.delete_on_termination)
     let log = Recorded.log()
     if !log.fault.is_empty() { return log.fault.clone() }
     if log.sent.len() != events.len() || log.calls != events.len() { return "wrong send count" }
+    // A logical call exposes only the terminal response, including when a
+    // retry returns the same status or fails after an earlier HTTP response.
+    let captured = aws.Captured.drain()
+    if captured.len() != 1 { return "wrong diagnostic count" }
+    let expected: Option<aws.ResponseMetadata> = if last == "lost" { .None } else {
+        let status: u16 = match last {
+            "success" => successful_reply(m.operation).status,
+            "denied" => 403,
+            _ => 503,
+        }
+        .Some(aws.ResponseMetadata { status, request_id: .Some("attempt-${events.len()}") })
+    }
+    if captured[0].response != expected { return "wrong terminal metadata" }
     let first = log.sent[0].clone()
     if first.retryable != m.safe { return "unsafe retry policy" }
     if m.operation == "RunInstances" || m.operation == "RunInstances:tokenized" {
@@ -205,7 +218,7 @@ test "model: idempotency of generated operations and ambiguous writes across all
         let recovered = false
         for i in 0..space.states_len() {
             if space.get_cloned(i) is .Some(s) && s.terminal {
-                let fault = provide { Scenario(s.events, successful_reply(op)), Live(scenario_config(3)),
+                let fault = provide { Scenario(s.events, successful_reply(op)), Live(scenario_config(3)), aws.Capture,
                     ec2.Live(), lambda.Live(), s3.Live(), dynamodb.Live(), sts.Live() } {
                     replay_operation(model, s.events, s.events[s.events.len() - 1])
                 }

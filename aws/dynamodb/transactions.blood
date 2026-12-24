@@ -198,24 +198,6 @@ priv fn exec_transaction(input: TransactWriteItemsInput) -> TransactWriteItemsOu
     }
 }
 
-/// Parse DynamoDB's IMF-fixdate (e.g. "Sun, 06 Nov 1994 08:49:37 GMT").
-/// Check the weekday against the civil date before a leap second can roll it forward.
-priv fn parse_server_date(raw: str) -> Option<std.time.Timestamp> {
-    if raw.len() != 29 { return .None }
-    let parts = raw.split(" ")
-    if parts.len() != 6 || parts[1].len() != 2 || parts[3].len() != 4
-        || parts[4].len() != 8 || parts[5] != "GMT" { return .None }
-    for month in 1..=12 {
-        if parts[2] != std.time.month_short(std.time.Month(month.to_u8())) { continue }
-        let mm = if month < 10 { "0$month" } else { "$month" }
-        let ymd = "${parts[3]}-$mm-${parts[1]}"
-        let date = std.time.parse_date(ymd) ?? return .None
-        if parts[0] != "${std.time.weekday_short(std.time.weekday(date))}," { return .None }
-        return .Some(std.time.parse_rfc3339("${ymd}T${parts[4]}Z") ?? return .None)
-    }
-    .None
-}
-
 priv fn exec_server_time_ms(table_name: str, key: Map<str, AttributeValue>) -> u64
     needs { aws.Transport, std.sys.Clock } fails { aws.Error } {
     let input = GetItemInput { table_name: table_name.clone(), key: key.clone() }
@@ -235,7 +217,7 @@ priv fn exec_server_time_ms(table_name: str, key: Map<str, AttributeValue>) -> u
     let .Some(date) = aws.header_value(resp.headers.view_of(), "date") else {
         fail aws.Error.InvalidResponse { detail: "DynamoDB response has no Date header" }
     }
-    let .Some(at) = parse_server_date(date) else {
+    let .Some(at) = aws.parse_server_date(date) else {
         fail aws.Error.InvalidResponse { detail: "DynamoDB response has an invalid Date header" }
     }
     if at.ns <= 0 {

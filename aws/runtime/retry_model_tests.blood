@@ -57,23 +57,25 @@ priv layer Scenario(events: Vec<str>, success: aws.Response): Recorded, RequestS
     }
 
     fn execute(_cfg: aws.Config, _endpoint: aws.Endpoint, req: aws.Request, creds: aws.Credentials, deadline_ns: u64) -> AttemptOutcome {
-        let event = Mutex.with(state) { mut s =>
+        let (event, index) = Mutex.with(state) { mut s =>
             s.sent.push(req.clone())
             if creds.access_key != "AKIA${s.sent.len()}" { s.fault = "stale credentials" }
             if s.stopped || s.elapsed >= deadline_ns || deadline_ns != 1_000_000_000 { s.fault = "late dispatch" }
             let event = s.events.get_cloned(s.sent.len() - 1) ?? "unexpected"
-            if event == "cancel in flight" { s.stopped = true; return "busy" }
-            if event == "expire in flight" { s.elapsed = deadline_ns; return "busy" }
-            event
+            if event == "cancel in flight" { s.stopped = true; return ("busy", s.sent.len()) }
+            if event == "expire in flight" { s.elapsed = deadline_ns; return ("busy", s.sent.len()) }
+            (event, s.sent.len())
         }
-        match event {
-            "success" => .Done { response: success.clone() },
-            "denied" => .Done { response: aws.Response { status: 403 } },
-            "lost" => .RetryError { error: aws.Error.Transport { detail: "lost" } },
-            "busy" | "expire backoff" | "cancel backoff" => .Done { response: aws.Response { status: 503 } },
-            "throttle" => .Done { response: aws.Response { status: 429, headers: [aws.Header { name: "Retry-After", value: "1" }] } },
-            _ => .FatalError { error: aws.Error.Transport { detail: event } },
+        let response = match event {
+            "success" => success.clone(),
+            "denied" => aws.Response { status: 403 },
+            "lost" => return .RetryError { error: aws.Error.Transport { detail: "lost" } },
+            "busy" | "expire backoff" | "cancel backoff" => aws.Response { status: 503 },
+            "throttle" => aws.Response { status: 429, headers: [aws.Header { name: "Retry-After", value: "1" }] },
+            _ => return .FatalError { error: aws.Error.Transport { detail: event } },
         }
+        response.headers.push(aws.Header { name: "x-amzn-requestid", value: "attempt-$index" })
+        .Done { response }
     }
 }
 

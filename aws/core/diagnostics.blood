@@ -1,0 +1,66 @@
+namespace aws
+
+@derive(Copy, Eq, Show)
+pub enum ServiceName { S3, DynamoDB, EC2, Lambda, STS, Other }
+
+priv fn service_label(name: str) -> ServiceName {
+    match name {
+        "s3" => .S3,
+        "dynamodb" => .DynamoDB,
+        "ec2" => .EC2,
+        "lambda" => .Lambda,
+        "sts" => .STS,
+        _ => .Other,
+    }
+}
+
+/// A completed Transport.send. None means the transport failed without
+/// returning an HTTP response. Never forward error text or request fields.
+@derive(Eq)
+pub struct Diagnostic {
+    pub service_name: ServiceName
+    pub response: Option<ResponseMetadata>
+}
+
+pub shareable service Diagnostics {
+    fn record(event: Diagnostic)
+}
+
+/// Wrap the selected backend once, outside its retry loop.
+pub layer Observe: Transport needs { Transport, Diagnostics } {
+    fn send(req: Request) -> Response fails { Error } {
+        let service_name = service_label(req.service_name)
+        let resp = Transport.send(req) catch {
+            err => {
+                Diagnostics.record(Diagnostic { service_name, response: .None })
+                fail err
+            },
+        }
+        Diagnostics.record(Diagnostic { service_name, response: .Some(resp.metadata()) })
+        move resp
+    }
+}
+
+/// Atomically take all events recorded in this scope since the last drain.
+pub shareable service Captured {
+    fn drain() -> Vec<Diagnostic>
+}
+
+priv fn release_events(move state: Mutex<Vec<Diagnostic>>) {
+    let _ = Mutex.into_inner(move state)
+}
+
+pub layer Collect: Diagnostics, Captured {
+    let state: Mutex<Vec<Diagnostic>> = Mutex.new(Vec.new<Diagnostic>())
+    defer release_events(move state)
+
+    fn record(event: Diagnostic) {
+        Mutex.with(state) { mut events => events.push(event.clone()) }
+    }
+    fn drain() -> Vec<Diagnostic> {
+        Mutex.with(state) { mut events => std.mem.take(mut events) }
+    }
+}
+
+/// Use a fresh scope around a typed call to associate its result and events.
+pub bundle Capture = { Collect, Observe }

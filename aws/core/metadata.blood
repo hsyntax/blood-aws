@@ -1,0 +1,67 @@
+namespace aws
+
+/// Parse an HTTP Date in IMF-fixdate format (e.g. "Sun, 06 Nov 1994 08:49:37 GMT").
+/// Check the weekday against the civil date before a leap second can roll it forward.
+pub fn parse_server_date(raw: str) -> Option<std.time.Timestamp> {
+    if raw.len() != 29 { return .None }
+    let parts = raw.split(" ")
+    if parts.len() != 6 || parts[1].len() != 2 || parts[3].len() != 4
+        || parts[4].len() != 8 || parts[5] != "GMT" { return .None }
+    for month in 1..=12 {
+        if parts[2] != std.time.month_short(std.time.Month(month.to_u8())) { continue }
+        let mm = if month < 10 { "0$month" } else { "$month" }
+        let ymd = "${parts[3]}-$mm-${parts[1]}"
+        let date = std.time.parse_date(ymd) ?? return .None
+        if parts[0] != "${std.time.weekday_short(std.time.weekday(date))}," { return .None }
+        return .Some(std.time.parse_rfc3339("${ymd}T${parts[4]}Z") ?? return .None)
+    }
+    .None
+}
+
+/// Final HTTP response, before the service decodes its payload.
+@derive(Eq)
+pub struct ResponseMetadata {
+    pub status: u16
+    pub request_id: Option<str> = .None
+    pub extended_request_id: Option<str> = .None
+    pub server_date: Option<str> = .None
+    pub server_time: Option<std.time.Timestamp> = .None
+}
+
+// Keep opaque AWS IDs, including S3's base64 extended ID. Reject controls,
+// embedded whitespace and unbounded values even with a custom transport.
+priv fn request_id_value(raw: str) -> Option<str> {
+    if raw.len() > 256 { return .None }
+    let value = trim_ascii_ows(raw)
+    if value.is_empty() { return .None }
+    let bytes: [u8] = value
+    for b in bytes {
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') { continue }
+        if b != '-' && b != '_' && b != '+' && b != '/' && b != '=' { return .None }
+    }
+    .Some(move value)
+}
+
+/// Only inspect allowlisted headers. The first value of the preferred
+/// spelling wins, even if malformed. Never search a response body for IDs.
+pub fn Response.metadata(resp: Response) -> ResponseMetadata {
+    let headers = resp.headers.view_of()
+    let meta = ResponseMetadata { status: resp.status }
+    for name in ["x-amzn-requestid", "x-amz-request-id", "x-amzn-request-id"] {
+        if header_value(headers, name) is .Some(raw) {
+            meta.request_id = request_id_value(raw)
+            break
+        }
+    }
+    if header_value(headers, "x-amz-id-2") is .Some(raw) {
+        meta.extended_request_id = request_id_value(raw)
+    }
+    if header_value(headers, "date") is .Some(raw) {
+        let date = trim_ascii_ows(raw)
+        if parse_server_date(date) is .Some(at) {
+            meta.server_date = .Some(move date)
+            meta.server_time = .Some(at)
+        }
+    }
+    move meta
+}

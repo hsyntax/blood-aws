@@ -1,0 +1,111 @@
+namespace aws.runtime
+
+// The backend can outlive the call. Bind the client inside the capture so
+// each invocation gets its own buffer, even when the backend is shared.
+priv fn fetch_object() -> (Result<s3.GetObjectOutput, aws.Error>, Vec<aws.Diagnostic>) needs { aws.Transport } {
+    provide { aws.Capture, s3.Live() } {
+        let result = try s3.Client.get_object(s3.GetObjectInput { bucket: "bkt", key: "private-key" })
+        (move result, aws.Captured.drain())
+    }
+}
+
+test "metadata: S3 service errors preserve classifier and both IDs" {
+    let resp = aws.Response { status: 404,
+        headers: [pair("x-amz-request-id", "abc"), pair("X-Amz-Id-2", "xyz+/=")],
+        body: std.bytes.of_str("<Error><Code>NoSuchKey</Code><Message>private-key</Message></Error>"),
+    }
+    provide { aws.mock.Backend([.Ok(move resp)]) } {
+        let (result, events) = fetch_object()
+        let .Err(err) = result else { std.test.fail_msg("expected missing object"); return }
+        assert s3.GetObjectError.classify(err) == .Some(.NoSuchKey)
+        assert err is .Service { status: 404, message: "private-key", .. }
+        assert events == [aws.Diagnostic { service_name: .S3, response: .Some(aws.ResponseMetadata {
+            status: 404, request_id: .Some("abc"), extended_request_id: .Some("xyz+/="),
+        }) }]
+        assert aws.mock.Recorder.requests().len() == 1
+    }
+}
+
+test "metadata: distinguish validation, malformed response, transport failure and valid response" {
+    let reset = aws.Error.Transport { detail: "sensitive endpoint" }
+    let malformed = aws.Response { status: 200, headers: [pair("x-amzn-requestid", "bad-json")] }
+    let success = aws.Response { status: 200, headers: [pair("Date", "invalid")], body: std.bytes.of_str(r#"{"Functions":[]}"#) }
+    provide { aws.mock.Backend([.Ok(move malformed), .Err(reset.clone()), .Ok(move success)]), aws.Capture, lambda.Live() } {
+        assert (try lambda.Client.invoke(lambda.InvokeInput { function_name: "" })) is .Err(aws.Error.Config { .. })
+        assert aws.Captured.drain().is_empty()
+        let input = lambda.ListFunctionsInput {}
+        assert (try lambda.Client.list_functions(input)) is .Err(aws.Error.InvalidResponse { .. })
+        assert (try lambda.Client.list_functions(input)) == .Err(reset)
+        assert lambda.Client.list_functions(input)?.functions.is_empty()
+        assert aws.Captured.drain() == [
+            aws.Diagnostic { service_name: .Lambda, response: .Some(aws.ResponseMetadata { status: 200, request_id: .Some("bad-json") }) },
+            aws.Diagnostic { service_name: .Lambda, response: .None },
+            aws.Diagnostic { service_name: .Lambda, response: .Some(aws.ResponseMetadata { status: 200 }) },
+        ]
+        assert aws.Captured.drain().is_empty()
+        assert aws.mock.Recorder.requests().len() == 3
+    }
+}
+
+priv fn matches_object() -> bool needs { aws.Transport } {
+    let (result, events) = fetch_object()
+    let .Ok(out) = result else { return false }
+    if events.len() != 1 { return false }
+    let .Some(meta) = events[0].response else { return false }
+    meta.request_id == .Some(std.text.from_utf8(out.body) ?? return false)
+}
+
+test "metadata: concurrent calls share a mock transport but isolate per-call captures" {
+    let a = aws.Response { status: 200, headers: [pair("x-amz-request-id", "one")], body: std.bytes.of_str("one") }
+    let b = aws.Response { status: 200, headers: [pair("x-amz-request-id", "two")], body: std.bytes.of_str("two") }
+    provide { std.tasks.PoolTasks, aws.mock.Backend([.Ok(move a), .Ok(move b)]) } {
+        scope {
+            let worker = fork { matches_object() }
+            let current = matches_object()
+            assert std.tasks.Task.join_ok(move worker) && current
+        }
+        assert aws.mock.Recorder.remaining() == 0
+    }
+}
+
+priv layer CheckDiagnostic: aws.Diagnostics needs { aws.Diagnostics } {
+    fn record(event: aws.Diagnostic) {
+        assert event == aws.Diagnostic { service_name: .STS, response: .Some(aws.ResponseMetadata {
+            status: 403, request_id: .Some("sts-id"), server_date: .Some("Sun, 06 Nov 1994 08:49:37 GMT"),
+            server_time: .Some(std.time.Timestamp { ns: 784_111_777_000_000_000 }),
+        }) }
+        aws.Diagnostics.record(event)
+    }
+}
+
+test "metadata: custom hook composes with the collector and sees only allowed fields" {
+    let denied = aws.Response { status: 403, headers: [
+        pair("x-amzn-requestid", "sts-id"), pair("Date", "Sun, 06 Nov 1994 08:49:37 GMT"),
+        pair("x-amz-security-token", "secret"), pair("Authorization", "secret"),
+    ], body: std.bytes.of_str("<ErrorResponse><Error><Code>ExpiredToken</Code><Message>secret</Message></Error></ErrorResponse>") }
+    provide { aws.mock.Backend([.Ok(move denied)]), aws.Collect, CheckDiagnostic, aws.Observe, sts.Live() } {
+        assert (try sts.Client.get_caller_identity(sts.GetCallerIdentityInput {})) is .Err(aws.Error.Service { code: "ExpiredToken", .. })
+        assert aws.Captured.drain().len() == 1
+    }
+}
+
+test "metadata: shared capture labels typed services and excludes arbitrary request data" {
+    let ec2_page = "<DescribeInstancesResponse><nextToken>private</nextToken></DescribeInstancesResponse>"
+    provide { aws.mock.Backend([aws.mock.text(200, ec2_page), aws.mock.text(200, "{}"), aws.mock.text(204, "")]),
+        aws.Capture, ec2.Live(), dynamodb.Live() } {
+        let page = ec2.Client.describe_instances(ec2.DescribeInstancesInput {})?
+        assert page.next_token == .Some("private")
+        let key: Map<str, dynamodb.AttributeValue> = Map.new()
+        key.insert("pk", .S("private"))
+        let item = dynamodb.Client.get_item(dynamodb.GetItemInput { table_name: "private", key })?
+        assert item.item.is_none()
+        let _ = aws.Transport.send(aws.Request {
+            service_name: "private", method: "GET", path: "/private", query: [pair("token", "private")],
+        })?
+        assert aws.Captured.drain() == [
+            aws.Diagnostic { service_name: .EC2, response: .Some(aws.ResponseMetadata { status: 200 }) },
+            aws.Diagnostic { service_name: .DynamoDB, response: .Some(aws.ResponseMetadata { status: 200 }) },
+            aws.Diagnostic { service_name: .Other, response: .Some(aws.ResponseMetadata { status: 204 }) },
+        ]
+    }
+}
