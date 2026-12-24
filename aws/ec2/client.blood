@@ -44,6 +44,8 @@ pub struct RunInstancesInput {
     pub subnet_id: Option<str> = .None
     pub security_group_ids: Vec<str> = []
     pub associate_public_ip: Option<bool> = .None
+    /// Whether EC2 deletes the primary network interface on instance termination.
+    pub delete_on_termination: Option<bool> = .None
     pub client_token: Option<str> = .None
     pub count: u64 = 1
 }
@@ -182,10 +184,12 @@ pub layer Live(): Client needs { aws.Transport } {
         param(mut params, "LaunchTemplate.LaunchTemplateId", input.launch_template_id)?
         if input.version is .Some(v) { param(mut params, "LaunchTemplate.Version", v)? }
         if input.client_token is .Some(t) { param(mut params, "ClientToken", t)? }
-        if input.subnet_id.is_some() || input.associate_public_ip.is_some() || !input.security_group_ids.is_empty() {
+        if input.subnet_id.is_some() || input.associate_public_ip.is_some()
+            || input.delete_on_termination.is_some() || !input.security_group_ids.is_empty() {
             params.push("&NetworkInterface.1.DeviceIndex=0")
             if input.subnet_id is .Some(s) { param(mut params, "NetworkInterface.1.SubnetId", s)? }
             if input.associate_public_ip is .Some(flag) { params.push("&NetworkInterface.1.AssociatePublicIpAddress=$flag") }
+            if input.delete_on_termination is .Some(flag) { params.push("&NetworkInterface.1.DeleteOnTermination=$flag") }
             numbered(mut params, "NetworkInterface.1.SecurityGroupId", input.security_group_ids)?
         }
         let page = query("RunInstances", params, input.replay_policy())?

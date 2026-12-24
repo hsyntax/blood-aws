@@ -31,5 +31,46 @@ test "launch requires a token for retries and terminate returns structured error
         let requests = aws.mock.Recorder.requests()
         assert !requests[0].retryable && requests[1].retryable && requests[2].retryable
         assert std.text.from_utf8(requests[1].body)?.contains("ClientToken=a%2Bb")
+        assert !std.text.from_utf8(requests[1].body)?.contains("DeleteOnTermination")
+    }
+}
+
+// Check the full interface override without depending on Query parameter order.
+priv fn interface_params(req: aws.Request) -> Vec<str> fails { std.Malformed } {
+    let fields = std.text.from_utf8(req.body)?.split("&")
+    let params = fields.filter { field => field.starts_with("NetworkInterface.") }
+    params.sort()
+    params
+}
+
+test "RunInstances omits or explicitly sets primary interface deletion on termination" {
+    let reply = "<RunInstancesResponse><instancesSet><item><instanceId>i-abc</instanceId></item></instancesSet></RunInstancesResponse>"
+    provide { aws.mock.Backend([aws.mock.text(200, reply), aws.mock.text(200, reply), aws.mock.text(200, reply)]), Live() } {
+        let input = RunInstancesInput { launch_template_id: "lt-abc" }
+        let _ = Client.run_instances(input)?
+        input.delete_on_termination = .Some(false)
+        let _ = Client.run_instances(input)?
+        input.delete_on_termination = .Some(true)
+        input.subnet_id = .Some("subnet-1")
+        input.security_group_ids = ["sg-1"]
+        input.associate_public_ip = .Some(true)
+        let _ = Client.run_instances(input)?
+        input.count = 0
+        assert (try Client.run_instances(input)) is .Err(aws.Error.Config { .. })
+
+        let requests = aws.mock.Recorder.requests()
+        assert requests.len() == 3
+        assert interface_params(requests[0])?.is_empty()
+        assert interface_params(requests[1])? == [
+            "NetworkInterface.1.DeleteOnTermination=false",
+            "NetworkInterface.1.DeviceIndex=0",
+        ]
+        assert interface_params(requests[2])? == [
+            "NetworkInterface.1.AssociatePublicIpAddress=true",
+            "NetworkInterface.1.DeleteOnTermination=true",
+            "NetworkInterface.1.DeviceIndex=0",
+            "NetworkInterface.1.SecurityGroupId.1=sg-1",
+            "NetworkInterface.1.SubnetId=subnet-1",
+        ]
     }
 }

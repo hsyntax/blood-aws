@@ -30,5 +30,10 @@ Use one stable client token for retries of the same launch with the same
 parameters. If a response is lost, reconcile the launch before issuing
 another one. The consuming application owns resource lifecycle and cleanup.
 
+Set `RunInstancesInput.delete_on_termination` to `.Some(true)` to delete
+the primary network interface when the instance terminates, or `.Some(false)`
+to keep it. Either value selects device index 0 even without other network
+overrides. The default `.None` omits `NetworkInterface.1.DeleteOnTermination`.
+
 [Inputs, outputs and service](../../aws/ec2/client.blood) ·
 [Retry policy](../configuration.md#timeouts-and-retries)

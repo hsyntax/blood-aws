@@ -7,7 +7,7 @@ Provide `dynamodb.Live()` over `aws.Transport` for all ten operations.
 | Layer | Service for `needs` | Methods |
 | --- | --- | --- |
 | `dynamodb.Live()` | [`dynamodb.Client`](../../aws/dynamodb/generated/client.blood) | `get_item`, `put_item`, `update_item`, `delete_item`, `query`, `scan`, `batch_get_item`, `batch_write_item`, `transact_get_items`, `transact_write_items` |
-| `dynamodb.TransactionsLive()` | `dynamodb.Transactions` | `write` wraps TransactWriteItems with token management and structured cancellations |
+| `dynamodb.TransactionsLive()` | `dynamodb.Transactions` | `write` wraps TransactWriteItems with token management and structured cancellations. `server_time_ms` reads DynamoDB's clock. |
 
 ## Read an item
 
@@ -20,6 +20,16 @@ priv fn read_item() -> dynamodb.GetItemOutput needs { dynamodb.Client } fails { 
     })?
 }
 ```
+
+## Server time
+
+With `TransactionsLive()`, call `dynamodb.Transactions.server_time_ms(table_name, key)?`
+to read Unix milliseconds with whole-second precision. Each call sends a
+retryable GetItem with the full primary key and projects one key attribute.
+The item may be absent. The helper reads the response's `Date` header without
+caching it. A missing or invalid GMT date (IMF-fixdate), a timestamp at or
+before the Unix epoch, or a request taking more than 60 seconds including
+retries returns `aws.Error.InvalidResponse`. GetItem errors propagate.
 
 ## Pages and batches
 
