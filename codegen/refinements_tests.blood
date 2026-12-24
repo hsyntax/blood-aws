@@ -1,0 +1,72 @@
+namespace codegen
+
+priv const DDB_TEST_SERVICE: str = "com.amazonaws.dynamodb#DynamoDB_20120810"
+
+// A small, recursive subset of the service, independent of the local model files.
+priv fn write_shapes() -> str {
+    r#"{
+        "d#WriteRequest":{"type":"structure","members":{"DeleteRequest":{"target":"d#DeleteRequest"},"PutRequest":{"target":"d#PutRequest"}}},
+        "d#PutRequest":{"type":"structure","members":{"Item":{"target":"d#PutItemInputAttributeMap","traits":{"smithy.api#required":{}}}}},
+        "d#DeleteRequest":{"type":"structure","members":{"Key":{"target":"d#Key","traits":{"smithy.api#required":{}}}}},
+        "d#TransactWriteItem":{"type":"structure","members":{
+            "Update":{"target":"d#Update"},"Put":{"target":"d#Put"},"Delete":{"target":"d#Delete"},"ConditionCheck":{"target":"d#ConditionCheck"}
+        }},
+        "d#ConditionCheck":{"type":"structure","members":{}},
+        "d#Update":{"type":"structure","members":{}},
+        "d#Put":{"type":"structure","members":{}},
+        "d#Delete":{"type":"structure","members":{}},
+        "d#PutItemInputAttributeMap":{"type":"map","key":{"target":"d#AttributeName"},"value":{"target":"d#AttributeValue"}},
+        "d#Key":{"type":"map","key":{"target":"d#AttributeName"},"value":{"target":"d#AttributeValue"}},
+        "d#AttributeName":{"type":"string"},
+        "d#AttributeValue":{"type":"union","members":{
+            "S":{"target":"d#StringAttributeValue"},"N":{"target":"d#NumberAttributeValue"},"B":{"target":"d#BinaryAttributeValue"},
+            "SS":{"target":"d#StringSetAttributeValue"},"NS":{"target":"d#NumberSetAttributeValue"},"BS":{"target":"d#BinarySetAttributeValue"},
+            "L":{"target":"d#ListAttributeValue"},"M":{"target":"d#MapAttributeValue"},
+            "NULL":{"target":"d#NullAttributeValue"},"BOOL":{"target":"d#BooleanAttributeValue"}
+        }},
+        "d#StringAttributeValue":{"type":"string"},
+        "d#NumberAttributeValue":{"type":"string"},
+        "d#BinaryAttributeValue":{"type":"blob"},
+        "d#NullAttributeValue":{"type":"boolean"},
+        "d#BooleanAttributeValue":{"type":"boolean"},
+        "d#StringSetAttributeValue":{"type":"list","member":{"target":"d#StringAttributeValue"}},
+        "d#NumberSetAttributeValue":{"type":"list","member":{"target":"d#NumberAttributeValue"}},
+        "d#BinarySetAttributeValue":{"type":"list","member":{"target":"d#BinaryAttributeValue"}},
+        "d#ListAttributeValue":{"type":"list","member":{"target":"d#AttributeValue"}},
+        "d#MapAttributeValue":{"type":"map","key":{"target":"d#AttributeName"},"value":{"target":"d#AttributeValue"}}
+    }"#
+}
+
+priv fn write_graph(source: str) -> ShapeGraph fails { Invalid } {
+    let shapes = std.json.Value.parse(source.replace("d#", DDB_NAMESPACE)) ?? fail Invalid { detail: "invalid test model" }
+    build_shape_graph(shapes, ["com.amazonaws.dynamodb#WriteRequest", "com.amazonaws.dynamodb#TransactWriteItem"])?
+}
+
+test "DynamoDB exclusive unions preserve wire targets and declaration order" {
+    let graph = write_graph(write_shapes())?
+    let plans = refine_shapes(DDB_TEST_SERVICE, graph)?
+    assert plans.len() == 2 && plans[0].id == "com.amazonaws.dynamodb#WriteRequest"
+    assert plans[0].members[0].name == "PutRequest" && plans[0].members[1].name == "DeleteRequest"
+    assert plans[1].id == "com.amazonaws.dynamodb#TransactWriteItem"
+    assert plans[1].members[0].target == "com.amazonaws.dynamodb#ConditionCheck"
+    assert plans[1].members[3].name == "Update"
+    assert refine_shapes("com.amazonaws.ec2#AmazonEC2", graph)?.is_empty()
+}
+
+test "DynamoDB refinements reject new or changed variants, inline payloads and NULL drift" {
+    for (before, after) in [
+        (r#""Update":{"target":"d#Update"}"#, r#""Update":{"target":"d#Put"}"#),
+        (r#""Put":{"target":"d#Put"}"#, r#""Put":{"target":"d#Put","traits":{"smithy.api#required":{}}}"#),
+        (r#""PutRequest":{"target":"d#PutRequest"}"#, r#""PutRequest":{"target":"d#PutRequest"},"New":{"target":"d#PutRequest"}"#),
+        (r#""Item":{"target":"d#PutItemInputAttributeMap""#, r#""Item":{"target":"d#Key""#),
+        (r#""type":"union""#, r#""type":"structure""#),
+        (r#""NULL":{"target":"d#NullAttributeValue"}"#, r#""NULL":{"target":"d#BooleanAttributeValue"}"#),
+        (r#""d#NullAttributeValue":{"type":"boolean"}"#, r#""d#NullAttributeValue":{"type":"string"}"#),
+        (r#""d#NullAttributeValue":{"type":"boolean"}"#, r#""d#NullAttributeValue":{"type":"boolean","traits":{"smithy.api#default":false}}"#),
+        (r#""d#Key":{"type":"map""#, r#""d#Key":{"type":"map","traits":{"smithy.api#sparse":{}}"#),
+        (r#""member":{"target":"d#NumberAttributeValue"}"#, r#""member":{"target":"d#StringAttributeValue"}"#),
+    ] {
+        let graph = write_graph(write_shapes().replace(before, after))?
+        assert (try refine_shapes(DDB_TEST_SERVICE, graph)) is .Err(Invalid { .. })
+    }
+}

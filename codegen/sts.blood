@@ -123,10 +123,33 @@ priv fn sts_bounds(shape: std.json.Value, trait_name: str) -> (u64, u64) fails {
     (min, max)
 }
 
+// AssumeRole accepts one MFA challenge. The two optional wire parameters
+// form one optional value with two required fields in the client.
+priv fn sts_mfa(shapes: std.json.Value, members: Vec<Member>) -> (str, str) fails { Invalid } {
+    let fields = "@derive(Eq)\npub struct Mfa {\n"
+    let encode = "    if input.mfa is .Some(mfa) {\n"
+    for name in ["SerialNumber", "TokenCode"] {
+        let found = false
+        for m in members {
+            if m.name != name { continue }
+            let shape = sts_shape(shapes, m, "string", false)?
+            let (min, max) = sts_bounds(shape, "length")?
+            let key = snake(name)
+            fields.push("    pub $key: str\n")
+            encode.push("        role_param(mut body, \"$name\", mfa.$key, $min, $max)?\n")
+            found = true
+        }
+        if !found { fail Invalid { detail: "missing MFA parameter $name" } }
+    }
+    fields.push("}\n\n")
+    encode.push("    }\n")
+    (fields, encode)
+}
+
 priv fn emit_sts_role(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
     let name = op.name
     let web = name == "AssumeRoleWithWebIdentity"
-    let shape = field(shapes, "com.amazonaws.sts#$name")?
+    let shape = field(shapes, op.id)?
     check_sts_auth(field(shape, "traits")?, web)?
     let inputs = if web {
         "RoleArn RoleSessionName WebIdentityToken ProviderId DurationSeconds Policy"
@@ -135,10 +158,9 @@ priv fn emit_sts_role(shapes: std.json.Value, op: Operation) -> str fails { Inva
     }
     let out = "@derive(Eq)\npub struct ${name}Input {\n"
     let encode = "    let body = \"Action=$name&Version=${op.version}\"\n    defer std.text.zeroize(mut body)\n"
-    if !web {
-        encode.push("    if input.serial_number.is_some() != input.token_code.is_some() { fail aws.Error.Config { detail: \"STS requires both SerialNumber and TokenCode for MFA\" } }\n")
-    }
-    for m in projected_members(shapes, op.input, inputs)? {
+    let selected = projected_members(shapes, op.input, inputs)?
+    for m in selected {
+        if m.name == "SerialNumber" || m.name == "TokenCode" { continue }
         let key = snake(m.name)
         // Request a concrete session name for both flows, even though the
         // pinned web identity model also allows a name supplied by the IdP.
@@ -167,6 +189,12 @@ priv fn emit_sts_role(shapes: std.json.Value, op: Operation) -> str fails { Inva
                 encode.push("    if input.$key is .Some(v) { role_param(mut body, \"${m.name}\", v, $min, $max)? }\n")
             }
         }
+    }
+    if !web {
+        let (fields, params) = sts_mfa(shapes, selected)?
+        out = "$fields$out"
+        out.push("    pub mfa: Option<Mfa> = .None\n")
+        encode.push(params)
     }
     let result = sts_result(shapes, op)?
     out.push("}\n\n")

@@ -1,0 +1,53 @@
+namespace codegen
+
+// This report describes the pinned model, not a promise of runtime support.
+@derive(std.Json)
+priv struct Inventory {
+    revision: str
+    services: Vec<ServiceInventory>
+}
+
+@derive(std.Json)
+priv struct ServiceInventory {
+    service: str
+    id: str
+    protocol: str
+    data_shapes: u64
+    exclusive_unions: Vec<str>
+    operations: Vec<OperationInventory>
+}
+
+@derive(std.Json)
+priv struct OperationInventory {
+    id: str
+    input: str
+    output: str
+    errors: Vec<str>
+    selected: bool
+    replay: str
+    event_stream: bool
+    readonly: bool
+    idempotent: bool
+    paginated: bool
+}
+
+priv fn inventory_service(pin: Pin, model: ServiceModel) -> ServiceInventory {
+    let unions: Vec<str> = []
+    for plan in model.unions { unions.push(plan.id.clone()) }
+    let operations: Vec<OperationInventory> = []
+    for op in model.operations {
+        operations.push(OperationInventory {
+            id: op.id.clone(), input: op.input.clone(), output: op.output.clone(), errors: op.errors.clone(),
+            selected: model.selected.contains(op.id.split("#")[1]),
+            replay: if (try replay_policy(op.id)) is .Ok(rule) { replay_label(rule) } else { "Unreviewed" },
+            event_stream: uses_event_stream(op, model.streams),
+            readonly: op.traits.get_view("smithy.api#readonly").is_some(),
+            idempotent: op.traits.get_view("smithy.api#idempotent").is_some(),
+            paginated: op.traits.get_view("smithy.api#paginated").is_some(),
+        })
+    }
+    ServiceInventory {
+        service: pin.service.clone(), id: pin.shape.clone(), protocol: pin.protocol.clone(),
+        data_shapes: model.graph.nodes.len(), exclusive_unions: unions, operations,
+    }
+}

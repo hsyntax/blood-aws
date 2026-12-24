@@ -1,0 +1,117 @@
+namespace codegen
+
+// Keep fully qualified IDs until emission. Resources and operations need
+// not share their service's namespace.
+priv struct OperationShape {
+    id: str
+    input: str
+    output: str
+    errors: Vec<str>
+    traits: std.json.Value
+}
+
+priv fn reference_target(ref: std.json.Value, owner: str, slot: str) -> str fails { Invalid } {
+    let target = string_field(ref, "target") ?? fail Invalid { detail: "invalid $slot reference on $owner" }
+    if target.is_empty() { fail Invalid { detail: "empty $slot reference on $owner" } }
+    target
+}
+
+priv fn reference_list(node: std.json.Value, owner: str, slot: str) -> Vec<str> fails { Invalid } {
+    let .Some(refs) = node.get_view(slot) else { return [] }
+    if !refs.is_array() { fail Invalid { detail: "invalid $slot on $owner" } }
+    let ids: Vec<str> = []
+    for i in 0..refs.len() {
+        let .Some(item) = refs.at_view(i) else { fail Invalid { detail: "missing $slot entry on $owner" } }
+        ids.push(reference_target(item, owner, slot)?)
+    }
+    ids
+}
+
+// Discovery follows bindings only. Validate the referenced operations in
+// operation_index once per ID, even when several resources bind the same one.
+priv fn discover_operations(shapes: std.json.Value, service_id: str) -> Vec<str> fails { Invalid } {
+    let queue: Vec<str> = [service_id.clone()]
+    let seen = Set.new<str>()
+    let operations = Set.new<str>()
+    while !queue.is_empty() {
+        let key = queue.pop() ?? break
+        if !seen.insert(key.clone()) { continue }
+        let .Some(node) = shapes.get_view(key) else { fail Invalid { detail: "missing service or resource $key" } }
+        let kind = if key == service_id { "service" } else { "resource" }
+        if string_field(node, "type")? != kind { fail Invalid { detail: "expected $kind $key" } }
+        if kind == "resource" {
+            for slot in ["create", "put", "read", "update", "delete", "list"] {
+                if node.get_view(slot) is .Some(binding) {
+                    let _ = operations.insert(reference_target(binding, key, slot)?)
+                }
+            }
+        }
+        for slot in ["operations", "collectionOperations"] {
+            for id in reference_list(node, key, slot)? {
+                let _ = operations.insert(id.clone())
+            }
+        }
+        for resource in reference_list(node, key, "resources")? {
+            if resource == service_id { fail Invalid { detail: "service $service_id used as a resource" } }
+            queue.push(resource.clone())
+        }
+    }
+    let ids = operations.items_view().to_vec()
+    ids.sort()
+    ids
+}
+
+priv fn operation_io(shapes: std.json.Value, node: std.json.Value, id: str, slot: str) -> str fails { Invalid } {
+    let .Some(ref) = node.get_view(slot) else { return "smithy.api#Unit" }
+    let target = reference_target(ref, id, slot)?
+    if target != "smithy.api#Unit" {
+        let .Some(shape) = shapes.get_view(target) else { fail Invalid { detail: "missing $slot $target on $id" } }
+        if string_field(shape, "type")? != "structure" {
+            fail Invalid { detail: "expected structure for $slot $target on $id" }
+        }
+    }
+    target
+}
+
+priv fn operation_errors(shapes: std.json.Value, node: std.json.Value, owner: str) -> Vec<str> fails { Invalid } {
+    let ids = reference_list(node, owner, "errors")?
+    let seen = Set.new<str>()
+    for id in ids {
+        if !seen.insert(id.clone()) { fail Invalid { detail: "duplicate error $id on $owner" } }
+        let .Some(shape) = shapes.get_view(id) else { fail Invalid { detail: "missing error $id on $owner" } }
+        if string_field(shape, "type")? != "structure" {
+            fail Invalid { detail: "expected error structure $id on $owner" }
+        }
+        let .Some(traits) = shape.get_view("traits") else { fail Invalid { detail: "missing error traits on $id" } }
+        let kind = string_field(traits, "smithy.api#error")?
+        if kind != "client" && kind != "server" { fail Invalid { detail: "invalid error kind on $id" } }
+    }
+    ids
+}
+
+priv fn operation_index(shapes: std.json.Value, service_id: str) -> Vec<OperationShape> fails { Invalid } {
+    let ids = discover_operations(shapes, service_id)?
+    let .Some(service) = shapes.get_view(service_id) else { fail Invalid { detail: "missing service $service_id" } }
+    let common = operation_errors(shapes, service, service_id)?
+    let result: Vec<OperationShape> = []
+    for id in ids {
+        let .Some(node) = shapes.get_view(id) else { fail Invalid { detail: "missing operation $id" } }
+        if string_field(node, "type")? != "operation" { fail Invalid { detail: "expected operation $id" } }
+        let traits = if node.get_view("traits") is .Some(t) {
+            if !t.is_object() { fail Invalid { detail: "invalid traits on $id" } }
+            t.to_owned()
+        } else { std.json.Value.Null }
+        let errors = operation_errors(shapes, node, id)?
+        for err in common {
+            if !errors.contains(err) { errors.push(err.clone()) }
+        }
+        errors.sort()
+        result.push(OperationShape {
+            id: id.clone(),
+            input: operation_io(shapes, node, id, "input")?,
+            output: operation_io(shapes, node, id, "output")?,
+            errors, traits,
+        })
+    }
+    result
+}

@@ -36,7 +36,7 @@ test "Lambda invocation preserves raw payloads and rejects enum or binding drift
             "LogResult":{"target":"Str","traits":{"smithy.api#httpHeader":"X-Output"}}
         }}
     }"##
-    let op = Operation { service: "lambda", name: "Invoke", input: "In", output: "Out",
+    let op = Operation { id: "com.amazonaws.lambda#Invoke", service: "lambda", name: "Invoke", input: "In", output: "Out",
         method: "POST", uri: "/v1/{FunctionName}", version: "1", protocol: "restJson1" }
     let code = emit_lambda(std.json.Value.parse(source)?, op)?
     assert code.contains("body: input.payload.clone()") && code.contains("payload: resp.body")
@@ -72,7 +72,7 @@ test "REST JSON binds modeled ranges and nested JSON names while preserving open
             "FunctionArn":{"target":"Str"}, "Version":{"target":"Str"}, "Runtime":{"target":"Runtime"}
         }}
     }"##
-    let op = Operation { service: "lambda", name: "ListFunctions", input: "In", output: "Out",
+    let op = Operation { id: "com.amazonaws.lambda#ListFunctions", service: "lambda", name: "ListFunctions", input: "In", output: "Out",
         method: "GET", uri: "/v1/functions", version: "1", protocol: "restJson1" }
     let code = emit_lambda(std.json.Value.parse(source)?, op)?
     assert code.contains("v < 2 || v > 12") && code.contains("name: \"pageSize\"")

@@ -1,0 +1,72 @@
+namespace codegen
+
+// Keep the full model separate from the operation allowlist. Every reference is
+// a Smithy shape ID, even when the target belongs to another namespace.
+priv struct ServiceModel {
+    operations: Vec<OperationShape>
+    graph: ShapeGraph
+    unions: Vec<ExclusiveUnion>
+    streams: Set<str>
+    selected: Map<str, u64>
+}
+
+priv fn uses_event_stream(op: OperationShape, streams: Set<str>) -> bool {
+    if streams.contains(op.input) || streams.contains(op.output) { return true }
+    for error in op.errors {
+        if streams.contains(error) { return true }
+    }
+    false
+}
+
+priv fn service_model(shapes: std.json.Value, pin: Pin) -> ServiceModel fails { Invalid } {
+    let operations = operation_index(shapes, pin.shape)?
+    let roots: Vec<str> = []
+    let selected = Map.new<str, u64>()
+    let wanted = Set.new<str>()
+    for name in pin.operations {
+        if !valid_name(name) || !wanted.insert(name.clone()) {
+            fail Invalid { detail: "invalid or duplicate operation $name in ${pin.shape}" }
+        }
+    }
+    for i in 0..operations.len() {
+        let op = operations[i]
+        roots.push(op.input.clone())
+        roots.push(op.output.clone())
+        for error in op.errors { roots.push(error.clone()) }
+        let parts = op.id.split("#")
+        if parts.len() != 2 || parts[0].is_empty() || !valid_name(parts[1]) {
+            fail Invalid { detail: "invalid operation ID ${op.id}" }
+        }
+        if wanted.contains(parts[1]) {
+            if selected.contains(parts[1]) { fail Invalid { detail: "ambiguous operation ${parts[1]} in ${pin.shape}" } }
+            selected.insert(parts[1].clone(), i)
+        }
+    }
+    for name in pin.operations {
+        if !selected.contains(name) { fail Invalid { detail: "$name absent from ${pin.shape}" } }
+    }
+    let graph = build_shape_graph(shapes, roots)?
+    let streams = event_stream_shapes(graph)
+    let unions = refine_shapes(pin.shape, graph)?
+    ServiceModel { operations, graph, unions, streams, selected }
+}
+
+// Project only the operations with a reviewed wire implementation. The index
+// also contains unsupported operations for inspection and future lowering.
+priv fn selected_operation(model: ServiceModel, pin: Pin, name: str, defaults: std.json.Value) -> Operation fails { Invalid } {
+    let i = model.selected.lookup(name) ?? fail Invalid { detail: "unselected operation $name" }
+    let shape = model.operations[i]
+    if uses_event_stream(shape, model.streams) { fail Invalid { detail: "unsupported event stream in ${shape.id}" } }
+    let op = Operation {
+        id: shape.id.clone(), name: name.clone(), input: shape.input.clone(), output: shape.output.clone(),
+        method: "POST", uri: "/", service: pin.service.clone(), errors: shape.errors.clone(),
+        version: pin.version.clone(), protocol: pin.protocol.clone(),
+        pagination_defaults: field(defaults, "smithy.api#paginated") ?? std.json.Value.Null,
+    }
+    if pin.protocol == "restXml" || pin.protocol == "restJson1" {
+        let binding = field(shape.traits, "smithy.api#http")?
+        op.method = string_field(binding, "method")?
+        op.uri = string_field(binding, "uri")?
+    }
+    op
+}

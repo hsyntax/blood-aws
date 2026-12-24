@@ -211,7 +211,7 @@ priv fn emit_s3_core(shapes: std.json.Value, op: Operation) -> str fails { Inval
     if projection.inputs.split(" ").contains("Key") != path.contains("input.key") {
         fail Invalid { detail: "unexpected S3 object path" }
     }
-    let traits = field(field(shapes, "com.amazonaws.s3#$name")?, "traits")?
+    let traits = field(field(shapes, op.id)?, "traits")?
     let xml = name == "ListObjectsV2" || name == "DeleteObjects"
     if xml {
         let root = if name == "ListObjectsV2" { "ListBucketResult" } else { "DeleteResult" }

@@ -27,11 +27,32 @@ test "STS role bounds are taken from the model and malformed constraints fail ge
 
 test "STS role exchanges never gain automatic retries from generic Smithy traits" {
     let traits = std.json.Value.parse(r#"{"smithy.api#idempotent":{}}"#)?
-    let op = Operation { name: "AssumeRole", service: "sts", protocol: "awsQuery", version: "2011-06-15",
+    let op = Operation { id: "com.amazonaws.sts#AssumeRole", name: "AssumeRole", service: "sts", protocol: "awsQuery", version: "2011-06-15",
         method: "POST", uri: "/", input: "Input", output: "Output" }
     for name in ["AssumeRole", "AssumeRoleWithWebIdentity"] {
         op.name = name.clone()
         assert !replay_safe(op, traits)
-        assert replay_policy(op.service, name)? == "Never"
+        assert replay_policy("com.amazonaws.sts#$name")? == .Never
+    }
+}
+
+test "STS MFA requires both optional wire bindings and emits a single pair without Show" {
+    let source = r##"{
+        "Input":{"type":"structure","members":{"TokenCode":{"target":"Code"},"SerialNumber":{"target":"Serial"}}},
+        "Serial":{"type":"string","traits":{"smithy.api#length":{"min":9,"max":256}}},
+        "Code":{"type":"string","traits":{"smithy.api#length":{"min":6,"max":6}}}
+    }"##
+    let shapes = std.json.Value.parse(source)?
+    let (fields, params) = sts_mfa(shapes, members(shapes, "Input")?)?
+    assert fields == "@derive(Eq)\npub struct Mfa {\n    pub serial_number: str\n    pub token_code: str\n}\n\n"
+    assert params.contains("role_param(mut body, \"SerialNumber\", mfa.serial_number, 9, 256)?")
+    assert params.contains("role_param(mut body, \"TokenCode\", mfa.token_code, 6, 6)?")
+    for bad in [
+        source.replace("TokenCode", "Other"),
+        source.replace(r#""target":"Code""#, r##""target":"Code","traits":{"smithy.api#required":{}}"##),
+        source.replace(r#""type":"string""#, r#""type":"integer""#),
+    ] {
+        let invalid = std.json.Value.parse(bad)?
+        assert (try sts_mfa(invalid, members(invalid, "Input")?)) is .Err(Invalid { .. })
     }
 }

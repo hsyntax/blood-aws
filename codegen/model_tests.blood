@@ -13,14 +13,14 @@ test "Smithy structures emit stable field order and requiredness" {
 test "model digest and schema guard against incompatible updates" {
     let pin = Pin { service: "sts", shape: "test", version: "1", sha256: "", operations: ["Test"], protocol: "awsQuery" }
     let doc = r#"{"smithy":"1.0","shapes":{}}"#
-    assert (try validate_model(pin, doc)) is .Err(Invalid { detail }) && detail.contains("digest")
+    assert (try validate_model(pin, doc, .Check)) is .Err(Invalid { detail }) && detail.contains("digest")
     pin.sha256 = std.enc.hex_32(std.crypto.sha256(doc))
-    assert (try validate_model(pin, doc)) is .Err(Invalid { detail: "expected Smithy 2.0" })
+    assert (try validate_model(pin, doc, .Check)) is .Err(Invalid { detail: "expected Smithy 2.0" })
 }
 
 test "unsupported Query shapes and operations fail generation" {
     let shapes = std.json.Value.parse(r#"{"In":{"type":"structure","members":{}},"Out":{"type":"structure","members":{"Arn":{"target":"Text"},"Account":{"target":"Text"},"UserId":{"target":"Text"}}},"Text":{"type":"string"}}"#)?
-    let op = Operation { name: "GetCallerIdentity", input: "In", output: "Out", method: "POST", uri: "/", service: "sts", version: "1", protocol: "awsQuery" }
+    let op = Operation { id: "com.amazonaws.sts#GetCallerIdentity", name: "GetCallerIdentity", input: "In", output: "Out", method: "POST", uri: "/", service: "sts", version: "1", protocol: "awsQuery" }
     assert emit_sts(shapes, op)?.contains("pub arn: str")
     op.input = "Out"
     assert (try emit_sts(shapes, op)) is .Err(Invalid { .. })
@@ -35,7 +35,7 @@ test "invalid or conflicting generated identifiers are rejected" {
 }
 
 test "replay oracle uses Smithy traits and conservative overrides independently of client policy" {
-    let op = Operation { name: "Example", input: "In", output: "Out", method: "POST", uri: "/", service: "s3", version: "1", protocol: "restXml" }
+    let op = Operation { id: "com.amazonaws.s3#Example", name: "Example", input: "In", output: "Out", method: "POST", uri: "/", service: "s3", version: "1", protocol: "restXml" }
     let empty = std.json.Value.Null
     assert !replay_safe(op, empty)
     let idempotent = std.json.Value.parse(r##"{"smithy.api#idempotent":{}}"##)?
@@ -48,10 +48,10 @@ test "replay oracle uses Smithy traits and conservative overrides independently 
 }
 
 test "transport replay policies require review and distinguish copy from buffered upload" {
-    assert (try replay_policy("s3", "NewOperation")) is .Err(Invalid { .. })
-    assert (try replay_policy("another", "UploadPart")) is .Err(Invalid { .. })
-    assert replay_policy("s3", "UploadPart")? == "Idempotent"
-    assert replay_policy("s3", "UploadPartCopy")? == "Never"
+    assert (try replay_policy("com.amazonaws.s3#NewOperation")) is .Err(Invalid { .. })
+    assert (try replay_policy("com.amazonaws.another#UploadPart")) is .Err(Invalid { .. })
+    assert replay_policy("com.amazonaws.s3#UploadPart")? == .Idempotent
+    assert replay_policy("com.amazonaws.s3#UploadPartCopy")? == .Never
 }
 
 test "operation discovery follows only reachable Smithy resources and tolerates cycles" {
@@ -63,9 +63,7 @@ test "operation discovery follows only reachable Smithy resources and tolerates 
         "Other":{"type":"resource","operations":[{"target":"Hidden"}]}
     }"#
     let shapes = std.json.Value.parse(graph)?
-    assert has_operation(shapes, "Service", "Invoke")?
-    assert has_operation(shapes, "Service", "ListFunctions")?
-    assert !has_operation(shapes, "Service", "Hidden")?
+    assert discover_operations(shapes, "Service")? == ["Invoke", "ListFunctions"]
     let broken = std.json.Value.parse(graph.replace(r#""Child":{"type""#, r#""Missing":{"type""#))?
-    assert (try has_operation(broken, "Service", "Invoke")) is .Err(Invalid { .. })
+    assert (try discover_operations(broken, "Service")) is .Err(Invalid { .. })
 }

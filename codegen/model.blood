@@ -4,6 +4,7 @@ namespace codegen
 priv struct Invalid { detail: str }
 
 priv struct Operation {
+    id: str
     name: str
     input: str
     output: str
@@ -12,6 +13,7 @@ priv struct Operation {
     service: str
     version: str
     protocol: str
+    errors: Vec<str> = []
     pagination_defaults: std.json.Value = .Null
 }
 
@@ -32,26 +34,16 @@ priv fn string_field(v: std.json.Value, key: str) -> str fails { Invalid } {
 }
 
 priv fn members(shapes: std.json.Value, id: str) -> Vec<Member> fails { Invalid } {
-    let shape = field(shapes, id)?
-    if string_field(shape, "type")? != "structure" { fail Invalid { detail: "expected structure $id" } }
-    let fields = field(shape, "members")?
-    let .Object { keys, .. } = fields else { fail Invalid { detail: "expected members of $id" } }
-    let names: Vec<str> = []
-    for i in 0..keys.len() { names.push(keys.get(i).clone()) }
-    names.sort()
-    let result: Vec<Member> = []
+    let .Some(node) = shapes.get_view(id) else { fail Invalid { detail: "missing shape $id" } }
+    let shape = data_shape(node, id)?
+    if shape.kind != .Structure { fail Invalid { detail: "expected structure $id" } }
     let identifiers = Set.new<str>()
-    for name in names {
-        if !valid_name(name) || !identifiers.insert(snake(name)) {
-            fail Invalid { detail: "invalid or conflicting member $id.$name" }
+    for member in shape.members {
+        if !identifiers.insert(snake(member.name)) {
+            fail Invalid { detail: "conflicting member $id.${member.name}" }
         }
-        let member = field(fields, name)?
-        let traits = field(member, "traits") ?? std.json.Value.Null
-        if !traits.is_null() && !traits.is_object() { fail Invalid { detail: "invalid traits on $id.$name" } }
-        let required = traits.get_view("smithy.api#required").is_some()
-        result.push(Member { name: name.clone(), target: string_field(member, "target")?, required, traits })
     }
-    result
+    shape.members
 }
 
 priv fn upper(b: u8) -> bool { b >= 'A' && b <= 'Z' }
@@ -96,34 +88,4 @@ priv fn projected_members(shapes: std.json.Value, id: str, projection: str) -> V
         ordered.push(move m)
     }
     ordered
-}
-
-// Smithy binds operations to services directly or through resources. Follow
-// only resources reachable from this service, including lifecycle bindings.
-priv fn has_operation(shapes: std.json.Value, service: str, id: str) -> bool fails { Invalid } {
-    let queue: Vec<str> = [service.clone()]
-    let seen = Set.new<str>()
-    while !queue.is_empty() {
-        let key = queue.pop() ?? break
-        if !seen.insert(key.clone()) { continue }
-        let node = field(shapes, key)?
-        let kind = if key == service { "service" } else { "resource" }
-        if string_field(node, "type")? != kind { fail Invalid { detail: "expected $kind $key" } }
-        if kind == "resource" {
-            for slot in ["create", "put", "read", "update", "delete", "list"] {
-                if node.get_view(slot) is .Some(binding) && string_field(binding, "target")? == id { return true }
-            }
-        }
-        for slot in ["operations", "collectionOperations", "resources"] {
-            let .Some(refs) = node.get_view(slot) else { continue }
-            if !refs.is_array() { fail Invalid { detail: "invalid $slot on $key" } }
-            for i in 0..refs.len() {
-                let .Some(item) = refs.at_view(i) else { fail Invalid { detail: "missing $slot entry" } }
-                let target = string_field(item, "target")?
-                if slot == "resources" { queue.push(move target) }
-                else if target == id { return true }
-            }
-        }
-    }
-    false
 }

@@ -2,31 +2,26 @@ namespace codegen
 
 // Keep the full aws.Error for diagnostics. This is an optional typed view,
 // with an open-ended case for codes introduced by a newer AWS service.
-priv fn emit_errors(shapes: std.json.Value, op: Operation, shape: std.json.Value) -> str fails { Invalid } {
+priv fn emit_errors(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
     let names: Vec<str> = []
     let query_codes = Map.new<str, str>()
     let wire_names = Set.new<str>()
-    if shape.get_view("errors") is .Some(errors) {
-        if !errors.is_array() { fail Invalid { detail: "invalid errors on ${op.name}" } }
-        for i in 0..errors.len() {
-            let .Some(item) = errors.at_view(i) else { fail Invalid { detail: "missing error" } }
-            let target = string_field(item, "target")?
-            let parts = target.split("#")
-            let traits = field(field(shapes, target)?, "traits")?
-            if parts.len() != 2 || !valid_name(parts[1]) || parts[1] == "Other" || traits.get_view("smithy.api#error").is_none() || names.contains(parts[1]) {
-                fail Invalid { detail: "bad error shape $target" }
-            }
-            if op.protocol == "awsQuery" {
-                let code = if traits.get_view("aws.protocols#awsQueryError") is .Some(binding) {
-                    string_field(binding, "code")?
-                } else { parts[1].clone() }
-                if !valid_name(code) || !wire_names.insert(code.clone()) {
-                    fail Invalid { detail: "invalid or duplicate AWS Query error code on $target" }
-                }
-                query_codes.insert(parts[1].clone(), move code)
-            }
-            names.push(parts[1].clone())
+    for target in op.errors {
+        let parts = target.split("#")
+        let traits = field(field(shapes, target)?, "traits")?
+        if parts.len() != 2 || !valid_name(parts[1]) || parts[1] == "Other" || traits.get_view("smithy.api#error").is_none() || names.contains(parts[1]) {
+            fail Invalid { detail: "bad error shape $target" }
         }
+        if op.protocol == "awsQuery" {
+            let code = if traits.get_view("aws.protocols#awsQueryError") is .Some(binding) {
+                string_field(binding, "code")?
+            } else { parts[1].clone() }
+            if !valid_name(code) || !wire_names.insert(code.clone()) {
+                fail Invalid { detail: "invalid or duplicate AWS Query error code on $target" }
+            }
+            query_codes.insert(parts[1].clone(), move code)
+        }
+        names.push(parts[1].clone())
     }
     // EC2 Query has no modeled operation errors in this revision. Keep
     // the public v0.2.0 variants and preserve the dotted wire codes.
@@ -182,7 +177,7 @@ priv fn replay_safe(op: Operation, traits: std.json.Value) -> bool {
 }
 
 priv fn replay_case(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
-    let shape = field(shapes, "com.amazonaws.${op.service}#${op.name}")?
+    let shape = field(shapes, op.id)?
     let traits = field(shape, "traits") ?? std.json.Value.Null
     let safe = replay_safe(op, traits)
     let cases = "        ReplayCase { operation: \"${op.name}\", safe: $safe },\n"

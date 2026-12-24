@@ -9,13 +9,6 @@ pub enum Select {
     Count
 }
 
-/// Single write operation inside a DynamoDB `BatchWriteItem` request or unprocessed-items response.
-@derive(Eq)
-pub enum WriteRequest {
-    Put { item: Map<str, AttributeValue> }
-    Delete { key: Map<str, AttributeValue> }
-}
-
 /// Single `Get` operation inside a DynamoDB `TransactGetItems` request.
 @derive(Eq)
 pub struct TransactGetItem {
@@ -74,13 +67,4 @@ pub struct TransactUpdate {
     pub expression_attribute_names: Map<str, str> = Map.new()
     pub expression_attribute_values: Map<str, AttributeValue> = Map.new()
     pub return_values_on_condition_check_failure: Option<ReturnValuesOnConditionCheckFailure> = .None
-}
-
-/// Single transactional write action inside `TransactWriteItems`.
-@derive(Eq)
-pub enum TransactWriteItem {
-    ConditionCheck(ConditionCheck)
-    Put(TransactPut)
-    Delete(TransactDelete)
-    Update(TransactUpdate)
 }

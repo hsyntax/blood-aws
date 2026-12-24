@@ -1,0 +1,58 @@
+namespace codegen
+
+priv fn sample_pin() -> Pin {
+    Pin { service: "example", shape: "demo#Service", protocol: "restJson1", version: "1",
+        sha256: "", operations: ["Read"] }
+}
+
+test "service lowering resolves foreign namespaces, common errors and selected REST bindings" {
+    let doc = r##"{
+        "demo#Service":{"type":"service","operations":[{"target":"other#Read"}],"errors":[{"target":"demo#Denied"}]},
+        "other#Read":{"type":"operation","traits":{"smithy.api#http":{"method":"GET","uri":"/items"}}},
+        "demo#Denied":{"type":"structure","traits":{"smithy.api#error":"client"}}
+    }"##
+    let pin = sample_pin()
+    let shapes = std.json.Value.parse(doc)?
+    let model = service_model(shapes, pin)?
+    let op = selected_operation(model, pin, "Read", .Null)?
+    assert op.id == "other#Read" && op.input == "smithy.api#Unit" && op.output == "smithy.api#Unit"
+    assert op.method == "GET" && op.uri == "/items"
+    assert emit_errors(shapes, op)?.contains(".Some(.Denied)")
+    let row = inventory_service(pin, model)
+    assert row.operations[0].selected && row.operations[0].replay == "Unreviewed"
+    assert (try emit_replay_policy(op)) is .Err(Invalid { .. })
+    pin.operations = ["Missing"]
+    assert (try service_model(shapes, pin)) is .Err(Invalid { .. })
+    pin.operations = ["Read", "Read"]
+    assert (try service_model(shapes, pin)) is .Err(Invalid { .. })
+}
+
+test "ambiguous operation names and events cannot reach the wire emitters" {
+    let doc = r##"{
+        "demo#Service":{"type":"service","operations":[{"target":"demo#Read"},{"target":"other#Read"}]},
+        "other#Read":{"type":"operation"},
+        "demo#Read":{"type":"operation","output":{"target":"demo#Output"}},
+        "demo#Output":{"type":"structure","members":{"Events":{"target":"demo#Stream"}}},
+        "demo#Stream":{"type":"union","members":{"Next":{"target":"demo#Output"}},"traits":{"smithy.api#streaming":{}}}
+    }"##
+    let pin = sample_pin()
+    assert (try service_model(std.json.Value.parse(doc)?, pin)) is .Err(Invalid { detail }) && detail.contains("ambiguous")
+    let shapes = std.json.Value.parse(doc.replace("other#Read", "other#Write"))?
+    let model = service_model(shapes, pin)?
+    let report = inventory_service(pin, model)
+    assert report.operations[0].event_stream && !report.operations[1].event_stream
+    assert (try selected_operation(model, pin, "Read", .Null)) is .Err(Invalid { detail }) && detail.contains("event stream")
+}
+
+test "inspection accepts a different signing name without enabling code generation" {
+    let doc = r##"{"smithy":"2.0","shapes":{
+        "demo#Service":{"type":"service","version":"1","traits":{
+            "aws.protocols#restJson1":{},"aws.auth#sigv4":{"name":"other"},"aws.api#service":{"endpointPrefix":"example"}
+        }}
+    }}"##
+    let pin = sample_pin()
+    pin.sha256 = std.enc.hex_32(std.crypto.sha256(doc))
+    let _ = validate_model(pin, doc, .Inventory)?
+    assert (try validate_model(pin, doc, .Generate)) is .Err(Invalid { .. })
+    assert (try validate_model(pin, doc, .Check)) is .Err(Invalid { .. })
+}

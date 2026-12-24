@@ -1,7 +1,7 @@
 namespace codegen
 
 test "pagination emits typed helpers only for supported Smithy token pairs" {
-    let op = Operation { name: "Query", input: "In", output: "Out", method: "POST", uri: "/",
+    let op = Operation { id: "com.amazonaws.dynamodb#Query", name: "Query", input: "In", output: "Out", method: "POST", uri: "/",
         protocol: "awsJson1_0", service: "dynamodb", version: "1" }
     let key = std.json.Value.parse(r##"{"traits":{"smithy.api#paginated":{"inputToken":"ExclusiveStartKey","outputToken":"LastEvaluatedKey"}}}"##)?
     let token = std.json.Value.parse(r##"{"traits":{"smithy.api#paginated":{"inputToken":"ContinuationToken","outputToken":"NextContinuationToken"}}}"##)?
@@ -22,7 +22,7 @@ test "pagination emits typed helpers only for supported Smithy token pairs" {
 
 test "Lambda pagination inherits service defaults without masking a malformed override" {
     let defaults = std.json.Value.parse(r#"{"inputToken":"Marker","outputToken":"NextMarker","pageSize":"MaxItems"}"#)?
-    let op = Operation { name: "ListFunctions", input: "In", output: "Out", method: "GET", uri: "/",
+    let op = Operation { id: "com.amazonaws.lambda#ListFunctions", name: "ListFunctions", input: "In", output: "Out", method: "GET", uri: "/",
         protocol: "restJson1", service: "lambda", version: "1", pagination_defaults: defaults }
     let shape = r##"{"traits":{"smithy.api#paginated":{"items":"Functions"}}}"##
     let code = emit_cursor(op, std.json.Value.parse(shape)?)?

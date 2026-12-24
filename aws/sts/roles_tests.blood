@@ -14,7 +14,7 @@ test "STS AssumeRole sends signed Query parameters and decodes nested credential
         let response = Client.assume_role(AssumeRoleInput {
             role_arn: TEST_ROLE, role_session_name: "app+1", duration_seconds: .Some(900),
             external_id: .Some("a/b+c"), source_identity: .Some("person"), policy: .Some("{\"Version\": \"2012-10-17\"}"),
-            serial_number: .Some("arn:aws:iam::123456789012:mfa/name"), token_code: .Some("012345"),
+            mfa: .Some(Mfa { serial_number: "arn:aws:iam::123456789012:mfa/name", token_code: "012345" }),
         })?
         assert response.credentials.access_key_id == "ASIA0123456789ABCDEF"
         assert response.credentials.secret_access_key == "abc+def/ghi" && response.credentials.session_token == "ab&c="
@@ -61,11 +61,10 @@ test "STS role calls reject invalid parameters before transport" {
             assert (try Client.assume_role(input)) is .Err(aws.Error.Config { .. })
         }
         input.duration_seconds = .None
-        input.token_code = .Some("000123")
-        assert (try Client.assume_role(input)) is .Err(aws.Error.Config { .. })
-        input.serial_number = .Some("serial123")
-        input.token_code = .Some("abcdef")
-        assert (try Client.assume_role(input)) is .Err(aws.Error.Config { .. })
+        for (serial, code) in [("short", "000123"), ("serial123", "abcdef"), ("serial123", "12345")] {
+            input.mfa = .Some(Mfa { serial_number: serial.clone(), token_code: code.clone() })
+            assert (try Client.assume_role(input)) is .Err(aws.Error.Config { .. })
+        }
         for name in ["", "a", "app/name", "app\n"] {
             assert (try Client.assume_role(AssumeRoleInput { role_arn: TEST_ROLE, role_session_name: name.clone() })) is .Err(aws.Error.Config { .. })
         }

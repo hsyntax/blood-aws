@@ -49,8 +49,14 @@ can further restrict the duration.
 
 | Operation | Authentication | Other inputs |
 | --- | --- | --- |
-| `assume_role` | SigV4 with the current provider | Optional `external_id`, `source_identity` and paired MFA `serial_number` and `token_code` |
+| `assume_role` | SigV4 with the current provider | Optional `external_id`, `source_identity` and `mfa` |
 | `assume_role_with_web_identity` | [Web token in the POST body](https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRoleWithWebIdentity.html), no AWS key lookup or SigV4 | Required `web_identity_token` and optional `provider_id` |
+
+For a one-time MFA challenge, set
+`mfa: .Some(sts.Mfa { serial_number: device, token_code: code })` on
+`sts.AssumeRoleInput`. This replaces the two independent optional fields.
+Both fields are required within `sts.Mfa`. Keep the six-digit code as a
+string to preserve leading zeros. Refreshing providers reject fixed MFA codes.
 
 Both return `credentials` with `access_key_id`, `secret_access_key`,
 `session_token` and absolute `expiration` as a `std.time.Timestamp`.
