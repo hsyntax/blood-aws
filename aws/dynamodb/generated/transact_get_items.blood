@@ -27,8 +27,8 @@ priv fn encode_transact_get_items_input(input: TransactGetItemsInput) -> Vec<u8>
     std.bytes.Bytes.into_vec(move std.json.Writer.finish_bytes(move w))
 }
 
-priv fn decode_transact_get_items_output(doc: std.json.Value) -> TransactGetItemsOutput fails { aws.Error } {
-    let responses = decode_item_responses(doc, "Responses")?
+priv fn decode_transact_get_items_output(doc: std.json.Value, expected_count: u64) -> TransactGetItemsOutput fails { aws.Error } {
+    let responses = decode_item_responses(doc, "Responses", expected_count)?
     let consumed_capacity = decode_opt_consumed_capacity_list(doc)?
     TransactGetItemsOutput { responses, consumed_capacity }
 }
@@ -36,7 +36,7 @@ priv fn decode_transact_get_items_output(doc: std.json.Value) -> TransactGetItem
 priv fn op_transact_get_items(input: TransactGetItemsInput) -> TransactGetItemsOutput needs { aws.Transport } fails { aws.Error } {
     let payload = encode_transact_get_items_input(input)?
     let doc = send_operation("TransactGetItems", move payload, input.replay_policy())?
-    decode_transact_get_items_output(doc)?
+    decode_transact_get_items_output(doc, input.transact_items.len())?
 }
 
 /// Transport replay eligibility for a valid request with unchanged bytes.

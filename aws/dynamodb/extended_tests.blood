@@ -363,6 +363,71 @@ test "TransactWriteItems wire encoding for all 4 action types, ClientRequestToke
     assert out.consumed_capacity[0].write_capacity_units == .Some(6.0)
 }
 
+test "DynamoDB guard rejects blank conditions before sending any write" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+    let key: Map<str, AttributeValue> = Map.new()
+    key.insert("PK", .S("a"))
+    provide { FakeTransport(state.share()), Live() } {
+        for blank in ["", " \t\n"] {
+            let put = try Client.put_item(PutItemInput {
+                table_name: "rows", item: key.clone(), condition_expression: .Some(blank.clone()),
+            })
+            assert put is .Err(aws.Error.Config { .. })
+            let delete = try Client.delete_item(DeleteItemInput {
+                table_name: "rows", key: key.clone(), condition_expression: .Some(blank.clone()),
+            })
+            assert delete is .Err(aws.Error.Config { .. })
+            let update = try Client.update_item(UpdateItemInput {
+                table_name: "rows", key: key.clone(), update_expression: .Some("REMOVE old"),
+                condition_expression: .Some(blank.clone()),
+            })
+            assert update is .Err(aws.Error.Config { .. })
+
+            let actions: Vec<TransactWriteItem> = [
+                .Put(TransactPut { table_name: "rows", item: key.clone(), condition_expression: .Some(blank.clone()) }),
+                .Delete(TransactDelete { table_name: "rows", key: key.clone(), condition_expression: .Some(blank.clone()) }),
+                .Update(TransactUpdate {
+                    table_name: "rows", key: key.clone(), update_expression: "REMOVE old",
+                    condition_expression: .Some(blank.clone()),
+                }),
+                .ConditionCheck(ConditionCheck { table_name: "rows", key: key.clone(), condition_expression: blank.clone() }),
+            ]
+            for action in actions {
+                let write = try Client.transact_write_items(TransactWriteItemsInput { transact_items: [action.clone()] })
+                assert write is .Err(aws.Error.Config { .. })
+            }
+        }
+    }
+    assert recorded_requests(state).is_empty()
+}
+
+test "DynamoDB guard requires exactly one TransactGetItems response per request" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+    let a: Map<str, AttributeValue> = Map.new()
+    let b: Map<str, AttributeValue> = Map.new()
+    a.insert("PK", .S("a"))
+    b.insert("PK", .S("b"))
+    let input = TransactGetItemsInput { transact_items: [
+        TransactGetItem { table_name: "rows", key: a },
+        TransactGetItem { table_name: "rows", key: b },
+    ] }
+    provide { FakeTransport(state.share()), Live() } {
+        for body in [
+            "{}", r#"{"Responses":null}"#, r#"{"Responses":[]}"#,
+            r#"{"Responses":[{"Item":{"PK":{"S":"b"}}}]}"#, r#"{"Responses":[{},{},{}]}"#,
+        ] {
+            queue_json_response(state, 200, body)
+            let result = try Client.transact_get_items(input)
+            assert result is .Err(aws.Error.InvalidResponse { .. })
+        }
+        queue_json_response(state, 200, r#"{"Responses":[{},{}]}"#)
+        let result = Client.transact_get_items(input)?
+        assert result.responses == [ItemResponse {}, ItemResponse {}]
+    }
+}
+
 test "Client input validation rejects limits, parallel scan bounds, and batch/transaction caps" {
     let state = new_fake_transport()
     defer Shared.release_mutex(move state)

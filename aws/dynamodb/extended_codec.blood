@@ -259,28 +259,34 @@ priv fn write_transact_get_item(mut w: std.json.Writer, item: TransactGetItem, i
     w.end_object()
 }
 
-priv fn decode_item_responses(doc: std.json.Value, field: str) -> Vec<ItemResponse> fails { aws.Error } {
-    let responses: Vec<ItemResponse> = []
-    if doc.get_view(field) is .Some(v) {
-        if !(v is std.json.Value.Null) {
-            match v {
-                std.json.Value.List { items } => {
-                    for i in 0..items.len() {
-                        let entry = items.get(i)
-                        if !(entry is std.json.Value.Object { .. }) {
-                            fail aws.Error.InvalidResponse {
-                                detail: "TransactGetItems Responses[$i] must be a JSON object",
-                            }
-                        }
-                        let item: Option<Map<str, AttributeValue>> = decode_opt_attr_map(entry, "Item")?
-                        responses.push(ItemResponse { item })
-                    }
-                },
-                _ => fail aws.Error.InvalidResponse { detail: "TransactGetItems Responses must be a JSON array" },
-            }
+priv fn decode_item_responses(doc: std.json.Value, field: str, expected_count: u64) -> Vec<ItemResponse> fails { aws.Error } {
+    let .Some(std.json.Value.List { items }) = doc.get_view(field) else {
+        fail aws.Error.InvalidResponse { detail: "TransactGetItems $field must be a JSON array" }
+    }
+    // Even a missing item occupies a slot. Never guess which requests a short reply belongs to.
+    if items.len() != expected_count {
+        fail aws.Error.InvalidResponse {
+            detail: "TransactGetItems returned ${items.len()} responses for $expected_count requests",
         }
     }
+    let responses: Vec<ItemResponse> = Vec.with_capacity(expected_count)
+    for i in 0..items.len() {
+        let entry = items.get(i)
+        if !(entry is std.json.Value.Object { .. }) {
+            fail aws.Error.InvalidResponse { detail: "TransactGetItems Responses[$i] must be a JSON object" }
+        }
+        responses.push(ItemResponse { item: decode_opt_attr_map(entry, "Item")? })
+    }
     responses
+}
+
+// Only an absent expression authorizes an unconditional write.
+priv fn write_condition_expression(mut w: std.json.Writer, condition: Option<str>) fails { aws.Error } {
+    let .Some(expr) = condition else { return }
+    if expr.trim().is_empty() {
+        fail aws.Error.Config { detail: "condition_expression cannot be blank when set" }
+    }
+    w.field_str("ConditionExpression", expr)
 }
 
 priv fn write_transact_write_item(mut w: std.json.Writer, item: TransactWriteItem, idx: u64) fails { aws.Error } {
@@ -293,7 +299,7 @@ priv fn write_transact_write_item(mut w: std.json.Writer, item: TransactWriteIte
             if cc.key.len() == 0 {
                 fail aws.Error.Config { detail: "TransactWriteItems[$idx] ConditionCheck requires key" }
             }
-            if cc.condition_expression.len() == 0 {
+            if cc.condition_expression.trim().is_empty() {
                 fail aws.Error.Config {
                     detail: "TransactWriteItems[$idx] ConditionCheck requires condition_expression",
                 }
@@ -332,9 +338,7 @@ priv fn write_transact_write_item(mut w: std.json.Writer, item: TransactWriteIte
             w.field_str("TableName", p.table_name)
             w.key("Item")
             write_attr_map(mut w, p.item, 0)?
-            if p.condition_expression is .Some(cond) && cond.len() > 0 {
-                w.field_str("ConditionExpression", cond)
-            }
+            write_condition_expression(mut w, p.condition_expression)?
             if p.expression_attribute_names.len() > 0 {
                 w.key("ExpressionAttributeNames")
                 write_str_map(mut w, p.expression_attribute_names)
@@ -363,9 +367,7 @@ priv fn write_transact_write_item(mut w: std.json.Writer, item: TransactWriteIte
             w.field_str("TableName", d.table_name)
             w.key("Key")
             write_attr_map(mut w, d.key, 0)?
-            if d.condition_expression is .Some(cond) && cond.len() > 0 {
-                w.field_str("ConditionExpression", cond)
-            }
+            write_condition_expression(mut w, d.condition_expression)?
             if d.expression_attribute_names.len() > 0 {
                 w.key("ExpressionAttributeNames")
                 write_str_map(mut w, d.expression_attribute_names)
@@ -398,9 +400,7 @@ priv fn write_transact_write_item(mut w: std.json.Writer, item: TransactWriteIte
             w.key("Key")
             write_attr_map(mut w, u.key, 0)?
             w.field_str("UpdateExpression", u.update_expression)
-            if u.condition_expression is .Some(cond) && cond.len() > 0 {
-                w.field_str("ConditionExpression", cond)
-            }
+            write_condition_expression(mut w, u.condition_expression)?
             if u.expression_attribute_names.len() > 0 {
                 w.key("ExpressionAttributeNames")
                 write_str_map(mut w, u.expression_attribute_names)

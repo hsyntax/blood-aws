@@ -121,6 +121,10 @@ priv fn ddb_core_binding(shapes: std.json.Value, op: str, m: Member, input: bool
                 write: "if $value.len() > 0 { w.key($wire); write_attr_map(mut w, $value, 0)? }",
             }
         },
+        // FilterExpression shares this Smithy shape but is not a write condition.
+        "ConditionExpression" if name == "ConditionExpression" && kind == "string" => DdbBinding {
+            declaration: "Option<str> = .None", write: "write_condition_expression(mut w, $value)?",
+        },
         "IndexName" | "ProjectionExpression" | "ConditionExpression" | "UpdateExpression" | "KeyExpression" if kind == "string" => DdbBinding {
             declaration: "Option<str> = .None", write: "if $value is .Some(v) && !v.is_empty() { w.field_str($wire, v) }",
         },
@@ -155,7 +159,7 @@ priv fn ddb_core_binding(shapes: std.json.Value, op: str, m: Member, input: bool
         },
         "ItemResponseList" if kind == "list" => {
             check_ddb_collection(shapes, target, "", "ItemResponse")?
-            DdbBinding { declaration: "Vec<ItemResponse> = []", read: "decode_item_responses(doc, $wire)?" }
+            DdbBinding { declaration: "Vec<ItemResponse> = []", read: "decode_item_responses(doc, $wire, expected_count)?" }
         },
         "ConsumedCapacity" if kind == "structure" => DdbBinding {
             declaration: "Option<ConsumedCapacity> = .None", read: "decode_opt_consumed_capacity(doc)?",
@@ -271,10 +275,13 @@ priv fn emit_dynamodb_core(shapes: std.json.Value, op: Operation) -> str fails {
     out.push("${guards}    let w = std.json.Writer.new()\n    w.begin_object()\n${writer}    w.end_object()\n")
     out.push("    std.bytes.Bytes.into_vec(move std.json.Writer.finish_bytes(move w))\n}\n\n")
     let fields = std.text.join(args, ", ")
-    out.push("priv fn decode_${suffix}_output(doc: std.json.Value) -> ${name}Output fails { aws.Error } {\n")
+    let (count_param, count_arg) = if name == "TransactGetItems" {
+        (", expected_count: u64", ", input.transact_items.len()")
+    } else { ("", "") }
+    out.push("priv fn decode_${suffix}_output(doc: std.json.Value$count_param) -> ${name}Output fails { aws.Error } {\n")
     out.push("${reader}    ${name}Output { $fields }\n}\n\n")
     out.push("priv fn op_${suffix}(input: ${name}Input) -> ${name}Output needs { aws.Transport } fails { aws.Error } {\n")
     out.push("    let payload = encode_${suffix}_input(input)?\n")
-    out.push("    let doc = send_operation(\"$name\", move payload, input.replay_policy())?\n    decode_${suffix}_output(doc)?\n}\n")
+    out.push("    let doc = send_operation(\"$name\", move payload, input.replay_policy())?\n    decode_${suffix}_output(doc$count_arg)?\n}\n")
     out
 }

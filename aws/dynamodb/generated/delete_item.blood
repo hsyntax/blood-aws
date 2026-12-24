@@ -29,7 +29,7 @@ priv fn encode_delete_item_input(input: DeleteItemInput) -> Vec<u8> fails { aws.
     w.field_str("TableName", input.table_name)
     w.key("Key")
     write_attr_map(mut w, input.key, 0)?
-    if input.condition_expression is .Some(v) && !v.is_empty() { w.field_str("ConditionExpression", v) }
+    write_condition_expression(mut w, input.condition_expression)?
     if input.expression_attribute_names.len() > 0 { w.key("ExpressionAttributeNames"); write_str_map(mut w, input.expression_attribute_names) }
     if input.expression_attribute_values.len() > 0 { w.key("ExpressionAttributeValues"); write_attr_map(mut w, input.expression_attribute_values, 0)? }
     if input.return_values is .Some(v) { w.field_str("ReturnValues", return_value_wire(v)) }

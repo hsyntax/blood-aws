@@ -51,6 +51,21 @@ Transport-level read retries are separate. Inspect remaining work after
 budget exhaustion or cancellation during backoff. Errors propagate, so a
 failed write call may have applied some updates. Reconcile before retrying.
 
+## Transactional reads
+
+TransactGetItems returns one response per requested key, in request order.
+A missing item keeps its slot with `item: .None`. The client returns
+`aws.Error.InvalidResponse` if the response array is missing or its length
+differs from the number of requests.
+
+## Write conditions
+
+For PutItem, UpdateItem, DeleteItem and their transactional equivalents,
+omit `condition_expression` or pass `.None` for an unconditional write.
+An empty or whitespace-only condition fails with `aws.Error.Config` before
+the client sends the request. A transaction's ConditionCheck always requires
+a nonblank expression.
+
 ## Transactional writes
 
 Grant `Clock,Random` for `TransactionsLive()`. The layer uses the supplied
