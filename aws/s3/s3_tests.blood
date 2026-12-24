@@ -517,7 +517,7 @@ test "s3 ranged GetObject maps EOF-clamped 206 and 416 to Service 416 InvalidRan
     let st = new_fake_s3()
     defer std.sync.Shared.release_mutex(move st)
 
-    provide { FakeTransport(st), Client.Live() } {
+    provide { FakeTransport(st), Live() } {
         let _ = Client.put_object(PutObjectInput {
             bucket: "bkt",
             key: "obj",
@@ -762,12 +762,12 @@ test "s3 ListObjectsV2 pagination, XML entities, namespaces, BOM, timestamps, an
         })?
         assert p1.is_truncated
         assert p1.next_continuation_token == .Some("tok:2")
-        assert p1.objects.len() == 2
-        assert p1.objects[0].key == "projects/sample1/reports/up1/0"
-        assert p1.objects[0].size == 6
+        assert p1.contents.len() == 2
+        assert p1.contents[0].key == "projects/sample1/reports/up1/0"
+        assert p1.contents[0].size == 6
         // 2026-01-15T12:34:56.789Z == 1768480496789 ms
-        assert p1.objects[0].last_modified_ms == 1_768_480_496_789
-        assert p1.objects[1].key == "projects/sample1/reports/up1/1&special<key>"
+        assert p1.contents[0].last_modified_ms == 1_768_480_496_789
+        assert p1.contents[1].key == "projects/sample1/reports/up1/1&special<key>"
 
         let p2 = Client.list_objects_v2(ListObjectsV2Input {
             bucket: "bkt",
@@ -776,8 +776,8 @@ test "s3 ListObjectsV2 pagination, XML entities, namespaces, BOM, timestamps, an
         })?
         assert !p2.is_truncated
         assert p2.next_continuation_token == .None
-        assert p2.objects.len() == 1
-        assert p2.objects[0].key == "projects/sample1/reports/up1/2 with spaces "
+        assert p2.contents.len() == 1
+        assert p2.contents[0].key == "projects/sample1/reports/up1/2 with spaces "
 
         // Test BOM, namespace prefixes, comments, CDATA, numeric entities, and ignored nested Owner tags.
         let exotic_xml: Vec<u8> = [0xEFu8, 0xBBu8, 0xBFu8]
@@ -805,10 +805,10 @@ test "s3 ListObjectsV2 pagination, XML entities, namespaces, BOM, timestamps, an
             bucket: "bkt",
             prefix: .Some("snap/"),
         })?
-        assert exotic.objects.len() == 1
-        assert exotic.objects[0].key == "snap/raw&literal&<end"
-        assert exotic.objects[0].size == 42
-        assert exotic.objects[0].last_modified_ms == 1_000
+        assert exotic.contents.len() == 1
+        assert exotic.contents[0].key == "snap/raw&literal&<end"
+        assert exotic.contents[0].size == 42
+        assert exotic.contents[0].last_modified_ms == 1_000
         assert exotic.key_count == .Some(1)
 
         // Faults: truncated without token, stuck identical token, key outside prefix, DOCTYPE, malformed XML.
@@ -869,7 +869,7 @@ test "s3 DeleteObject and DeleteObjects send Content-MD5, escape XML, and detect
             bucket: "bkt",
             key: k_single.clone(),
         })?
-        assert !del1.delete_marker
+        assert del1.delete_marker == .Some(false)
         assert (try Client.get_object(GetObjectInput { bucket: "bkt", key: k_single }))
             is .Err(aws.Error.Service { status: 404, code: "NoSuchKey", .. })
 
@@ -1231,8 +1231,8 @@ test "property: ListObjectsV2 multi-page pagination collects exact sorted filter
                 continuation_token: token.clone(),
                 max_keys: .Some(page_size),
             })?
-            assert page.objects.len() <= page_size
-            for obj in page.objects {
+            assert page.contents.len() <= page_size
+            for obj in page.contents {
                 assert obj.key.starts_with(want_prefix)
                 assert obj.last_modified_ms == 1_768_480_496_789
                 got.push(obj.clone())

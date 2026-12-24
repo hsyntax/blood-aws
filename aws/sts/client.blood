@@ -1,15 +1,5 @@
 namespace sts
 
-pub shareable service Client {
-    fn get_caller_identity(input: GetCallerIdentityInput) -> GetCallerIdentityOutput fails { aws.Error }
-}
-
-pub layer Live(): Client needs { aws.Transport } {
-    fn get_caller_identity(input: GetCallerIdentityInput) -> GetCallerIdentityOutput fails { aws.Error } {
-        op_get_caller_identity(input)?
-    }
-}
-
 priv fn required_value(values: Map<str, str>, name: str) -> str fails { aws.Error } {
     let value = values.get(name) ?? ""
     if value.is_empty() { fail aws.Error.InvalidResponse { detail: "missing STS $name" } }
@@ -69,9 +59,9 @@ priv fn parse_fields(body: Vec<u8>, root: str, result: str) -> Map<str, str> fai
     fields
 }
 
-priv fn query(action: str, version: str) -> Map<str, str> needs { aws.Transport } fails { aws.Error } {
+priv fn query(action: str, version: str, replay: aws.ReplayPolicy) -> Map<str, str> needs { aws.Transport } fails { aws.Error } {
     let response = aws.Transport.send(aws.Request {
-        service_name: "sts", method: "POST", retryable: true, max_response_bytes: 65536,
+        service_name: "sts", method: "POST", retryable: replay.allows_retry(), max_response_bytes: 65536,
         headers: [aws.Header { name: "content-type", value: "application/x-www-form-urlencoded" }],
         body: std.bytes.of_str("Action=$action&Version=$version"),
     })?

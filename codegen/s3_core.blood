@@ -5,7 +5,7 @@ namespace codegen
 priv fn core_projection(name: str) -> RestProjection fails { Invalid } {
     match name {
         "GetObject" => RestProjection {
-            inputs: "Bucket Key VersionId IfMatch Range", retry: true,
+            inputs: "Bucket Key VersionId IfMatch Range",
             outputs: "Body ContentLength VersionId ContentRange ETag",
         },
         "PutObject" => RestProjection {
@@ -18,7 +18,7 @@ priv fn core_projection(name: str) -> RestProjection fails { Invalid } {
             inputs: "Bucket Delete", outputs: "Deleted Errors",
         },
         "ListObjectsV2" => RestProjection {
-            inputs: "Bucket Prefix ContinuationToken MaxKeys", retry: true,
+            inputs: "Bucket Prefix ContinuationToken MaxKeys",
             outputs: "Contents IsTruncated NextContinuationToken KeyCount",
         },
         _ => fail Invalid { detail: "unsupported S3 Client operation $name" },
@@ -178,25 +178,26 @@ priv fn core_output(shapes: std.json.Value, m: Member, mut src: RestSource) fail
             let flag = m.name == "DeleteMarker"
             let expected = if flag { "boolean" } else { "string" }
             if kind != expected { fail Invalid { detail: "unexpected S3 header $name" } }
-            let ty = if flag { "bool = false" } else { "Option<str> = .None" }
-            let suffix = if flag { " == .Some(\"true\")" } else { "" }
-            src.output.push("    pub $name: $ty\n")
-            let read = "    let $name = find_unique_header(resp.headers.view_of(), \"$wire\")?$suffix\n"
+            let ty = if flag { "bool" } else { "str" }
+            src.output.push("    pub $name: Option<$ty> = .None\n")
+            let raw = "find_unique_header(resp.headers.view_of(), \"$wire\")?"
+            let value = if flag { "rest_flag($raw)?" } else { raw.clone() }
+            let read = "    let $name = $value\n"
             if m.name == "ETag" { src.decode = "$read${src.decode}" }
             else { src.decode.push(read) }
             src.values.push("        $name,\n")
         },
         "Deleted" => {
             core_xml_list(shapes, m, "Deleted", "Key")?
-            src.output.push("    pub deleted: Vec<str>\n")
+            src.output.push("    pub deleted: Vec<str> = []\n")
         },
         "Errors" => {
             core_xml_list(shapes, m, "Error", "Key Code Message")?
-            src.output.push("    /// Per-key failures may occur even on HTTP 200.\n    pub errors: Vec<DeleteError>\n")
+            src.output.push("    /// Per-key failures may occur even on HTTP 200.\n    pub errors: Vec<DeleteError> = []\n")
         },
         "Contents" => {
             core_xml_list(shapes, m, "Contents", "Key Size LastModified ETag")?
-            src.output.push("    pub objects: Vec<ObjectSummary>\n")
+            src.output.push("    pub $name: Vec<ObjectSummary> = []\n")
         },
         "IsTruncated" | "NextContinuationToken" | "KeyCount" => {
             let (xml_kind, ty) = match m.name {
@@ -240,14 +241,12 @@ priv fn emit_s3_core(shapes: std.json.Value, op: Operation) -> str fails { Inval
             }
         }
     }
-    // VersionId appears first in DeleteObjectInput, but its query value is
-    // validated after labels and headers on both operations.
+    // Validate VersionId after labels and headers on both operations.
     let version = RestSource {}
     for m in s3_select(shapes, op.input, projection.inputs)? {
         if m.name == "VersionId" {
             core_input(shapes, m, mut version)?
-            if name == "DeleteObject" { src.input = "${version.input}${src.input}" }
-            else { src.input.push(version.input) }
+            src.input.push(version.input)
         } else { core_input(shapes, m, mut src)? }
     }
     src.prepare.push(version.prepare)
@@ -257,7 +256,7 @@ priv fn emit_s3_core(shapes: std.json.Value, op: Operation) -> str fails { Inval
         else { "DEFAULT_CONTROL_MAX_RESPONSE_BYTES" }
     let code = "@derive(Eq, Show)\npub struct ${name}Input {\n${src.input}}\n\n"
     code.push("@derive(Eq, Show)\npub struct ${name}Output {\n${src.output}}\n\n")
-    code.push(rest_send(name, method, path, src, projection.retry, cap))
+    code.push(rest_send(name, method, path, src, cap))
     code.push("    if resp.status < 200 || resp.status >= 300 { fail decode_s3_error(resp) }\n")
     if name == "GetObject" {
         if status != 200 { fail Invalid { detail: "unexpected GetObject status" } }

@@ -155,7 +155,7 @@ priv fn replay_download(s: DownloadState) -> str {
     else { script.push(.Ok(move head)) }
     for i in 0..s.ranges.len() { script.push(download_page(s, i * s.chunk, s.ranges[i])) }
     let refuse: Option<u64> = if s.outcome == "sink refused" { .Some(s.accepted) } else { .None }
-    provide { aws.mock.Backend(move script), Live(), ExtendedLive(), RecordingSink(refuse) } {
+    provide { aws.mock.Backend(move script), Live(), RecordingSink(refuse) } {
         let result = try download(input)
         let ok = match s.outcome {
             "success" => result is .Ok(n) && n == s.size,

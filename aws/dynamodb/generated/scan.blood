@@ -61,11 +61,14 @@ priv fn decode_scan_output(doc: std.json.Value) -> ScanOutput fails { aws.Error 
     ScanOutput { items, count, scanned_count, last_evaluated_key, consumed_capacity }
 }
 
-priv fn exec_scan(input: ScanInput) -> ScanOutput needs { aws.Transport } fails { aws.Error } {
+priv fn op_scan(input: ScanInput) -> ScanOutput needs { aws.Transport } fails { aws.Error } {
     let payload = encode_scan_input(input)?
-    let doc = send_operation("Scan", move payload, true)?
+    let doc = send_operation("Scan", move payload, input.replay_policy())?
     decode_scan_output(doc)?
 }
+
+/// Transport replay eligibility for a valid request with unchanged bytes.
+pub fn ScanInput.replay_policy(_input: ScanInput) -> aws.ReplayPolicy { .ReadOnly }
 
 /// Classify service errors while retaining codes unknown to this model.
 @derive(Eq, Show)
@@ -90,4 +93,14 @@ pub fn ScanError.classify(err: aws.Error) -> Option<ScanError> {
         "ThrottlingException" => .Some(.ThrottlingException),
         _ => .Some(.Other(code.clone())),
     }
+}
+
+/// Build the next request without performing I/O. Preserves filters and page size.
+pub fn ScanInput.next_page(input: ScanInput, page: ScanOutput) -> Option<ScanInput> fails { aws.Error } {
+    let .Some(key) = page.last_evaluated_key else { return .None }
+    if key.len() == 0 { return .None }
+    if input.exclusive_start_key == page.last_evaluated_key { fail aws.Error.InvalidResponse { detail: "repeated DynamoDB Scan page key" } }
+    let next = input.clone()
+    next.exclusive_start_key = page.last_evaluated_key.clone()
+    .Some(move next)
 }

@@ -20,8 +20,9 @@ priv fn instances() -> ec2.DescribeInstancesOutput needs { ec2.Client } fails { 
 ## Pagination
 
 Set `max_results` between 5 and 1,000 when listing without explicit instance
-IDs. Forward `next_token` until absent, keeping filters unchanged. The client
-rejects an immediately repeated token.
+IDs. Call `input.next_page(page)?` to forward `next_token` and keep filters
+unchanged. The client rejects an immediately repeated token. Each result
+has an `instance_id`. Fields such as `state` and `subnet_id` may be absent.
 
 ## Launches
 

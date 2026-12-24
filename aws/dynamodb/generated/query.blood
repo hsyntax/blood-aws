@@ -60,11 +60,14 @@ priv fn decode_query_output(doc: std.json.Value) -> QueryOutput fails { aws.Erro
     QueryOutput { items, count, scanned_count, last_evaluated_key, consumed_capacity }
 }
 
-priv fn exec_query(input: QueryInput) -> QueryOutput needs { aws.Transport } fails { aws.Error } {
+priv fn op_query(input: QueryInput) -> QueryOutput needs { aws.Transport } fails { aws.Error } {
     let payload = encode_query_input(input)?
-    let doc = send_operation("Query", move payload, true)?
+    let doc = send_operation("Query", move payload, input.replay_policy())?
     decode_query_output(doc)?
 }
+
+/// Transport replay eligibility for a valid request with unchanged bytes.
+pub fn QueryInput.replay_policy(_input: QueryInput) -> aws.ReplayPolicy { .ReadOnly }
 
 /// Classify service errors while retaining codes unknown to this model.
 @derive(Eq, Show)
@@ -89,4 +92,14 @@ pub fn QueryError.classify(err: aws.Error) -> Option<QueryError> {
         "ThrottlingException" => .Some(.ThrottlingException),
         _ => .Some(.Other(code.clone())),
     }
+}
+
+/// Build the next request without performing I/O. Preserves filters and page size.
+pub fn QueryInput.next_page(input: QueryInput, page: QueryOutput) -> Option<QueryInput> fails { aws.Error } {
+    let .Some(key) = page.last_evaluated_key else { return .None }
+    if key.len() == 0 { return .None }
+    if input.exclusive_start_key == page.last_evaluated_key { fail aws.Error.InvalidResponse { detail: "repeated DynamoDB Query page key" } }
+    let next = input.clone()
+    next.exclusive_start_key = page.last_evaluated_key.clone()
+    .Some(move next)
 }

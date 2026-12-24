@@ -5,7 +5,6 @@ namespace codegen
 priv struct RestProjection {
     inputs: str
     outputs: str
-    retry: bool = false
 }
 
 priv fn s3_projection(name: str) -> RestProjection fails { Invalid } {
@@ -13,7 +12,6 @@ priv fn s3_projection(name: str) -> RestProjection fails { Invalid } {
         "HeadObject" => RestProjection {
             inputs: "Bucket Key VersionId IfMatch IfNoneMatch ExpectedBucketOwner",
             outputs: "ContentLength ETag VersionId ContentType ContentEncoding LastModified Metadata DeleteMarker CacheControl ChecksumSHA256",
-            retry: true,
         },
         "CopyObject" => RestProjection {
             inputs: "Bucket Key CopySource CopySourceIfMatch CopySourceIfNoneMatch IfMatch IfNoneMatch ExpectedBucketOwner ExpectedSourceBucketOwner",
@@ -22,7 +20,6 @@ priv fn s3_projection(name: str) -> RestProjection fails { Invalid } {
         "ListObjectVersions" => RestProjection {
             inputs: "Bucket Prefix KeyMarker VersionIdMarker MaxKeys ExpectedBucketOwner",
             outputs: "Versions DeleteMarkers IsTruncated NextKeyMarker NextVersionIdMarker",
-            retry: true,
         },
         "CreateMultipartUpload" => RestProjection {
             inputs: "Bucket Key ContentType ContentEncoding CacheControl ExpectedBucketOwner",
@@ -31,7 +28,6 @@ priv fn s3_projection(name: str) -> RestProjection fails { Invalid } {
         "UploadPart" => RestProjection {
             inputs: "Bucket Key UploadId PartNumber Body ExpectedBucketOwner",
             outputs: "ETag",
-            retry: true,
         },
         "UploadPartCopy" => RestProjection {
             inputs: "Bucket Key UploadId PartNumber CopySource CopySourceRange CopySourceIfMatch ExpectedBucketOwner ExpectedSourceBucketOwner",
@@ -48,12 +44,10 @@ priv fn s3_projection(name: str) -> RestProjection fails { Invalid } {
         "ListParts" => RestProjection {
             inputs: "Bucket Key UploadId MaxParts PartNumberMarker ExpectedBucketOwner",
             outputs: "Parts IsTruncated NextPartNumberMarker",
-            retry: true,
         },
         "ListMultipartUploads" => RestProjection {
             inputs: "Bucket Prefix MaxUploads KeyMarker UploadIdMarker ExpectedBucketOwner",
             outputs: "Uploads IsTruncated NextKeyMarker NextUploadIdMarker",
-            retry: true,
         },
         _ => fail Invalid { detail: "unsupported S3 operation $name" },
     }
@@ -189,7 +183,7 @@ priv fn emit_rest_xml_scalar(shapes: std.json.Value, m: Member, row: str,
     let kind = s3_kind(shapes, m)?
     let (ty, read) = match kind {
         "string" if m.name.starts_with("Next") || m.name == "Location" =>
-            ("Option<str>", "$row.lookup(\"$key\")"),
+            ("Option<str> = .None", "$row.lookup(\"$key\")"),
         "string" => ("str", "rest_required($row, \"$key\")?"),
         "boolean" => ("bool", "rest_bool(rest_required($row, \"$key\")?)?"),
         "integer" | "long" => ("u64", "rest_u64(rest_required($row, \"$key\")?)?"),
@@ -216,12 +210,12 @@ priv fn emit_rest_list(shapes: std.json.Value, m: Member, mut src: RestSource) f
     let name = s3_field(m)
     let tag = s3_tag(m)?
     let values = ""
-    src.extra.push("pub struct $ty {\n")
+    src.extra.push("@derive(Eq)\npub struct $ty {\n")
     for field in s3_select(shapes, id, projection)? {
         emit_rest_xml_scalar(shapes, field, "row", mut src.extra, mut values, "            ")?
     }
     src.extra.push("}\n\n")
-    src.output.push("    pub $name: Vec<$ty>\n")
+    src.output.push("    pub $name: Vec<$ty> = []\n")
     src.records.push("\"$tag\"")
     src.decode.push("    let $name: Vec<$ty> = []\n    for item in doc.records {\n        if item.tag != \"$tag\" { continue }\n")
     src.decode.push("        let row = item.values.clone()\n        $name.push($ty {\n$values        })\n    }\n")
@@ -236,16 +230,16 @@ priv fn emit_rest_output(shapes: std.json.Value, m: Member, part: bool, mut src:
         let base = "find_unique_header(resp.headers.view_of(), \"$key\")?"
         let (ty, read) = match kind {
             "string" if m.name == "ETag" && part => ("str", "$base ?? fail aws.Error.InvalidResponse { detail: \"missing ETag\" }"),
-            "string" | "timestamp" => ("Option<str>", base.clone()),
-            "long" => ("Option<u64>", "rest_length($base)?"),
-            "boolean" => ("Option<bool>", "rest_flag($base)?"),
+            "string" | "timestamp" => ("Option<str> = .None", base.clone()),
+            "long" => ("Option<u64> = .None", "rest_length($base)?"),
+            "boolean" => ("Option<bool> = .None", "rest_flag($base)?"),
             _ => fail Invalid { detail: "unsupported S3 response header $name" },
         }
         src.output.push("    pub $name: $ty\n")
         src.values.push("        $name: $read,\n")
     } else if kind == "map" {
         let prefix = rest_binding(m.traits, "httpPrefixHeaders")?
-        src.output.push("    pub $name: Map<str, str>\n")
+        src.output.push("    pub $name: Map<str, str> = Map.new()\n")
         src.values.push("        $name: rest_metadata(resp.headers, \"$prefix\")?,\n")
     } else if kind == "structure" && m.traits.get_view("smithy.api#httpPayload").is_some() {
         src.root = s3_tag(m)?
@@ -287,11 +281,11 @@ priv fn rest_target(shapes: std.json.Value, op: Operation, omit_hint: bool, mut 
     (method, path, status)
 }
 
-priv fn rest_send(name: str, method: str, path: str, src: RestSource, retry: bool, cap: str) -> str {
+priv fn rest_send(name: str, method: str, path: str, src: RestSource, cap: str) -> str {
     let code = "priv fn op_${snake(name)}(input: ${name}Input) -> ${name}Output needs { aws.Transport } fails { aws.Error } {\n"
     code.push("    let query: Vec<aws.Header> = []\n    let headers: Vec<aws.Header> = []\n${src.prepare}")
     code.push("    let resp = aws.Transport.send(aws.Request {\n        service_name: SERVICE_NAME, method: \"$method\", path: \"$path\",\n")
-    code.push("        query, headers, ${src.payload}retryable: $retry, max_response_bytes: $cap,\n    })?\n")
+    code.push("        query, headers, ${src.payload}retryable: input.replay_policy().allows_retry(), max_response_bytes: $cap,\n    })?\n")
     code
 }
 
@@ -321,8 +315,8 @@ priv fn emit_s3(shapes: std.json.Value, op: Operation) -> str fails { Invalid } 
         src.finish.push(cursor_check(first, second, "out"))
     }
     let cap = if src.records.is_empty() { "DEFAULT_CONTROL_MAX_RESPONSE_BYTES" } else { "DEFAULT_XML_MAX_RESPONSE_BYTES" }
-    let code = "${src.extra}pub struct ${name}Input {\n${src.input}}\n\npub struct ${name}Output {\n${src.output}}\n\n"
-    code.push(rest_send(name, method, path, src, projection.retry, cap))
+    let code = "${src.extra}@derive(Eq)\npub struct ${name}Input {\n${src.input}}\n\n@derive(Eq)\npub struct ${name}Output {\n${src.output}}\n\n"
+    code.push(rest_send(name, method, path, src, cap))
     code.push("    rest_status(resp, $status)?\n${src.decode}    let out = ${name}Output {\n${src.values}    }\n${src.finish}    out\n}\n")
     code
 }

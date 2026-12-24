@@ -2,6 +2,7 @@
 // s3 2006-03-01 / restXml / ListParts (GET /{Bucket}/{Key+}?x-id=ListParts)
 namespace s3
 
+@derive(Eq)
 pub struct Part {
     pub part_number: u64
     pub etag: str
@@ -9,6 +10,7 @@ pub struct Part {
     pub last_modified_ms: u64
 }
 
+@derive(Eq)
 pub struct ListPartsInput {
     pub bucket: str
     pub key: str
@@ -18,10 +20,11 @@ pub struct ListPartsInput {
     pub expected_bucket_owner: Option<str> = .None
 }
 
+@derive(Eq)
 pub struct ListPartsOutput {
-    pub parts: Vec<Part>
+    pub parts: Vec<Part> = []
     pub is_truncated: bool
-    pub next_part_number_marker: Option<str>
+    pub next_part_number_marker: Option<str> = .None
 }
 
 priv fn op_list_parts(input: ListPartsInput) -> ListPartsOutput needs { aws.Transport } fails { aws.Error } {
@@ -42,7 +45,7 @@ priv fn op_list_parts(input: ListPartsInput) -> ListPartsOutput needs { aws.Tran
     }
     let resp = aws.Transport.send(aws.Request {
         service_name: SERVICE_NAME, method: "GET", path: "/${input.bucket}/${input.key}",
-        query, headers, retryable: true, max_response_bytes: DEFAULT_XML_MAX_RESPONSE_BYTES,
+        query, headers, retryable: input.replay_policy().allows_retry(), max_response_bytes: DEFAULT_XML_MAX_RESPONSE_BYTES,
     })?
     rest_status(resp, 200)?
     let doc = rest_document(resp, "ListPartsResult", ["Part"])?
@@ -64,6 +67,20 @@ priv fn op_list_parts(input: ListPartsInput) -> ListPartsOutput needs { aws.Tran
     }
     rest_parts_cursor(out.is_truncated, input.part_number_marker, out.next_part_number_marker)?
     out
+}
+
+/// Transport replay eligibility for a valid request with unchanged bytes.
+pub fn ListPartsInput.replay_policy(_input: ListPartsInput) -> aws.ReplayPolicy { .ReadOnly }
+
+/// Classify service errors while retaining codes unknown to this model.
+@derive(Eq, Show)
+pub enum ListPartsError {
+    Other(str)
+}
+
+pub fn ListPartsError.classify(err: aws.Error) -> Option<ListPartsError> {
+    let .Service { code, .. } = err else { return .None }
+    .Some(.Other(code.clone()))
 }
 
 /// Build the next request without performing I/O. Preserves filters and page size.

@@ -40,11 +40,14 @@ priv fn decode_get_item_output(doc: std.json.Value) -> GetItemOutput fails { aws
     GetItemOutput { item, consumed_capacity }
 }
 
-priv fn exec_get_item(input: GetItemInput) -> GetItemOutput needs { aws.Transport } fails { aws.Error } {
+priv fn op_get_item(input: GetItemInput) -> GetItemOutput needs { aws.Transport } fails { aws.Error } {
     let payload = encode_get_item_input(input)?
-    let doc = send_operation("GetItem", move payload, true)?
+    let doc = send_operation("GetItem", move payload, input.replay_policy())?
     decode_get_item_output(doc)?
 }
+
+/// Transport replay eligibility for a valid request with unchanged bytes.
+pub fn GetItemInput.replay_policy(_input: GetItemInput) -> aws.ReplayPolicy { .ReadOnly }
 
 /// Classify service errors while retaining codes unknown to this model.
 @derive(Eq, Show)

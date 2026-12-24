@@ -3,26 +3,32 @@ namespace codegen
 // Keep the full aws.Error for diagnostics. This is an optional typed view,
 // with an open-ended case for codes introduced by a newer AWS service.
 priv fn emit_errors(shapes: std.json.Value, op: Operation, shape: std.json.Value) -> str fails { Invalid } {
-    let .Some(errors) = shape.get_view("errors") else { return "" }
-    if !errors.is_array() { fail Invalid { detail: "invalid errors on ${op.name}" } }
-    if errors.len() == 0 { return "" }
     let names: Vec<str> = []
-    for i in 0..errors.len() {
-        let .Some(item) = errors.at_view(i) else { fail Invalid { detail: "missing error" } }
-        let target = string_field(item, "target")?
-        let parts = target.split("#")
-        let traits = field(field(shapes, target)?, "traits")?
-        if parts.len() != 2 || !valid_name(parts[1]) || parts[1] == "Other" || traits.get_view("smithy.api#error").is_none() || names.contains(parts[1]) {
-            fail Invalid { detail: "bad error shape $target" }
+    if shape.get_view("errors") is .Some(errors) {
+        if !errors.is_array() { fail Invalid { detail: "invalid errors on ${op.name}" } }
+        for i in 0..errors.len() {
+            let .Some(item) = errors.at_view(i) else { fail Invalid { detail: "missing error" } }
+            let target = string_field(item, "target")?
+            let parts = target.split("#")
+            let traits = field(field(shapes, target)?, "traits")?
+            if parts.len() != 2 || !valid_name(parts[1]) || parts[1] == "Other" || traits.get_view("smithy.api#error").is_none() || names.contains(parts[1]) {
+                fail Invalid { detail: "bad error shape $target" }
+            }
+            names.push(parts[1].clone())
         }
-        names.push(parts[1].clone())
     }
     names.sort()
     let ty = "${op.name}Error"
     let code = "\n/// Classify service errors while retaining codes unknown to this model.\n@derive(Eq, Show)\npub enum $ty {\n"
     for name in names { code.push("    $name\n") }
     code.push("    Other(str)\n}\n\npub fn $ty.classify(err: aws.Error) -> Option<$ty> {\n")
-    code.push("    let .Service { code, .. } = err else { return .None }\n    match code {\n")
+    code.push("    let .Service { code, .. } = err else { return .None }\n")
+    // An absent or empty error list still allows service-wide failures.
+    if names.is_empty() {
+        code.push("    .Some(.Other(code.clone()))\n}\n")
+        return code
+    }
+    code.push("    match code {\n")
     for name in names { code.push("        \"$name\" => .Some(.$name),\n") }
     code.push("        _ => .Some(.Other(code.clone())),\n    }\n}\n")
     code
@@ -34,11 +40,12 @@ priv fn cursor_binding(op: Operation, shape: std.json.Value) -> (str, str) fails
     match op.name {
         "ListObjectVersions" => ("key_marker", "version_id_marker"),
         "ListMultipartUploads" => ("key_marker", "upload_id_marker"),
-        "ListParts" => {
+        "ListParts" | "ListObjectsV2" => {
             let p = field(field(shape, "traits")?, "smithy.api#paginated")?
             let key = snake(string_field(p, "inputToken")?)
-            if snake(string_field(p, "outputToken")?) != "next_$key" || key != "part_number_marker" {
-                fail Invalid { detail: "unrecognized ListParts cursor" }
+            let expected = if op.name == "ListParts" { "part_number_marker" } else { "continuation_token" }
+            if snake(string_field(p, "outputToken")?) != "next_$key" || key != expected {
+                fail Invalid { detail: "unrecognized ${op.name} cursor" }
             }
             (key, "")
         },
@@ -48,6 +55,9 @@ priv fn cursor_binding(op: Operation, shape: std.json.Value) -> (str, str) fails
 
 // Use the same cursor validation for wire responses and caller-supplied pages.
 priv fn cursor_check(first: str, second: str, page: str) -> str {
+    if first == "continuation_token" {
+        return "    rest_cursor($page.is_truncated, input.$first, .None, $page.next_$first, .None)?\n"
+    }
     if second.is_empty() {
         return "    rest_parts_cursor($page.is_truncated, input.$first, $page.next_$first)?\n"
     }
@@ -55,13 +65,26 @@ priv fn cursor_check(first: str, second: str, page: str) -> str {
 }
 
 priv fn emit_cursor(op: Operation, shape: std.json.Value) -> str fails { Invalid } {
-    if op.service != "s3" { return "" }
-    let (first, second) = cursor_binding(op, shape)?
-    if first.is_empty() { return "" }
     let input = "${op.name}Input"
     let output = "${op.name}Output"
     let code = "\n/// Build the next request without performing I/O. Preserves filters and page size.\n"
     code.push("pub fn $input.next_page(input: $input, page: $output) -> Option<$input> fails { aws.Error } {\n")
+    if op.service == "dynamodb" && (op.name == "Query" || op.name == "Scan") {
+        let p = field(field(shape, "traits")?, "smithy.api#paginated")?
+        let start = snake(string_field(p, "inputToken")?)
+        let end = snake(string_field(p, "outputToken")?)
+        if start != "exclusive_start_key" || end != "last_evaluated_key" {
+            fail Invalid { detail: "unrecognized ${op.name} cursor" }
+        }
+        code.push("    let .Some(key) = page.$end else { return .None }\n")
+        code.push("    if key.len() == 0 { return .None }\n")
+        code.push("    if input.$start == page.$end { fail aws.Error.InvalidResponse { detail: \"repeated DynamoDB ${op.name} page key\" } }\n")
+        code.push("    let next = input.clone()\n    next.$start = page.$end.clone()\n    .Some(move next)\n}\n")
+        return code
+    }
+    if op.service != "s3" { return "" }
+    let (first, second) = cursor_binding(op, shape)?
+    if first.is_empty() { return "" }
     code.push("    if !page.is_truncated { return .None }\n")
     code.push(cursor_check(first, second, "page"))
     code.push("    let next = input.clone()\n    next.$first = page.next_$first.clone()\n")

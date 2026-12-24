@@ -35,7 +35,8 @@ service shape, version, protocol, SHA-256 digest and enabled operations.
 The input format is the [Smithy 2.0 JSON AST](https://smithy.io/2.0/spec/json-ast.html).
 The generator validates the service identity, signing name and endpoint
 prefix, resolves selected operations and their structures, and emits one
-source file per operation in the service's namespace.
+source file per operation in the service's namespace. The sorted operation list
+also produces the [service and layer](../codegen/client.blood) in `generated/client.blood`.
 
 The generator also emits [test-only replay cases](../aws/runtime/generated)
 for every selected operation. The [oracle](../codegen/extras.blood) reads
@@ -55,7 +56,7 @@ A missing operation fixture fails verification.
 Each operation exposes a reviewed subset of the model. A new optional field
 in a model update does not expand the public API automatically. The Query
 emitter supports one parameterless operation. EC2 and Lambda retain their
-handwritten codecs. The SDK owns service layers, endpoint routing, credential
+handwritten codecs. The runtime owns endpoint routing, credential
 resolution, signing, transport, retry orchestration, nested DynamoDB values
 and actions, bounded XML parsing, range validation and transfers.
 
@@ -111,8 +112,8 @@ independent of code generation.
    into `models/<service>.json` without reformatting. Review the license and notice.
 2. Update the shared revision and digests in the lockfile using
    `sha256sum models/*.json`. Review changed shapes and protocol traits.
-3. To add an operation, extend the relevant emitter and allowlist, provide
-   the service method and layer, and define the retry policy. Add a typed
+3. To add an operation, extend the relevant emitter and allowlist and provide
+   an explicit [transport replay policy](../codegen/replay.blood). Add a typed
    request and successful response to the replay model. Include tests
    for both successful and failed responses, plus a wire fixture where available.
 4. Regenerate, inspect the diff, run `make check-generated`, then exercise the

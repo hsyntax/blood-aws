@@ -52,7 +52,7 @@ test "S3 Client derives payload, headers and request path while preserving condi
     assert code.contains("rest_header(mut headers, \"test-condition\"")
     assert code.contains("rest_header(mut headers, \"test-content\"")
     assert code.contains("test-tag")
-    assert code.contains("body: input.body.clone(), retryable: false")
+    assert code.contains("body: input.body.clone(), retryable: input.replay_policy().allows_retry()")
     assert code.contains("resp.status != 200 && resp.status != 204")
     assert !code.contains("x-id")
     let lost_payload = std.json.Value.parse(model.replace("httpPayload", "httpLabel"))?
@@ -88,7 +88,7 @@ test "S3 Client rejects drift in flattened XML and cursor traits before using it
         uri: "/{Bucket}?list-type=2", service: "s3", version: "1", protocol: "restXml" }
     let code = emit_s3_core(std.json.Value.parse(model)?, op)?
     assert code.contains("page-limit") && code.contains("next-page") && code.contains("list-type")
-    assert code.contains("decode_list_objects_v2_xml") && code.contains("retryable: true")
+    assert code.contains("decode_list_objects_v2_xml") && code.contains("retryable: input.replay_policy().allows_retry()")
     let nested = std.json.Value.parse(model.replace("xmlFlattened", "nested"))?
     assert (try emit_s3_core(nested, op)) is .Err(Invalid { .. })
     let cursor = std.json.Value.parse(model.replace("outputToken", "renamed"))?

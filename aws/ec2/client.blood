@@ -2,19 +2,28 @@ namespace ec2
 
 @derive(Eq, Show)
 pub struct Instance {
-    pub id: str = ""
-    pub client_token: str = ""
-    pub launch_time: str = ""
-    pub state: str = ""
-    pub instance_type: str = ""
-    pub subnet_id: str = ""
+    pub instance_id: str
+    pub client_token: Option<str> = .None
+    pub launch_time: Option<str> = .None
+    pub state: Option<str> = .None
+    pub instance_type: Option<str> = .None
+    pub subnet_id: Option<str> = .None
 }
 
+// XML text may arrive in several tokens. Preserve missing fields as None.
+priv fn append_field(mut field: Option<str>, value: str) {
+    let text = std.mem.take(mut field) ?? ""
+    text.push(value)
+    field = .Some(move text)
+}
+
+@derive(Eq)
 pub struct Filter {
     pub name: str
     pub values: Vec<str>
 }
 
+@derive(Eq)
 pub struct DescribeInstancesInput {
     pub filters: Vec<Filter> = []
     pub instance_ids: Vec<str> = []
@@ -22,11 +31,13 @@ pub struct DescribeInstancesInput {
     pub max_results: Option<u64> = .None
 }
 
+@derive(Eq)
 pub struct DescribeInstancesOutput {
-    pub instances: Vec<Instance>
-    pub next_token: Option<str>
+    pub instances: Vec<Instance> = []
+    pub next_token: Option<str> = .None
 }
 
+@derive(Eq)
 pub struct RunInstancesInput {
     pub launch_template_id: str
     pub version: Option<str> = .None
@@ -37,9 +48,20 @@ pub struct RunInstancesInput {
     pub count: u64 = 1
 }
 
-pub struct RunInstancesOutput { pub instances: Vec<Instance> }
+@derive(Eq)
+pub struct RunInstancesOutput { pub instances: Vec<Instance> = [] }
+@derive(Eq)
 pub struct TerminateInstancesInput { pub instance_ids: Vec<str> }
-pub struct TerminateInstancesOutput { pub instances: Vec<Instance> }
+@derive(Eq)
+pub struct TerminateInstancesOutput { pub instances: Vec<Instance> = [] }
+
+pub fn DescribeInstancesInput.replay_policy(_input: DescribeInstancesInput) -> aws.ReplayPolicy { .ReadOnly }
+
+pub fn RunInstancesInput.replay_policy(input: RunInstancesInput) -> aws.ReplayPolicy {
+    if input.client_token is .Some(token) && !token.is_empty() { .Tokenized } else { .Never }
+}
+
+pub fn TerminateInstancesInput.replay_policy(_input: TerminateInstancesInput) -> aws.ReplayPolicy { .Idempotent }
 
 pub shareable service Client {
     fn describe_instances(input: DescribeInstancesInput) -> DescribeInstancesOutput fails { aws.Error }
@@ -62,7 +84,7 @@ priv fn parse_ec2(raw: str, root: str) -> Page fails { aws.Error } {
     scan.finish()
     let page = Page {}
     let path: Vec<str> = []
-    let instance = Instance {}
+    let instance = Instance { instance_id: "" }
     let item = if root == "RunInstancesResponse" || root == "TerminateInstancesResponse" { "$root/instancesSet/item" }
         else { "$root/reservationSet/item/instancesSet/item" }
     let seen = false
@@ -74,12 +96,12 @@ priv fn parse_ec2(raw: str, root: str) -> Page fails { aws.Error } {
         if token.kind is .Text {
             let key = std.text.join(path, "/")
             let value = xml.decode(token.content(buf))
-            if key == "$item/instanceId" { instance.id.push(value) }
-            if key == "$item/clientToken" { instance.client_token.push(value) }
-            if key == "$item/launchTime" { instance.launch_time.push(value) }
-            if key == "$item/instanceState/name" || key == "$item/currentState/name" { instance.state.push(value) }
-            if key == "$item/instanceType" { instance.instance_type.push(value) }
-            if key == "$item/subnetId" { instance.subnet_id.push(value) }
+            if key == "$item/instanceId" { instance.instance_id.push(value) }
+            if key == "$item/clientToken" { append_field(mut instance.client_token, value) }
+            if key == "$item/launchTime" { append_field(mut instance.launch_time, value) }
+            if key == "$item/instanceState/name" || key == "$item/currentState/name" { append_field(mut instance.state, value) }
+            if key == "$item/instanceType" { append_field(mut instance.instance_type, value) }
+            if key == "$item/subnetId" { append_field(mut instance.subnet_id, value) }
             if key == "Response/Errors/Error/Message" { page.message.push(value) }
             if path.is_empty() && !value.trim().is_empty() { fail aws.Error.InvalidResponse { detail: "text outside EC2 response" } }
             if key == "$root/nextToken" { page.next.push(value) }
@@ -97,9 +119,9 @@ priv fn parse_ec2(raw: str, root: str) -> Page fails { aws.Error } {
             }
         } else if token.kind is .EndTag {
             if std.text.join(path, "/") == item {
-                if !instance.id.starts_with("i-") { fail aws.Error.InvalidResponse { detail: "invalid EC2 instance id" } }
+                if !instance.instance_id.starts_with("i-") { fail aws.Error.InvalidResponse { detail: "invalid EC2 instance id" } }
                 page.instances.push(instance.clone())
-                instance = Instance {}
+                instance = Instance { instance_id: "" }
             }
             let name = path.pop() ?? fail aws.Error.InvalidResponse { detail: "unbalanced EC2 XML" }
             if name != xml.decode(token.local(buf)) { fail aws.Error.InvalidResponse { detail: "unmatched EC2 tag" } }
@@ -119,9 +141,9 @@ priv fn numbered(mut body: str, name: str, values: Vec<str>) fails { aws.Error }
     for i in 0..values.len() { param(mut body, "$name.${i + 1}", values[i])? }
 }
 
-priv fn query(action: str, params: str, retryable: bool) -> Page needs { aws.Transport } fails { aws.Error } {
+priv fn query(action: str, params: str, replay: aws.ReplayPolicy) -> Page needs { aws.Transport } fails { aws.Error } {
     let reply = aws.Transport.send(aws.Request {
-        service_name: "ec2", method: "POST", retryable,
+        service_name: "ec2", method: "POST", retryable: replay.allows_retry(),
         headers: [aws.Header { name: "content-type", value: "application/x-www-form-urlencoded" }],
         body: std.bytes.of_str("Action=$action&Version=2016-11-15$params"),
     })?
@@ -148,7 +170,7 @@ pub layer Live(): Client needs { aws.Transport } {
             param(mut params, "MaxResults", "$n")?
         }
         if input.next_token is .Some(t) { param(mut params, "NextToken", t)? }
-        let page = query("DescribeInstances", params, true)?
+        let page = query("DescribeInstances", params, input.replay_policy())?
         let next: Option<str> = if page.next.is_empty() { .None } else { .Some(page.next.clone()) }
         if next.is_some() && next == input.next_token { fail aws.Error.InvalidResponse { detail: "repeated EC2 page token" } }
         DescribeInstancesOutput { instances: page.instances, next_token: next }
@@ -166,7 +188,7 @@ pub layer Live(): Client needs { aws.Transport } {
             if input.associate_public_ip is .Some(flag) { params.push("&NetworkInterface.1.AssociatePublicIpAddress=$flag") }
             numbered(mut params, "NetworkInterface.1.SecurityGroupId", input.security_group_ids)?
         }
-        let page = query("RunInstances", params, input.client_token.is_some())?
+        let page = query("RunInstances", params, input.replay_policy())?
         if page.instances.len() != input.count { fail aws.Error.InvalidResponse { detail: "unexpected EC2 launch count" } }
         RunInstancesOutput { instances: page.instances }
     }
@@ -175,7 +197,7 @@ pub layer Live(): Client needs { aws.Transport } {
         if input.instance_ids.is_empty() { fail aws.Error.Config { detail: "missing EC2 instance ids" } }
         let params = ""
         numbered(mut params, "InstanceId", input.instance_ids)?
-        let page = query("TerminateInstances", params, true)?
+        let page = query("TerminateInstances", params, input.replay_policy())?
         TerminateInstancesOutput { instances: page.instances }
     }
 }

@@ -33,10 +33,10 @@ test "BatchGetItem checks total key count across tables before dispatch" {
     req.request_items.insert("extra", KeysAndAttributes { keys })
     let state = new_fake_transport()
     defer state.release_mutex()
-    provide { FakeTransport(state.share()), BatchLive() } {
-        assert (try BatchClient.batch_get_item(req)) is .Err(aws.Error.Config { .. })
+    provide { FakeTransport(state.share()), Live() } {
+        assert (try Client.batch_get_item(req)) is .Err(aws.Error.Config { .. })
         req.request_items.insert("extra", KeysAndAttributes { keys: [batch_key("x"), batch_key("x")] })
-        assert (try BatchClient.batch_get_item(req)) is .Err(aws.Error.Config { .. })
+        assert (try Client.batch_get_item(req)) is .Err(aws.Error.Config { .. })
     }
     assert recorded_requests(state).is_empty()
 }
@@ -111,7 +111,7 @@ test "model: batches retry only explicit pending work across partial results and
                 if a == "partial" { pair = false }
             }
             let policy = aws.RetryPolicy { max_attempts: 3, base_delay_ms: 0 }
-            provide { FakeTransport(state.share()), BatchLive(), ExtendedLive(), std.sys.Clock.Test, std.sys.Random.Fixed } {
+            provide { FakeTransport(state.share()), Live(), std.sys.Clock.Test, std.sys.Random.Fixed } {
                 if write {
                     let result = try batch_write_all(batch_write(true), policy)
                     match last {

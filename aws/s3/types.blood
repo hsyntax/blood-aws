@@ -46,12 +46,3 @@ pub struct DeleteError {
     pub code: str
     pub message: str
 }
-
-/// Typed Amazon S3 client service backed by [[aws.Transport]].
-pub shareable service Client {
-    fn get_object(input: GetObjectInput) -> GetObjectOutput fails { aws.Error }
-    fn put_object(input: PutObjectInput) -> PutObjectOutput fails { aws.Error }
-    fn list_objects_v2(input: ListObjectsV2Input) -> ListObjectsV2Output fails { aws.Error }
-    fn delete_object(input: DeleteObjectInput) -> DeleteObjectOutput fails { aws.Error }
-    fn delete_objects(input: DeleteObjectsInput) -> DeleteObjectsOutput fails { aws.Error }
-}

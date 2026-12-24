@@ -12,9 +12,9 @@ pub struct DeleteObjectsInput {
 
 @derive(Eq, Show)
 pub struct DeleteObjectsOutput {
-    pub deleted: Vec<str>
+    pub deleted: Vec<str> = []
     /// Per-key failures may occur even on HTTP 200.
-    pub errors: Vec<DeleteError>
+    pub errors: Vec<DeleteError> = []
 }
 
 priv fn op_delete_objects(input: DeleteObjectsInput) -> DeleteObjectsOutput needs { aws.Transport } fails { aws.Error } {
@@ -32,11 +32,25 @@ priv fn op_delete_objects(input: DeleteObjectsInput) -> DeleteObjectsOutput need
     headers.push(aws.Header { name: "content-md5", value: content_md5_base64(body.view_of()) })
     let resp = aws.Transport.send(aws.Request {
         service_name: SERVICE_NAME, method: "POST", path: "/${input.bucket}",
-        query, headers, body, retryable: false, max_response_bytes: DEFAULT_XML_MAX_RESPONSE_BYTES,
+        query, headers, body, retryable: input.replay_policy().allows_retry(), max_response_bytes: DEFAULT_XML_MAX_RESPONSE_BYTES,
     })?
     if resp.status < 200 || resp.status >= 300 { fail decode_s3_error(resp) }
     if resp.status != 200 {
         fail aws.Error.InvalidResponse { detail: "S3 DeleteObjects expected HTTP 200 OK, got ${resp.status}" }
     }
     decode_delete_objects_xml(resp.body.view_of())?
+}
+
+/// Transport replay eligibility for a valid request with unchanged bytes.
+pub fn DeleteObjectsInput.replay_policy(_input: DeleteObjectsInput) -> aws.ReplayPolicy { .Never }
+
+/// Classify service errors while retaining codes unknown to this model.
+@derive(Eq, Show)
+pub enum DeleteObjectsError {
+    Other(str)
+}
+
+pub fn DeleteObjectsError.classify(err: aws.Error) -> Option<DeleteObjectsError> {
+    let .Service { code, .. } = err else { return .None }
+    .Some(.Other(code.clone()))
 }

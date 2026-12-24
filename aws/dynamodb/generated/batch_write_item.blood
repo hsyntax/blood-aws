@@ -34,11 +34,14 @@ priv fn decode_batch_write_item_output(doc: std.json.Value) -> BatchWriteItemOut
     BatchWriteItemOutput { unprocessed_items, consumed_capacity }
 }
 
-priv fn exec_batch_write_item(input: BatchWriteItemInput) -> BatchWriteItemOutput needs { aws.Transport } fails { aws.Error } {
+priv fn op_batch_write_item(input: BatchWriteItemInput) -> BatchWriteItemOutput needs { aws.Transport } fails { aws.Error } {
     let payload = encode_batch_write_item_input(input)?
-    let doc = send_operation("BatchWriteItem", move payload, false)?
+    let doc = send_operation("BatchWriteItem", move payload, input.replay_policy())?
     decode_batch_write_item_output(doc)?
 }
+
+/// Transport replay eligibility for a valid request with unchanged bytes.
+pub fn BatchWriteItemInput.replay_policy(_input: BatchWriteItemInput) -> aws.ReplayPolicy { .Never }
 
 /// Classify service errors while retaining codes unknown to this model.
 @derive(Eq, Show)

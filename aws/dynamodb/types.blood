@@ -275,12 +275,3 @@ pub struct ConsumedCapacity {
     pub read_capacity_units: Option<f64> = .None
     pub write_capacity_units: Option<f64> = .None
 }
-
-/// Core DynamoDB key-value client service.
-///
-/// Kept minimal (`get_item` and `put_item`) so downstream consumers such as `storage`
-/// can mock only these two operations. Additional DynamoDB APIs live on [[ExtendedClient]].
-pub shareable service Client {
-    fn get_item(input: GetItemInput) -> GetItemOutput fails { aws.Error }
-    fn put_item(input: PutItemInput) -> PutItemOutput fails { aws.Error }
-}

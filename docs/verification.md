@@ -33,8 +33,8 @@ Reachability assertions check that the scenarios of interest actually occur.
 The models use synthetic data and require no AWS access.
 
 The [Blood model verification job](../.github/workflows/models.yml) runs
-`make check-generated`, `make parity` and `make models` on pull requests, merge
-groups and pushes to main. It uses an isolated GitHub-hosted Linux runner,
+`make check-generated`, `make parity`, `make models` and `make test` on pull requests,
+merge groups and pushes to main. It uses an isolated GitHub-hosted Linux runner,
 a checksum-pinned compiler and read-only repository permissions. It receives
 no AWS credentials. For local development with Blood Boiler, run
 `BLOOD_REMOTE=always make models` to require remote execution.
@@ -44,7 +44,7 @@ no AWS credentials. For local development with Blood Boiler, run
 | [Credential selection](../aws/runtime/credentials_selection_model_tests.blood) | Two lookups in each of 162 traces across 110 combinations of environment credentials, ECS settings and IMDS availability. Check temporary tokens, provider precedence, failures, recovery and cache hits. |
 | [ECS and IMDSv2 cache](../aws/runtime/credentials_model_tests.blood) | Two callers and two refresh generations. Compare the real cache and wait flags with the model across refresh, expiry, failure, cancellation and delayed wakeups. Progress assumes metadata calls finish and signalled waiters run. |
 | [Request lifecycle](../aws/runtime/retry_model_tests.blood) | One to three attempts. Replay terminal histories through the retry loop with a scripted clock, rotating credentials, cancellation and transport faults. Check the shared deadline, backoff and dispatch counts. |
-| [Replay safety](../aws/runtime/idempotency_model_tests.blood) | All 26 generated operations and five EC2 and Lambda variants, up to three attempts. Check lost replies, 503s, denials, success, exact send counts, upload ID, part number, tokens, headers and bytes. |
+| [Replay safety](../aws/runtime/idempotency_model_tests.blood) | All 31 operations, including tokenized and ordinary launches and all three invocation modes, up to three attempts. Check lost replies, 503s, denials, success, exact send counts, upload ID, part number, tokens, headers and bytes. |
 | [DynamoDB transactions](../aws/dynamodb/transaction_model_tests.blood) | Explore up to seven attempts with generated and supplied tokens. Check cancellation reason order, retry limits and ambiguous outcomes. |
 | [Batch processing](../aws/dynamodb/batch_model_tests.blood) | Explore partial reads and writes over three attempts, checking that retries include only outstanding work. |
 | [Paired S3 cursors](../aws/s3/cursor_model_tests.blood) | Follow version and multipart upload listings up to three pages, including repeated and malformed markers. |

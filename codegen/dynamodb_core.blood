@@ -6,7 +6,6 @@ namespace codegen
 priv struct DdbProjection {
     inputs: str
     outputs: str
-    retry: bool = false
 }
 
 priv fn ddb_projection(name: str) -> DdbProjection fails { Invalid } {
@@ -16,25 +15,25 @@ priv fn ddb_projection(name: str) -> DdbProjection fails { Invalid } {
     match name {
         "GetItem" => DdbProjection {
             inputs: "TableName Key ConsistentRead ProjectionExpression ExpressionAttributeNames ReturnConsumedCapacity",
-            outputs: "Item ConsumedCapacity", retry: true,
+            outputs: "Item ConsumedCapacity",
         },
         "PutItem" => DdbProjection { inputs: "TableName Item $write_options", outputs: "Attributes ConsumedCapacity" },
         "UpdateItem" => DdbProjection { inputs: "TableName Key UpdateExpression $write_options", outputs: "Attributes ConsumedCapacity" },
         "DeleteItem" => DdbProjection { inputs: "TableName Key $write_options", outputs: "Attributes ConsumedCapacity" },
         "Query" => DdbProjection {
             inputs: "TableName IndexName KeyConditionExpression $read_options ScanIndexForward Limit ExclusiveStartKey Select ReturnConsumedCapacity",
-            outputs: page, retry: true,
+            outputs: page,
         },
         "Scan" => DdbProjection {
             inputs: "TableName IndexName $read_options Limit ExclusiveStartKey Select Segment TotalSegments ReturnConsumedCapacity",
-            outputs: page, retry: true,
+            outputs: page,
         },
         "BatchWriteItem" => DdbProjection {
             inputs: "RequestItems ReturnConsumedCapacity ReturnItemCollectionMetrics",
             outputs: "UnprocessedItems ConsumedCapacity",
         },
         "TransactGetItems" => DdbProjection {
-            inputs: "TransactItems ReturnConsumedCapacity", outputs: "Responses ConsumedCapacity", retry: true,
+            inputs: "TransactItems ReturnConsumedCapacity", outputs: "Responses ConsumedCapacity",
         },
         "TransactWriteItems" => DdbProjection {
             inputs: "TransactItems ClientRequestToken ReturnConsumedCapacity ReturnItemCollectionMetrics",
@@ -274,8 +273,8 @@ priv fn emit_dynamodb_core(shapes: std.json.Value, op: Operation) -> str fails {
     let fields = std.text.join(args, ", ")
     out.push("priv fn decode_${suffix}_output(doc: std.json.Value) -> ${name}Output fails { aws.Error } {\n")
     out.push("${reader}    ${name}Output { $fields }\n}\n\n")
-    out.push("priv fn exec_${suffix}(input: ${name}Input) -> ${name}Output needs { aws.Transport } fails { aws.Error } {\n")
+    out.push("priv fn op_${suffix}(input: ${name}Input) -> ${name}Output needs { aws.Transport } fails { aws.Error } {\n")
     out.push("    let payload = encode_${suffix}_input(input)?\n")
-    out.push("    let doc = send_operation(\"$name\", move payload, ${projection.retry})?\n    decode_${suffix}_output(doc)?\n}\n")
+    out.push("    let doc = send_operation(\"$name\", move payload, input.replay_policy())?\n    decode_${suffix}_output(doc)?\n}\n")
     out
 }

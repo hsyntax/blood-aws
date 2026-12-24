@@ -1,57 +1,17 @@
 namespace s3
 
 /// Source of a server-side copy. Pass the original key and version before URI encoding.
+@derive(Eq)
 pub struct CopySource {
     pub bucket: str
     pub key: str
     pub version_id: Option<str> = .None
 }
 
+@derive(Eq)
 pub struct CompletedPart {
     pub part_number: u64
     pub etag: str
-}
-
-pub shareable service ExtendedClient {
-    fn head_object(input: HeadObjectInput) -> HeadObjectOutput fails { aws.Error }
-    fn copy_object(input: CopyObjectInput) -> CopyObjectOutput fails { aws.Error }
-    fn list_object_versions(input: ListObjectVersionsInput) -> ListObjectVersionsOutput fails { aws.Error }
-}
-
-pub layer ExtendedLive(): ExtendedClient needs { aws.Transport } {
-    fn head_object(input: HeadObjectInput) -> HeadObjectOutput fails { aws.Error } { op_head_object(input)? }
-    fn copy_object(input: CopyObjectInput) -> CopyObjectOutput fails { aws.Error } { op_copy_object(input)? }
-    fn list_object_versions(input: ListObjectVersionsInput) -> ListObjectVersionsOutput fails { aws.Error } {
-        op_list_object_versions(input)?
-    }
-}
-
-pub shareable service Multipart {
-    fn create_multipart_upload(input: CreateMultipartUploadInput) -> CreateMultipartUploadOutput fails { aws.Error }
-    fn upload_part(input: UploadPartInput) -> UploadPartOutput fails { aws.Error }
-    fn upload_part_copy(input: UploadPartCopyInput) -> UploadPartCopyOutput fails { aws.Error }
-    fn list_parts(input: ListPartsInput) -> ListPartsOutput fails { aws.Error }
-    fn list_multipart_uploads(input: ListMultipartUploadsInput) -> ListMultipartUploadsOutput fails { aws.Error }
-    fn complete_multipart_upload(input: CompleteMultipartUploadInput) -> CompleteMultipartUploadOutput fails { aws.Error }
-    fn abort_multipart_upload(input: AbortMultipartUploadInput) -> AbortMultipartUploadOutput fails { aws.Error }
-}
-
-pub layer MultipartLive(): Multipart needs { aws.Transport } {
-    fn create_multipart_upload(input: CreateMultipartUploadInput) -> CreateMultipartUploadOutput fails { aws.Error } {
-        op_create_multipart_upload(input)?
-    }
-    fn upload_part(input: UploadPartInput) -> UploadPartOutput fails { aws.Error } { op_upload_part(input)? }
-    fn upload_part_copy(input: UploadPartCopyInput) -> UploadPartCopyOutput fails { aws.Error } { op_upload_part_copy(input)? }
-    fn list_parts(input: ListPartsInput) -> ListPartsOutput fails { aws.Error } { op_list_parts(input)? }
-    fn list_multipart_uploads(input: ListMultipartUploadsInput) -> ListMultipartUploadsOutput fails { aws.Error } {
-        op_list_multipart_uploads(input)?
-    }
-    fn complete_multipart_upload(input: CompleteMultipartUploadInput) -> CompleteMultipartUploadOutput fails { aws.Error } {
-        op_complete_multipart_upload(input)?
-    }
-    fn abort_multipart_upload(input: AbortMultipartUploadInput) -> AbortMultipartUploadOutput fails { aws.Error } {
-        op_abort_multipart_upload(input)?
-    }
 }
 
 priv fn rest_header(mut headers: Vec<aws.Header>, name: str, move value: str) fails { aws.Error } {

@@ -1,0 +1,21 @@
+namespace codegen
+
+test "pagination emits typed helpers only for supported Smithy token pairs" {
+    let op = Operation { name: "Query", input: "In", output: "Out", method: "POST", uri: "/",
+        protocol: "awsJson1_0", service: "dynamodb", version: "1" }
+    let key = std.json.Value.parse(r##"{"traits":{"smithy.api#paginated":{"inputToken":"ExclusiveStartKey","outputToken":"LastEvaluatedKey"}}}"##)?
+    let token = std.json.Value.parse(r##"{"traits":{"smithy.api#paginated":{"inputToken":"ContinuationToken","outputToken":"NextContinuationToken"}}}"##)?
+    for name in ["Query", "Scan"] {
+        op.name = name.clone()
+        let code = emit_cursor(op, key)?
+        assert code.contains("${name}Input.next_page") && code.contains("next.exclusive_start_key = page.last_evaluated_key.clone()")
+        assert (try emit_cursor(op, token)) is .Err(Invalid { .. })
+    }
+    op.name = "BatchWriteItem"
+    assert emit_cursor(op, key)?.is_empty()
+    op.name = "ListObjectsV2"
+    op.service = "s3"
+    let code = emit_cursor(op, token)?
+    assert code.contains("ListObjectsV2Input.next_page") && code.contains("rest_cursor(")
+    assert (try emit_cursor(op, key)) is .Err(Invalid { .. })
+}

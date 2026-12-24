@@ -3,7 +3,7 @@
 namespace sts
 
 /// Input for GetCallerIdentity. The active credentials identify the caller.
-@derive(Copy)
+@derive(Copy, Eq, Show)
 pub struct GetCallerIdentityInput {}
 
 @derive(Eq, Show)
@@ -13,11 +13,25 @@ pub struct GetCallerIdentityOutput {
     pub user_id: str
 }
 
-priv fn op_get_caller_identity(_input: GetCallerIdentityInput) -> GetCallerIdentityOutput needs { aws.Transport } fails { aws.Error } {
-    let values = query("GetCallerIdentity", "2011-06-15")?
+priv fn op_get_caller_identity(input: GetCallerIdentityInput) -> GetCallerIdentityOutput needs { aws.Transport } fails { aws.Error } {
+    let values = query("GetCallerIdentity", "2011-06-15", input.replay_policy())?
     GetCallerIdentityOutput {
         account: required_value(values, "Account")?,
         arn: required_value(values, "Arn")?,
         user_id: required_value(values, "UserId")?,
     }
+}
+
+/// Transport replay eligibility for a valid request with unchanged bytes.
+pub fn GetCallerIdentityInput.replay_policy(_input: GetCallerIdentityInput) -> aws.ReplayPolicy { .ReadOnly }
+
+/// Classify service errors while retaining codes unknown to this model.
+@derive(Eq, Show)
+pub enum GetCallerIdentityError {
+    Other(str)
+}
+
+pub fn GetCallerIdentityError.classify(err: aws.Error) -> Option<GetCallerIdentityError> {
+    let .Service { code, .. } = err else { return .None }
+    .Some(.Other(code.clone()))
 }

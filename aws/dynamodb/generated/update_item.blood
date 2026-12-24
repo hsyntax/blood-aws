@@ -48,11 +48,14 @@ priv fn decode_update_item_output(doc: std.json.Value) -> UpdateItemOutput fails
     UpdateItemOutput { attributes, consumed_capacity }
 }
 
-priv fn exec_update_item(input: UpdateItemInput) -> UpdateItemOutput needs { aws.Transport } fails { aws.Error } {
+priv fn op_update_item(input: UpdateItemInput) -> UpdateItemOutput needs { aws.Transport } fails { aws.Error } {
     let payload = encode_update_item_input(input)?
-    let doc = send_operation("UpdateItem", move payload, false)?
+    let doc = send_operation("UpdateItem", move payload, input.replay_policy())?
     decode_update_item_output(doc)?
 }
+
+/// Transport replay eligibility for a valid request with unchanged bytes.
+pub fn UpdateItemInput.replay_policy(_input: UpdateItemInput) -> aws.ReplayPolicy { .Never }
 
 /// Classify service errors while retaining codes unknown to this model.
 @derive(Eq, Show)

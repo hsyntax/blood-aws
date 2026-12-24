@@ -46,11 +46,14 @@ priv fn decode_delete_item_output(doc: std.json.Value) -> DeleteItemOutput fails
     DeleteItemOutput { attributes, consumed_capacity }
 }
 
-priv fn exec_delete_item(input: DeleteItemInput) -> DeleteItemOutput needs { aws.Transport } fails { aws.Error } {
+priv fn op_delete_item(input: DeleteItemInput) -> DeleteItemOutput needs { aws.Transport } fails { aws.Error } {
     let payload = encode_delete_item_input(input)?
-    let doc = send_operation("DeleteItem", move payload, false)?
+    let doc = send_operation("DeleteItem", move payload, input.replay_policy())?
     decode_delete_item_output(doc)?
 }
+
+/// Transport replay eligibility for a valid request with unchanged bytes.
+pub fn DeleteItemInput.replay_policy(_input: DeleteItemInput) -> aws.ReplayPolicy { .Never }
 
 /// Classify service errors while retaining codes unknown to this model.
 @derive(Eq, Show)

@@ -32,7 +32,7 @@ test "transaction limits and idempotency are checked against the DynamoDB model"
     assert (try ddb_core_binding(shapes, "TransactWriteItems", token, true)) is .Err(Invalid { .. })
     token.traits = std.json.Value.parse(r#"{"smithy.api#idempotencyToken":{}}"#)?
     assert ddb_core_binding(shapes, "TransactWriteItems", token, true)?.write.contains("input.client_request_token")
-    assert !ddb_projection("TransactWriteItems")?.retry && ddb_projection("TransactGetItems")?.retry
+    assert replay_policy("dynamodb", "TransactWriteItems")? == "Never" && replay_policy("dynamodb", "TransactGetItems")? == "ReadOnly"
 }
 
 test "DynamoDB rejects exchanged transaction collection shapes and cursor changes" {

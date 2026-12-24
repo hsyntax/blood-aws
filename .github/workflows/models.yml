@@ -59,3 +59,5 @@ jobs:
         run: make parity
       - name: Explore finite models
         run: make models
+      - name: Run the full offline SDK suite
+        run: make test

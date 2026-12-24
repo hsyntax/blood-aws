@@ -33,11 +33,14 @@ priv fn decode_transact_get_items_output(doc: std.json.Value) -> TransactGetItem
     TransactGetItemsOutput { responses, consumed_capacity }
 }
 
-priv fn exec_transact_get_items(input: TransactGetItemsInput) -> TransactGetItemsOutput needs { aws.Transport } fails { aws.Error } {
+priv fn op_transact_get_items(input: TransactGetItemsInput) -> TransactGetItemsOutput needs { aws.Transport } fails { aws.Error } {
     let payload = encode_transact_get_items_input(input)?
-    let doc = send_operation("TransactGetItems", move payload, true)?
+    let doc = send_operation("TransactGetItems", move payload, input.replay_policy())?
     decode_transact_get_items_output(doc)?
 }
+
+/// Transport replay eligibility for a valid request with unchanged bytes.
+pub fn TransactGetItemsInput.replay_policy(_input: TransactGetItemsInput) -> aws.ReplayPolicy { .ReadOnly }
 
 /// Classify service errors while retaining codes unknown to this model.
 @derive(Eq, Show)

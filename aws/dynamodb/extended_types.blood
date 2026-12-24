@@ -84,15 +84,3 @@ pub enum TransactWriteItem {
     Delete(TransactDelete)
     Update(TransactUpdate)
 }
-
-/// Extended DynamoDB operations service kept separate from core [[Client]] so consumers
-/// needing only `get_item` and `put_item` do not need to mock these operations.
-pub shareable service ExtendedClient {
-    fn update_item(input: UpdateItemInput) -> UpdateItemOutput fails { aws.Error }
-    fn delete_item(input: DeleteItemInput) -> DeleteItemOutput fails { aws.Error }
-    fn query(input: QueryInput) -> QueryOutput fails { aws.Error }
-    fn scan(input: ScanInput) -> ScanOutput fails { aws.Error }
-    fn batch_write_item(input: BatchWriteItemInput) -> BatchWriteItemOutput fails { aws.Error }
-    fn transact_get_items(input: TransactGetItemsInput) -> TransactGetItemsOutput fails { aws.Error }
-    fn transact_write_items(input: TransactWriteItemsInput) -> TransactWriteItemsOutput fails { aws.Error }
-}

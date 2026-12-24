@@ -46,11 +46,14 @@ priv fn decode_put_item_output(doc: std.json.Value) -> PutItemOutput fails { aws
     PutItemOutput { attributes, consumed_capacity }
 }
 
-priv fn exec_put_item(input: PutItemInput) -> PutItemOutput needs { aws.Transport } fails { aws.Error } {
+priv fn op_put_item(input: PutItemInput) -> PutItemOutput needs { aws.Transport } fails { aws.Error } {
     let payload = encode_put_item_input(input)?
-    let doc = send_operation("PutItem", move payload, false)?
+    let doc = send_operation("PutItem", move payload, input.replay_policy())?
     decode_put_item_output(doc)?
 }
+
+/// Transport replay eligibility for a valid request with unchanged bytes.
+pub fn PutItemInput.replay_policy(_input: PutItemInput) -> aws.ReplayPolicy { .Never }
 
 /// Classify service errors while retaining codes unknown to this model.
 @derive(Eq, Show)

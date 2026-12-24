@@ -4,14 +4,14 @@ namespace s3
 
 @derive(Eq, Show)
 pub struct DeleteObjectInput {
-    pub version_id: Option<str> = .None
     pub bucket: str
     pub key: str
+    pub version_id: Option<str> = .None
 }
 
 @derive(Eq, Show)
 pub struct DeleteObjectOutput {
-    pub delete_marker: bool = false
+    pub delete_marker: Option<bool> = .None
     pub version_id: Option<str> = .None
 }
 
@@ -25,16 +25,30 @@ priv fn op_delete_object(input: DeleteObjectInput) -> DeleteObjectOutput needs {
     }
     let resp = aws.Transport.send(aws.Request {
         service_name: SERVICE_NAME, method: "DELETE", path: "/${input.bucket}/${input.key}",
-        query, headers, retryable: false, max_response_bytes: DEFAULT_CONTROL_MAX_RESPONSE_BYTES,
+        query, headers, retryable: input.replay_policy().allows_retry(), max_response_bytes: DEFAULT_CONTROL_MAX_RESPONSE_BYTES,
     })?
     if resp.status < 200 || resp.status >= 300 { fail decode_s3_error(resp) }
     if resp.status != 204 && resp.status != 200 {
         fail aws.Error.InvalidResponse { detail: "S3 DeleteObject expected HTTP 204 or 200, got ${resp.status}" }
     }
-    let delete_marker = find_unique_header(resp.headers.view_of(), "x-amz-delete-marker")? == .Some("true")
+    let delete_marker = rest_flag(find_unique_header(resp.headers.view_of(), "x-amz-delete-marker")?)?
     let version_id = find_unique_header(resp.headers.view_of(), "x-amz-version-id")?
     DeleteObjectOutput {
         delete_marker,
         version_id,
     }
+}
+
+/// Transport replay eligibility for a valid request with unchanged bytes.
+pub fn DeleteObjectInput.replay_policy(_input: DeleteObjectInput) -> aws.ReplayPolicy { .Never }
+
+/// Classify service errors while retaining codes unknown to this model.
+@derive(Eq, Show)
+pub enum DeleteObjectError {
+    Other(str)
+}
+
+pub fn DeleteObjectError.classify(err: aws.Error) -> Option<DeleteObjectError> {
+    let .Service { code, .. } = err else { return .None }
+    .Some(.Other(code.clone()))
 }

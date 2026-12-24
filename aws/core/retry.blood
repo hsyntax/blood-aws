@@ -1,5 +1,22 @@
 namespace aws
 
+/// Whether an unchanged, validated operation can be sent again after a lost response.
+/// RetryPolicy sets the delay and attempt budget separately.
+@derive(Copy, Eq, Show)
+pub enum ReplayPolicy {
+    Never
+    ReadOnly
+    Idempotent
+    Tokenized
+}
+
+pub fn ReplayPolicy.allows_retry(policy: ReplayPolicy) -> bool {
+    match policy {
+        .Never => false,
+        .ReadOnly | .Idempotent | .Tokenized => true,
+    }
+}
+
 /// Default initial backoff ceiling in milliseconds for retryable AWS requests.
 pub const DEFAULT_BASE_DELAY_MS: u64 = 100
 

@@ -1,16 +1,5 @@
 namespace dynamodb
 
-/// One AWS JSON request. Unread keys are returned alongside successful reads.
-pub shareable service BatchClient {
-    fn batch_get_item(input: BatchGetItemInput) -> BatchGetItemOutput fails { aws.Error }
-}
-
-pub layer BatchLive(): BatchClient needs { aws.Transport } {
-    fn batch_get_item(input: BatchGetItemInput) -> BatchGetItemOutput fails { aws.Error } {
-        exec_batch_get_item(input)?
-    }
-}
-
 /// Retry only keys explicitly reported as unprocessed. Preserve the caller's
 /// projection and consistency even if the response omits those options.
 priv fn pending_reads(sent: Map<str, KeysAndAttributes>, pending: Map<str, KeysAndAttributes>)
@@ -38,12 +27,12 @@ priv fn pending_reads(sent: Map<str, KeysAndAttributes>, pending: Map<str, KeysA
 /// Read one batch with bounded partial-result retries. On exhaustion or
 /// cancellation during backoff, inspect the remaining unprocessed_keys.
 pub fn batch_get_all(input: BatchGetItemInput, policy: aws.RetryPolicy) -> BatchGetItemOutput
-    needs { BatchClient, std.sys.Clock, std.sys.Random } fails { aws.Error } {
+    needs { Client, std.sys.Clock, std.sys.Random } fails { aws.Error } {
     if policy.max_attempts == 0 { fail aws.Error.Config { detail: "zero batch attempts" } }
     let request = input.clone()
     let result = BatchGetItemOutput {}
     loop (attempt: u64 = 0) {
-        let page = BatchClient.batch_get_item(request)?
+        let page = Client.batch_get_item(request)?
         for capacity in page.consumed_capacity { result.consumed_capacity.push(capacity.clone()) }
         page.responses.for_each { table, items =>
             let rows = result.responses.remove(table) ?? []
@@ -86,12 +75,12 @@ priv fn check_pending_writes(sent: Map<str, Vec<WriteRequest>>, pending: Map<str
 /// Retry only explicit UnprocessedItems with bounded jitter. Never replay an
 /// ambiguous write after a lost response. Inspect unprocessed_items on return.
 pub fn batch_write_all(input: BatchWriteItemInput, policy: aws.RetryPolicy) -> BatchWriteItemOutput
-    needs { ExtendedClient, std.sys.Clock, std.sys.Random } fails { aws.Error } {
+    needs { Client, std.sys.Clock, std.sys.Random } fails { aws.Error } {
     if policy.max_attempts == 0 { fail aws.Error.Config { detail: "zero batch attempts" } }
     let request = input.clone()
     let result = BatchWriteItemOutput {}
     loop (attempt: u64 = 0) {
-        let page = ExtendedClient.batch_write_item(request)?
+        let page = Client.batch_write_item(request)?
         for capacity in page.consumed_capacity { result.consumed_capacity.push(capacity.clone()) }
         if page.unprocessed_items.len() == 0 { return result }
         check_pending_writes(request.request_items, page.unprocessed_items)?

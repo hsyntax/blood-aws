@@ -5,60 +5,68 @@ namespace aws.runtime
 priv struct ReplayCase { operation: str, safe: bool }
 
 priv fn submit_operation(operation: str)
-    needs { ec2.Client, lambda.Client, s3.Client, s3.ExtendedClient, s3.Multipart,
-            dynamodb.Client, dynamodb.ExtendedClient, dynamodb.BatchClient, sts.Client } fails { aws.Error } {
+    needs { ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client } fails { aws.Error } {
     match operation {
         "launch" | "tokenized" => {
             let token: Option<str> = if operation == "tokenized" { .Some("a+b") } else { .None }
             let _ = ec2.Client.run_instances(ec2.RunInstancesInput { launch_template_id: "lt-abc", client_token: token })?
         },
+        "DescribeInstances" => {
+            let _ = ec2.Client.describe_instances(ec2.DescribeInstancesInput {})?
+        },
+        "TerminateInstances" => {
+            let _ = ec2.Client.terminate_instances(ec2.TerminateInstancesInput { instance_ids: ["i-abc"] })?
+        },
+        "ListFunctions" => {
+            let _ = lambda.Client.list_functions(lambda.ListFunctionsInput {})?
+        },
         "HeadObject" => {
-            let _ = s3.ExtendedClient.head_object(s3.HeadObjectInput { bucket: "bkt", key: "key" })?
+            let _ = s3.Client.head_object(s3.HeadObjectInput { bucket: "bkt", key: "key" })?
         },
         "CopyObject" => {
-            let _ = s3.ExtendedClient.copy_object(s3.CopyObjectInput {
+            let _ = s3.Client.copy_object(s3.CopyObjectInput {
                 bucket: "bkt", key: "key", copy_source: s3.CopySource { bucket: "src", key: "obj" },
             })?
         },
         "ListObjectVersions" => {
-            let _ = s3.ExtendedClient.list_object_versions(s3.ListObjectVersionsInput { bucket: "bkt" })?
+            let _ = s3.Client.list_object_versions(s3.ListObjectVersionsInput { bucket: "bkt" })?
         },
         "CreateMultipartUpload" => {
-            let _ = s3.Multipart.create_multipart_upload(s3.CreateMultipartUploadInput { bucket: "bkt", key: "key" })?
+            let _ = s3.Client.create_multipart_upload(s3.CreateMultipartUploadInput { bucket: "bkt", key: "key" })?
         },
         "UploadPart" => {
-            let _ = s3.Multipart.upload_part(s3.UploadPartInput {
+            let _ = s3.Client.upload_part(s3.UploadPartInput {
                 bucket: "bkt", key: "key", upload_id: "id+/", part_number: 7, body: [0, 255, 1],
             })?
         },
         "UploadPartCopy" => {
-            let _ = s3.Multipart.upload_part_copy(s3.UploadPartCopyInput {
+            let _ = s3.Client.upload_part_copy(s3.UploadPartCopyInput {
                 bucket: "bkt", key: "key", upload_id: "id+/", part_number: 7,
                 copy_source: s3.CopySource { bucket: "src", key: "obj" },
             })?
         },
         "CompleteMultipartUpload" => {
-            let _ = s3.Multipart.complete_multipart_upload(s3.CompleteMultipartUploadInput {
+            let _ = s3.Client.complete_multipart_upload(s3.CompleteMultipartUploadInput {
                 bucket: "bkt", key: "key", upload_id: "id+/", parts: [s3.CompletedPart { part_number: 1, etag: "etag" }],
             })?
         },
         "AbortMultipartUpload" => {
-            let _ = s3.Multipart.abort_multipart_upload(s3.AbortMultipartUploadInput {
+            let _ = s3.Client.abort_multipart_upload(s3.AbortMultipartUploadInput {
                 bucket: "bkt", key: "key", upload_id: "id+/",
             })?
         },
         "ListParts" => {
-            let _ = s3.Multipart.list_parts(s3.ListPartsInput { bucket: "bkt", key: "key", upload_id: "id+/" })?
+            let _ = s3.Client.list_parts(s3.ListPartsInput { bucket: "bkt", key: "key", upload_id: "id+/" })?
         },
         "ListMultipartUploads" => {
-            let _ = s3.Multipart.list_multipart_uploads(s3.ListMultipartUploadsInput { bucket: "bkt" })?
+            let _ = s3.Client.list_multipart_uploads(s3.ListMultipartUploadsInput { bucket: "bkt" })?
         },
         "BatchGetItem" => {
             let key: Map<str, dynamodb.AttributeValue> = Map.new()
             key.insert("pk", .S("key"))
             let items: Map<str, dynamodb.KeysAndAttributes> = Map.new()
             items.insert("demo", dynamodb.KeysAndAttributes { keys: [key] })
-            let _ = dynamodb.BatchClient.batch_get_item(dynamodb.BatchGetItemInput { request_items: items })?
+            let _ = dynamodb.Client.batch_get_item(dynamodb.BatchGetItemInput { request_items: items })?
         },
         "GetCallerIdentity" => {
             let _ = sts.Client.get_caller_identity(sts.GetCallerIdentityInput {})?
@@ -81,6 +89,9 @@ priv fn successful_reply(operation: str) -> aws.Response {
     if core_operations().contains(operation) { return core_reply(operation) }
     let body = match operation {
         "launch" | "tokenized" => "<RunInstancesResponse><instancesSet><item><instanceId>i-abc</instanceId></item></instancesSet></RunInstancesResponse>",
+        "DescribeInstances" => "<DescribeInstancesResponse/>",
+        "TerminateInstances" => "<TerminateInstancesResponse/>",
+        "ListFunctions" => r#"{"Functions":[]}"#,
         "BatchGetItem" => "{}",
         "GetCallerIdentity" => "<GetCallerIdentityResponse><GetCallerIdentityResult><Account>a</Account><Arn>b</Arn><UserId>c</UserId></GetCallerIdentityResult></GetCallerIdentityResponse>",
         "ListParts" => "<ListPartsResult><IsTruncated>false</IsTruncated></ListPartsResult>",
@@ -101,8 +112,7 @@ priv fn successful_reply(operation: str) -> aws.Response {
 }
 
 priv fn replay_operation(m: ReplayCase, events: Vec<str>, last: str) -> str
-    needs { Recorded, ec2.Client, lambda.Client, s3.Client, s3.ExtendedClient, s3.Multipart,
-            dynamodb.Client, dynamodb.ExtendedClient, dynamodb.BatchClient, sts.Client } {
+    needs { Recorded, ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client } {
     let result = try submit_operation(m.operation)
     let log = Recorded.log()
     if !log.fault.is_empty() { return log.fault.clone() }
@@ -163,6 +173,9 @@ test "model: idempotency of generated operations and ambiguous writes across all
     for op in ["invoke", "event", "dry run", "launch", "tokenized"] {
         cases.push(ReplayCase { operation: op.clone(), safe: op == "tokenized" || op == "dry run" })
     }
+    for op in ["DescribeInstances", "TerminateInstances", "ListFunctions"] {
+        cases.push(ReplayCase { operation: op.clone(), safe: true })
+    }
     for generated in [s3_replay_cases(), sts_replay_cases(), dynamodb_replay_cases()] {
         assert !generated.is_empty()
         for item in generated { cases.push(item.clone()) }
@@ -177,8 +190,7 @@ test "model: idempotency of generated operations and ambiguous writes across all
         for i in 0..space.states_len() {
             if space.get_cloned(i) is .Some(s) && s.terminal {
                 let fault = provide { Scenario(s.events, successful_reply(op)), Live(scenario_config(3)),
-                    ec2.Live(), lambda.Live(), s3.Live(), s3.ExtendedLive(), s3.MultipartLive(), dynamodb.Live(),
-                    dynamodb.ExtendedLive(), dynamodb.BatchLive(), sts.Live() } {
+                    ec2.Live(), lambda.Live(), s3.Live(), dynamodb.Live(), sts.Live() } {
                     replay_operation(model, s.events, s.events[s.events.len() - 1])
                 }
                 if !fault.is_empty() { std.test.fail_msg("$op: $fault") }
@@ -190,4 +202,27 @@ test "model: idempotency of generated operations and ambiguous writes across all
         }
         assert recovered == safe && lost != safe
     }
+}
+
+test "operation inputs report replay eligibility separately from retry budgets" {
+    let launch = ec2.RunInstancesInput { launch_template_id: "lt-abc" }
+    assert launch.replay_policy() == .Never
+    launch.client_token = .Some("")
+    assert launch.replay_policy() == .Never
+    launch.client_token = .Some("stable")
+    assert launch.replay_policy() == .Tokenized
+    let invoke = lambda.InvokeInput { function_name: "f" }
+    assert invoke.replay_policy() == .Never
+    invoke.invocation_type = .DryRun
+    assert invoke.replay_policy() == .ReadOnly
+    let part = s3.UploadPartInput { bucket: "bkt", key: "k", upload_id: "upload", part_number: 1, body: [1] }
+    assert part.replay_policy() == .Idempotent
+    let item: Map<str, dynamodb.AttributeValue> = Map.new()
+    item.insert("pk", .S("key"))
+    let tx = dynamodb.TransactWriteItemsInput {
+        transact_items: [.Put(dynamodb.TransactPut { table_name: "demo", item })],
+        client_request_token: .Some("stable"),
+    }
+    assert tx.replay_policy() == .Never
+    assert !tx.replay_policy().allows_retry() && part.replay_policy().allows_retry()
 }

@@ -7,8 +7,8 @@ Provide `lambda.Live()` over `aws.Transport`. The SDK supports
 
 ## List functions
 
-Each call fetches one page. Preserve the opaque `next_marker` as `marker`
-for the next call. The client rejects an immediately repeated marker.
+Each call fetches one page. Use `input.next_page(page)?` to preserve the
+marker and page size. The client rejects an immediately repeated marker.
 
 ```blood
 priv fn count_functions() -> u64 needs { lambda.Client } fails { aws.Error } {
@@ -17,8 +17,8 @@ priv fn count_functions() -> u64 needs { lambda.Client } fails { aws.Error } {
     loop {
         let page = lambda.Client.list_functions(input)?
         count += page.functions.len()
-        if page.next_marker.is_none() { return count }
-        input.marker = page.next_marker
+        let .Some(next) = input.next_page(page)? else { return count }
+        input = next
     }
 }
 ```
@@ -26,7 +26,7 @@ priv fn count_functions() -> u64 needs { lambda.Client } fails { aws.Error } {
 ## Invoke a function
 
 Set `function_name` on `lambda.InvokeInput`. Supply the payload as bytes and
-optionally set `qualifier` or request a log tail.
+optionally set `qualifier` or request a log tail with `log_type: .Some(.Tail)`.
 
 | `invocation_type` | Behavior | Automatic retries |
 | --- | --- | --- |

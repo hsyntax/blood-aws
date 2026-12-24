@@ -385,7 +385,7 @@ test "dynamodb.Client PutItem matches AWS Go SDK v2 conditional request JSON and
     }
 }
 
-test "dynamodb.ExtendedClient UpdateItem, DeleteItem, Query, BatchWriteItem, and TransactWriteItems match AWS Go SDK v2" {
+test "dynamodb.Client UpdateItem, DeleteItem, Query, BatchWriteItem, and TransactWriteItems match AWS Go SDK v2" {
     let doc: std.json.Value = provide { std.sys.Host } { interop_read_ddb_fixture()? }
 
     // 1. UpdateItem with ReturnValues ALL_NEW
@@ -402,8 +402,8 @@ test "dynamodb.ExtendedClient UpdateItem, DeleteItem, Query, BatchWriteItem, and
     upd_vals.insert(":inc", .N("1"))
     upd_vals.insert(":cur", .N("2"))
 
-    let upd_out: UpdateItemOutput = provide { InteropDdbTransport(st_upd.share()), ExtendedLive() } {
-        ExtendedClient.update_item(UpdateItemInput {
+    let upd_out: UpdateItemOutput = provide { InteropDdbTransport(st_upd.share()), Live() } {
+        Client.update_item(UpdateItemInput {
             table_name: "example-items",
             key: move upd_key,
             update_expression: .Some("SET Revision = Revision + :inc"),
@@ -431,8 +431,8 @@ test "dynamodb.ExtendedClient UpdateItem, DeleteItem, Query, BatchWriteItem, and
     let del_key: Map<str, AttributeValue> = Map.new()
     del_key.insert("PK", .S("PROJECT#1"))
     del_key.insert("SK", .S("TMP#9"))
-    let _del_out: DeleteItemOutput = provide { InteropDdbTransport(st_del.share()), ExtendedLive() } {
-        ExtendedClient.delete_item(DeleteItemInput {
+    let _del_out: DeleteItemOutput = provide { InteropDdbTransport(st_del.share()), Live() } {
+        Client.delete_item(DeleteItemInput {
             table_name: "example-items",
             key: move del_key,
             condition_expression: .Some("attribute_exists(PK)"),
@@ -461,8 +461,8 @@ test "dynamodb.ExtendedClient UpdateItem, DeleteItem, Query, BatchWriteItem, and
     start_key.insert("PK", .S("PROJECT#0"))
     start_key.insert("SK", .S("TASK#0"))
 
-    let qry_out: QueryOutput = provide { InteropDdbTransport(st_qry.share()), ExtendedLive() } {
-        ExtendedClient.query(QueryInput {
+    let qry_out: QueryOutput = provide { InteropDdbTransport(st_qry.share()), Live() } {
+        Client.query(QueryInput {
             table_name: "example-items",
             index_name: .Some("Work"),
             key_condition_expression: .Some("#w = :w"),
@@ -507,8 +507,8 @@ test "dynamodb.ExtendedClient UpdateItem, DeleteItem, Query, BatchWriteItem, and
         .Delete { key: move bw_del_key },
     ])
 
-    let bw_out: BatchWriteItemOutput = provide { InteropDdbTransport(st_bw.share()), ExtendedLive() } {
-        ExtendedClient.batch_write_item(BatchWriteItemInput {
+    let bw_out: BatchWriteItemOutput = provide { InteropDdbTransport(st_bw.share()), Live() } {
+        Client.batch_write_item(BatchWriteItemInput {
             request_items: move bw_reqs,
         })?
     }
@@ -538,8 +538,8 @@ test "dynamodb.ExtendedClient UpdateItem, DeleteItem, Query, BatchWriteItem, and
     let tx_cc_vals: Map<str, AttributeValue> = Map.new()
     tx_cc_vals.insert(":rev", .N("5"))
 
-    let res_tx: Result<TransactWriteItemsOutput, aws.Error> = provide { InteropDdbTransport(st_tx.share()), ExtendedLive() } {
-        try ExtendedClient.transact_write_items(TransactWriteItemsInput {
+    let res_tx: Result<TransactWriteItemsOutput, aws.Error> = provide { InteropDdbTransport(st_tx.share()), Live() } {
+        try Client.transact_write_items(TransactWriteItemsInput {
             client_request_token: .Some("req-token-001"),
             transact_items: [
                 .Put(TransactPut {
@@ -587,8 +587,8 @@ test "BatchGetItem matches AWS Go SDK v2 and returns partial results" {
     b.insert("PK", .S("b"))
     let tables: Map<str, KeysAndAttributes> = Map.new()
     tables.insert("rows", KeysAndAttributes { keys: [a.clone(), b.clone()], consistent_read: true })
-    let out = provide { InteropDdbTransport(state.share()), BatchLive() } {
-        BatchClient.batch_get_item(BatchGetItemInput { request_items: tables, return_consumed_capacity: .Some(.Total) })?
+    let out = provide { InteropDdbTransport(state.share()), Live() } {
+        Client.batch_get_item(BatchGetItemInput { request_items: tables, return_consumed_capacity: .Some(.Total) })?
     }
     let .Some(sent) = state.with_mutex { st => st.captured.clone() } else {
         std.test.fail_msg("missing request")
@@ -615,8 +615,8 @@ test "Scan matches AWS Go SDK v2 for an empty filtered segment with a binary cur
     names.insert("#n", "Count")
     let values: Map<str, AttributeValue> = Map.new()
     values.insert(":min", .N("10"))
-    let out = provide { InteropDdbTransport(state.share()), ExtendedLive() } {
-        ExtendedClient.scan(ScanInput {
+    let out = provide { InteropDdbTransport(state.share()), Live() } {
+        Client.scan(ScanInput {
             table_name: "rows", consistent_read: true, limit: .Some(2),
             segment: .Some(0), total_segments: .Some(3), exclusive_start_key: .Some(key),
             filter_expression: .Some("#n > :min"), expression_attribute_names: names,
@@ -652,8 +652,8 @@ test "TransactGetItems matches AWS Go SDK v2 and preserves missing item position
     b.insert("PK", .S("b"))
     let names: Map<str, str> = Map.new()
     names.insert("#n", "Count")
-    let out = provide { InteropDdbTransport(state.share()), ExtendedLive() } {
-        ExtendedClient.transact_get_items(TransactGetItemsInput {
+    let out = provide { InteropDdbTransport(state.share()), Live() } {
+        Client.transact_get_items(TransactGetItemsInput {
             transact_items: [
                 TransactGetItem { table_name: "rows", key: a },
                 TransactGetItem {

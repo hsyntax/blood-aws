@@ -2,12 +2,14 @@
 // s3 2006-03-01 / restXml / ListMultipartUploads (GET /{Bucket}?uploads)
 namespace s3
 
+@derive(Eq)
 pub struct MultipartUpload {
     pub key: str
     pub upload_id: str
     pub initiated_ms: u64
 }
 
+@derive(Eq)
 pub struct ListMultipartUploadsInput {
     pub bucket: str
     pub prefix: Option<str> = .None
@@ -17,11 +19,12 @@ pub struct ListMultipartUploadsInput {
     pub expected_bucket_owner: Option<str> = .None
 }
 
+@derive(Eq)
 pub struct ListMultipartUploadsOutput {
-    pub uploads: Vec<MultipartUpload>
+    pub uploads: Vec<MultipartUpload> = []
     pub is_truncated: bool
-    pub next_key_marker: Option<str>
-    pub next_upload_id_marker: Option<str>
+    pub next_key_marker: Option<str> = .None
+    pub next_upload_id_marker: Option<str> = .None
 }
 
 priv fn op_list_multipart_uploads(input: ListMultipartUploadsInput) -> ListMultipartUploadsOutput needs { aws.Transport } fails { aws.Error } {
@@ -47,7 +50,7 @@ priv fn op_list_multipart_uploads(input: ListMultipartUploadsInput) -> ListMulti
     if input.upload_id_marker.is_some() && input.key_marker.is_none() { fail aws.Error.Config { detail: "missing S3 key marker" } }
     let resp = aws.Transport.send(aws.Request {
         service_name: SERVICE_NAME, method: "GET", path: "/${input.bucket}",
-        query, headers, retryable: true, max_response_bytes: DEFAULT_XML_MAX_RESPONSE_BYTES,
+        query, headers, retryable: input.replay_policy().allows_retry(), max_response_bytes: DEFAULT_XML_MAX_RESPONSE_BYTES,
     })?
     rest_status(resp, 200)?
     let doc = rest_document(resp, "ListMultipartUploadsResult", ["Upload"])?
@@ -69,6 +72,20 @@ priv fn op_list_multipart_uploads(input: ListMultipartUploadsInput) -> ListMulti
     }
     rest_cursor(out.is_truncated, input.key_marker, input.upload_id_marker, out.next_key_marker, out.next_upload_id_marker)?
     out
+}
+
+/// Transport replay eligibility for a valid request with unchanged bytes.
+pub fn ListMultipartUploadsInput.replay_policy(_input: ListMultipartUploadsInput) -> aws.ReplayPolicy { .ReadOnly }
+
+/// Classify service errors while retaining codes unknown to this model.
+@derive(Eq, Show)
+pub enum ListMultipartUploadsError {
+    Other(str)
+}
+
+pub fn ListMultipartUploadsError.classify(err: aws.Error) -> Option<ListMultipartUploadsError> {
+    let .Service { code, .. } = err else { return .None }
+    .Some(.Other(code.clone()))
 }
 
 /// Build the next request without performing I/O. Preserves filters and page size.

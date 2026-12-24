@@ -44,8 +44,8 @@ links system libc on Linux.
 ## Code generation
 
 The [Smithy generator](codegen.md) runs in its own workspace. Selected service
-operations become regular Blood types and protocol functions. Handwritten
-layers call them through the same transport used by existing clients.
+operations become regular Blood types and protocol functions. One generated
+`Client` and `Live()` layer per service use the same transport as EC2 and Lambda.
 The compiler can build consumers from the SDK packages alone.
 
 ## Adding a service

@@ -316,13 +316,13 @@ test "s3.Client ListObjectsV2, DeleteObject, and DeleteObjects match AWS Go SDK 
         std.test.fail_msg("missing decoded objects array")
         return
     }
-    assert out_list.objects.len() == want_objs.len()
+    assert out_list.contents.len() == want_objs.len()
     for i in 0..want_objs.len() {
         let w: std.json.Value = want_objs.get(i)
-        assert out_list.objects[i].key == interop_json_str(w, "key")?
-        assert out_list.objects[i].size == interop_json_u64(w, "size")?
-        assert out_list.objects[i].last_modified_ms == interop_json_u64(w, "last_modified_ms")?
-        assert out_list.objects[i].etag == .Some(interop_json_str(w, "etag")?)
+        assert out_list.contents[i].key == interop_json_str(w, "key")?
+        assert out_list.contents[i].size == interop_json_u64(w, "size")?
+        assert out_list.contents[i].last_modified_ms == interop_json_u64(w, "last_modified_ms")?
+        assert out_list.contents[i].etag == .Some(interop_json_str(w, "etag")?)
     }
 
     // 2. DeleteObject 204
@@ -345,7 +345,7 @@ test "s3.Client ListObjectsV2, DeleteObject, and DeleteObjects match AWS Go SDK 
     let signed_del: aws.SignedRequest = interop_sign_captured(c_del, sent_del.clone())?
     assert sent_del.method == interop_json_str(req_del, "method")?
     assert signed_del.target == interop_json_str(req_del, "escaped_path")?
-    assert out_del.delete_marker == interop_json_bool(dec_del, "delete_marker")?
+    assert out_del.delete_marker == .Some(interop_json_bool(dec_del, "delete_marker")?)
     assert out_del.version_id == .Some(interop_json_str(dec_del, "version_id")?)
 
     // 3. DeleteObjects batch delete with partial per-key errors
@@ -395,8 +395,8 @@ test "generated S3 HeadObject matches AWS Go SDK v2 versioned request and metada
     let .Some(dec) = c.get_view("decoded") else { std.test.fail_msg("missing decoded"); return }
     let state = Shared.new_mutex(InteropTransportState { response: interop_wire_response(c)? })
     defer Shared.release_mutex(move state)
-    let out = provide { InteropS3Transport(state.share()), ExtendedLive() } {
-        ExtendedClient.head_object(HeadObjectInput {
+    let out = provide { InteropS3Transport(state.share()), Live() } {
+        Client.head_object(HeadObjectInput {
             bucket: "example-bucket", key: "projects/sample 1.txt", version_id: .Some("v+3"),
         })?
     }

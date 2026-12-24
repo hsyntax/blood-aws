@@ -26,6 +26,12 @@ grep -q "$cases needs regeneration" report
 grep -q '// changed' "$cases"
 "$generator" s3
 "$generator" --check
+file=aws/dynamodb/generated/client.blood
+echo '// changed' >>"$file"
+expect_failure --check dynamodb
+grep -q "$file needs regeneration" report
+"$generator" dynamodb
+"$generator" --check
 file=aws/sts/generated/get_caller_identity.blood
 echo '// changed' >>"$file"
 expect_failure --check

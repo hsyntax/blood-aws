@@ -16,9 +16,9 @@ priv fn emit_sts(shapes: std.json.Value, op: Operation) -> str fails { Invalid }
     }
     let name = op.name
     let method = snake(name)
-    let out = "/// Input for $name. The active credentials identify the caller.\n@derive(Copy)\npub struct ${name}Input {}\n\n"
+    let out = "/// Input for $name. The active credentials identify the caller.\n@derive(Copy, Eq, Show)\npub struct ${name}Input {}\n\n"
     out.push("@derive(Eq, Show)\npub struct ${name}Output {\n$fields}\n\n")
-    out.push("priv fn op_$method(_input: ${name}Input) -> ${name}Output needs { aws.Transport } fails { aws.Error } {\n")
-    out.push("    let values = query(\"$name\", \"${op.version}\")?\n    ${name}Output {\n$decode    }\n}\n")
+    out.push("priv fn op_$method(input: ${name}Input) -> ${name}Output needs { aws.Transport } fails { aws.Error } {\n")
+    out.push("    let values = query(\"$name\", \"${op.version}\", input.replay_policy())?\n    ${name}Output {\n$decode    }\n}\n")
     out
 }

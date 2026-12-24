@@ -132,9 +132,9 @@ priv fn emit_dynamodb(shapes: std.json.Value, op: Operation) -> str fails { Inva
     out.push(ddb_structure(shapes, "com.amazonaws.dynamodb#KeysAndAttributes", true, true)?)
     out.push(ddb_structure(shapes, op.input, true, false)?)
     out.push(ddb_structure(shapes, op.output, false, true)?)
-    out.push("priv fn exec_${suffix}(input: ${name}Input) -> ${name}Output needs { aws.Transport } fails { aws.Error } {\n")
+    out.push("priv fn op_${suffix}(input: ${name}Input) -> ${name}Output needs { aws.Transport } fails { aws.Error } {\n")
     out.push("    let w = std.json.Writer.new()\n    write_${suffix}_input(mut w, input)?\n")
     out.push("    let body = std.bytes.Bytes.into_vec(move std.json.Writer.finish_bytes(move w))\n")
-    out.push("    let doc = send_operation(\"$name\", move body, true)?\n    decode_${suffix}_output(doc)?\n}\n")
+    out.push("    let doc = send_operation(\"$name\", move body, input.replay_policy())?\n    decode_${suffix}_output(doc)?\n}\n")
     out
 }

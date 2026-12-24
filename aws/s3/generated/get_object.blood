@@ -44,7 +44,7 @@ priv fn op_get_object(input: GetObjectInput) -> GetObjectOutput needs { aws.Tran
     }
     let resp = aws.Transport.send(aws.Request {
         service_name: SERVICE_NAME, method: "GET", path: "/${input.bucket}/${input.key}",
-        query, headers, retryable: true, max_response_bytes: get_object_max_response_bytes(input),
+        query, headers, retryable: input.replay_policy().allows_retry(), max_response_bytes: get_object_max_response_bytes(input),
     })?
     if resp.status < 200 || resp.status >= 300 { fail decode_s3_error(resp) }
     let etag = find_unique_header(resp.headers.view_of(), "etag")?
@@ -64,6 +64,9 @@ priv fn op_get_object(input: GetObjectInput) -> GetObjectOutput needs { aws.Tran
         etag,
     }
 }
+
+/// Transport replay eligibility for a valid request with unchanged bytes.
+pub fn GetObjectInput.replay_policy(_input: GetObjectInput) -> aws.ReplayPolicy { .ReadOnly }
 
 /// Classify service errors while retaining codes unknown to this model.
 @derive(Eq, Show)

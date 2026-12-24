@@ -2,6 +2,7 @@
 // s3 2006-03-01 / restXml / CompleteMultipartUpload (POST /{Bucket}/{Key+})
 namespace s3
 
+@derive(Eq)
 pub struct CompleteMultipartUploadInput {
     pub bucket: str
     pub key: str
@@ -12,10 +13,11 @@ pub struct CompleteMultipartUploadInput {
     pub expected_bucket_owner: Option<str> = .None
 }
 
+@derive(Eq)
 pub struct CompleteMultipartUploadOutput {
     pub etag: str
-    pub location: Option<str>
-    pub version_id: Option<str>
+    pub location: Option<str> = .None
+    pub version_id: Option<str> = .None
 }
 
 priv fn op_complete_multipart_upload(input: CompleteMultipartUploadInput) -> CompleteMultipartUploadOutput needs { aws.Transport } fails { aws.Error } {
@@ -36,7 +38,7 @@ priv fn op_complete_multipart_upload(input: CompleteMultipartUploadInput) -> Com
     }
     let resp = aws.Transport.send(aws.Request {
         service_name: SERVICE_NAME, method: "POST", path: "/${input.bucket}/${input.key}",
-        query, headers, body: completion_xml(input.parts, "CompleteMultipartUpload", "Part")?, retryable: false, max_response_bytes: DEFAULT_CONTROL_MAX_RESPONSE_BYTES,
+        query, headers, body: completion_xml(input.parts, "CompleteMultipartUpload", "Part")?, retryable: input.replay_policy().allows_retry(), max_response_bytes: DEFAULT_CONTROL_MAX_RESPONSE_BYTES,
     })?
     rest_status(resp, 200)?
     let doc = rest_document(resp, "CompleteMultipartUploadResult", [])?
@@ -46,4 +48,18 @@ priv fn op_complete_multipart_upload(input: CompleteMultipartUploadInput) -> Com
         version_id: find_unique_header(resp.headers.view_of(), "x-amz-version-id")?,
     }
     out
+}
+
+/// Transport replay eligibility for a valid request with unchanged bytes.
+pub fn CompleteMultipartUploadInput.replay_policy(_input: CompleteMultipartUploadInput) -> aws.ReplayPolicy { .Never }
+
+/// Classify service errors while retaining codes unknown to this model.
+@derive(Eq, Show)
+pub enum CompleteMultipartUploadError {
+    Other(str)
+}
+
+pub fn CompleteMultipartUploadError.classify(err: aws.Error) -> Option<CompleteMultipartUploadError> {
+    let .Service { code, .. } = err else { return .None }
+    .Some(.Other(code.clone()))
 }

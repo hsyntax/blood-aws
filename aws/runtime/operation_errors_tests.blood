@@ -1,0 +1,44 @@
+namespace aws.runtime
+
+test "operation error classifiers preserve service-wide failures even without modeled errors" {
+    let service = aws.Error.Service { status: 403, code: "ExpiredToken", message: "expired" }
+    let transport = aws.Error.Transport { detail: "timeout" }
+    assert sts.GetCallerIdentityError.classify(service) == .Some(.Other("ExpiredToken"))
+    assert s3.UploadPartError.classify(service) == .Some(.Other("ExpiredToken"))
+    assert dynamodb.GetItemError.classify(service) == .Some(.Other("ExpiredToken"))
+    assert ec2.RunInstancesError.classify(service) == .Some(.Other("ExpiredToken"))
+    assert lambda.InvokeError.classify(service) == .Some(.Other("ExpiredToken"))
+    assert sts.GetCallerIdentityError.classify(transport).is_none()
+    assert s3.DeleteObjectError.classify(transport).is_none()
+    assert dynamodb.QueryError.classify(transport).is_none()
+    assert ec2.DescribeInstancesError.classify(transport).is_none()
+    assert lambda.ListFunctionsError.classify(transport).is_none()
+}
+
+test "EC2 classifiers handle dotted Query codes and retain the original service error" {
+    let xml = "<Response><Errors><Error><Code>InvalidInstanceID.NotFound</Code><Message>missing</Message></Error></Errors></Response>"
+    provide { aws.mock.Backend([aws.mock.text(400, xml)]), ec2.Live() } {
+        let result = try ec2.Client.describe_instances(ec2.DescribeInstancesInput { instance_ids: ["i-abc"] })
+        let .Err(err) = result else { std.test.fail_msg("expected EC2 failure"); return }
+        assert ec2.DescribeInstancesError.classify(err) == .Some(.InvalidInstanceIDNotFound)
+        assert ec2.TerminateInstancesError.classify(err) == .Some(.InvalidInstanceIDNotFound)
+        assert err is .Service { status: 400, code: "InvalidInstanceID.NotFound", message: "missing" }
+    }
+    let capacity = aws.Error.Service { status: 500, code: "InsufficientInstanceCapacity", message: "unavailable" }
+    assert ec2.RunInstancesError.classify(capacity) == .Some(.InsufficientInstanceCapacity)
+}
+
+test "Lambda classifiers use normalized REST JSON codes from headers and bodies" {
+    let denied = aws.Response { status: 429,
+        headers: [aws.Header { name: "x-amzn-errortype", value: "TooManyRequestsException:detail" }] }
+    let missing = aws.mock.text(404, r#"{"__type":"lambda#ResourceNotFoundException"}"#)
+    provide { aws.mock.Backend([.Ok(denied), missing]), lambda.Live() } {
+        let list = try lambda.Client.list_functions(lambda.ListFunctionsInput {})
+        let .Err(err) = list else { std.test.fail_msg("expected throttling"); return }
+        assert lambda.ListFunctionsError.classify(err) == .Some(.TooManyRequestsException)
+        let invoke = try lambda.Client.invoke(lambda.InvokeInput { function_name: "missing" })
+        let .Err(problem) = invoke else { std.test.fail_msg("expected missing function"); return }
+        assert lambda.InvokeError.classify(problem) == .Some(.ResourceNotFoundException)
+        assert lambda.ListFunctionsError.classify(problem) == .Some(.Other("ResourceNotFoundException"))
+    }
+}
