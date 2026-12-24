@@ -112,6 +112,9 @@ ship with the SDK, so applications can build without running the generator.
   [typed error classifier and replay policy](docs/client-api.md#errors-and-retries).
   The [retry policy](docs/configuration.md#timeouts-and-retries) limits eligible
   requests to three attempts by default.
+- **Response metadata (checkout).** Use [`aws.Capture` or a diagnostic hook](docs/client-api.md#response-metadata)
+  to read HTTP status, AWS request IDs, S3 extended IDs and server time
+  on successful calls and service errors across all five clients.
 - **Pagination.** All eight paginated operations offer
   [`input.next_page(page)?`](docs/client-api.md#pagination). The helper keeps
   filters and page size, rejects an immediately repeated cursor and returns

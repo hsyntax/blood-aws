@@ -1,0 +1,58 @@
+namespace aws
+
+test "metadata: only request IDs and a valid Date accompany status" {
+    let date = "Sun, 06 Nov 1994 08:49:37 GMT"
+    let response = Response {
+        status: 206,
+        headers: [
+            Header { name: "X-AmZ-ReQuEsT-Id", value: "  S3-id\t" },
+            Header { name: "X-AmZ-Id-2", value: "Ab+/9=" },
+            Header { name: "DATE", value: "\t$date " },
+            Header { name: "x-amz-security-token", value: "secret" },
+            Header { name: "Set-Cookie", value: "secret" },
+            Header { name: "x-amz-meta-request-id", value: "secret" },
+        ],
+        body: std.bytes.of_str("<RequestId>secret</RequestId>"),
+    }
+    assert response.metadata() == ResponseMetadata {
+        status: 206, request_id: .Some("S3-id"), extended_request_id: .Some("Ab+/9="),
+        server_date: .Some(date), server_time: .Some(std.time.Timestamp { ns: 784_111_777_000_000_000 }),
+    }
+    response.headers.clear()
+    assert response.metadata() == ResponseMetadata { status: 206 }
+}
+
+test "metadata: prefer AWS request ID spellings independently of wire order and keep the first occurrence" {
+    let resp = Response { status: 400 }
+    for (name, id) in [("x-amzn-request-id", "third"), ("x-amz-request-id", "second"), ("X-Amzn-RequestId", "first")] {
+        resp.headers.push(Header { name: name.clone(), value: id.clone() })
+        assert resp.metadata().request_id == .Some(id.clone())
+    }
+    resp.headers.push(Header { name: "x-amzn-requestid", value: "duplicate" })
+    assert resp.metadata().request_id == .Some("first")
+}
+
+test "metadata: invalid headers do not leak arbitrary text or replace earlier values" {
+    let long = ""
+    for _ in 0..257 { long.push("x") }
+    for bad in ["", "  ", "two words", "id\r\nheader", "a,b", "é", "id?token=abc", long] {
+        let resp = Response { status: 503, headers: [
+            Header { name: "x-amzn-requestid", value: bad.clone() },
+            Header { name: "x-amz-id-2", value: bad.clone() },
+            Header { name: "x-amz-request-id", value: "ignore" },
+            Header { name: "date", value: "secret" },
+            Header { name: "Date", value: "Thu, 01 Jan 1970 00:00:00 GMT" },
+        ] }
+        assert resp.metadata() == ResponseMetadata { status: 503 }
+    }
+}
+
+test "metadata: HTTP Date validates weekday, civil date, GMT and timestamp range" {
+    assert parse_server_date("Thu, 01 Jan 1970 00:00:00 GMT") == .Some(std.time.Timestamp { ns: 0 })
+    assert parse_server_date("Tue, 29 Feb 2000 00:00:00 GMT") == .Some(std.time.parse_rfc3339("2000-02-29T00:00:00Z")?)
+    for bad in ["Wed, 01 Jan 1970 00:00:00 GMT", "Mon, 29 Feb 2100 00:00:00 GMT",
+                "Thu, 01 Jan 1970 00:00:00 UTC", "Thu, 01 Jan 1970 24:00:00 GMT",
+                "Fri, 31 Dec 9999 23:59:59 GMT", "Thu, 01 Jan 1970 00:00:00 GMT\n"] {
+        assert parse_server_date(bad).is_none()
+    }
+}
