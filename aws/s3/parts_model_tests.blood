@@ -64,8 +64,8 @@ priv fn check_parts_page(marker: u64, more: bool, token: Option<str>, advance: b
     }
     let element = if token is .Some(t) { "<NextPartNumberMarker>$t</NextPartNumberMarker>" } else { "" }
     let body = "<ListPartsResult><IsTruncated>$more</IsTruncated>$element</ListPartsResult>"
-    provide { aws.mock.Backend([aws.mock.text(200, body)]), MultipartLive() } {
-        let result = try Multipart.list_parts(input)
+    provide { aws.mock.Backend([aws.mock.text(200, body)]), Live() } {
+        let result = try Client.list_parts(input)
         let sent = aws.mock.Recorder.requests()
         let query = if marker == 0 { "" } else { "part-number-marker=$marker&" }
         if sent.len() != 1 || sent[0].method != "GET" || !sent[0].retryable ||

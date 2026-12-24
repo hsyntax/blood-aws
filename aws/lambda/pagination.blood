@@ -1,0 +1,14 @@
+namespace lambda
+
+/// Preserve all request options while advancing one page without I/O.
+pub fn ListFunctionsInput.next_page(input: ListFunctionsInput, page: ListFunctionsOutput)
+    -> Option<ListFunctionsInput> fails { aws.Error } {
+    let .Some(marker) = page.next_marker else { return .None }
+    if marker.is_empty() { return .None }
+    if page.next_marker == input.marker {
+        fail aws.Error.InvalidResponse { detail: "repeated Lambda marker" }
+    }
+    let next = input.clone()
+    next.marker = page.next_marker.clone()
+    .Some(move next)
+}

@@ -3,23 +3,29 @@ namespace lambda
 @derive(Copy, Eq, Show)
 pub enum InvocationType { RequestResponse, Event, DryRun }
 
+@derive(Copy, Eq, Show)
+pub enum LogType { None, Tail }
+
+@derive(Eq)
 pub struct InvokeInput {
     pub function_name: str
     pub payload: Vec<u8> = []
     pub qualifier: Option<str> = .None
     pub invocation_type: InvocationType = .RequestResponse
-    pub log_tail: bool = false
+    pub log_type: Option<LogType> = .None
 }
 
 /// A successful HTTP exchange can still carry a function failure. Inspect function_error.
+@derive(Eq)
 pub struct InvokeOutput {
-    pub status: u16
+    pub status_code: u16
     pub payload: Vec<u8>
-    pub function_error: Option<str>
-    pub executed_version: Option<str>
-    pub log_result: Option<str>
+    pub function_error: Option<str> = .None
+    pub executed_version: Option<str> = .None
+    pub log_result: Option<str> = .None
 }
 
+@derive(Eq)
 pub struct ListFunctionsInput {
     pub marker: Option<str> = .None
     pub max_items: Option<u64> = .None
@@ -27,16 +33,23 @@ pub struct ListFunctionsInput {
 
 @derive(Eq, Show)
 pub struct Function {
-    pub name: str
-    pub arn: str
-    pub version: Option<str>
-    pub runtime: Option<str>
+    pub function_name: str
+    pub function_arn: str
+    pub version: Option<str> = .None
+    pub runtime: Option<str> = .None
 }
 
+@derive(Eq)
 pub struct ListFunctionsOutput {
-    pub functions: Vec<Function>
-    pub next_marker: Option<str>
+    pub functions: Vec<Function> = []
+    pub next_marker: Option<str> = .None
 }
+
+pub fn InvokeInput.replay_policy(input: InvokeInput) -> aws.ReplayPolicy {
+    if input.invocation_type == .DryRun { .ReadOnly } else { .Never }
+}
+
+pub fn ListFunctionsInput.replay_policy(_input: ListFunctionsInput) -> aws.ReplayPolicy { .ReadOnly }
 
 pub shareable service Client {
     fn invoke(input: InvokeInput) -> InvokeOutput fails { aws.Error }
@@ -73,13 +86,15 @@ priv fn decode_page(resp: aws.Response) -> ListFunctionsOutput fails { aws.Error
     for i in 0..items.len() {
         let item = items.get(i)
         functions.push(Function {
-            name: field(item, "FunctionName")? ?? fail aws.Error.InvalidResponse { detail: "missing FunctionName" },
-            arn: field(item, "FunctionArn")? ?? fail aws.Error.InvalidResponse { detail: "missing FunctionArn" },
+            function_name: field(item, "FunctionName")? ?? fail aws.Error.InvalidResponse { detail: "missing FunctionName" },
+            function_arn: field(item, "FunctionArn")? ?? fail aws.Error.InvalidResponse { detail: "missing FunctionArn" },
             version: field(item, "Version")?,
             runtime: field(item, "Runtime")?,
         })
     }
-    ListFunctionsOutput { functions, next_marker: field(doc, "NextMarker")? }
+    let next_marker = field(doc, "NextMarker")?
+    if next_marker == .Some("") { next_marker = .None }
+    ListFunctionsOutput { functions, next_marker }
 }
 
 pub layer Live(): Client needs { aws.Transport } {
@@ -97,16 +112,19 @@ pub layer Live(): Client needs { aws.Transport } {
             aws.Header { name: "content-type", value: "application/json" },
             aws.Header { name: "x-amz-invocation-type", value: kind },
         ]
-        if input.log_tail { headers.push(aws.Header { name: "x-amz-log-type", value: "Tail" }) }
+        if input.log_type is .Some(log_type) {
+            let value = match log_type { .None => "None", .Tail => "Tail" }
+            headers.push(aws.Header { name: "x-amz-log-type", value })
+        }
         let query: Vec<aws.Header> = []
         if input.qualifier is .Some(q) { query.push(aws.Header { name: "Qualifier", value: q.clone() }) }
         let resp = aws.Transport.send(aws.Request {
             service_name: "lambda", method: "POST", path: "/2015-03-31/functions/$name/invocations",
-            query, headers, body: input.payload.clone(), retryable: input.invocation_type == .DryRun,
+            query, headers, body: input.payload.clone(), retryable: input.replay_policy().allows_retry(),
         })?
         if resp.status < 200 || resp.status >= 300 { fail service_error(resp) }
         InvokeOutput {
-            status: resp.status,
+            status_code: resp.status,
             function_error: aws.header_value(resp.headers.view_of(), "x-amz-function-error"),
             executed_version: aws.header_value(resp.headers.view_of(), "x-amz-executed-version"),
             log_result: aws.header_value(resp.headers.view_of(), "x-amz-log-result"),
@@ -122,7 +140,7 @@ pub layer Live(): Client needs { aws.Transport } {
             query.push(aws.Header { name: "MaxItems", value: "$n" })
         }
         let page = decode_page(aws.Transport.send(aws.Request {
-            service_name: "lambda", method: "GET", path: "/2015-03-31/functions/", query, retryable: true,
+            service_name: "lambda", method: "GET", path: "/2015-03-31/functions/", query, retryable: input.replay_policy().allows_retry(),
         })?)?
         if page.next_marker.is_some() && page.next_marker == input.marker {
             fail aws.Error.InvalidResponse { detail: "repeated Lambda marker" }

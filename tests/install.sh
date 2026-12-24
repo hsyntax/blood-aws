@@ -54,14 +54,20 @@ MANIFEST
 namespace consumer
 
 priv fn example() needs { aws.Transport } fails { aws.Error } {
-    provide { lambda.Live(), s3.ExtendedLive(), sts.Live(), dynamodb.BatchLive() } {
-        let _ = s3.ExtendedClient.head_object(s3.HeadObjectInput { bucket: "sample", key: "key" })?
+    provide { lambda.Live(), s3.Live(), sts.Live(), dynamodb.Live() } {
+        let _ = s3.Client.head_object(s3.HeadObjectInput { bucket: "sample", key: "key" })?
+        let _ = s3.Client.list_objects_v2(s3.ListObjectsV2Input { bucket: "sample" })?
+        let parts = s3.ListPartsInput { bucket: "sample", key: "key", upload_id: "upload" }
+        let page = s3.Client.list_parts(parts)?
+        assert parts.next_page(page)?.is_none()
         let _ = sts.Client.get_caller_identity(sts.GetCallerIdentityInput {})?
         let tables: Map<str, dynamodb.KeysAndAttributes> = Map.new()
         let key: Map<str, dynamodb.AttributeValue> = Map.new()
         key.insert("id", .S("sample"))
+        let _ = dynamodb.Client.get_item(dynamodb.GetItemInput { table_name: "items", key: key.clone() })?
+        let _ = dynamodb.Client.scan(dynamodb.ScanInput { table_name: "items", limit: .Some(1) })?
         tables.insert("items", dynamodb.KeysAndAttributes { keys: [key] })
-        let _ = dynamodb.BatchClient.batch_get_item(dynamodb.BatchGetItemInput { request_items: tables })?
+        let _ = dynamodb.Client.batch_get_item(dynamodb.BatchGetItemInput { request_items: tables })?
         let _ = lambda.Client.list_functions(lambda.ListFunctionsInput {})?
     }
 }
@@ -71,7 +77,11 @@ APP
 pub fn main() fails { aws.Error } {
     provide { aws.mock.Backend([
         aws.mock.text(200, ""),
+        aws.mock.text(200, "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>"),
+        aws.mock.text(200, "<ListPartsResult><IsTruncated>false</IsTruncated></ListPartsResult>"),
         aws.mock.text(200, "<GetCallerIdentityResponse><GetCallerIdentityResult><Account>123456789012</Account><Arn>arn</Arn><UserId>id</UserId></GetCallerIdentityResult></GetCallerIdentityResponse>"),
+        aws.mock.text(200, "{}"),
+        aws.mock.text(200, "{}"),
         aws.mock.text(200, "{}"),
         aws.mock.text(200, r#"{"Functions":[]}"#),
     ]) } { example()? }

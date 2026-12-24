@@ -63,13 +63,16 @@ priv fn decode_batch_get_item_output(doc: std.json.Value) -> BatchGetItemOutput 
     }
 }
 
-priv fn exec_batch_get_item(input: BatchGetItemInput) -> BatchGetItemOutput needs { aws.Transport } fails { aws.Error } {
+priv fn op_batch_get_item(input: BatchGetItemInput) -> BatchGetItemOutput needs { aws.Transport } fails { aws.Error } {
     let w = std.json.Writer.new()
     write_batch_get_item_input(mut w, input)?
     let body = std.bytes.Bytes.into_vec(move std.json.Writer.finish_bytes(move w))
-    let doc = send_operation("BatchGetItem", move body, true)?
+    let doc = send_operation("BatchGetItem", move body, input.replay_policy())?
     decode_batch_get_item_output(doc)?
 }
+
+/// Transport replay eligibility for a valid request with unchanged bytes.
+pub fn BatchGetItemInput.replay_policy(_input: BatchGetItemInput) -> aws.ReplayPolicy { .ReadOnly }
 
 /// Classify service errors while retaining codes unknown to this model.
 @derive(Eq, Show)

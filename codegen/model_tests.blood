@@ -46,3 +46,10 @@ test "replay oracle uses Smithy traits and conservative overrides independently 
     op.name = "UploadPart"
     assert replay_safe(op, empty)
 }
+
+test "transport replay policies require review and distinguish copy from buffered upload" {
+    assert (try replay_policy("s3", "NewOperation")) is .Err(Invalid { .. })
+    assert (try replay_policy("another", "UploadPart")) is .Err(Invalid { .. })
+    assert replay_policy("s3", "UploadPart")? == "Idempotent"
+    assert replay_policy("s3", "UploadPartCopy")? == "Never"
+}

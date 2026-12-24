@@ -44,13 +44,13 @@ priv fn read_span(offset: u64, length: u64) -> Vec<u8> needs { UploadSource } fa
 }
 
 priv fn upload_parts(input: Upload, id: str) -> Vec<CompletedPart>
-    needs { UploadSource, Multipart } fails { aws.Error } {
+    needs { Client, UploadSource } fails { aws.Error } {
     let parts: Vec<CompletedPart> = []
     let offset: u64 = 0
     while offset < input.size {
         let length = std.num.min(input.part_size, input.size - offset)
         let number = parts.len() + 1
-        let part = Multipart.upload_part(UploadPartInput {
+        let part = Client.upload_part(UploadPartInput {
             bucket: input.bucket.clone(), key: input.key.clone(), upload_id: id.clone(),
             part_number: number, body: read_span(offset, length)?,
         })?
@@ -65,7 +65,7 @@ priv fn upload_parts(input: Upload, id: str) -> Vec<CompletedPart>
 /// Bounded-memory upload. Small objects use one PutObject. After the multipart
 /// commit begins, never automatically abort or issue another commit.
 pub fn upload(input: Upload) -> PutObjectOutput
-    needs { Client, Multipart, UploadSource } fails { aws.Error, UnfinishedUpload } {
+    needs { Client, UploadSource } fails { aws.Error, UnfinishedUpload } {
     validate_bucket(input.bucket)?
     validate_key(input.key)?
     if input.part_size < 5_242_880 || input.part_size > 5_368_709_120 || input.size > 10000 * input.part_size {
@@ -81,15 +81,15 @@ pub fn upload(input: Upload) -> PutObjectOutput
 }
 
 priv fn multipart_upload(input: Upload) -> PutObjectOutput
-    needs { Multipart, UploadSource } fails { aws.Error, UnfinishedUpload } {
+    needs { Client, UploadSource } fails { aws.Error, UnfinishedUpload } {
     if std.tasks.scope_cancelled() { fail aws.Error.Transport { detail: "upload cancelled" } }
-    let created = Multipart.create_multipart_upload(CreateMultipartUploadInput {
+    let created = Client.create_multipart_upload(CreateMultipartUploadInput {
         bucket: input.bucket.clone(), key: input.key.clone(), content_type: input.content_type.clone(),
     })?
     let id = created.upload_id
     let parts = try { upload_parts(input, id)? } catch {
         cause => {
-            let abort = try Multipart.abort_multipart_upload(AbortMultipartUploadInput {
+            let abort = try Client.abort_multipart_upload(AbortMultipartUploadInput {
                 bucket: input.bucket.clone(), key: input.key.clone(), upload_id: id.clone(),
             })
             if abort is .Err(cleanup) {
@@ -98,7 +98,7 @@ priv fn multipart_upload(input: Upload) -> PutObjectOutput
             fail cause
         },
     }
-    let completed = try Multipart.complete_multipart_upload(CompleteMultipartUploadInput {
+    let completed = try Client.complete_multipart_upload(CompleteMultipartUploadInput {
         bucket: input.bucket.clone(), key: input.key.clone(), upload_id: id.clone(), parts: move parts,
     })
     match completed {
@@ -110,10 +110,10 @@ priv fn multipart_upload(input: Upload) -> PutObjectOutput
 /// Pin a version or ETag before streaming consecutive ranges into the sink.
 /// Backpressure is synchronous. At most one range is in flight.
 pub fn download(input: Download) -> u64
-    needs { Client, ExtendedClient, DownloadSink } fails { aws.Error } {
+    needs { Client, DownloadSink } fails { aws.Error } {
     if input.chunk_size == 0 { fail aws.Error.Config { detail: "zero S3 chunk size" } }
     if std.tasks.scope_cancelled() { fail aws.Error.Transport { detail: "download cancelled" } }
-    let meta = ExtendedClient.head_object(HeadObjectInput {
+    let meta = Client.head_object(HeadObjectInput {
         bucket: input.bucket.clone(), key: input.key.clone(), version_id: input.version_id.clone(),
     })?
     if std.tasks.scope_cancelled() { fail aws.Error.Transport { detail: "download cancelled" } }

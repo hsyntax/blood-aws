@@ -98,7 +98,7 @@ impl verify.Model<InterruptState, str> for InterruptModel {
     }
 }
 
-priv fn run_interrupt(kind: str) -> str needs { Client, ExtendedClient, Multipart, DownloadSink, UploadSource }
+priv fn run_interrupt(kind: str) -> str needs { Client, DownloadSink, UploadSource }
     fails { aws.Error, UnfinishedUpload } {
     try {
         if kind == "download" {
@@ -127,7 +127,7 @@ priv fn check_interrupt(m: InterruptModel, s: InterruptState, stop: u64, expecte
                 CancelTransfer.acknowledge()
             }
         }
-        let (result, actual) = provide { Interrupt(stop, s.outcome == "cleanup failed"), Live(), ExtendedLive(), MultipartLive() } {
+        let (result, actual) = provide { Interrupt(stop, s.outcome == "cleanup failed"), Live() } {
             let result = run_interrupt(m.kind) ?? "unexpected error"
             (result, TransferEvents.events())
         }

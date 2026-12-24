@@ -19,8 +19,8 @@ test "UpdateItem wire encoding, retryable false, and Attributes/ConsumedCapacity
     vals.insert(":max", AttributeValue.n_u64(100))
 
     let st_ref = state.share()
-    let out: UpdateItemOutput = provide { FakeTransport(move st_ref), ExtendedLive() } {
-        ExtendedClient.update_item(UpdateItemInput {
+    let out: UpdateItemOutput = provide { FakeTransport(move st_ref), Live() } {
+        Client.update_item(UpdateItemInput {
             table_name: "users",
             key: move key,
             update_expression: .Some("SET #c = #c + :inc"),
@@ -53,7 +53,7 @@ test "UpdateItem wire encoding, retryable false, and Attributes/ConsumedCapacity
     assert cc.write_capacity_units == .Some(1.0)
 }
 
-test "DeleteItem wire encoding, retryable false, and conditional delete via ExtendedClient.Live" {
+test "DeleteItem wire encoding, retryable false, and conditional delete" {
     let state = new_fake_transport()
     defer Shared.release_mutex(move state)
 
@@ -69,8 +69,8 @@ test "DeleteItem wire encoding, retryable false, and conditional delete via Exte
     vals.insert(":v", AttributeValue.n_u64(3))
 
     let st_ref = state.share()
-    let out: DeleteItemOutput = provide { FakeTransport(move st_ref), ExtendedClient.Live() } {
-        ExtendedClient.delete_item(DeleteItemInput {
+    let out: DeleteItemOutput = provide { FakeTransport(move st_ref), Live() } {
+        Client.delete_item(DeleteItemInput {
             table_name: "docs",
             key: move key,
             condition_expression: .Some("Version = :v"),
@@ -113,8 +113,8 @@ test "Query wire encoding, retryable true, pagination cursor, and index options"
     start_key.insert("SK", .S("item#1"))
 
     let st_ref = state.share()
-    let out: QueryOutput = provide { FakeTransport(move st_ref), ExtendedLive() } {
-        ExtendedClient.query(QueryInput {
+    let out: QueryOutput = provide { FakeTransport(move st_ref), Live() } {
+        Client.query(QueryInput {
             table_name: "items",
             index_name: .Some("gsi-status"),
             key_condition_expression: .Some("PK = :pk"),
@@ -167,8 +167,8 @@ test "Scan wire encoding, retryable true, parallel segments, and COUNT select" {
     vals.insert(":min", AttributeValue.n_u64(5))
 
     let st_ref = state.share()
-    let out: ScanOutput = provide { FakeTransport(move st_ref), ExtendedLive() } {
-        ExtendedClient.scan(ScanInput {
+    let out: ScanOutput = provide { FakeTransport(move st_ref), Live() } {
+        Client.scan(ScanInput {
             table_name: "events",
             filter_expression: .Some("Age >= :min"),
             expression_attribute_values: move vals,
@@ -213,8 +213,8 @@ test "BatchWriteItem wire encoding, retryable false, and UnprocessedItems + Cons
     req_items.insert("tbl-a", [.Put { item: move item1 }])
 
     let st_ref = state.share()
-    let out: BatchWriteItemOutput = provide { FakeTransport(move st_ref), ExtendedLive() } {
-        ExtendedClient.batch_write_item(BatchWriteItemInput {
+    let out: BatchWriteItemOutput = provide { FakeTransport(move st_ref), Live() } {
+        Client.batch_write_item(BatchWriteItemInput {
             request_items: move req_items,
             return_consumed_capacity: .Some(.Total),
             return_item_collection_metrics: .Some(.None),
@@ -262,8 +262,8 @@ test "TransactGetItems wire encoding, retryable true, and positional Responses d
     names.insert("#v", "Val")
 
     let st_ref = state.share()
-    let out: TransactGetItemsOutput = provide { FakeTransport(move st_ref), ExtendedLive() } {
-        ExtendedClient.transact_get_items(TransactGetItemsInput {
+    let out: TransactGetItemsOutput = provide { FakeTransport(move st_ref), Live() } {
+        Client.transact_get_items(TransactGetItemsInput {
             transact_items: [
                 TransactGetItem {
                     table_name: "t1",
@@ -320,8 +320,8 @@ test "TransactWriteItems wire encoding for all 4 action types, ClientRequestToke
     v_upd.insert(":amt", AttributeValue.n_u64(50))
 
     let st_ref = state.share()
-    let out: TransactWriteItemsOutput = provide { FakeTransport(move st_ref), ExtendedLive() } {
-        ExtendedClient.transact_write_items(TransactWriteItemsInput {
+    let out: TransactWriteItemsOutput = provide { FakeTransport(move st_ref), Live() } {
+        Client.transact_write_items(TransactWriteItemsInput {
             transact_items: [
                 .ConditionCheck(ConditionCheck {
                     table_name: "ledger",
@@ -363,28 +363,93 @@ test "TransactWriteItems wire encoding for all 4 action types, ClientRequestToke
     assert out.consumed_capacity[0].write_capacity_units == .Some(6.0)
 }
 
-test "ExtendedClient input validation rejects limits, parallel scan bounds, and batch/transaction caps" {
+test "DynamoDB guard rejects blank conditions before sending any write" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+    let key: Map<str, AttributeValue> = Map.new()
+    key.insert("PK", .S("a"))
+    provide { FakeTransport(state.share()), Live() } {
+        for blank in ["", " \t\n"] {
+            let put = try Client.put_item(PutItemInput {
+                table_name: "rows", item: key.clone(), condition_expression: .Some(blank.clone()),
+            })
+            assert put is .Err(aws.Error.Config { .. })
+            let delete = try Client.delete_item(DeleteItemInput {
+                table_name: "rows", key: key.clone(), condition_expression: .Some(blank.clone()),
+            })
+            assert delete is .Err(aws.Error.Config { .. })
+            let update = try Client.update_item(UpdateItemInput {
+                table_name: "rows", key: key.clone(), update_expression: .Some("REMOVE old"),
+                condition_expression: .Some(blank.clone()),
+            })
+            assert update is .Err(aws.Error.Config { .. })
+
+            let actions: Vec<TransactWriteItem> = [
+                .Put(TransactPut { table_name: "rows", item: key.clone(), condition_expression: .Some(blank.clone()) }),
+                .Delete(TransactDelete { table_name: "rows", key: key.clone(), condition_expression: .Some(blank.clone()) }),
+                .Update(TransactUpdate {
+                    table_name: "rows", key: key.clone(), update_expression: "REMOVE old",
+                    condition_expression: .Some(blank.clone()),
+                }),
+                .ConditionCheck(ConditionCheck { table_name: "rows", key: key.clone(), condition_expression: blank.clone() }),
+            ]
+            for action in actions {
+                let write = try Client.transact_write_items(TransactWriteItemsInput { transact_items: [action.clone()] })
+                assert write is .Err(aws.Error.Config { .. })
+            }
+        }
+    }
+    assert recorded_requests(state).is_empty()
+}
+
+test "DynamoDB guard requires exactly one TransactGetItems response per request" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+    let a: Map<str, AttributeValue> = Map.new()
+    let b: Map<str, AttributeValue> = Map.new()
+    a.insert("PK", .S("a"))
+    b.insert("PK", .S("b"))
+    let input = TransactGetItemsInput { transact_items: [
+        TransactGetItem { table_name: "rows", key: a },
+        TransactGetItem { table_name: "rows", key: b },
+    ] }
+    provide { FakeTransport(state.share()), Live() } {
+        for body in [
+            "{}", r#"{"Responses":null}"#, r#"{"Responses":[]}"#,
+            r#"{"Responses":[{"Item":{"PK":{"S":"b"}}}]}"#, r#"{"Responses":[{},{},{}]}"#,
+        ] {
+            queue_json_response(state, 200, body)
+            let result = try Client.transact_get_items(input)
+            assert result is .Err(aws.Error.InvalidResponse { .. })
+        }
+        queue_json_response(state, 200, r#"{"Responses":[{},{}]}"#)
+        let result = Client.transact_get_items(input)?
+        assert result.responses == [ItemResponse {}, ItemResponse {}]
+    }
+}
+
+test "Client input validation rejects limits, parallel scan bounds, and batch/transaction caps" {
     let state = new_fake_transport()
     defer Shared.release_mutex(move state)
     let st_ref = state.share()
 
-    provide { FakeTransport(move st_ref), ExtendedLive() } {
+    provide { FakeTransport(move st_ref), Live() } {
         // Query limit == 0
-        let r_qlim: Result<QueryOutput, aws.Error> = try ExtendedClient.query(QueryInput {
+        let r_qlim: Result<QueryOutput, aws.Error> = try Client.query(QueryInput {
             table_name: "t",
             limit: .Some(0),
         })
         assert r_qlim is .Err(aws.Error.Config { .. })
 
         // Scan mismatched segment / total_segments
-        let r_seg1: Result<ScanOutput, aws.Error> = try ExtendedClient.scan(ScanInput {
+        let r_seg1: Result<ScanOutput, aws.Error> = try Client.scan(ScanInput {
             table_name: "t",
             segment: .Some(0),
         })
         assert r_seg1 is .Err(aws.Error.Config { .. })
 
         // Scan segment >= total_segments
-        let r_seg2: Result<ScanOutput, aws.Error> = try ExtendedClient.scan(ScanInput {
+        let r_seg2: Result<ScanOutput, aws.Error> = try Client.scan(ScanInput {
             table_name: "t",
             segment: .Some(4),
             total_segments: .Some(4),
@@ -392,7 +457,7 @@ test "ExtendedClient input validation rejects limits, parallel scan bounds, and 
         assert r_seg2 is .Err(aws.Error.Config { .. })
 
         // BatchWriteItem empty map
-        let r_bw_empty: Result<BatchWriteItemOutput, aws.Error> = try ExtendedClient.batch_write_item(
+        let r_bw_empty: Result<BatchWriteItemOutput, aws.Error> = try Client.batch_write_item(
             BatchWriteItemInput { request_items: Map.new() },
         )
         assert r_bw_empty is .Err(aws.Error.Config { .. })
@@ -406,19 +471,19 @@ test "ExtendedClient input validation rejects limits, parallel scan bounds, and 
         }
         let big_map: Map<str, Vec<WriteRequest>> = Map.new()
         big_map.insert("t", move big_wrs)
-        let r_bw_cap: Result<BatchWriteItemOutput, aws.Error> = try ExtendedClient.batch_write_item(
+        let r_bw_cap: Result<BatchWriteItemOutput, aws.Error> = try Client.batch_write_item(
             BatchWriteItemInput { request_items: move big_map },
         )
         assert r_bw_cap is .Err(aws.Error.Config { .. })
 
         // TransactGetItems empty
-        let r_tg_empty: Result<TransactGetItemsOutput, aws.Error> = try ExtendedClient.transact_get_items(
+        let r_tg_empty: Result<TransactGetItemsOutput, aws.Error> = try Client.transact_get_items(
             TransactGetItemsInput { transact_items: [] },
         )
         assert r_tg_empty is .Err(aws.Error.Config { .. })
 
         // TransactWriteItems empty
-        let r_tw_empty: Result<TransactWriteItemsOutput, aws.Error> = try ExtendedClient.transact_write_items(
+        let r_tw_empty: Result<TransactWriteItemsOutput, aws.Error> = try Client.transact_write_items(
             TransactWriteItemsInput { transact_items: [] },
         )
         assert r_tw_empty is .Err(aws.Error.Config { .. })
@@ -426,7 +491,7 @@ test "ExtendedClient input validation rejects limits, parallel scan bounds, and 
         // TransactWriteItems client_request_token > 36 chars
         let k_ok: Map<str, AttributeValue> = Map.new()
         k_ok.insert("PK", .S("a"))
-        let r_tok: Result<TransactWriteItemsOutput, aws.Error> = try ExtendedClient.transact_write_items(
+        let r_tok: Result<TransactWriteItemsOutput, aws.Error> = try Client.transact_write_items(
             TransactWriteItemsInput {
                 transact_items: [.Delete(TransactDelete { table_name: "t", key: move k_ok })],
                 client_request_token: .Some("0123456789012345678901234567890123456"),
@@ -437,7 +502,7 @@ test "ExtendedClient input validation rejects limits, parallel scan bounds, and 
         // ConditionCheck with empty condition_expression
         let k_cc: Map<str, AttributeValue> = Map.new()
         k_cc.insert("PK", .S("a"))
-        let r_cc: Result<TransactWriteItemsOutput, aws.Error> = try ExtendedClient.transact_write_items(
+        let r_cc: Result<TransactWriteItemsOutput, aws.Error> = try Client.transact_write_items(
             TransactWriteItemsInput {
                 transact_items: [
                     .ConditionCheck(ConditionCheck {
@@ -453,7 +518,7 @@ test "ExtendedClient input validation rejects limits, parallel scan bounds, and 
         // TransactUpdate with empty update_expression
         let k_up: Map<str, AttributeValue> = Map.new()
         k_up.insert("PK", .S("a"))
-        let r_up: Result<TransactWriteItemsOutput, aws.Error> = try ExtendedClient.transact_write_items(
+        let r_up: Result<TransactWriteItemsOutput, aws.Error> = try Client.transact_write_items(
             TransactWriteItemsInput {
                 transact_items: [
                     .Update(TransactUpdate {
@@ -470,7 +535,7 @@ test "ExtendedClient input validation rejects limits, parallel scan bounds, and 
     assert recorded_requests(state).len() == 0
 }
 
-test "ExtendedClient rejects malformed Query, BatchWriteItem, and TransactGetItems responses" {
+test "Client rejects malformed Query, BatchWriteItem, and TransactGetItems responses" {
     let state = new_fake_transport()
     defer Shared.release_mutex(move state)
 
@@ -479,22 +544,22 @@ test "ExtendedClient rejects malformed Query, BatchWriteItem, and TransactGetIte
     queue_json_response(state, 200, "{\"Responses\":[\"not-an-object\"]}")
 
     let st_ref = state.share()
-    provide { FakeTransport(move st_ref), ExtendedLive() } {
-        let r1: Result<QueryOutput, aws.Error> = try ExtendedClient.query(QueryInput { table_name: "t" })
+    provide { FakeTransport(move st_ref), Live() } {
+        let r1: Result<QueryOutput, aws.Error> = try Client.query(QueryInput { table_name: "t" })
         assert r1 is .Err(aws.Error.InvalidResponse { .. })
 
         let k_bw: Map<str, AttributeValue> = Map.new()
         k_bw.insert("PK", .S("a"))
         let bw_map: Map<str, Vec<WriteRequest>> = Map.new()
         bw_map.insert("t", [.Delete { key: move k_bw }])
-        let r2: Result<BatchWriteItemOutput, aws.Error> = try ExtendedClient.batch_write_item(
+        let r2: Result<BatchWriteItemOutput, aws.Error> = try Client.batch_write_item(
             BatchWriteItemInput { request_items: move bw_map },
         )
         assert r2 is .Err(aws.Error.InvalidResponse { .. })
 
         let k_tg: Map<str, AttributeValue> = Map.new()
         k_tg.insert("PK", .S("a"))
-        let r3: Result<TransactGetItemsOutput, aws.Error> = try ExtendedClient.transact_get_items(
+        let r3: Result<TransactGetItemsOutput, aws.Error> = try Client.transact_get_items(
             TransactGetItemsInput {
                 transact_items: [TransactGetItem { table_name: "t", key: move k_tg }],
             },
@@ -775,9 +840,9 @@ test "property: paginated Scan and Query reconstruct full table losslessly with 
     let pages: u64 = 0
 
     let st_ref = state.share()
-    provide { FakeExtendedTransport(move st_ref), ExtendedLive() } {
+    provide { FakeExtendedTransport(move st_ref), Live() } {
         loop {
-            let out: ScanOutput = ExtendedClient.scan(ScanInput {
+            let out: ScanOutput = Client.scan(ScanInput {
                 table_name: "items",
                 limit: .Some(page_size),
                 exclusive_start_key: cursor.clone(),
@@ -823,7 +888,7 @@ test "property: TransactWriteItems atomic commit/rollback matches model and read
     let steps: u64 = t.uint_span(8, 20)
 
     let st_ref = state.share()
-    provide { FakeExtendedTransport(move st_ref), ExtendedLive() } {
+    provide { FakeExtendedTransport(move st_ref), Live() } {
         for _ in 0..steps {
             let check_pk: str = pks[t.pick(5)].clone()
             let want_exists: bool = t.bool()
@@ -848,7 +913,7 @@ test "property: TransactWriteItems atomic commit/rollback matches model and read
                 .Delete(TransactDelete { table_name: "tx-tbl", key: move del_key })
             }
 
-            let res: Result<TransactWriteItemsOutput, aws.Error> = try ExtendedClient.transact_write_items(
+            let res: Result<TransactWriteItemsOutput, aws.Error> = try Client.transact_write_items(
                 TransactWriteItemsInput {
                     transact_items: [
                         .ConditionCheck(ConditionCheck {
@@ -882,7 +947,7 @@ test "property: TransactWriteItems atomic commit/rollback matches model and read
                 gk.insert("PK", .S(pks[i].clone()))
                 gets.push(TransactGetItem { table_name: "tx-tbl", key: move gk })
             }
-            let got: TransactGetItemsOutput = ExtendedClient.transact_get_items(TransactGetItemsInput {
+            let got: TransactGetItemsOutput = Client.transact_get_items(TransactGetItemsInput {
                 transact_items: move gets,
             })?
             assert got.responses.len() == 5

@@ -10,18 +10,18 @@ pub fn run() needs { aws.Transport, std.sys.Stdio } fails { aws.Error } {
 
 /// Only the synthetic loopback harness and mock call this function.
 pub fn conformance() needs { aws.Transport } fails { aws.Error } {
-    provide { s3.Live(), s3.ExtendedLive(), dynamodb.Live(), dynamodb.BatchLive(), ec2.Live(), lambda.Live(), sts.Live() } {
+    provide { s3.Live(), dynamodb.Live(), ec2.Live(), lambda.Live(), sts.Live() } {
         let key: Map<str, dynamodb.AttributeValue> = Map.new()
         key.insert("id", .S("sample"))
         let row = dynamodb.Client.get_item(dynamodb.GetItemInput { table_name: "items", key: key.clone() })?
         assert row.item.is_none()
         let groups: Map<str, dynamodb.KeysAndAttributes> = Map.new()
         groups.insert("items", dynamodb.KeysAndAttributes { keys: [key] })
-        let batch = dynamodb.BatchClient.batch_get_item(dynamodb.BatchGetItemInput { request_items: groups })?
+        let batch = dynamodb.Client.batch_get_item(dynamodb.BatchGetItemInput { request_items: groups })?
         assert batch.responses.len() == 1 && batch.unprocessed_keys.len() == 0
         let identity = sts.Client.get_caller_identity(sts.GetCallerIdentityInput {})?
         assert identity.account == "123456789012"
-        let head = s3.ExtendedClient.head_object(s3.HeadObjectInput { bucket: "bucket", key: "a", version_id: .Some("a+b") })?
+        let head = s3.Client.head_object(s3.HeadObjectInput { bucket: "bucket", key: "a", version_id: .Some("a+b") })?
         assert head.content_length == .Some(5) && head.etag == .Some("v1")
         let obj = s3.Client.get_object(s3.GetObjectInput { bucket: "bucket", key: "a//../a +%/b" })?
         assert obj.body == std.bytes.of_str("hello")
@@ -29,9 +29,11 @@ pub fn conformance() needs { aws.Transport } fails { aws.Error } {
         assert uploaded.etag == .Some("test")
         let instances = ec2.Client.describe_instances(ec2.DescribeInstancesInput { max_results: .Some(5) })?
         assert instances.instances.is_empty()
-        let first = lambda.Client.list_functions(lambda.ListFunctionsInput { max_items: .Some(1) })?
+        let list = lambda.ListFunctionsInput { max_items: .Some(1) }
+        let first = lambda.Client.list_functions(list)?
         assert first.next_marker == .Some("x/y+z")
-        let next = lambda.Client.list_functions(lambda.ListFunctionsInput { marker: first.next_marker })?
+        let more = list.next_page(first)? ?? fail aws.Error.InvalidResponse { detail: "missing Lambda continuation" }
+        let next = lambda.Client.list_functions(more)?
         assert next.next_marker.is_none()
         let call = try lambda.Client.invoke(lambda.InvokeInput { function_name: "handler", payload: [123, 125] })
         assert call is .Err(aws.Error.Service { status: 503, code: "ServiceException", .. })
@@ -77,7 +79,7 @@ pub fn local() needs { aws.Transport, std.sys.Env, std.sys.Clock, std.sys.Stdio 
 /// Small read-only probes, with no resource creation or function invocation.
 pub fn live() needs { aws.Transport, std.sys.Stdio, std.sys.Env } fails { aws.Error } {
     run()?
-    provide { ec2.Live(), s3.Live(), dynamodb.ExtendedLive(), sts.Live() } {
+    provide { ec2.Live(), s3.Live(), dynamodb.Live(), sts.Live() } {
         let _ = sts.Client.get_caller_identity(sts.GetCallerIdentityInput {})?
         std.sys.Stdio.eprintln("GetCallerIdentity passed")
         let _ = ec2.Client.describe_instances(ec2.DescribeInstancesInput { max_results: .Some(5) })?
@@ -87,7 +89,7 @@ pub fn live() needs { aws.Transport, std.sys.Stdio, std.sys.Env } fails { aws.Er
             std.sys.Stdio.eprintln("ListObjectsV2 passed")
         }
         if std.sys.Env.var("SDK_TEST_TABLE") is .Some(table) {
-            let _ = dynamodb.ExtendedClient.scan(dynamodb.ScanInput {
+            let _ = dynamodb.Client.scan(dynamodb.ScanInput {
                 table_name: table, limit: .Some(1), select: .Some(.Count),
             })?
             std.sys.Stdio.eprintln("Scan passed")

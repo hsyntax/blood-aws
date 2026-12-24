@@ -30,7 +30,7 @@ test "transfer pins the ETag, bounds ranges and detects replacement before writi
     let changed = first.clone()
     changed.headers.push(aws.Header { name: "etag", value: "new" })
     provide { aws.mock.Backend([.Ok(head.clone()), .Ok(first), .Ok(last), .Ok(head), .Ok(changed)]),
-              Live(), ExtendedLive(), VerifyBytes } {
+              Live(), VerifyBytes } {
         let input = Download { bucket: "src", key: "test", chunk_size: 2 }
         assert download(input)? == 3
         assert (try download(input)) is .Err(aws.Error.InvalidResponse { detail: "object changed during download" })
@@ -41,7 +41,7 @@ test "transfer pins the ETag, bounds ranges and detects replacement before writi
     }
 }
 
-priv fn rejected_upload(input: Upload) -> bool needs { Client, Multipart, UploadSource } fails { aws.Error, UnfinishedUpload } {
+priv fn rejected_upload(input: Upload) -> bool needs { Client, UploadSource } fails { aws.Error, UnfinishedUpload } {
     try { let _ = upload(input)?; false } catch {
         aws.Error.Config { .. } => true,
         _ => ?,
@@ -50,7 +50,7 @@ priv fn rejected_upload(input: Upload) -> bool needs { Client, Multipart, Upload
 
 test "single span upload, size validation and short source" {
     let input = Upload { bucket: "dst", key: "test", size: 3 }
-    provide { aws.mock.Backend([aws.mock.text(200, "")]), Live(), MultipartLive(), SampleBytes(false) } {
+    provide { aws.mock.Backend([aws.mock.text(200, "")]), Live(), SampleBytes(false) } {
         let _ = upload(input)?
         let invalid = input.clone()
         invalid.part_size = 1024
@@ -58,7 +58,7 @@ test "single span upload, size validation and short source" {
         let requests = aws.mock.Recorder.requests()
         assert requests.len() == 1 && requests[0].body == [0u8, 1, 2] && !requests[0].retryable
     }
-    provide { aws.mock.Backend([]), Live(), MultipartLive(), SampleBytes(true) } {
+    provide { aws.mock.Backend([]), Live(), SampleBytes(true) } {
         assert rejected_upload(input)?
         assert aws.mock.Recorder.requests().is_empty()
     }
@@ -162,7 +162,7 @@ priv fn upload_fault(cause: aws.Error) -> str {
     }
 }
 
-priv fn replay_upload(s: UploadTrace) -> str needs { Multipart, UploadSource } fails { aws.Error, UnfinishedUpload } {
+priv fn replay_upload(s: UploadTrace) -> str needs { Client, UploadSource } fails { aws.Error, UnfinishedUpload } {
     // Scale parts down to two bytes after the public size guard.
     try {
         let out = multipart_upload(Upload { bucket: "dst", key: "file", size: s.size, part_size: 2 })?
@@ -192,7 +192,7 @@ test "model: multipart cleanup and ambiguous completion" {
         if s.phase == "reject" || s.phase == "single" || s.phase == "multipart" {
             dispatches += 1
             let input = Upload { bucket: "dst", key: "file", size: s.size, part_size: s.part_size }
-            provide { aws.mock.Backend([.Err(aws.Error.Transport { detail: "create" })]), Live(), MultipartLive(),
+            provide { aws.mock.Backend([.Err(aws.Error.Transport { detail: "create" })]), Live(),
                       ScriptedBytes(s.size, 0, "probe") } {
                 let result = try { let _ = upload(input)?; "unexpected success" } catch {
                     aws.Error.Config { .. } => "reject",
@@ -232,7 +232,7 @@ test "model: multipart cleanup and ambiguous completion" {
             script.push(move reply)
         }
         let expected_count = script.len()
-        provide { aws.mock.Backend(move script), ScriptedBytes(s.size, reads, s.fault), MultipartLive() } {
+        provide { aws.mock.Backend(move script), ScriptedBytes(s.size, reads, s.fault), Live() } {
             assert replay_upload(s)? == s.phase
             assert ReadCount.count() == reads
             let requests = aws.mock.Recorder.requests()

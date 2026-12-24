@@ -27,9 +27,16 @@ priv fn wire_page_key(page: u64) -> str {
 }
 
 priv fn check_page(query: bool, page: u64, action: str) -> str fails { aws.Error } {
-    let key = wire_page_key(page)
+    let key = wire_page_key(if action == "repeat" { page - 1 } else { page })
+    let previous: Option<Map<str, AttributeValue>> = if page > 1 {
+        // Build the same physical key in reverse order, independent of the JSON decoder.
+        let attrs: Map<str, AttributeValue> = Map.new()
+        attrs.insert("SK", .N("${page - 1}.50"))
+        attrs.insert("PK", .S("tenant"))
+        .Some(move attrs)
+    } else { .None }
     let cursor = match action {
-        "next" | "filtered" => ",\"LastEvaluatedKey\":$key",
+        "next" | "filtered" | "repeat" => ",\"LastEvaluatedKey\":$key",
         "empty key" => ",\"LastEvaluatedKey\":{}",
         "malformed" => ",\"LastEvaluatedKey\":1",
         _ => "",
@@ -38,24 +45,36 @@ priv fn check_page(query: bool, page: u64, action: str) -> str fails { aws.Error
     let json = "{\"Items\":$items,\"ScannedCount\":1$cursor}"
     let doc = std.json.Value.parse_bytes(std.bytes.of_str(json)) ?? return "bad page fixture"
     let (count, next) = if query {
+        let input = QueryInput {
+            table_name: "rows", limit: .Some(5), filter_expression: .Some("attribute_exists(pk)"),
+            exclusive_start_key: previous.clone(),
+        }
         let out = decode_query_output(doc)?
-        (out.items.len(), out.last_evaluated_key)
+        let encoded: Option<Vec<u8>> = match input.next_page(out)? {
+            .Some(req) => .Some(encode_query_input(req)?),
+            .None => .None,
+        }
+        (out.items.len(), encoded)
     } else {
+        let input = ScanInput {
+            table_name: "rows", limit: .Some(5), filter_expression: .Some("attribute_exists(pk)"),
+            exclusive_start_key: previous.clone(),
+        }
         let out = decode_scan_output(doc)?
-        (out.items.len(), out.last_evaluated_key)
+        let encoded: Option<Vec<u8>> = match input.next_page(out)? {
+            .Some(req) => .Some(encode_scan_input(req)?),
+            .None => .None,
+        }
+        (out.items.len(), encoded)
     }
-    if action == "malformed" { return "invalid cursor accepted" }
+    if action == "malformed" || action == "repeat" { return "invalid cursor accepted" }
     if count != (if action == "filtered" { 0u64 } else { 1u64 }) { return "wrong item count" }
     if action != "next" && action != "filtered" {
         if next.is_some() { return "cursor returned after exhaustion" }
         return ""
     }
-    let bytes = if query {
-        encode_query_input(QueryInput { table_name: "rows", exclusive_start_key: next })?
-    } else {
-        encode_scan_input(ScanInput { table_name: "rows", exclusive_start_key: next })?
-    }
-    let expected = "{\"TableName\":\"rows\",\"ExclusiveStartKey\":$key}"
+    let .Some(bytes) = next else { return "cursor lost" }
+    let expected = "{\"TableName\":\"rows\",\"FilterExpression\":\"attribute_exists(pk)\",\"Limit\":5,\"ExclusiveStartKey\":$key}"
     if bytes != std.bytes.of_str(expected) { return "cursor not preserved" }
     ""
 }
@@ -70,6 +89,7 @@ impl verify.Model<PageState, str> for PageModel {
             .Initial | .Continuation => out.push("fetch"),
             .Fetching => {
                 for reply in ["last", "empty key", "malformed"] { out.push(reply.clone()) }
+                if s.pages > 0 { out.push("repeat") }
                 if s.pages < 2 {
                     out.push("next")
                     out.push("filtered")
@@ -87,13 +107,13 @@ impl verify.Model<PageState, str> for PageModel {
             next.pages += 1
             next.fault = match try check_page(m.query, next.pages, action) {
                 .Ok(detail) => detail.clone(),
-                .Err(.InvalidResponse { .. }) if action == "malformed" => "",
+                .Err(.InvalidResponse { .. }) if action == "malformed" || action == "repeat" => "",
                 .Err(_) => "unexpected codec error",
             }
             next.filtered = s.filtered || action == "filtered"
             next.phase = match action {
                 "next" | "filtered" => .Continuation,
-                "malformed" => .Failed,
+                "malformed" | "repeat" => .Failed,
                 _ => .Exhausted,
             }
         }
@@ -121,4 +141,18 @@ test "model: Query and Scan pagination across empty filtered pages and terminal 
         }
         assert exhausted && failed
     }
+}
+
+test "next_page normalizes caller-supplied empty DynamoDB keys and preserves scan segments" {
+    let query = QueryInput { table_name: "rows" }
+    let scan = ScanInput { table_name: "rows", segment: .Some(1), total_segments: .Some(3) }
+    let key: Map<str, AttributeValue> = Map.new()
+    assert query.next_page(QueryOutput { last_evaluated_key: .Some(key.clone()) })?.is_none()
+    assert scan.next_page(ScanOutput { last_evaluated_key: .Some(key.clone()) })?.is_none()
+    key.insert("PK", .B([0, 255]))
+    let result = scan.next_page(ScanOutput { last_evaluated_key: .Some(key.clone()) })?
+    let .Some(next) = result else { std.test.fail_msg("scan lost binary key"); return }
+    assert next.exclusive_start_key == .Some(key)
+    assert next.segment == scan.segment && next.total_segments == scan.total_segments
+    assert scan.exclusive_start_key.is_none()
 }

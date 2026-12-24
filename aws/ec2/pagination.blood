@@ -1,0 +1,14 @@
+namespace ec2
+
+/// Preserve all filters and request options while advancing one page without I/O.
+pub fn DescribeInstancesInput.next_page(input: DescribeInstancesInput, page: DescribeInstancesOutput)
+    -> Option<DescribeInstancesInput> fails { aws.Error } {
+    let .Some(token) = page.next_token else { return .None }
+    if token.is_empty() { return .None }
+    if page.next_token == input.next_token {
+        fail aws.Error.InvalidResponse { detail: "repeated EC2 page token" }
+    }
+    let next = input.clone()
+    next.next_token = page.next_token.clone()
+    .Some(move next)
+}

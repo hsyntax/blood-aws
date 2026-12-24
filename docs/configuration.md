@@ -38,6 +38,16 @@ have separate timeouts. A blocking provider can overrun the call budget.
 The runtime checks cancellation and the deadline again after credential
 resolution and before handing the request to the backend.
 
+Every operation exposes `input.replay_policy()`. This [policy](../aws/core/retry.blood)
+describes whether the transport can resend exactly the same request.
+
+| Policy | Examples |
+| --- | --- |
+| `.Never` | Conditional writes, transaction writes, ordinary Lambda invocations and multipart completion |
+| `.ReadOnly` | Reads, listings and Lambda DryRun |
+| `.Idempotent` | UploadPart with fixed bytes, upload ID and part number, or EC2 termination |
+| `.Tokenized` | RunInstances with a nonempty client token |
+
 Each attempt resolves credentials and signs afresh. Eligible requests
 retry transient transport failures and HTTP 408, 429, 500, 502, 503 and 504
 with bounded full jitter and numeric `Retry-After`.
@@ -52,6 +62,9 @@ with bounded full jitter and numeric `Retry-After`.
   Reconcile ambiguous writes before issuing another one.
 
 ## Errors
+
+Every operation exposes a [typed error classifier](client-api.md#errors-and-retries).
+The underlying error retains its full status, code and message.
 
 | [`aws.Error`](../aws/core/types.blood) variant | What to check |
 | --- | --- |

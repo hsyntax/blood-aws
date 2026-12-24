@@ -8,7 +8,16 @@
       "protocol": "awsJson1_0",
       "sha256": "a6e190a308307a5ad3f6514771fb25866db4e1755425fd6e3c1a690c364b7ca3",
       "operations": [
-        "BatchGetItem"
+        "BatchGetItem",
+        "BatchWriteItem",
+        "DeleteItem",
+        "GetItem",
+        "PutItem",
+        "Query",
+        "Scan",
+        "TransactGetItems",
+        "TransactWriteItems",
+        "UpdateItem"
       ]
     },
     {
@@ -22,10 +31,15 @@
         "CompleteMultipartUpload",
         "CopyObject",
         "CreateMultipartUpload",
+        "DeleteObject",
+        "DeleteObjects",
+        "GetObject",
         "HeadObject",
         "ListMultipartUploads",
         "ListObjectVersions",
+        "ListObjectsV2",
         "ListParts",
+        "PutObject",
         "UploadPart",
         "UploadPartCopy"
       ]

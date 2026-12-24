@@ -28,3 +28,71 @@ test "REST XML derives labels, query names, response headers and success status 
     op.uri = "/{Unrecognized}"
     assert (try emit_s3(shapes, op)) is .Err(Invalid { .. })
 }
+
+test "S3 Client derives payload, headers and request path while preserving conditional write semantics" {
+    let model = r##"{
+        "com.amazonaws.s3#PutObject":{"traits":{"smithy.api#http":{"code":200}}},
+        "Str":{"type":"string"}, "Bytes":{"type":"blob"},
+        "In":{"type":"structure","members":{
+            "Bucket":{"target":"Str","traits":{"smithy.api#required":{},"smithy.api#httpLabel":{}}},
+            "Key":{"target":"Str","traits":{"smithy.api#required":{},"smithy.api#httpLabel":{}}},
+            "Body":{"target":"Bytes","traits":{"smithy.api#httpPayload":{}}},
+            "IfNoneMatch":{"target":"Str","traits":{"smithy.api#httpHeader":"test-condition"}},
+            "ContentType":{"target":"Str","traits":{"smithy.api#httpHeader":"test-content"}}
+        }},
+        "Out":{"type":"structure","members":{
+            "ETag":{"target":"Str","traits":{"smithy.api#httpHeader":"test-tag"}}
+        }}
+    }"##
+    let op = Operation { name: "PutObject", input: "In", output: "Out", method: "PUT",
+        uri: "/{Bucket}/{Key+}?x-id=PutObject", service: "s3", version: "1", protocol: "restXml" }
+    let shapes = std.json.Value.parse(model)?
+    let code = emit_s3_core(shapes, op)?
+    assert code.contains("pub body: Vec<u8>")
+    assert code.contains("rest_header(mut headers, \"test-condition\"")
+    assert code.contains("rest_header(mut headers, \"test-content\"")
+    assert code.contains("test-tag")
+    assert code.contains("body: input.body.clone(), retryable: input.replay_policy().allows_retry()")
+    assert code.contains("resp.status != 200 && resp.status != 204")
+    assert !code.contains("x-id")
+    let lost_payload = std.json.Value.parse(model.replace("httpPayload", "httpLabel"))?
+    assert (try emit_s3_core(lost_payload, op)) is .Err(Invalid { .. })
+    op.uri = "/{Bucket}"
+    assert (try emit_s3_core(shapes, op)) is .Err(Invalid { .. })
+}
+
+test "S3 Client rejects drift in flattened XML and cursor traits before using its bounded decoder" {
+    let model = r##"{
+        "com.amazonaws.s3#ListObjectsV2":{"traits":{
+            "smithy.api#http":{"code":200},
+            "smithy.api#paginated":{"inputToken":"ContinuationToken","outputToken":"NextContinuationToken","pageSize":"MaxKeys"}
+        }},
+        "Str":{"type":"string"}, "Int":{"type":"integer"}, "Long":{"type":"long"},
+        "Bool":{"type":"boolean"}, "Time":{"type":"timestamp"},
+        "In":{"type":"structure","members":{
+            "Bucket":{"target":"Str","traits":{"smithy.api#required":{},"smithy.api#httpLabel":{}}},
+            "Prefix":{"target":"Str","traits":{"smithy.api#httpQuery":"prefix"}},
+            "MaxKeys":{"target":"Int","traits":{"smithy.api#httpQuery":"page-limit"}},
+            "ContinuationToken":{"target":"Str","traits":{"smithy.api#httpQuery":"next-page"}}
+        }},
+        "Out":{"type":"structure","traits":{"smithy.api#xmlName":"ListBucketResult"},"members":{
+            "Contents":{"target":"Rows","traits":{"smithy.api#xmlFlattened":{}}},
+            "IsTruncated":{"target":"Bool"}, "NextContinuationToken":{"target":"Str"}, "KeyCount":{"target":"Int"}
+        }},
+        "Rows":{"type":"list","member":{"target":"Row"}},
+        "Row":{"type":"structure","members":{
+            "Key":{"target":"Str"}, "Size":{"target":"Long"}, "LastModified":{"target":"Time"}, "ETag":{"target":"Str"}
+        }}
+    }"##
+    let op = Operation { name: "ListObjectsV2", input: "In", output: "Out", method: "GET",
+        uri: "/{Bucket}?list-type=2", service: "s3", version: "1", protocol: "restXml" }
+    let code = emit_s3_core(std.json.Value.parse(model)?, op)?
+    assert code.contains("page-limit") && code.contains("next-page") && code.contains("list-type")
+    assert code.contains("decode_list_objects_v2_xml") && code.contains("retryable: input.replay_policy().allows_retry()")
+    let nested = std.json.Value.parse(model.replace("xmlFlattened", "nested"))?
+    assert (try emit_s3_core(nested, op)) is .Err(Invalid { .. })
+    let cursor = std.json.Value.parse(model.replace("outputToken", "renamed"))?
+    assert (try emit_s3_core(cursor, op)) is .Err(Invalid { .. })
+    let changed = std.json.Value.parse(model.replace("ListBucketResult", "ListResult"))?
+    assert (try emit_s3_core(changed, op)) is .Err(Invalid { .. })
+}

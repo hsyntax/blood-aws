@@ -57,10 +57,62 @@ priv fn page_reply(api: str, token: str) -> Result<aws.Response, aws.Error> {
 priv fn fetch_cursor(api: str, token: Option<str>) -> Option<str>
     needs { lambda.Client, ec2.Client, s3.Client } fails { aws.Error } {
     match api {
-        "lambda" => lambda.Client.list_functions(lambda.ListFunctionsInput { marker: token.clone() })?.next_marker,
-        "ec2" => ec2.Client.describe_instances(ec2.DescribeInstancesInput { next_token: token.clone() })?.next_token,
-        _ => s3.Client.list_objects_v2(s3.ListObjectsV2Input { bucket: "bkt", continuation_token: token.clone() })?.next_continuation_token,
+        "lambda" => {
+            let input = lambda.ListFunctionsInput { marker: token.clone(), max_items: .Some(5) }
+            let page = lambda.Client.list_functions(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            if next.max_items != input.max_items { fail aws.Error.Config { detail: "lost Lambda page size" } }
+            next.marker
+        },
+        "ec2" => {
+            let input = ec2.DescribeInstancesInput {
+                next_token: token.clone(), max_results: .Some(5),
+                filters: [ec2.Filter { name: "instance-state-name", values: ["running"] }],
+            }
+            let page = ec2.Client.describe_instances(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            if next.max_results != input.max_results || next.filters.len() != 1 ||
+                next.filters[0].name != input.filters[0].name || next.filters[0].values != input.filters[0].values {
+                fail aws.Error.Config { detail: "lost EC2 filters or page size" }
+            }
+            next.next_token
+        },
+        _ => {
+            let input = s3.ListObjectsV2Input {
+                bucket: "bkt", continuation_token: token.clone(), prefix: .Some("p/"), max_keys: .Some(5),
+            }
+            let page = s3.Client.list_objects_v2(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            if next.bucket != input.bucket || next.prefix != input.prefix || next.max_keys != input.max_keys {
+                fail aws.Error.Config { detail: "lost S3 bucket, prefix or page size" }
+            }
+            next.continuation_token
+        },
     }
+}
+
+test "next_page validates caller-supplied string cursors without a transport" {
+    let functions = lambda.ListFunctionsInput { marker: .Some("current") }
+    let lambda_page = lambda.ListFunctionsOutput { functions: [], next_marker: .Some("current") }
+    assert (try functions.next_page(lambda_page)) is .Err(aws.Error.InvalidResponse { .. })
+    lambda_page.next_marker = .Some("")
+    assert functions.next_page(lambda_page)?.is_none()
+
+    let describe = ec2.DescribeInstancesInput { next_token: .Some("current") }
+    let ec2_page = ec2.DescribeInstancesOutput { instances: [], next_token: .Some("current") }
+    assert (try describe.next_page(ec2_page)) is .Err(aws.Error.InvalidResponse { .. })
+    ec2_page.next_token = .Some("")
+    assert describe.next_page(ec2_page)?.is_none()
+
+    let list = s3.ListObjectsV2Input { bucket: "bkt", continuation_token: .Some("current") }
+    let s3_page = s3.ListObjectsV2Output { contents: [], is_truncated: true, next_continuation_token: .None, key_count: .Some(0) }
+    assert (try list.next_page(s3_page)) is .Err(aws.Error.InvalidResponse { .. })
+    s3_page.next_continuation_token = .Some("")
+    assert (try list.next_page(s3_page)) is .Err(aws.Error.InvalidResponse { .. })
+    s3_page.next_continuation_token = .Some("current")
+    assert (try list.next_page(s3_page)) is .Err(aws.Error.InvalidResponse { .. })
+    s3_page.is_truncated = false
+    assert list.next_page(s3_page)?.is_none()
 }
 
 test "model: S3, Lambda and EC2 preserve opaque cursors and reject immediate repeats" {

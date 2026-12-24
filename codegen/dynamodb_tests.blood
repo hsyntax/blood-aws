@@ -15,3 +15,30 @@ test "DynamoDB binds modeled names through the JSON writer and reader" {
     assert source.contains("w.field_bool(\"RequireConsistency\"")
     assert source.contains("decode_batch_consistency(doc, \"RequireConsistency\")")
 }
+
+test "DynamoDB projection preserves wire order and rejects missing or newly required members" {
+    let shapes = std.json.Value.parse(r#"{"Input":{"type":"structure","members":{"Limit":{"target":"Integer"},"TableName":{"target":"Text","traits":{"smithy.api#required":{}}}}}}"#)?
+    let ordered = ddb_fields(shapes, "Input", "TableName Limit")?
+    assert ordered[0].name == "TableName" && ordered[1].name == "Limit"
+    assert (try ddb_fields(shapes, "Input", "Limit")) is .Err(Invalid { .. })
+    assert (try ddb_fields(shapes, "Input", "TableName Key")) is .Err(Invalid { .. })
+    assert (try ddb_fields(shapes, "Input", "TableName TableName")) is .Err(Invalid { .. })
+}
+
+test "transaction limits and idempotency are checked against the DynamoDB model" {
+    let shapes = std.json.Value.parse(r#"{"com.amazonaws.dynamodb#ClientRequestToken":{"type":"string","traits":{"smithy.api#length":{"min":1,"max":30}}}}"#)?
+    assert ddb_max_length(shapes, "ClientRequestToken")? == 30
+    let token = Member { name: "ClientRequestToken", target: "com.amazonaws.dynamodb#ClientRequestToken", required: false, traits: std.json.Value.Null }
+    assert (try ddb_core_binding(shapes, "TransactWriteItems", token, true)) is .Err(Invalid { .. })
+    token.traits = std.json.Value.parse(r#"{"smithy.api#idempotencyToken":{}}"#)?
+    assert ddb_core_binding(shapes, "TransactWriteItems", token, true)?.write.contains("input.client_request_token")
+    assert replay_policy("dynamodb", "TransactWriteItems")? == "Never" && replay_policy("dynamodb", "TransactGetItems")? == "ReadOnly"
+}
+
+test "DynamoDB rejects exchanged transaction collection shapes and cursor changes" {
+    let shapes = std.json.Value.parse(r#"{"com.amazonaws.dynamodb#TransactGetItemList":{"type":"list","member":{"target":"com.amazonaws.dynamodb#TransactGetItem"}},"com.amazonaws.dynamodb#Scan":{"traits":{"smithy.api#paginated":{"inputToken":"Unexpected"}}}}"#)?
+    let m = Member { name: "TransactItems", target: "com.amazonaws.dynamodb#TransactGetItemList", required: true, traits: std.json.Value.Null }
+    assert ddb_core_binding(shapes, "TransactGetItems", m, true)?.write.contains("write_transact_get_item")
+    assert (try ddb_core_binding(shapes, "TransactWriteItems", m, true)) is .Err(Invalid { .. })
+    assert (try ddb_constraints(shapes, "Scan")) is .Err(Invalid { .. })
+}

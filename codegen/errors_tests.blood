@@ -1,0 +1,36 @@
+namespace codegen
+
+priv fn error_operation() -> Operation {
+    Operation { name: "Example", input: "Input", output: "Output", method: "POST",
+        uri: "/", service: "sts", version: "1", protocol: "awsQuery" }
+}
+
+test "operations without modeled errors keep unknown wire codes" {
+    let op = error_operation()
+    let empty = std.json.Value.parse("{}")?
+    let code = emit_errors(empty, op, empty)?
+    assert code == emit_errors(empty, op, std.json.Value.parse(r#"{"errors":[]}"#)?)?
+    assert code.contains("pub enum ExampleError")
+    assert code.contains("pub fn ExampleError.classify(err: aws.Error) -> Option<ExampleError>")
+    assert code.contains(".Some(.Other(code.clone()))")
+    let invalid = std.json.Value.parse(r#"{"errors":null}"#)?
+    assert (try emit_errors(empty, op, invalid)) is .Err(Invalid { .. })
+}
+
+test "modeled errors are deterministic and cannot shadow Other" {
+    let shapes = std.json.Value.parse(r##"{
+        "ns#Denied":{"traits":{"smithy.api#error":"client"}},
+        "ns#Busy":{"traits":{"smithy.api#error":"server"}},
+        "ns#Other":{"traits":{"smithy.api#error":"client"}}
+    }"##)?
+    let first = r#"{"errors":[{"target":"ns#Denied"},{"target":"ns#Busy"}]}"#
+    let second = r#"{"errors":[{"target":"ns#Busy"},{"target":"ns#Denied"}]}"#
+    let op = error_operation()
+    let code = emit_errors(shapes, op, std.json.Value.parse(first)?)?
+    assert code == emit_errors(shapes, op, std.json.Value.parse(second)?)?
+    assert code.contains(".Some(.Denied)") && code.contains(".Some(.Busy)")
+    for bad in ["Other", "Busy"] {
+        let invalid = std.json.Value.parse(first.replace("Denied", bad))?
+        assert (try emit_errors(shapes, op, invalid)) is .Err(Invalid { .. })
+    }
+}

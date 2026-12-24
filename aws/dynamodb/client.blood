@@ -2,7 +2,7 @@ namespace dynamodb
 
 /// Sends a single DynamoDB AWS JSON 1.0 RPC over `aws.Transport` and returns the raw HTTP response,
 /// including service errors.
-priv fn send_rpc(op: str, move payload: Vec<u8>, retryable: bool) -> aws.Response
+priv fn send_rpc(op: str, move payload: Vec<u8>, replay: aws.ReplayPolicy) -> aws.Response
     needs { aws.Transport } fails { aws.Error } {
     let target: str = "${TARGET_PREFIX}$op"
     let headers: Vec<aws.Header> = [
@@ -18,7 +18,7 @@ priv fn send_rpc(op: str, move payload: Vec<u8>, retryable: bool) -> aws.Respons
         body: move payload,
         // A batch read can return 16 MiB of items before wire encoding.
         max_response_bytes: if op == "BatchGetItem" { 33_554_432 } else { 8_388_608 },
-        retryable,
+        retryable: replay.allows_retry(),
     }
     aws.Transport.send(req)?
 }
@@ -46,42 +46,8 @@ priv fn decode_rpc(op: str, resp: aws.Response) -> std.json.Value fails { aws.Er
     doc
 }
 
-priv fn send_operation(op: str, move payload: Vec<u8>, retryable: bool) -> std.json.Value
+priv fn send_operation(op: str, move payload: Vec<u8>, replay: aws.ReplayPolicy) -> std.json.Value
     needs { aws.Transport } fails { aws.Error } {
-    let resp: aws.Response = send_rpc(op, move payload, retryable)?
+    let resp: aws.Response = send_rpc(op, move payload, replay)?
     decode_rpc(op, resp)?
-}
-
-priv fn exec_get_item(input: GetItemInput) -> GetItemOutput needs { aws.Transport } fails { aws.Error } {
-    let payload: Vec<u8> = encode_get_item_input(input)?
-    // GetItem is read-only and safe to retry at the transport layer.
-    let doc: std.json.Value = send_operation("GetItem", move payload, true)?
-    decode_get_item_output(doc)?
-}
-
-priv fn exec_put_item(input: PutItemInput) -> PutItemOutput needs { aws.Transport } fails { aws.Error } {
-    let payload: Vec<u8> = encode_put_item_input(input)?
-    // PutItem mutates state (including conditional writes) and must not be blindly retried.
-    let doc: std.json.Value = send_operation("PutItem", move payload, false)?
-    decode_put_item_output(doc)?
-}
-
-/// Production DynamoDB [[Client]] layer backed by [[aws.Transport]].
-pub layer Live(): Client needs { aws.Transport } {
-    fn get_item(input: GetItemInput) -> GetItemOutput fails { aws.Error } {
-        exec_get_item(input)?
-    }
-    fn put_item(input: PutItemInput) -> PutItemOutput fails { aws.Error } {
-        exec_put_item(input)?
-    }
-}
-
-/// Idiomatic service-qualified alias for [[Live]].
-pub layer Client.Live(): Client needs { aws.Transport } {
-    fn get_item(input: GetItemInput) -> GetItemOutput fails { aws.Error } {
-        exec_get_item(input)?
-    }
-    fn put_item(input: PutItemInput) -> PutItemOutput fails { aws.Error } {
-        exec_put_item(input)?
-    }
 }

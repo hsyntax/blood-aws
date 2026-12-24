@@ -2,6 +2,7 @@
 // s3 2006-03-01 / restXml / HeadObject (HEAD /{Bucket}/{Key+})
 namespace s3
 
+@derive(Eq)
 pub struct HeadObjectInput {
     pub bucket: str
     pub key: str
@@ -11,17 +12,18 @@ pub struct HeadObjectInput {
     pub expected_bucket_owner: Option<str> = .None
 }
 
+@derive(Eq)
 pub struct HeadObjectOutput {
-    pub content_length: Option<u64>
-    pub etag: Option<str>
-    pub version_id: Option<str>
-    pub content_type: Option<str>
-    pub content_encoding: Option<str>
-    pub last_modified: Option<str>
-    pub metadata: Map<str, str>
-    pub delete_marker: Option<bool>
-    pub cache_control: Option<str>
-    pub checksum_sha256: Option<str>
+    pub content_length: Option<u64> = .None
+    pub etag: Option<str> = .None
+    pub version_id: Option<str> = .None
+    pub content_type: Option<str> = .None
+    pub content_encoding: Option<str> = .None
+    pub last_modified: Option<str> = .None
+    pub metadata: Map<str, str> = Map.new()
+    pub delete_marker: Option<bool> = .None
+    pub cache_control: Option<str> = .None
+    pub checksum_sha256: Option<str> = .None
 }
 
 priv fn op_head_object(input: HeadObjectInput) -> HeadObjectOutput needs { aws.Transport } fails { aws.Error } {
@@ -43,7 +45,7 @@ priv fn op_head_object(input: HeadObjectInput) -> HeadObjectOutput needs { aws.T
     }
     let resp = aws.Transport.send(aws.Request {
         service_name: SERVICE_NAME, method: "HEAD", path: "/${input.bucket}/${input.key}",
-        query, headers, retryable: true, max_response_bytes: DEFAULT_CONTROL_MAX_RESPONSE_BYTES,
+        query, headers, retryable: input.replay_policy().allows_retry(), max_response_bytes: DEFAULT_CONTROL_MAX_RESPONSE_BYTES,
     })?
     rest_status(resp, 200)?
     let out = HeadObjectOutput {
@@ -60,6 +62,9 @@ priv fn op_head_object(input: HeadObjectInput) -> HeadObjectOutput needs { aws.T
     }
     out
 }
+
+/// Transport replay eligibility for a valid request with unchanged bytes.
+pub fn HeadObjectInput.replay_policy(_input: HeadObjectInput) -> aws.ReplayPolicy { .ReadOnly }
 
 /// Classify service errors while retaining codes unknown to this model.
 @derive(Eq, Show)

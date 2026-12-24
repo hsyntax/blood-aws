@@ -457,7 +457,7 @@ priv fn decode_list_objects_v2_xml(
         }
     }
     ListObjectsV2Output {
-        objects,
+        contents: objects,
         is_truncated,
         next_continuation_token: next_token,
         key_count,

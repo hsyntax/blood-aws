@@ -1,14 +1,5 @@
 namespace dynamodb
 
-/// Maximum total write requests allowed in a single DynamoDB `BatchWriteItem` call.
-pub const MAX_BATCH_WRITE_ITEMS: u64 = 25
-
-/// Maximum items allowed in a single `TransactGetItems` or `TransactWriteItems` call.
-pub const MAX_TRANSACT_ITEMS: u64 = 100
-
-/// Maximum length of a DynamoDB `ClientRequestToken` for idempotent `TransactWriteItems`.
-pub const MAX_CLIENT_REQUEST_TOKEN_LEN: u64 = 36
-
 /// Controls which attributes are returned by `Query` and `Scan`.
 @derive(Copy, Eq, Show)
 pub enum Select {
@@ -18,125 +9,11 @@ pub enum Select {
     Count
 }
 
-/// Input parameters for DynamoDB `UpdateItem`.
-@derive(Eq)
-pub struct UpdateItemInput {
-    pub table_name: str
-    pub key: Map<str, AttributeValue>
-    pub update_expression: Option<str> = .None
-    pub condition_expression: Option<str> = .None
-    pub expression_attribute_names: Map<str, str> = Map.new()
-    pub expression_attribute_values: Map<str, AttributeValue> = Map.new()
-    pub return_values: Option<ReturnValue> = .None
-    pub return_consumed_capacity: Option<ReturnConsumedCapacity> = .None
-    pub return_item_collection_metrics: Option<ReturnItemCollectionMetrics> = .None
-    pub return_values_on_condition_check_failure: Option<ReturnValuesOnConditionCheckFailure> = .None
-}
-
-/// Output returned by DynamoDB `UpdateItem`.
-@derive(Eq)
-pub struct UpdateItemOutput {
-    pub attributes: Option<Map<str, AttributeValue>> = .None
-    pub consumed_capacity: Option<ConsumedCapacity> = .None
-}
-
-/// Input parameters for DynamoDB `DeleteItem`.
-@derive(Eq)
-pub struct DeleteItemInput {
-    pub table_name: str
-    pub key: Map<str, AttributeValue>
-    pub condition_expression: Option<str> = .None
-    pub expression_attribute_names: Map<str, str> = Map.new()
-    pub expression_attribute_values: Map<str, AttributeValue> = Map.new()
-    pub return_values: Option<ReturnValue> = .None
-    pub return_consumed_capacity: Option<ReturnConsumedCapacity> = .None
-    pub return_item_collection_metrics: Option<ReturnItemCollectionMetrics> = .None
-    pub return_values_on_condition_check_failure: Option<ReturnValuesOnConditionCheckFailure> = .None
-}
-
-/// Output returned by DynamoDB `DeleteItem`.
-@derive(Eq)
-pub struct DeleteItemOutput {
-    pub attributes: Option<Map<str, AttributeValue>> = .None
-    pub consumed_capacity: Option<ConsumedCapacity> = .None
-}
-
-/// Input parameters for DynamoDB `Query`.
-@derive(Eq)
-pub struct QueryInput {
-    pub table_name: str
-    pub index_name: Option<str> = .None
-    pub key_condition_expression: Option<str> = .None
-    pub filter_expression: Option<str> = .None
-    pub projection_expression: Option<str> = .None
-    pub expression_attribute_names: Map<str, str> = Map.new()
-    pub expression_attribute_values: Map<str, AttributeValue> = Map.new()
-    pub consistent_read: bool = false
-    pub scan_index_forward: Option<bool> = .None
-    pub limit: Option<u64> = .None
-    pub exclusive_start_key: Option<Map<str, AttributeValue>> = .None
-    pub select: Option<Select> = .None
-    pub return_consumed_capacity: Option<ReturnConsumedCapacity> = .None
-}
-
-/// Output returned by DynamoDB `Query`.
-@derive(Eq)
-pub struct QueryOutput {
-    pub items: Vec<Map<str, AttributeValue>> = []
-    pub count: u64 = 0
-    pub scanned_count: u64 = 0
-    pub last_evaluated_key: Option<Map<str, AttributeValue>> = .None
-    pub consumed_capacity: Option<ConsumedCapacity> = .None
-}
-
-/// Input parameters for DynamoDB `Scan`.
-@derive(Eq)
-pub struct ScanInput {
-    pub table_name: str
-    pub index_name: Option<str> = .None
-    pub filter_expression: Option<str> = .None
-    pub projection_expression: Option<str> = .None
-    pub expression_attribute_names: Map<str, str> = Map.new()
-    pub expression_attribute_values: Map<str, AttributeValue> = Map.new()
-    pub consistent_read: bool = false
-    pub limit: Option<u64> = .None
-    pub exclusive_start_key: Option<Map<str, AttributeValue>> = .None
-    pub select: Option<Select> = .None
-    pub segment: Option<u64> = .None
-    pub total_segments: Option<u64> = .None
-    pub return_consumed_capacity: Option<ReturnConsumedCapacity> = .None
-}
-
-/// Output returned by DynamoDB `Scan`.
-@derive(Eq)
-pub struct ScanOutput {
-    pub items: Vec<Map<str, AttributeValue>> = []
-    pub count: u64 = 0
-    pub scanned_count: u64 = 0
-    pub last_evaluated_key: Option<Map<str, AttributeValue>> = .None
-    pub consumed_capacity: Option<ConsumedCapacity> = .None
-}
-
 /// Single write operation inside a DynamoDB `BatchWriteItem` request or unprocessed-items response.
 @derive(Eq)
 pub enum WriteRequest {
     Put { item: Map<str, AttributeValue> }
     Delete { key: Map<str, AttributeValue> }
-}
-
-/// Input parameters for DynamoDB `BatchWriteItem`.
-@derive(Eq)
-pub struct BatchWriteItemInput {
-    pub request_items: Map<str, Vec<WriteRequest>>
-    pub return_consumed_capacity: Option<ReturnConsumedCapacity> = .None
-    pub return_item_collection_metrics: Option<ReturnItemCollectionMetrics> = .None
-}
-
-/// Output returned by DynamoDB `BatchWriteItem`.
-@derive(Eq)
-pub struct BatchWriteItemOutput {
-    pub unprocessed_items: Map<str, Vec<WriteRequest>> = Map.new()
-    pub consumed_capacity: Vec<ConsumedCapacity> = []
 }
 
 /// Single `Get` operation inside a DynamoDB `TransactGetItems` request.
@@ -148,24 +25,10 @@ pub struct TransactGetItem {
     pub expression_attribute_names: Map<str, str> = Map.new()
 }
 
-/// Input parameters for DynamoDB `TransactGetItems`.
-@derive(Eq)
-pub struct TransactGetItemsInput {
-    pub transact_items: Vec<TransactGetItem>
-    pub return_consumed_capacity: Option<ReturnConsumedCapacity> = .None
-}
-
 /// Positional item slot returned by DynamoDB `TransactGetItems`.
 @derive(Eq)
 pub struct ItemResponse {
     pub item: Option<Map<str, AttributeValue>> = .None
-}
-
-/// Output returned by DynamoDB `TransactGetItems`.
-@derive(Eq)
-pub struct TransactGetItemsOutput {
-    pub responses: Vec<ItemResponse> = []
-    pub consumed_capacity: Vec<ConsumedCapacity> = []
 }
 
 /// Condition check action inside a DynamoDB `TransactWriteItems` request.
@@ -220,31 +83,4 @@ pub enum TransactWriteItem {
     Put(TransactPut)
     Delete(TransactDelete)
     Update(TransactUpdate)
-}
-
-/// Input parameters for DynamoDB `TransactWriteItems`.
-@derive(Eq)
-pub struct TransactWriteItemsInput {
-    pub transact_items: Vec<TransactWriteItem>
-    pub client_request_token: Option<str> = .None
-    pub return_consumed_capacity: Option<ReturnConsumedCapacity> = .None
-    pub return_item_collection_metrics: Option<ReturnItemCollectionMetrics> = .None
-}
-
-/// Output returned by DynamoDB `TransactWriteItems`.
-@derive(Eq)
-pub struct TransactWriteItemsOutput {
-    pub consumed_capacity: Vec<ConsumedCapacity> = []
-}
-
-/// Extended DynamoDB operations service kept separate from core [[Client]] so consumers
-/// needing only `get_item` and `put_item` do not need to mock these operations.
-pub shareable service ExtendedClient {
-    fn update_item(input: UpdateItemInput) -> UpdateItemOutput fails { aws.Error }
-    fn delete_item(input: DeleteItemInput) -> DeleteItemOutput fails { aws.Error }
-    fn query(input: QueryInput) -> QueryOutput fails { aws.Error }
-    fn scan(input: ScanInput) -> ScanOutput fails { aws.Error }
-    fn batch_write_item(input: BatchWriteItemInput) -> BatchWriteItemOutput fails { aws.Error }
-    fn transact_get_items(input: TransactGetItemsInput) -> TransactGetItemsOutput fails { aws.Error }
-    fn transact_write_items(input: TransactWriteItemsInput) -> TransactWriteItemsOutput fails { aws.Error }
 }

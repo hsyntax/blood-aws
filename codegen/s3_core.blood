@@ -1,0 +1,305 @@
+namespace codegen
+
+// Keep the original Client projection, including stricter byte ranges and
+// key-only deletes. The shared REST emitter handles ordinary member bindings.
+priv fn core_projection(name: str) -> RestProjection fails { Invalid } {
+    match name {
+        "GetObject" => RestProjection {
+            inputs: "Bucket Key VersionId IfMatch Range",
+            outputs: "Body ContentLength VersionId ContentRange ETag",
+        },
+        "PutObject" => RestProjection {
+            inputs: "Bucket Key Body IfNoneMatch ContentType", outputs: "ETag",
+        },
+        "DeleteObject" => RestProjection {
+            inputs: "Bucket Key VersionId", outputs: "DeleteMarker VersionId",
+        },
+        "DeleteObjects" => RestProjection {
+            inputs: "Bucket Delete", outputs: "Deleted Errors",
+        },
+        "ListObjectsV2" => RestProjection {
+            inputs: "Bucket Prefix ContinuationToken MaxKeys",
+            outputs: "Contents IsTruncated NextContinuationToken KeyCount",
+        },
+        _ => fail Invalid { detail: "unsupported S3 Client operation $name" },
+    }
+}
+
+// The bounded streaming XML codecs expect these exact tags and scalar kinds.
+// Reject model drift before the codec can silently miss a renamed member.
+priv fn core_xml_member(shapes: std.json.Value, m: Member, tag: str, kind: str) fails { Invalid } {
+    if s3_tag(m)? != tag || s3_kind(shapes, m)? != kind ||
+        m.traits.get_view("smithy.api#httpHeader").is_some() {
+        fail Invalid { detail: "unexpected XML binding for ${m.name}" }
+    }
+}
+
+priv fn core_xml_list(shapes: std.json.Value, m: Member, tag: str, projection: str) fails { Invalid } {
+    core_xml_member(shapes, m, tag, "list")?
+    if m.traits.get_view("smithy.api#xmlFlattened").is_none() {
+        fail Invalid { detail: "expected flattened S3 list ${m.name}" }
+    }
+    let item = string_field(field(field(shapes, m.target)?, "member")?, "target")?
+    for member in s3_select(shapes, item, projection)? {
+        let kind = match member.name {
+            "LastModified" => "timestamp",
+            "Size" => "long",
+            _ => "string",
+        }
+        core_xml_member(shapes, member, member.name, kind)?
+    }
+}
+
+priv fn core_delete_input(shapes: std.json.Value, m: Member, mut src: RestSource) fails { Invalid } {
+    if !m.required || m.traits.get_view("smithy.api#httpPayload").is_none() {
+        fail Invalid { detail: "expected DeleteObjects payload" }
+    }
+    core_xml_member(shapes, m, "Delete", "structure")?
+    let members = s3_select(shapes, m.target, "Objects Quiet")?
+    core_xml_list(shapes, members[0], "Object", "Key")?
+    core_xml_member(shapes, members[1], "Quiet", "boolean")?
+    src.input.push("    pub keys: Vec<str>\n    /// Quiet mode returns only per-key errors.\n    pub quiet: bool = true\n")
+    src.prepare.push(r##"    let n = input.keys.len()
+    if n == 0 { return DeleteObjectsOutput { deleted: [], errors: [] } }
+    if n > MAX_DELETE_OBJECTS {
+        fail aws.Error.Config { detail: "S3 DeleteObjects accepts at most $MAX_DELETE_OBJECTS keys, got $n" }
+    }
+    let body = encode_delete_objects_xml(input.keys.view_of(), input.quiet)?
+    headers.push(aws.Header { name: "content-type", value: "application/xml" })
+    headers.push(aws.Header { name: "content-md5", value: content_md5_base64(body.view_of()) })
+"##)
+    src.payload = "body, "
+}
+
+// Resolve case once at generation time. Preserves lowercase diagnostic
+// names without allocating a new string on every response.
+priv fn core_header(traits: std.json.Value) -> str fails { Invalid } {
+    let wire = rest_binding(traits, "httpHeader")?
+    let bytes = std.bytes.Bytes.new()
+    for i in 0..wire.len() {
+        let b = wire.byte(i)
+        bytes.push_byte(if upper(b) { b + 32u8 } else { b })
+    }
+    bytes.to_str() ?? fail Invalid { detail: "invalid S3 header" }
+}
+
+priv fn core_input(shapes: std.json.Value, m: Member, mut src: RestSource) fails { Invalid } {
+    let kind = s3_kind(shapes, m)?
+    if m.name == "Delete" { core_delete_input(shapes, m, mut src)?; return }
+    if m.name == "Bucket" || m.name == "Key" {
+        if kind != "string" || m.traits.get_view("smithy.api#httpLabel").is_none() || !m.required {
+            fail Invalid { detail: "missing required label ${m.name}" }
+        }
+    } else if m.name == "Body" {
+        if kind != "blob" || m.traits.get_view("smithy.api#httpPayload").is_none() {
+            fail Invalid { detail: "expected binary S3 input" }
+        }
+    } else {
+        let expected = if m.name == "MaxKeys" { "integer" } else { "string" }
+        if kind != expected || m.required {
+            fail Invalid { detail: "unexpected S3 input ${m.name}" }
+        }
+    }
+    match m.name {
+        "Range" => {
+            let wire = rest_binding(m.traits, "httpHeader")?
+            src.input.push("    /// Requires a matching 206 response with the exact requested length.\n    pub range: Option<ByteRange> = .None\n")
+            src.input.push("    /// Zero selects the safe response size default.\n    pub max_response_bytes: u64 = 0\n")
+            src.prepare.push("    let end_opt: Option<u64> = match input.range {\n        .Some(r) => {\n            let end = validate_byte_range(r)?\n")
+            src.prepare.push("            rest_header(mut headers, \"$wire\", ")
+            src.prepare.push(r##""bytes=${r.offset}-$end")?
+            .Some(end)
+        },
+        .None => .None,
+    }
+"##)
+        },
+        "Prefix" => {
+            let wire = rest_binding(m.traits, "httpQuery")?
+            src.input.push("    pub prefix: Option<str> = .None\n")
+            src.prepare.push("    let expected_prefix: Option<str> = match input.prefix {\n")
+            src.prepare.push("        .Some(v) if !v.is_empty() => { rest_query(mut query, \"$wire\", v)?; .Some(v.clone()) },\n")
+            src.prepare.push("        _ => .None,\n    }\n")
+        },
+        "ContinuationToken" => {
+            let wire = rest_binding(m.traits, "httpQuery")?
+            src.input.push("    pub continuation_token: Option<str> = .None\n")
+            src.prepare.push("    if input.continuation_token is .Some(v) {\n")
+            src.prepare.push("        if v.is_empty() { fail aws.Error.Config { detail: \"S3 ListObjectsV2 continuation_token must not be empty\" } }\n")
+            src.prepare.push("        rest_query(mut query, \"$wire\", v)?\n    }\n")
+        },
+        "MaxKeys" => {
+            let wire = rest_binding(m.traits, "httpQuery")?
+            src.input.push("    pub max_keys: Option<u64> = .None\n")
+            src.prepare.push(r##"    if input.max_keys is .Some(mk) {
+        if mk == 0 || mk > 1_000 {
+            fail aws.Error.Config { detail: "S3 ListObjectsV2 max_keys must be in 1..=1000, got $mk" }
+        }
+"##)
+            src.prepare.push("        query.push(aws.Header { name: \"$wire\", value: ")
+            src.prepare.push(r##""$mk" })
+    }
+"##)
+        },
+        "IfNoneMatch" | "ContentType" => {
+            let wire = core_header(m.traits)?
+            let name = s3_field(m)
+            src.input.push("    pub $name: Option<str> = .None\n")
+            src.prepare.push("    if input.$name is .Some(v) { rest_header(mut headers, \"$wire\", v.clone())? }\n")
+        },
+        _ => emit_rest_input(shapes, m, mut src)?,
+    }
+}
+
+priv fn core_output(shapes: std.json.Value, m: Member, mut src: RestSource) fails { Invalid } {
+    let name = s3_field(m)
+    let kind = s3_kind(shapes, m)?
+    match m.name {
+        "Body" => {
+            if kind != "blob" || m.traits.get_view("smithy.api#httpPayload").is_none() {
+                fail Invalid { detail: "expected binary S3 response" }
+            }
+            src.output.push("    pub body: Vec<u8>\n")
+            src.values.push("        body: resp.body,\n")
+        },
+        "ContentLength" | "ContentRange" => {
+            let length = m.name == "ContentLength"
+            let expected = if length { "Content-Length" } else { "Content-Range" }
+            let expected_kind = if length { "long" } else { "string" }
+            if rest_binding(m.traits, "httpHeader")? != expected || kind != expected_kind {
+                fail Invalid { detail: "incompatible S3 range metadata $name" }
+            }
+            let ty = if length { "u64" } else { "Option<ContentRange> = .None" }
+            src.output.push("    pub $name: $ty\n")
+            src.values.push("        $name,\n")
+        },
+        "ETag" | "VersionId" | "DeleteMarker" => {
+            let wire = core_header(m.traits)?
+            let flag = m.name == "DeleteMarker"
+            let expected = if flag { "boolean" } else { "string" }
+            if kind != expected { fail Invalid { detail: "unexpected S3 header $name" } }
+            let ty = if flag { "bool" } else { "str" }
+            src.output.push("    pub $name: Option<$ty> = .None\n")
+            let raw = "find_unique_header(resp.headers.view_of(), \"$wire\")?"
+            let value = if flag { "rest_flag($raw)?" } else { raw.clone() }
+            let read = "    let $name = $value\n"
+            if m.name == "ETag" { src.decode = "$read${src.decode}" }
+            else { src.decode.push(read) }
+            src.values.push("        $name,\n")
+        },
+        "Deleted" => {
+            core_xml_list(shapes, m, "Deleted", "Key")?
+            src.output.push("    pub deleted: Vec<str> = []\n")
+        },
+        "Errors" => {
+            core_xml_list(shapes, m, "Error", "Key Code Message")?
+            src.output.push("    /// Per-key failures may occur even on HTTP 200.\n    pub errors: Vec<DeleteError> = []\n")
+        },
+        "Contents" => {
+            core_xml_list(shapes, m, "Contents", "Key Size LastModified ETag")?
+            src.output.push("    pub $name: Vec<ObjectSummary> = []\n")
+        },
+        "IsTruncated" | "NextContinuationToken" | "KeyCount" => {
+            let (xml_kind, ty) = match m.name {
+                "IsTruncated" => ("boolean", "bool"),
+                "KeyCount" => ("integer", "Option<u64> = .None"),
+                _ => ("string", "Option<str> = .None"),
+            }
+            core_xml_member(shapes, m, m.name, xml_kind)?
+            src.output.push("    pub $name: $ty\n")
+        },
+        _ => fail Invalid { detail: "unexpected S3 output $name" },
+    }
+}
+
+priv fn emit_s3_core(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
+    let name = op.name
+    let projection = core_projection(name)?
+    let src = RestSource {}
+    let (method, path, status) = rest_target(shapes, op, true, mut src)?
+    if projection.inputs.split(" ").contains("Key") != path.contains("input.key") {
+        fail Invalid { detail: "unexpected S3 object path" }
+    }
+    let traits = field(field(shapes, "com.amazonaws.s3#$name")?, "traits")?
+    let xml = name == "ListObjectsV2" || name == "DeleteObjects"
+    if xml {
+        let root = if name == "ListObjectsV2" { "ListBucketResult" } else { "DeleteResult" }
+        if rest_binding(field(field(shapes, op.output)?, "traits")?, "xmlName")? != root {
+            fail Invalid { detail: "unexpected XML root for $name" }
+        }
+        if name == "DeleteObjects" {
+            let checksum = field(traits, "aws.protocols#httpChecksum")?
+            if field(checksum, "requestChecksumRequired")?.as_bool() != .Some(true) {
+                fail Invalid { detail: "expected DeleteObjects request checksum" }
+            }
+        } else {
+            let pagination = field(traits, "smithy.api#paginated")?
+            if string_field(pagination, "inputToken")? != "ContinuationToken" ||
+                string_field(pagination, "outputToken")? != "NextContinuationToken" ||
+                string_field(pagination, "pageSize")? != "MaxKeys" {
+                fail Invalid { detail: "unsupported ListObjectsV2 pagination" }
+            }
+        }
+    }
+    // Validate VersionId after labels and headers on both operations.
+    let version = RestSource {}
+    for m in s3_select(shapes, op.input, projection.inputs)? {
+        if m.name == "VersionId" {
+            core_input(shapes, m, mut version)?
+            src.input.push(version.input)
+        } else { core_input(shapes, m, mut src)? }
+    }
+    src.prepare.push(version.prepare)
+    for m in s3_select(shapes, op.output, projection.outputs)? { core_output(shapes, m, mut src)? }
+    let cap = if xml { "DEFAULT_XML_MAX_RESPONSE_BYTES" }
+        else if name == "GetObject" { "get_object_max_response_bytes(input)" }
+        else { "DEFAULT_CONTROL_MAX_RESPONSE_BYTES" }
+    let code = "@derive(Eq, Show)\npub struct ${name}Input {\n${src.input}}\n\n"
+    code.push("@derive(Eq, Show)\npub struct ${name}Output {\n${src.output}}\n\n")
+    code.push(rest_send(name, method, path, src, cap))
+    code.push("    if resp.status < 200 || resp.status >= 300 { fail decode_s3_error(resp) }\n")
+    if name == "GetObject" {
+        if status != 200 { fail Invalid { detail: "unexpected GetObject status" } }
+        src.decode.push(r##"    let (content_range, content_length): (Option<ContentRange>, u64) = match input.range {
+        .Some(r) => {
+            let (cr, cl) = validate_ranged_get_response(resp, r, end_opt ?? 0)?
+            (.Some(cr), cl)
+        },
+        .None => (.None, validate_full_get_response(resp)?),
+    }
+"##)
+    } else {
+        let alternate = match name {
+            "PutObject" => " && resp.status != 204",
+            "DeleteObject" => " && resp.status != 200",
+            _ => "",
+        }
+        let message = match name {
+            "PutObject" => "$status or 204",
+            "DeleteObject" => "$status or 200",
+            _ => "$status OK",
+        }
+        code.push("    if resp.status != $status$alternate {\n        fail aws.Error.InvalidResponse { detail: \"S3 $name expected HTTP $message, got ")
+        code.push(r##"${resp.status}" }
+    }
+"##)
+    }
+    if name == "ListObjectsV2" {
+        code.push(r##"    let out = decode_list_objects_v2_xml(resp.body.view_of(), expected_prefix)?
+    if input.continuation_token is .Some(req_tok) && out.next_continuation_token is .Some(next_tok) {
+        if req_tok == next_tok {
+            fail aws.Error.InvalidResponse {
+                detail: "S3 ListObjectsV2 returned identical NextContinuationToken '$next_tok'",
+            }
+        }
+    }
+    out
+"##)
+    } else if name == "DeleteObjects" {
+        code.push("    decode_delete_objects_xml(resp.body.view_of())?\n")
+    } else {
+        code.push("${src.decode}    ${name}Output {\n${src.values}    }\n")
+    }
+    code.push("}\n")
+    code
+}

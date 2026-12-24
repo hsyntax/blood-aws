@@ -6,8 +6,9 @@ test "DescribeInstances escapes filters and reads only direct instance fields" {
         let out = Client.describe_instances(DescribeInstancesInput {
             filters: [Filter { name: "tag:Name", values: ["a &b"] }], max_results: .Some(5),
         })?
-        assert out.instances.len() == 1 && out.instances[0].id == "i-123"
-        assert out.instances[0].state == "running" && out.next_token == .Some("a&b")
+        assert out.instances.len() == 1 && out.instances[0].instance_id == "i-123"
+        assert out.instances[0].state == .Some("running") && out.next_token == .Some("a&b")
+        assert out.instances[0].subnet_id.is_none() && out.instances[0].launch_time.is_none()
         let second = try Client.describe_instances(DescribeInstancesInput { next_token: out.next_token })
         assert second is .Err(aws.Error.InvalidResponse { .. })
         let sent = aws.mock.Recorder.requests()
@@ -22,7 +23,7 @@ test "launch requires a token for retries and terminate returns structured error
     let err = "<Response><Errors><Error><Code>UnauthorizedOperation</Code><Message>denied</Message></Error></Errors></Response>"
     provide { aws.mock.Backend([aws.mock.text(200, reply), aws.mock.text(200, reply), aws.mock.text(403, err)]), Live() } {
         let input = RunInstancesInput { launch_template_id: "lt-abc", subnet_id: .Some("subnet-1"), associate_public_ip: .Some(false) }
-        assert Client.run_instances(input)?.instances[0].id == "i-abc"
+        assert Client.run_instances(input)?.instances[0].instance_id == "i-abc"
         input.client_token = .Some("a+b")
         let _ = Client.run_instances(input)?
         let res = try Client.terminate_instances(TerminateInstancesInput { instance_ids: ["i-abc"] })

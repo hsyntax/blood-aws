@@ -16,7 +16,7 @@ pub struct CancellationReason {
     pub code: str
     pub message: str
     /// The stored item, when the operation asked for `AllOld` and its condition failed.
-    pub item: Option<Map<str, AttributeValue>>
+    pub item: Option<Map<str, AttributeValue>> = .None
 }
 
 /// DynamoDB canceled the transaction and applied none of its writes.
@@ -173,7 +173,7 @@ priv fn exec_transaction(input: TransactWriteItemsInput) -> TransactWriteItemsOu
     let payload: Vec<u8> = encode_transact_write_items_input(request)?
     loop (attempt: u64 = 0) {
         // The transport must not retry: it would also resend after ambiguous failures.
-        let resp: aws.Response = send_rpc("TransactWriteItems", payload.clone(), false)?
+        let resp: aws.Response = send_rpc("TransactWriteItems", payload.clone(), request.replay_policy())?
         match decode_write_response(resp, request.transact_items.len())? {
             .Written(out) => return out,
             .Refused(err) => {

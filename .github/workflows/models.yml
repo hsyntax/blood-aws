@@ -55,5 +55,9 @@ jobs:
           blood pkg fetch
       - name: Verify generated clients and replay cases
         run: make check-generated
+      - name: Compare protocol bindings with handwritten and AWS SDK fixtures
+        run: make parity
       - name: Explore finite models
         run: make models
+      - name: Run the full offline SDK suite
+        run: make test

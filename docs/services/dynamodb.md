@@ -2,13 +2,11 @@
 
 # DynamoDB
 
-Provide the layers for the operations you use. Each layer needs `aws.Transport`.
+Provide `dynamodb.Live()` over `aws.Transport` for all ten operations.
 
 | Layer | Service for `needs` | Methods |
 | --- | --- | --- |
-| `dynamodb.Live()` | `dynamodb.Client` | `get_item`, `put_item` |
-| `dynamodb.ExtendedLive()` | `dynamodb.ExtendedClient` | `update_item`, `delete_item`, `query`, `scan`, `batch_write_item`, `transact_get_items`, `transact_write_items` |
-| `dynamodb.BatchLive()` | `dynamodb.BatchClient` | `batch_get_item` |
+| `dynamodb.Live()` | [`dynamodb.Client`](../../aws/dynamodb/generated/client.blood) | `get_item`, `put_item`, `update_item`, `delete_item`, `query`, `scan`, `batch_get_item`, `batch_write_item`, `transact_get_items`, `transact_write_items` |
 | `dynamodb.TransactionsLive()` | `dynamodb.Transactions` | `write` wraps TransactWriteItems with token management and structured cancellations |
 
 ## Read an item
@@ -25,8 +23,8 @@ priv fn read_item() -> dynamodb.GetItemOutput needs { dynamodb.Client } fails { 
 
 ## Pages and batches
 
-Query and Scan fetch one page. Pass `last_evaluated_key` to
-`exclusive_start_key` on the next request and keep filters unchanged.
+Query and Scan fetch one page. Use `input.next_page(page)?` to forward
+`last_evaluated_key` as `exclusive_start_key` while preserving all filters.
 A filtered page can be empty and still have a continuation key. A missing
 or empty key ends the scan or query.
 
@@ -38,7 +36,7 @@ A successful response may still have work left in `unprocessed_keys` or
 
 ```blood
 priv fn read_batch(keys: Vec<Map<str, dynamodb.AttributeValue>>) -> dynamodb.BatchGetItemOutput
-    needs { dynamodb.BatchClient, std.sys.Clock, std.sys.Random } fails { aws.Error } {
+    needs { dynamodb.Client, std.sys.Clock, std.sys.Random } fails { aws.Error } {
     let tables: Map<str, dynamodb.KeysAndAttributes> = Map.new()
     tables.insert("items", dynamodb.KeysAndAttributes { keys: keys.clone(), consistent_read: true })
     dynamodb.batch_get_all(dynamodb.BatchGetItemInput { request_items: tables },
@@ -47,12 +45,26 @@ priv fn read_batch(keys: Vec<Map<str, dynamodb.AttributeValue>>) -> dynamodb.Bat
 ```
 
 The optional `batch_get_all` and `batch_write_all` helpers accept one batch
-and an `aws.RetryPolicy`. Provide `BatchLive()` for reads or `ExtendedLive()`
-for writes, plus Clock and Random. Each helper backs off and retries only
+and an `aws.RetryPolicy`. Provide `dynamodb.Live()`, Clock and Random. Each helper backs off and retries only
 explicitly unprocessed entries. The first call counts toward `max_attempts`.
 Transport-level read retries are separate. Inspect remaining work after
 budget exhaustion or cancellation during backoff. Errors propagate, so a
 failed write call may have applied some updates. Reconcile before retrying.
+
+## Transactional reads
+
+TransactGetItems returns one response per requested key, in request order.
+A missing item keeps its slot with `item: .None`. The client returns
+`aws.Error.InvalidResponse` if the response array is missing or its length
+differs from the number of requests.
+
+## Write conditions
+
+For PutItem, UpdateItem, DeleteItem and their transactional equivalents,
+omit `condition_expression` or pass `.None` for an unconditional write.
+An empty or whitespace-only condition fails with `aws.Error.Config` before
+the client sends the request. A transaction's ConditionCheck always requires
+a nonblank expression.
 
 ## Transactional writes
 
@@ -65,7 +77,7 @@ Handle `dynamodb.Canceled` alongside `aws.Error`. Its `reasons` follow the
 input operation order and may include returned items. The lower-level
 `transact_write_items` sends one request without this retry policy.
 
-[Attribute values and item types](../../aws/dynamodb/types.blood) ·
-[Generated batch types](../../aws/dynamodb/generated/batch_get_item.blood) ·
+[Attribute values and enums](../../aws/dynamodb/types.blood) ·
+[Generated operation types and codecs](../../aws/dynamodb/generated) ·
 [Extended types](../../aws/dynamodb/extended_types.blood) ·
 [Transactions](../../aws/dynamodb/transactions.blood)

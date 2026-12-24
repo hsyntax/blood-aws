@@ -1,0 +1,25 @@
+namespace codegen
+
+// Require an explicit transport replay decision for each new operation.
+// Keep this separate from the verifier's trait-based replay oracle.
+priv fn replay_policy(service: str, name: str) -> str fails { Invalid } {
+    match "$service.$name" {
+        "sts.GetCallerIdentity" | "dynamodb.GetItem" | "dynamodb.BatchGetItem" |
+        "dynamodb.Query" | "dynamodb.Scan" | "dynamodb.TransactGetItems" |
+        "s3.GetObject" | "s3.HeadObject" | "s3.ListObjectsV2" | "s3.ListObjectVersions" |
+        "s3.ListMultipartUploads" | "s3.ListParts" => "ReadOnly",
+        // The transport owns the buffered bytes and reuses the upload ID and part number.
+        "s3.UploadPart" => "Idempotent",
+        "s3.PutObject" | "s3.DeleteObject" | "s3.DeleteObjects" | "s3.CopyObject" |
+        "s3.CreateMultipartUpload" | "s3.AbortMultipartUpload" | "s3.UploadPartCopy" |
+        "s3.CompleteMultipartUpload" | "dynamodb.PutItem" | "dynamodb.UpdateItem" |
+        "dynamodb.DeleteItem" | "dynamodb.BatchWriteItem" | "dynamodb.TransactWriteItems" => "Never",
+        _ => fail Invalid { detail: "unreviewed replay policy for $service.$name" },
+    }
+}
+
+priv fn emit_replay_policy(op: Operation) -> str fails { Invalid } {
+    let policy = replay_policy(op.service, op.name)?
+    let ty = "${op.name}Input"
+    "\n/// Transport replay eligibility for a valid request with unchanged bytes.\npub fn $ty.replay_policy(_input: $ty) -> aws.ReplayPolicy { .$policy }\n"
+}

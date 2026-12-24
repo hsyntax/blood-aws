@@ -1,0 +1,73 @@
+namespace ec2
+
+// These handwritten classifiers cover selected EC2 Query codes. Keep
+// aws.Error for the original status, dotted wire code and message.
+@derive(Eq, Show)
+pub enum DescribeInstancesError {
+    InvalidInstanceIDMalformed
+    InvalidInstanceIDNotFound
+    InvalidParameterValue
+    RequestLimitExceeded
+    UnauthorizedOperation
+    Other(str)
+}
+
+pub fn DescribeInstancesError.classify(err: aws.Error) -> Option<DescribeInstancesError> {
+    let .Service { code, .. } = err else { return .None }
+    match code {
+        "InvalidInstanceID.Malformed" => .Some(.InvalidInstanceIDMalformed),
+        "InvalidInstanceID.NotFound" => .Some(.InvalidInstanceIDNotFound),
+        "InvalidParameterValue" => .Some(.InvalidParameterValue),
+        "RequestLimitExceeded" => .Some(.RequestLimitExceeded),
+        "UnauthorizedOperation" => .Some(.UnauthorizedOperation),
+        _ => .Some(.Other(code.clone())),
+    }
+}
+
+@derive(Eq, Show)
+pub enum RunInstancesError {
+    IdempotentParameterMismatch
+    InsufficientInstanceCapacity
+    InvalidParameterValue
+    RequestLimitExceeded
+    UnauthorizedOperation
+    VcpuLimitExceeded
+    Other(str)
+}
+
+pub fn RunInstancesError.classify(err: aws.Error) -> Option<RunInstancesError> {
+    let .Service { code, .. } = err else { return .None }
+    match code {
+        "IdempotentParameterMismatch" => .Some(.IdempotentParameterMismatch),
+        "InsufficientInstanceCapacity" => .Some(.InsufficientInstanceCapacity),
+        "InvalidParameterValue" => .Some(.InvalidParameterValue),
+        "RequestLimitExceeded" => .Some(.RequestLimitExceeded),
+        "UnauthorizedOperation" => .Some(.UnauthorizedOperation),
+        "VcpuLimitExceeded" => .Some(.VcpuLimitExceeded),
+        _ => .Some(.Other(code.clone())),
+    }
+}
+
+@derive(Eq, Show)
+pub enum TerminateInstancesError {
+    IncorrectInstanceState
+    InvalidInstanceIDMalformed
+    InvalidInstanceIDNotFound
+    InvalidParameterValue
+    RequestLimitExceeded
+    UnauthorizedOperation
+    Other(str)
+}
+
+pub fn TerminateInstancesError.classify(err: aws.Error) -> Option<TerminateInstancesError> {
+    let .Service { code, .. } = err else { return .None }
+    match code {
+        "IncorrectInstanceState" => .Some(.IncorrectInstanceState),
+        "InvalidInstanceID.Malformed" => .Some(.InvalidInstanceIDMalformed),
+        "InvalidInstanceID.NotFound" => .Some(.InvalidInstanceIDNotFound),
+        "InvalidParameterValue" => .Some(.InvalidParameterValue),
+        "RequestLimitExceeded" => .Some(.RequestLimitExceeded),
+        "UnauthorizedOperation" => .Some(.UnauthorizedOperation),
+        _ => .Some(.Other(code.clone())),
+    }
+}

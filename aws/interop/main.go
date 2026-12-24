@@ -1761,6 +1761,75 @@ func buildDynamoDBProtocolCases() (DynamoDBProtocolFixtureFile, error) {
 		})
 	}
 
+	// A filtered parallel scan can return no items and still have another page.
+	{
+		resp := makeMockResp(200, []HeaderPair{
+			{Name: "Content-Type", Value: "application/x-amz-json-1.0"},
+		}, []byte(`{"Items":[],"Count":0,"ScannedCount":2,"LastEvaluatedKey":{"PK":{"B":"AP8="}}}`))
+		mock := &mockHTTPClient{resp: resp}
+		out, err := newClient(mock).Scan(ctx, &dynamodb.ScanInput{
+			TableName: aws.String("rows"),
+			Segment:   aws.Int32(0), TotalSegments: aws.Int32(3), Limit: aws.Int32(2),
+			ConsistentRead: aws.Bool(true),
+			ExclusiveStartKey: map[string]ddbtypes.AttributeValue{
+				"PK": &ddbtypes.AttributeValueMemberB{Value: []byte{0, 1}},
+			},
+			FilterExpression:         aws.String("#n > :min"),
+			ExpressionAttributeNames: map[string]string{"#n": "Count"},
+			ExpressionAttributeValues: map[string]ddbtypes.AttributeValue{
+				":min": &ddbtypes.AttributeValueMemberN{Value: "10"},
+			},
+		})
+		if err != nil {
+			return DynamoDBProtocolFixtureFile{}, fmt.Errorf("ddb scan: %w", err)
+		}
+		cases = append(cases, DynamoDBProtocolCase{
+			Name: "ddb_scan_filtered_page", Operation: "Scan", Region: region,
+			AccessKey: testAccessKey, SecretKey: testSecretKey, Request: *mock.captured, Response: resp,
+			Decoded: map[string]any{
+				"count": out.Count, "scanned_count": out.ScannedCount,
+				"last_evaluated_key": summarizeItem(out.LastEvaluatedKey),
+			},
+		})
+	}
+
+	// Missing items preserve their position in the transaction response.
+	{
+		resp := makeMockResp(200, []HeaderPair{
+			{Name: "Content-Type", Value: "application/x-amz-json-1.0"},
+		}, []byte(`{"Responses":[{},{"Item":{"Count":{"N":"42"}}}],"ConsumedCapacity":[{"TableName":"rows","CapacityUnits":4}]}`))
+		mock := &mockHTTPClient{resp: resp}
+		out, err := newClient(mock).TransactGetItems(ctx, &dynamodb.TransactGetItemsInput{
+			TransactItems: []ddbtypes.TransactGetItem{
+				{Get: &ddbtypes.Get{
+					TableName: aws.String("rows"),
+					Key:       map[string]ddbtypes.AttributeValue{"PK": &ddbtypes.AttributeValueMemberS{Value: "a"}},
+				}},
+				{Get: &ddbtypes.Get{
+					TableName:                aws.String("rows"),
+					Key:                      map[string]ddbtypes.AttributeValue{"PK": &ddbtypes.AttributeValueMemberS{Value: "b"}},
+					ProjectionExpression:     aws.String("#n"),
+					ExpressionAttributeNames: map[string]string{"#n": "Count"},
+				}},
+			},
+			ReturnConsumedCapacity: ddbtypes.ReturnConsumedCapacityTotal,
+		})
+		if err != nil {
+			return DynamoDBProtocolFixtureFile{}, fmt.Errorf("ddb transact_get_items: %w", err)
+		}
+		items := make([]map[string]any, 0, len(out.Responses))
+		for _, r := range out.Responses {
+			items = append(items, summarizeItem(r.Item))
+		}
+		cases = append(cases, DynamoDBProtocolCase{
+			Name: "ddb_transact_get_missing", Operation: "TransactGetItems", Region: region,
+			AccessKey: testAccessKey, SecretKey: testSecretKey, Request: *mock.captured, Response: resp,
+			Decoded: map[string]any{
+				"items": items, "capacity_units": aws.ToFloat64(out.ConsumedCapacity[0].CapacityUnits),
+			},
+		})
+	}
+
 	return DynamoDBProtocolFixtureFile{
 		Generator: "aws-sdk-go-v2/service/dynamodb",
 		Cases:     cases,

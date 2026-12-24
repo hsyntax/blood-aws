@@ -1,0 +1,176 @@
+namespace aws.runtime
+
+// These fixtures passed against handwritten SDK 0530799. Only the public
+// client and field names change here. Expected bytes stay independent of Smithy.
+priv fn core_operations() -> Vec<str> {
+    ["GetItem", "PutItem", "UpdateItem", "DeleteItem", "Query", "Scan", "BatchWriteItem",
+     "TransactGetItems", "TransactWriteItems", "GetObject", "PutObject", "DeleteObject",
+     "DeleteObjects", "ListObjectsV2"]
+}
+
+priv fn pair(name: str, value: str) -> aws.Header {
+    aws.Header { name: name.clone(), value: value.clone() }
+}
+
+priv fn core_reply(op: str) -> aws.Response {
+    let body = match op {
+        "GetItem" => r#"{"Item":{"pk":{"B":"AP8="}}}"#,
+        "PutItem" | "UpdateItem" | "DeleteItem" => r#"{"Attributes":{"pk":{"B":"AP8="}}}"#,
+        "Query" => r#"{"Items":[],"ScannedCount":2,"LastEvaluatedKey":{"pk":{"B":"AP8="}}}"#,
+        "Scan" => r#"{"Items":[{"pk":{"B":"AP8="}}],"LastEvaluatedKey":{}}"#,
+        "BatchWriteItem" => r#"{"UnprocessedItems":{"demo":[{"DeleteRequest":{"Key":{"pk":{"B":"AP8="}}}}]}}"#,
+        "TransactGetItems" => r#"{"Responses":[{"Item":{"pk":{"B":"AP8="}}}]}"#,
+        "TransactWriteItems" => r#"{"ConsumedCapacity":[{"TableName":"demo","CapacityUnits":2}]}"#,
+        "GetObject" => return aws.Response { status: 206, body: [0, 255],
+            headers: [pair("content-range", "bytes 1-2/4"), pair("content-length", "2"), pair("ETag", "tag"), pair("x-amz-version-id", "v+")] },
+        "PutObject" => return aws.Response { status: 200, headers: [pair("ETag", "tag")] },
+        "DeleteObject" => return aws.Response { status: 204,
+            headers: [pair("x-amz-delete-marker", "true"), pair("x-amz-version-id", "v+")] },
+        "DeleteObjects" => "<DeleteResult><Deleted><Key>a&amp;b</Key></Deleted></DeleteResult>",
+        "ListObjectsV2" => "<ListBucketResult><IsTruncated>true</IsTruncated><KeyCount>0</KeyCount><NextContinuationToken>next+</NextContinuationToken></ListBucketResult>",
+        _ => "",
+    }
+    aws.Response { status: 200, body: std.bytes.of_str(body) }
+}
+
+// A false result identifies a successful call with the wrong typed output.
+// A service or transport error propagates unchanged into the replay model.
+priv fn submit_core_operation(op: str) -> bool
+    needs { dynamodb.Client, s3.Client } fails { aws.Error } {
+    let key: Map<str, dynamodb.AttributeValue> = Map.new()
+    key.insert("pk", .B([0, 255]))
+    let writes: Map<str, Vec<dynamodb.WriteRequest>> = Map.new()
+    writes.insert("demo", [.Delete { key: key.clone() }])
+    match op {
+        "GetItem" => dynamodb.Client.get_item(dynamodb.GetItemInput {
+            table_name: "demo", key: key.clone(), consistent_read: true, projection_expression: .Some(""),
+        })? == dynamodb.GetItemOutput { item: .Some(key) },
+        "PutItem" => dynamodb.Client.put_item(dynamodb.PutItemInput {
+            table_name: "demo", item: key.clone(), return_values: .Some(.AllOld),
+        })? == dynamodb.PutItemOutput { attributes: .Some(key) },
+        "UpdateItem" => dynamodb.Client.update_item(dynamodb.UpdateItemInput {
+            table_name: "demo", key: key.clone(), update_expression: .Some("REMOVE extra"),
+        })? == dynamodb.UpdateItemOutput { attributes: .Some(key) },
+        "DeleteItem" => dynamodb.Client.delete_item(dynamodb.DeleteItemInput {
+            table_name: "demo", key: key.clone(), condition_expression: .Some("attribute_exists(pk)"),
+        })? == dynamodb.DeleteItemOutput { attributes: .Some(key) },
+        "Query" => {
+            let values: Map<str, dynamodb.AttributeValue> = Map.new()
+            values.insert(":p", .B([0, 255]))
+            dynamodb.Client.query(dynamodb.QueryInput {
+                table_name: "demo", key_condition_expression: .Some("pk = :p"), expression_attribute_values: values,
+                scan_index_forward: .Some(false), limit: .Some(2),
+            })? == dynamodb.QueryOutput { scanned_count: 2, last_evaluated_key: .Some(key) }
+        },
+        "Scan" => dynamodb.Client.scan(dynamodb.ScanInput {
+            table_name: "demo", exclusive_start_key: .Some(key.clone()), segment: .Some(0), total_segments: .Some(2),
+        })? == dynamodb.ScanOutput { items: [key], count: 1, scanned_count: 1 },
+        "BatchWriteItem" => dynamodb.Client.batch_write_item(dynamodb.BatchWriteItemInput {
+            request_items: writes.clone(),
+        })? == dynamodb.BatchWriteItemOutput { unprocessed_items: writes },
+        "TransactGetItems" => dynamodb.Client.transact_get_items(dynamodb.TransactGetItemsInput {
+            transact_items: [dynamodb.TransactGetItem { table_name: "demo", key: key.clone() }],
+        })? == dynamodb.TransactGetItemsOutput { responses: [dynamodb.ItemResponse { item: .Some(key) }] },
+        "TransactWriteItems" => dynamodb.Client.transact_write_items(dynamodb.TransactWriteItemsInput {
+            transact_items: [.Delete(dynamodb.TransactDelete { table_name: "demo", key })],
+            client_request_token: .Some("token"), return_consumed_capacity: .Some(.Total),
+        })? == dynamodb.TransactWriteItemsOutput {
+            consumed_capacity: [dynamodb.ConsumedCapacity { table_name: .Some("demo"), capacity_units: .Some(2.0) }],
+        },
+        "GetObject" => s3.Client.get_object(s3.GetObjectInput {
+            bucket: "bkt", key: "a//b +%", version_id: .Some("v+"), if_match: .Some("tag"),
+            range: .Some(s3.ByteRange { offset: 1, length: 2 }),
+        })? == s3.GetObjectOutput {
+            body: [0, 255], content_length: 2, version_id: .Some("v+"), etag: .Some("tag"),
+            content_range: .Some(s3.ContentRange { start: 1, end: 2, total: 4 }),
+        },
+        "PutObject" => s3.Client.put_object(s3.PutObjectInput {
+            bucket: "bkt", key: "a//b +%", body: [0, 255], if_none_match: .Some("*"), content_type: .Some("text/plain"),
+        })? == s3.PutObjectOutput { etag: .Some("tag") },
+        "DeleteObject" => s3.Client.delete_object(s3.DeleteObjectInput {
+            bucket: "bkt", key: "a//b +%", version_id: .Some("v+"),
+        })? == s3.DeleteObjectOutput { version_id: .Some("v+"), delete_marker: .Some(true) },
+        "DeleteObjects" => s3.Client.delete_objects(s3.DeleteObjectsInput {
+            bucket: "bkt", keys: ["a&b"], quiet: false,
+        })? == s3.DeleteObjectsOutput { deleted: ["a&b"], errors: [] },
+        "ListObjectsV2" => s3.Client.list_objects_v2(s3.ListObjectsV2Input {
+            bucket: "bkt", prefix: .Some("a/"), continuation_token: .Some("+/="), max_keys: .Some(1),
+        })? == s3.ListObjectsV2Output {
+            contents: [], key_count: .Some(0), is_truncated: true, next_continuation_token: .Some("next+"),
+        },
+        _ => fail aws.Error.Config { detail: "missing replay fixture for $op" },
+    }
+}
+
+priv fn expected_request(op: str) -> aws.Request {
+    let path = "/bkt/a//b +%"
+    let json = match op {
+        "GetItem" => r#"{"TableName":"demo","Key":{"pk":{"B":"AP8="}},"ConsistentRead":true}"#,
+        "PutItem" => r#"{"TableName":"demo","Item":{"pk":{"B":"AP8="}},"ReturnValues":"ALL_OLD"}"#,
+        "UpdateItem" => r#"{"TableName":"demo","Key":{"pk":{"B":"AP8="}},"UpdateExpression":"REMOVE extra"}"#,
+        "DeleteItem" => r#"{"TableName":"demo","Key":{"pk":{"B":"AP8="}},"ConditionExpression":"attribute_exists(pk)"}"#,
+        "Query" => r#"{"TableName":"demo","KeyConditionExpression":"pk = :p","ExpressionAttributeValues":{":p":{"B":"AP8="}},"ScanIndexForward":false,"Limit":2}"#,
+        "Scan" => r#"{"TableName":"demo","ExclusiveStartKey":{"pk":{"B":"AP8="}},"Segment":0,"TotalSegments":2}"#,
+        "BatchWriteItem" => r#"{"RequestItems":{"demo":[{"DeleteRequest":{"Key":{"pk":{"B":"AP8="}}}}]}}"#,
+        "TransactGetItems" => r#"{"TransactItems":[{"Get":{"TableName":"demo","Key":{"pk":{"B":"AP8="}}}}]}"#,
+        "TransactWriteItems" => r#"{"TransactItems":[{"Delete":{"TableName":"demo","Key":{"pk":{"B":"AP8="}}}}],"ClientRequestToken":"token","ReturnConsumedCapacity":"TOTAL"}"#,
+        "GetObject" => return aws.Request {
+            service_name: "s3", method: "GET", path, retryable: true, max_response_bytes: 1_048_576,
+            headers: [pair("if-match", "tag"), pair("range", "bytes=1-2")], query: [pair("versionId", "v+")],
+        },
+        "PutObject" => return aws.Request {
+            service_name: "s3", method: "PUT", path, max_response_bytes: 1_048_576, body: [0, 255],
+            headers: [pair("if-none-match", "*"), pair("content-type", "text/plain")],
+        },
+        "DeleteObject" => return aws.Request {
+            service_name: "s3", method: "DELETE", path, max_response_bytes: 1_048_576, query: [pair("versionId", "v+")],
+        },
+        "DeleteObjects" => return aws.Request {
+            service_name: "s3", method: "POST", path: "/bkt", max_response_bytes: 16_777_216, query: [pair("delete", "")],
+            headers: [pair("content-type", "application/xml"), pair("content-md5", "D8rlrFeFwaTTYrNRqEovMA==")],
+            body: std.bytes.of_str(r#"<?xml version="1.0" encoding="UTF-8"?><Delete xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Object><Key>a&amp;b</Key></Object></Delete>"#),
+        },
+        "ListObjectsV2" => return aws.Request {
+            service_name: "s3", method: "GET", path: "/bkt", max_response_bytes: 16_777_216, retryable: true,
+            query: [pair("list-type", "2"), pair("prefix", "a/"), pair("continuation-token", "+/="), pair("max-keys", "1")],
+        },
+        _ => "",
+    }
+    aws.Request {
+        service_name: "dynamodb", method: "POST", body: std.bytes.of_str(json), max_response_bytes: 8_388_608,
+        headers: [pair("content-type", "application/x-amz-json-1.0"), pair("x-amz-target", "DynamoDB_20120810.$op")],
+        retryable: op == "GetItem" || op == "Query" || op == "Scan" || op == "TransactGetItems",
+    }
+}
+
+test "protocol parity with handwritten DynamoDB and S3 clients" {
+    for op in core_operations() {
+        let expected = expected_request(op)
+        let denied = if expected.service_name == "s3" {
+            "<Error><Code>Denied</Code><Message>blocked</Message></Error>"
+        } else { r#"{"__type":"service#Denied","message":"blocked"}"# }
+        // A success-class status can still violate the operation contract.
+        let invalid = if expected.service_name == "s3" { aws.mock.text(201, "") } else { aws.mock.text(200, "[") }
+        provide { aws.mock.Backend([.Ok(core_reply(op)), aws.mock.text(403, denied), invalid]),
+                  dynamodb.Live(), s3.Live() } {
+            if !submit_core_operation(op)? { std.test.fail_msg("$op output mismatch") }
+            let result = try submit_core_operation(op)
+            if !(result is .Err(aws.Error.Service { status: 403, code: "Denied", message: "blocked" })) {
+                std.test.fail_msg("$op service error mismatch")
+            }
+            if !((try submit_core_operation(op)) is .Err(aws.Error.InvalidResponse { .. })) {
+                std.test.fail_msg("$op accepted an invalid success response")
+            }
+            let sent = aws.mock.Recorder.requests()
+            assert sent.len() == 3
+            for req in sent {
+                if req.service_name != expected.service_name || req.method != expected.method ||
+                    req.path != expected.path || req.query != expected.query || req.headers != expected.headers ||
+                    req.retryable != expected.retryable || req.max_response_bytes != expected.max_response_bytes ||
+                    req.body != expected.body {
+                    std.test.fail_msg("$op request mismatch")
+                }
+            }
+        }
+    }
+}

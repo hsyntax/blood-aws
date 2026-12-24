@@ -57,7 +57,7 @@ CASES = [
     ("PUT", "/bucket/a", "s3", 200, b"", {"ETag": "test"}),
     ("POST", "/", "ec2", 200, b"<DescribeInstancesResponse/>", {}),
     (*LIST, 200, b'{"Functions":[],"NextMarker":"x/y+z"}', {}),
-    ("GET", "/2015-03-31/functions/?Marker=x%2Fy%2Bz", "lambda", 200, b'{"Functions":[]}', {}),
+    ("GET", "/2015-03-31/functions/?Marker=x%2Fy%2Bz&MaxItems=1", "lambda", 200, b'{"Functions":[]}', {}),
     ("POST", "/2015-03-31/functions/handler/invocations", "lambda",
      503, b'{"__type":"ServiceException"}', {}),
     ("GET", "/redirect", "s3", 307, b"", {"Location": "/must-not-follow"}),
