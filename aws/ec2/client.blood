@@ -10,90 +10,6 @@ pub struct Instance {
     pub subnet_id: Option<str> = .None
 }
 
-// XML text may arrive in several tokens. Preserve missing fields as None.
-priv fn append_field(mut field: Option<str>, value: str) {
-    let text = std.mem.take(mut field) ?? ""
-    text.push(value)
-    field = .Some(move text)
-}
-
-// The generator provides absolute paths, including each modeled list wrapper
-// and item name. An omitted field is never read from the response.
-priv struct InstancePaths {
-    root: str
-    item: str = ""
-    instance_id: str = ""
-    client_token: str = ""
-    launch_time: str = ""
-    state: str = ""
-    instance_type: str = ""
-    subnet_id: str = ""
-    next_token: str = ""
-}
-
-priv struct Page {
-    instances: Vec<Instance> = []
-    next: str = ""
-    code: str = ""
-    message: str = ""
-}
-
-/// Read only direct children of the instance record. Network interfaces
-/// and unrelated nested elements can contain similarly named fields.
-priv fn parse_ec2(raw: str, fields: InstancePaths) -> Page fails { aws.Error } {
-    let scan = xml.Scanner.new()
-    scan.push(std.bytes.of_str(raw))
-    scan.finish()
-    let page = Page {}
-    let path: Vec<str> = []
-    let instance = Instance { instance_id: "" }
-    let seen = false
-    loop {
-        let step = scan.next() ?? fail aws.Error.InvalidResponse { detail: "invalid EC2 XML" }
-        if step is .Eof { break }
-        let .Token { token } = step else { fail aws.Error.InvalidResponse { detail: "truncated EC2 XML" } }
-        let buf = scan.buffer()
-        if token.kind is .Text {
-            let key = std.text.join(path, "/")
-            let value = xml.decode(token.content(buf))
-            if path.is_empty() {
-                if !value.trim().is_empty() { fail aws.Error.InvalidResponse { detail: "text outside EC2 response" } }
-                continue
-            }
-            if key == fields.instance_id { instance.instance_id.push(value) }
-            if key == fields.client_token { append_field(mut instance.client_token, value) }
-            if key == fields.launch_time { append_field(mut instance.launch_time, value) }
-            if key == fields.state { append_field(mut instance.state, value) }
-            if key == fields.instance_type { append_field(mut instance.instance_type, value) }
-            if key == fields.subnet_id { append_field(mut instance.subnet_id, value) }
-            if key == fields.next_token { page.next.push(value) }
-            if key == "Response/Errors/Error/Message" { page.message.push(value) }
-            if key == "Response/Errors/Error/Code" { page.code.push(value) }
-        } else if token.kind is .StartTag || token.kind is .EmptyTag {
-            let name = xml.decode(token.local(buf))
-            if path.is_empty() {
-                if seen || name != fields.root { fail aws.Error.InvalidResponse { detail: "unexpected EC2 response" } }
-                seen = true
-            }
-            if path.len() >= 64 { fail aws.Error.InvalidResponse { detail: "EC2 XML nesting limit" } }
-            if token.kind is .StartTag { path.push(name) }
-            else if "${std.text.join(path, "/")}/$name" == fields.item {
-                fail aws.Error.InvalidResponse { detail: "empty EC2 instance" }
-            }
-        } else if token.kind is .EndTag {
-            if std.text.join(path, "/") == fields.item {
-                if !instance.instance_id.starts_with("i-") { fail aws.Error.InvalidResponse { detail: "invalid EC2 instance id" } }
-                page.instances.push(instance.clone())
-                instance = Instance { instance_id: "" }
-            }
-            let name = path.pop() ?? fail aws.Error.InvalidResponse { detail: "unbalanced EC2 XML" }
-            if name != xml.decode(token.local(buf)) { fail aws.Error.InvalidResponse { detail: "unmatched EC2 tag" } }
-        }
-    }
-    if !seen || !path.is_empty() { fail aws.Error.InvalidResponse { detail: "incomplete EC2 response" } }
-    page
-}
-
 priv fn param(mut body: str, name: str, value: str) fails { aws.Error } {
     if value.is_empty() { fail aws.Error.Config { detail: "empty EC2 parameter $name" } }
     body.push("&$name=")
@@ -104,11 +20,29 @@ priv fn numbered(mut body: str, name: str, values: Vec<str>) fails { aws.Error }
     for i in 0..values.len() { param(mut body, "$name.${i + 1}", values[i])? }
 }
 
-priv fn query_body(reply: aws.Response, action: str) -> str fails { aws.Error } {
-    let raw = std.text.from_utf8(reply.body) ?? fail aws.Error.InvalidResponse { detail: "invalid EC2 encoding" }
+// The EC2 error envelope differs from the standard AWS Query ErrorResponse.
+priv fn problem(doc: aws.xmlcodec.Document) -> (str, str) fails { aws.Error } {
+    let root = response_root(doc, "Response")?
+    let errors = doc.required(root, "Errors")?
+    let error = doc.required(errors, "Error")?
+    (doc.required_text(error, "Code")?, doc.optional_text(error, "Message")? ?? "")
+}
+
+// EC2 also emits its version namespace with a trailing slash.
+priv fn response_root(doc: aws.xmlcodec.Document, name: str) -> u64 fails { aws.Error } {
+    doc.root(name, XML_NAMESPACE) ?? doc.root(name, "${XML_NAMESPACE}/")?
+}
+
+priv fn query_body(reply: aws.Response, action: str) -> aws.xmlcodec.Document fails { aws.Error } {
+    let limits = aws.xmlcodec.Limits { max_bytes: 8_388_608, max_depth: 64, max_elements: 200_000, max_attributes: 64 }
     if reply.status != 200 {
-        let problem = parse_ec2(raw, InstancePaths { root: "Response" }) ?? Page { code: "Unknown", message: "EC2 $action failed" }
-        fail aws.Error.Service { status: reply.status, code: problem.code, message: problem.message }
+        let fallback = ("Unknown", "EC2 $action failed")
+        let (code, message) = try {
+            let doc = aws.xmlcodec.parse(reply.body.view_of(), limits)?
+            defer doc.clear()
+            problem(doc)?
+        } catch { aws.Error.InvalidResponse { .. } => fallback, e => fail e }
+        fail aws.Error.Service { status: reply.status, code, message }
     }
-    raw
+    aws.xmlcodec.parse(reply.body.view_of(), limits)?
 }

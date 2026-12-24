@@ -39,19 +39,24 @@ priv fn op_run_instances(input: RunInstancesInput) -> RunInstancesOutput needs {
         headers: [aws.Header { name: "content-type", value: "application/x-www-form-urlencoded" }],
         body: std.bytes.of_str("Action=RunInstances&Version=2016-11-15$params"),
     })?
-    let raw = query_body(reply, "RunInstances")?
-    let page = parse_ec2(raw, InstancePaths {
-        root: "RunInstancesResponse",
-        item: "RunInstancesResponse/instancesSet/item",
-        instance_id: "RunInstancesResponse/instancesSet/item/instanceId",
-        state: "RunInstancesResponse/instancesSet/item/instanceState/name",
-        client_token: "RunInstancesResponse/instancesSet/item/clientToken",
-        launch_time: "RunInstancesResponse/instancesSet/item/launchTime",
-        instance_type: "RunInstancesResponse/instancesSet/item/instanceType",
-        subnet_id: "RunInstancesResponse/instancesSet/item/subnetId",
-    })?
-    if page.instances.len() != input.count { fail aws.Error.InvalidResponse { detail: "unexpected EC2 launch count" } }
-    RunInstancesOutput { instances: page.instances }
+    let doc = query_body(reply, "RunInstances")?
+    defer doc.clear()
+    let root = response_root(doc, "RunInstancesResponse")?
+    let instances: Vec<Instance> = []
+    for node in doc.wrapped(root, "instancesSet", "item")? {
+        let id = doc.required_text(node, "instanceId")?
+        if !id.starts_with("i-") { fail aws.Error.InvalidResponse { detail: "invalid EC2 instance id" } }
+        instances.push(Instance {
+            instance_id: id,
+            state: if doc.optional(node, "instanceState")? is .Some(state) { doc.optional_text(state, "name")? } else { .None },
+            client_token: doc.optional_text(node, "clientToken")?,
+            launch_time: doc.optional_text(node, "launchTime")?,
+            instance_type: doc.optional_text(node, "instanceType")?,
+            subnet_id: doc.optional_text(node, "subnetId")?,
+        })
+    }
+    if instances.len() != input.count { fail aws.Error.InvalidResponse { detail: "unexpected EC2 launch count" } }
+    RunInstancesOutput { instances }
 }
 
 /// Transport replay eligibility for a valid request with unchanged bytes.

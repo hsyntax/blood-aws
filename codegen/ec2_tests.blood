@@ -13,7 +13,7 @@ test "EC2 Query distinguishes request names from XML list and row names" {
     let doc = std.json.Value.parse(model)?
     let params = projected_members(doc, "Params", "Ids Label Name")?
     let ids = ec2_binding(doc, params[0], "list:string", false)?
-    assert ids.query == "InstanceId" && ids.xml == "instanceSet/row"
+    assert ids.query == "InstanceId" && ids.xml == "instanceSet" && ids.item == "row"
     assert ec2_binding(doc, params[1], "string", false)?.query == "LabelText"
     assert ec2_binding(doc, params[2], "string", false)?.query == "Name"
     assert (try ec2_binding(doc, params[0], "list:integer", false)) is .Err(Invalid { .. })
@@ -45,10 +45,17 @@ test "EC2 termination derives numbered query prefixes and nested response paths"
     let src = emit_ec2(std.json.Value.parse(model)?, op)?
     assert src.contains("numbered(mut params, \"RecordId\", input.instance_ids)")
     assert src.contains("Action=TerminateInstances&Version=2020-02-01")
-    assert src.contains("TerminateInstancesResponse/changes/row/recordId")
-    assert src.contains("TerminateInstancesResponse/changes/row/active/label")
+    assert src.contains("doc.wrapped(root, \"changes\", \"row\")") && src.contains("doc.required_text(node, \"recordId\")")
+    assert src.contains("doc.optional(node, \"active\")") && src.contains("doc.optional_text(state, \"label\")")
     let drift = std.json.Value.parse(model.replace("CurrentState", "PreviousState"))?
     assert (try emit_ec2(drift, op)) is .Err(Invalid { .. })
+    for changed in [
+        model.replace("active", "recordId"), model.replace("xmlName", "xmlAttribute"),
+        model.replace("xmlName", "xmlFlattened"), model.replace("xmlName", "xmlNamespace"),
+    ] {
+        let incompatible = std.json.Value.parse(changed)?
+        assert (try emit_ec2(incompatible, op)) is .Err(Invalid { .. })
+    }
     op.version = "2020-02-0&"
     assert (try ec2_send(op)) is .Err(Invalid { .. })
 }

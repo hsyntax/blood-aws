@@ -101,3 +101,29 @@ test "EC2 state changes select current state and reject empty instance records" 
         assert (try Client.terminate_instances(input)) is .Err(aws.Error.InvalidResponse { .. })
     }
 }
+
+test "EC2 generated XML binding respects namespace scopes, reservation order and scalar cardinality" {
+    let uri = "http://ec2.amazonaws.com/doc/2016-11-15"
+    let first = "<item><instanceId>i-1</instanceId><x:instanceId>i-foreign</x:instanceId><clientToken>a<![CDATA[&]]>b</clientToken></item>"
+    let second = "<item><instanceId>i-2</instanceId><instanceState><name>running</name></instanceState></item>"
+    let records = "<item><instancesSet>$first</instancesSet></item><item><instancesSet>$second</instancesSet></item>"
+    let page = "<DescribeInstancesResponse xmlns=\"$uri\" xmlns:x=\"urn:other\"><reservationSet>$records</reservationSet><nextToken>page</nextToken></DescribeInstancesResponse>"
+    for body in [page.clone(), page.replace(uri, "$uri/")] {
+        provide { aws.mock.Backend([aws.mock.text(200, body)]), Live() } {
+            let out = Client.describe_instances(DescribeInstancesInput {})?
+            assert out.instances == [Instance { instance_id: "i-1", client_token: .Some("a&b") }, Instance { instance_id: "i-2", state: .Some("running") }]
+            assert out.next_token == .Some("page")
+        }
+    }
+    for bad in [
+        page.replace(uri, "urn:unknown"), page.replace("<instanceId>i-1</instanceId>", ""),
+        page.replace("x:instanceId", "instanceId"), page.replace("i-2", "<value>i-2</value>"),
+        page.replace("</instanceState>", "<name>ignored</name></instanceState>"),
+        page.replace("</reservationSet>", "</reservationSet><reservationSet/>"),
+        page.replace("</nextToken>", "</nextToken><nextToken/>"),
+    ] {
+        provide { aws.mock.Backend([aws.mock.text(200, bad)]), Live() } {
+            assert (try Client.describe_instances(DescribeInstancesInput {})) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+}
