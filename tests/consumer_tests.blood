@@ -1,0 +1,33 @@
+// Compiled in the fresh mock consumer, outside the SDK workspace.
+namespace consumer
+
+test "installed DynamoDB transactions expose the server clock" {
+    let key: Map<str, dynamodb.AttributeValue> = Map.new()
+    key.insert("id", .S("sample"))
+    let reply = aws.Response {
+        status: 200,
+        headers: [aws.Header { name: "Date", value: "Sun, 06 Nov 1994 08:49:37 GMT" }],
+        body: std.bytes.of_str("{}"),
+    }
+    provide { aws.mock.Backend([.Ok(move reply)]), std.sys.Clock.Test, std.sys.Random.Fixed, dynamodb.TransactionsLive() } {
+        assert dynamodb.Transactions.server_time_ms("items", key)? == 784_111_777_000
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 1 && sent[0].service_name == "dynamodb" && sent[0].retryable
+    }
+}
+
+test "installed EC2 client sends the primary interface deletion setting" {
+    let reply = "<RunInstancesResponse><instancesSet><item><instanceId>i-123</instanceId></item></instancesSet></RunInstancesResponse>"
+    provide { aws.mock.Backend([aws.mock.text(200, reply)]), ec2.Live() } {
+        let launch = ec2.Client.run_instances(ec2.RunInstancesInput {
+            launch_template_id: "lt-123", client_token: .Some("token"), subnet_id: .Some("subnet-1"),
+            security_group_ids: ["sg-1"], associate_public_ip: .Some(true), delete_on_termination: .Some(true),
+        })?
+        assert launch.instances.len() == 1 && launch.instances[0].instance_id == "i-123"
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 1 && sent[0].service_name == "ec2" && sent[0].retryable
+        let fields = std.text.from_utf8(sent[0].body)?.split("&")
+        assert fields.contains("NetworkInterface.1.DeviceIndex=0")
+        assert fields.contains("NetworkInterface.1.DeleteOnTermination=true")
+    }
+}

@@ -25,7 +25,7 @@ and pin all SDK packages to the same tag.
 
 ## Quickstart
 
-Use a [compatible Blood compiler](docs/verification.md). From the SDK checkout,
+Use [Blood 0.0.21](docs/verification.md). From the SDK checkout,
 list Lambda functions using a scripted response. The demo needs no AWS
 credentials and makes no AWS calls.
 
@@ -132,6 +132,8 @@ to sweep deterministic seeds across the SDK and Smithy generator.
 Run `make check-generated` to check reproducibility and run the generator suite.
 Use `make parity` to compare generated requests and responses with the
 original wire contract and AWS SDK for Go fixtures.
+Run `make install-test` to exercise fresh consumers of the checkout or
+`make install-release-test` to check the published Git tag.
 
 [Verification and live tests](docs/verification.md) · [Benchmark chart and methodology](docs/benchmarks.md)
 

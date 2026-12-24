@@ -1,32 +1,47 @@
 #!/bin/sh
 # Exercise Git package resolution in fresh consumers, including transitive capability grants.
 set -eu
-export BLOOD_PKG_ALLOW_LOCAL=1
-tag=v0.2.0
-for manifest in aws/*/package.blood; do
-    if ! grep -Fq "version: \"${tag#v}\"" "$manifest"; then
-        echo "$manifest does not match $tag" >&2
-        exit 1
-    fi
-done
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
-mkdir "$root/sdk"
-cp -R aws workspace.blood examples "$root/sdk/"
-(
-    cd "$root/sdk"
-    git init -q
-    git add .
-    git -c user.name=fixture -c user.email=fixture@example.invalid commit -qm fixture
-    git tag "$tag"
-)
+fixtures="$PWD/tests"
+reject_dependency() {
+    if grep -Fq "name: \"$1\"" package.lock; then
+        echo "Unexpected dependency $1 in $backend consumer" >&2
+        exit 1
+    fi
+}
+
+case ${1-} in
+    --release)
+        # Exercise the documented Git tag independently of the current checkout.
+        sdk='url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.2.0"'
+        ;;
+    "")
+        export BLOOD_PKG_ALLOW_LOCAL=1
+        version=$(sed -n 's/.*version: "\([^"]*\)".*/\1/p' aws/core/package.blood)
+        for manifest in aws/*/package.blood; do
+            if ! grep -Fq "version: \"$version\"" "$manifest"; then
+                echo "$manifest does not match aws/core $version" >&2
+                exit 1
+            fi
+        done
+        mkdir "$root/sdk"
+        cp -R aws workspace.blood examples "$root/sdk/"
+        git -C "$root/sdk" init -q
+        git -C "$root/sdk" add .
+        git -C "$root/sdk" -c user.name=fixture -c user.email=fixture@example.invalid commit -qm fixture
+        rev=$(git -C "$root/sdk" rev-parse HEAD)
+        sdk="url: \"file://$root/sdk\", rev: \"$rev\""
+        ;;
+    *) echo "Usage: $0 [--release]" >&2; exit 2 ;;
+esac
 for backend in mock curl native; do
     mkdir "$root/$backend"
     (
         cd "$root/$backend"
         runtime=""
         if [ "$backend" != mock ]; then
-            runtime="Dep { name: \"aws.runtime\", source: .Git { url: \"file://$root/sdk\", tag: \"$tag\", path: \"aws/runtime\" }, caps: [.Env, .Clock, .Random, .Scheduler] }"
+            runtime="Dep { name: \"aws.runtime\", source: .Git { $sdk, path: \"aws/runtime\" }, caps: [.Env, .Clock, .Random, .Scheduler] }"
         fi
         case $backend in
             mock) extra=''; grants='';;
@@ -39,19 +54,24 @@ for backend in mock curl native; do
         Grant { via: ["aws.native", "http", "tls"], caps: [.Fs] }
         Grant { via: ["aws.native", "http", "tls.io"], caps: [.Fs, .Net] }';;
         esac
+        dynamodb_caps=""
+        if [ "$backend" = mock ] && [ -z "${1-}" ]; then
+            dynamodb_caps=', caps: [.Clock, .Random]'
+            cp "$fixtures/consumer_tests.blood" .
+        fi
         cat >package.blood <<MANIFEST
 Package {
     name: "consumer"
     entry: "consumer.main"
     deps: [
-        Dep { name: "aws", source: .Git { url: "file://$root/sdk", tag: "$tag", path: "aws/core" } }
+        Dep { name: "aws", source: .Git { $sdk, path: "aws/core" } }
         $runtime
-        Dep { name: "lambda", source: .Git { url: "file://$root/sdk", tag: "$tag", path: "aws/lambda" } }
-        Dep { name: "s3", source: .Git { url: "file://$root/sdk", tag: "$tag", path: "aws/s3" } }
-        Dep { name: "dynamodb", source: .Git { url: "file://$root/sdk", tag: "$tag", path: "aws/dynamodb" } }
-        Dep { name: "sts", source: .Git { url: "file://$root/sdk", tag: "$tag", path: "aws/sts" } }
-        Dep { name: "ec2", source: .Git { url: "file://$root/sdk", tag: "$tag", path: "aws/ec2" } }
-        Dep { name: "aws.$backend", source: .Git { url: "file://$root/sdk", tag: "$tag", path: "aws/$backend" }$extra }
+        Dep { name: "lambda", source: .Git { $sdk, path: "aws/lambda" } }
+        Dep { name: "s3", source: .Git { $sdk, path: "aws/s3" } }
+        Dep { name: "dynamodb", source: .Git { $sdk, path: "aws/dynamodb" }$dynamodb_caps }
+        Dep { name: "sts", source: .Git { $sdk, path: "aws/sts" } }
+        Dep { name: "ec2", source: .Git { $sdk, path: "aws/ec2" } }
+        Dep { name: "aws.$backend", source: .Git { $sdk, path: "aws/$backend" }$extra }
     ]
     grants: [$grants
     ]
@@ -107,24 +127,25 @@ pub fn main() fails { aws.Error } {
 }
 APP
         fi
-        echo "Installing $backend"
+        echo "Installing $backend from $sdk"
         blood pkg lock
-        if grep -q 'name: "verify"' package.lock; then
-            echo "Test dependency verify leaked into $backend consumer" >&2
-            exit 1
+        reject_dependency verify
+        for other in mock curl native; do
+            if [ "$other" != "$backend" ]; then reject_dependency "aws.$other"; fi
+        done
+        if [ "$backend" = mock ]; then reject_dependency aws.runtime; fi
+        if [ "$backend" != native ]; then
+            reject_dependency http
+            reject_dependency tls
+            reject_dependency tls.io
         fi
+        if [ -f consumer_tests.blood ]; then blood test -k 'installed '; fi
         blood build consumer.main -o consumer
         if [ "$backend" = mock ]; then ./consumer; fi
         if [ "$backend" != curl ]; then
             if ldd ./consumer | grep -q libcurl; then exit 1; fi
         else
             ldd ./consumer | grep libcurl
-        fi
-        if [ "$backend" != native ]; then
-            if grep -q 'name: "http"' package.lock; then exit 1; fi
-        fi
-        if [ "$backend" = mock ]; then
-            if grep -q 'name: "aws.runtime"' package.lock; then exit 1; fi
         fi
     )
 done
