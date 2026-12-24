@@ -1,0 +1,32 @@
+namespace sts
+
+test "property: Query identity reads escaped direct fields and rejects damaged envelopes" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let account = "${100000000000 + t.pick(900000000000)}"
+    let user = "user-$account"
+    let escaped = user.clone()
+    let fragments = [("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"), ("é", "é"), ("+", "&#43;")]
+    for _ in 0..(1 + t.pick(12)) {
+        let (raw, entity) = fragments[t.pick(fragments.len())]
+        user.push(raw)
+        escaped.push(entity)
+    }
+    let arn = "arn:aws:iam::$account:user/test"
+    let fields: Vec<str> = ["<Account>$account</Account>", "<Arn>$arn</Arn>", "<UserId>$escaped</UserId>"]
+    let xml_body = "<GetCallerIdentityResponse><GetCallerIdentityResult><Future><UserId>wrong</UserId></Future>${std.text.join(fields, "")}</GetCallerIdentityResult></GetCallerIdentityResponse>"
+    let selected = fields[t.pick(fields.len())]
+    let input = GetCallerIdentityInput {}
+    provide { aws.mock.Backend([aws.mock.text(200, xml_body)]), Live() } {
+        let out = Client.get_caller_identity(input)?
+        assert out.user_id == user && out.account == account && out.arn == arn
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 1 && sent[0].method == "POST" && aws.request_target(sent[0]) == "/"
+        assert std.text.from_utf8(sent[0].body)? == "Action=GetCallerIdentity&Version=2011-06-15"
+    }
+    for bad in [xml_body.replace(selected, ""), xml_body.replace(selected, "$selected$selected"),
+                xml_body.replace("</GetCallerIdentityResult>", "</Other>")] {
+        provide { aws.mock.Backend([aws.mock.text(200, bad)]), Live() } {
+            assert (try Client.get_caller_identity(input)) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+}

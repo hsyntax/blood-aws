@@ -1,0 +1,40 @@
+namespace s3
+
+test "property: CopyObject escapes source paths and versions separately and requires direct result fields" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let atoms = [("a", "a"), ("//", "//"), (" ", "%20"), ("+", "%2B"), ("?", "%3F"),
+                 ("%", "%25"), ("é", "%C3%A9"), ("#", "%23"), ("~", "~"), ("=", "%3D")]
+    let key = "dir/"
+    let path = "dir/"
+    for _ in 0..(1 + t.pick(30)) {
+        let (raw, escaped) = atoms[t.pick(atoms.len())]
+        key.push(raw)
+        path.push(escaped)
+    }
+    let source = CopySource { bucket: "src", key: key.clone() }
+    let header = "/src/$path"
+    let id = t.pick(1000000)
+    if t.pick(2) == 1 {
+        source.version_id = .Some("v+$id/=&")
+        header.push("?versionId=v%2B$id%2F%3D%26")
+    }
+    let input = CopyObjectInput { bucket: "dst", key, copy_source: source }
+    if t.pick(2) == 1 { input.copy_source_if_match = .Some("\"v$id\"") }
+    let direct = "<ETag>&quot;tag&amp;$id&quot;</ETag>"
+    let body = "<CopyObjectResult><Future><ETag>wrong</ETag></Future>$direct<LastModified>1970-01-01T00:00:01.123Z</LastModified></CopyObjectResult>"
+    let reply = aws.Response { status: 200, body: std.bytes.of_str(body) }
+    let version: Option<str> = if t.pick(2) == 1 { .Some("dst-$id") } else { .None }
+    if version is .Some(v) { reply.headers.push(aws.Header { name: "X-Amz-Version-Id", value: v.clone() }) }
+    provide { aws.mock.Backend([.Ok(move reply), aws.mock.text(200, body.replace(direct, ""))]), Live() } {
+        let out = Client.copy_object(input)?
+        assert out.etag == "\"tag&$id\"" && out.last_modified_ms == 1123
+        assert out.version_id == version && out.copy_source_version_id.is_none()
+        assert (try Client.copy_object(input)) is .Err(aws.Error.InvalidResponse { .. })
+        input.copy_source.version_id = .Some("")
+        assert (try Client.copy_object(input)) is .Err(aws.Error.Config { .. })
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 2 && aws.request_target(sent[0]) == "/dst/$path?x-id=CopyObject"
+        assert aws.header_value(sent[0].headers, "x-amz-copy-source") == .Some(header)
+        assert aws.header_value(sent[0].headers, "x-amz-copy-source-if-match") == input.copy_source_if_match
+    }
+}

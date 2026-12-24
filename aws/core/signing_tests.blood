@@ -283,12 +283,14 @@ priv fn gen_raw_bytes_str(mut rng: std.rand.Rng, alphabet: [u8], min_len: u64, m
     out.to_str() ?? "a"
 }
 
-test "property: sign is query-order invariant, deterministic, origin-form, and never leaks secrets" {
-    let rng: std.rand.Rng = std.rand.seeded(0x51a4_2026u64)
+test "property: sign is query-order invariant, deterministic, origin-form, and never leaks secrets" (seed: u64) {
+    // Seed zero preserves the original fixed corpus.
+    let rng: std.rand.Rng = std.rand.seeded(0x51a4_2026u64 ^ seed)
     let path_alpha: [u8; 30] = b"abcABC019/-_.~ +%?#:@!$&'()*=,"
     let query_alpha: [u8; 21] = b"abc019/-_.~ +%?#:&=!$"
 
-    for _ in 0..120 {
+    let samples: u64 = if seed == 0 { 120 } else { 4 }
+    for _ in 0..samples {
         let raw_path: str = "/${gen_raw_bytes_str(mut rng, path_alpha, 0, 24)}"
         let qcount: u64 = rng.below(5)
         let q1: Vec<Header> = []
