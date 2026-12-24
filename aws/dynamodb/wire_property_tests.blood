@@ -1,0 +1,105 @@
+namespace dynamodb
+
+test "property: GetItem escapes keys and omits defaults while decoding only modeled fields" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let atoms = [("é", "é"), ("\n", r"\n"), ("\\", r"\\"), ("\"", "\\\""), ("\t", r"\t"), ("a", "a")]
+    let value = "tenant-"
+    let encoded = value.clone()
+    for _ in 0..(1 + t.pick(24)) {
+        let (raw, wire) = atoms[t.pick(atoms.len())]
+        value.push(raw)
+        encoded.push(wire)
+    }
+    let key: Map<str, AttributeValue> = Map.new()
+    key.insert("PK", .S(value))
+    let item = "{\"PK\":{\"S\":\"$encoded\"}}"
+    let input = GetItemInput { table_name: "rows", key: key.clone() }
+    let expected = "{\"TableName\":\"rows\",\"Key\":$item"
+    if t.pick(2) == 1 {
+        input.consistent_read = true
+        expected.push(",\"ConsistentRead\":true")
+    }
+    if t.pick(2) == 1 {
+        input.projection_expression = .Some("PK")
+        expected.push(",\"ProjectionExpression\":\"PK\"")
+    } else if t.pick(2) == 1 { input.projection_expression = .Some("") }
+    expected.push("}")
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+    let doc = "{\"Extra\":{\"Item\":false},\"Item\":$item}"
+    queue_json_response(state, 200, doc)
+    queue_json_response(state, 200, "{\"Extra\":$item}")
+    queue_json_response(state, 200, doc.replace("\"S\"", "\"N\""))
+    queue_json_response(state, 200, doc[0..(doc.len() - 1)])
+    let handle = state.share()
+    provide { FakeTransport(move handle), Live() } {
+        let out = Client.get_item(input)?
+        assert out.item == .Some(key) && out.consumed_capacity.is_none()
+        assert Client.get_item(input)?.item.is_none()
+        for _ in 0..2 { assert (try Client.get_item(input)) is .Err(aws.Error.InvalidResponse { .. }) }
+        input.key = Map.new()
+        assert (try Client.get_item(input)) is .Err(aws.Error.Config { .. })
+    }
+    let sent = recorded_requests(state)
+    assert sent.len() == 4
+    for req in sent {
+        assert_wire_envelope(req, "GetItem", true)
+        assert req_body_str(req) == expected
+    }
+}
+
+test "property: segmented Scan carries composite keys across filtered pages and rejects repeated keys" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let pages = 2 + t.pick(6)
+    let filtered = t.pick(pages - 1)
+    let limit = 1 + t.pick(8)
+    let segments = 2 + t.pick(100)
+    let segment = t.pick(segments)
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+    let bodies: Vec<str> = []
+    let sizes: Vec<u64> = []
+    let start = ""
+    let cursor = ""
+    let evaluated: u64 = 0
+    for i in 0..pages {
+        bodies.push("{\"TableName\":\"rows\",\"FilterExpression\":\"attribute_exists(PK)\",\"Limit\":$limit$start,\"Segment\":$segment,\"TotalSegments\":$segments}")
+        let count = 1 + t.pick(limit)
+        let visible = if i == filtered { 0u64 } else { t.pick(count + 1) }
+        sizes.push(visible)
+        let rows: Vec<str> = []
+        for j in 0..visible { rows.push(wire_page_key(evaluated + j + 1)) }
+        evaluated += count
+        let suffix = if t.pick(2) == 0 { "" } else { ",\"LastEvaluatedKey\":{}" }
+        if i + 1 < pages {
+            cursor = wire_page_key(evaluated)
+            start = ",\"ExclusiveStartKey\":$cursor"
+            suffix = ",\"LastEvaluatedKey\":$cursor"
+        }
+        queue_json_response(state, 200, "{\"Items\":[${std.text.join(rows, ",")}],\"ScannedCount\":$count$suffix}")
+    }
+    queue_json_response(state, 200, "{\"LastEvaluatedKey\":$cursor}")
+    let handle = state.share()
+    provide { FakeTransport(move handle), Live() } {
+        let input = ScanInput { table_name: "rows", filter_expression: .Some("attribute_exists(PK)"),
+                                limit: .Some(limit), segment: .Some(segment), total_segments: .Some(segments) }
+        let scanned: u64 = 0
+        for i in 0..pages {
+            let page = Client.scan(input)?
+            assert page.items.len() == sizes[i] && page.count == sizes[i]
+            for j in 0..page.items.len() {
+                assert page.items[j].lookup("SK") == .Some(.N("${scanned + j + 1}.50"))
+            }
+            scanned += page.scanned_count
+            let next = input.next_page(page)?
+            assert next.is_some() == (i + 1 < pages)
+            if next is .Some(req) { input = req.clone() }
+        }
+        assert scanned == evaluated
+        let repeat = Client.scan(input)?
+        assert (try input.next_page(repeat)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+    let sent = recorded_requests(state)
+    assert sent.len() == pages + 1
+    for i in 0..pages { assert req_body_str(sent[i]) == bodies[i] }
+}

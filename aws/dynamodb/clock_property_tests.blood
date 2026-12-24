@@ -1,0 +1,65 @@
+namespace dynamodb
+
+priv fn two_digits(n: u64) -> str {
+    if n < 10 { "0$n" } else { "$n" }
+}
+
+// Count forward from Thursday, 1 Jan 1970 independently of std.time's
+// civil-date and timestamp parsers. The generated range ends in 2100.
+priv fn http_date(day: u64, seconds: u64) -> str {
+    let weekdays = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let left = day
+    for year in 1970u64..=2100 {
+        let feb = if year % 4 == 0 && year != 2100 { 29u64 } else { 28u64 }
+        let lengths = [31u64, feb, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+        for month in 0..12 {
+            if left < lengths[month] {
+                let time = "${two_digits(seconds / 3600)}:${two_digits(seconds / 60 % 60)}:${two_digits(seconds % 60)}"
+                return "${weekdays[day % 7]}, ${two_digits(left + 1)} ${months[month]} $year $time GMT"
+            }
+            left -= lengths[month]
+        }
+    }
+    ""
+}
+
+test "property: fresh DynamoDB dates yield exact Unix milliseconds and invalid samples fail closed" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    // Epoch, leap day, 32-bit rollover, non-leap century and arbitrary days.
+    let boundaries = [(0u64, 1u64), (11016, 0), (24855, 11648), (47541, 86399)]
+    for (day, seconds) in [boundaries[t.pick(boundaries.len())], (1 + t.pick(47846), t.pick(86400))] {
+        let date = http_date(day, seconds)
+        let ms = (day * 86400 + seconds) * 1000
+        let state = new_fake_transport()
+        defer Shared.release_mutex(move state)
+        let elapsed = [59_999_999_999i64, 60_000_000_000, 60_000_000_001, t.pick(120_000_000_000).to_i64()]
+        for _ in elapsed { queue_probe(state, date, "{}") }
+        let wrong_day = if date.starts_with("Mon") { "Tue" } else { "Mon" }
+        let invalid = [
+            "$wrong_day${date[3..date.len()]}", date.replace("GMT", "UTC"),
+            "${date[0..5]}32${date[7..date.len()]}", "${date[0..17]}24${date[19..date.len()]}",
+            date[0..t.pick(date.len())].clone(),
+        ]
+        for bad in invalid { queue_probe(state, bad, "{}") }
+        queue_probe(state, date, "{\"Item\":${t.pick(1000)}}")
+        queue_json_response(state, 400, error_json("ResourceNotFoundException"))
+        queue_error(state, aws.Error.Transport { detail: "failed-$seconds" })
+        let handle = state.share()
+        provide { FakeTransport(move handle), std.sys.Clock.Test, std.sys.Random.Fixed, TransactionsLive() } {
+            for ns in elapsed {
+                std.sys.Clock.Test.set_step(std.time.Duration { ns })
+                let result = try Transactions.server_time_ms("rows", probe_key())
+                if ns <= 60_000_000_000 { assert result is .Ok(value) && value == ms && value % 1000 == 0 }
+                else { assert result is .Err(aws.Error.InvalidResponse { .. }) }
+            }
+            std.sys.Clock.Test.set_step(std.time.seconds(0))
+            for _ in 0..=invalid.len() {
+                assert (try Transactions.server_time_ms("rows", probe_key())) is .Err(aws.Error.InvalidResponse { .. })
+            }
+            assert (try Transactions.server_time_ms("rows", probe_key())) is .Err(aws.Error.Service { code: "ResourceNotFoundException", .. })
+            assert (try Transactions.server_time_ms("rows", probe_key())) is .Err(aws.Error.Transport { detail }) && detail == "failed-$seconds"
+        }
+        assert recorded_requests(state).len() == elapsed.len() + invalid.len() + 3
+    }
+}

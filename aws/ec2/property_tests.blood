@@ -1,0 +1,98 @@
+namespace ec2
+
+test "property: RunInstances preserves primary interface options, numbering and Query escaping" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let id = t.pick(1000000)
+    let input = RunInstancesInput { launch_template_id: "lt-$id" }
+    let common: Vec<str> = [
+        "Action=RunInstances", "Version=2016-11-15", "MinCount=1", "MaxCount=1",
+        "LaunchTemplate.LaunchTemplateId=lt-$id",
+    ]
+    if t.pick(2) == 1 {
+        input.version = .Some(r"$Latest")
+        common.push("LaunchTemplate.Version=%24Latest")
+    }
+    let token = ""
+    if t.pick(2) == 1 {
+        input.client_token = .Some("a+$id& /=é%")
+        common.push("ClientToken=a%2B$id%26%20%2F%3D%C3%A9%25")
+        token = "<clientToken>a+$id&amp; /=é%</clientToken>"
+    }
+    let network: Vec<str> = []
+    if t.pick(2) == 1 {
+        input.subnet_id = .Some("subnet-$id")
+        network.push("NetworkInterface.1.SubnetId=subnet-$id")
+    }
+    if t.pick(3) != 0 {
+        let public_ip = t.pick(2) == 1
+        input.associate_public_ip = .Some(public_ip)
+        network.push("NetworkInterface.1.AssociatePublicIpAddress=$public_ip")
+    }
+    let counts = [0u64, 1, 2, 5, 10]
+    for i in 0..counts[t.pick(counts.len())] {
+        input.security_group_ids.push("sg-$id-$i+&")
+        network.push("NetworkInterface.1.SecurityGroupId.${i + 1}=sg-$id-$i%2B%26")
+    }
+    let record = "<item><instanceId>i-$id</instanceId>$token<other><instanceId>i-wrong</instanceId></other></item>"
+    let reply = "<RunInstancesResponse><instancesSet>$record</instancesSet></RunInstancesResponse>"
+    let settings: Vec<Option<bool>> = [.None, .Some(false), .Some(true)]
+    for setting in settings {
+        input.delete_on_termination = setting
+        let expected = common.clone()
+        if !network.is_empty() || setting.is_some() { expected.push("NetworkInterface.1.DeviceIndex=0") }
+        for field in network { expected.push(field.clone()) }
+        if setting is .Some(flag) { expected.push("NetworkInterface.1.DeleteOnTermination=$flag") }
+        expected.sort()
+        provide { aws.mock.Backend([aws.mock.text(200, reply)]), Live() } {
+            let out = Client.run_instances(input)?
+            assert out.instances == [Instance { instance_id: "i-$id", client_token: input.client_token.clone() }]
+            let invalid = input.clone()
+            invalid.security_group_ids.push("")
+            assert (try Client.run_instances(invalid)) is .Err(aws.Error.Config { .. })
+            let sent = aws.mock.Recorder.requests()
+            assert sent.len() == 1 && sent[0].retryable == input.client_token.is_some()
+            let fields = std.text.from_utf8(sent[0].body)?.split("&")
+            fields.sort()
+            assert fields == expected
+        }
+    }
+    for bad in [reply.replace("<instanceId>i-$id</instanceId>", ""), reply.replace("</item>", "</other>")] {
+        provide { aws.mock.Backend([aws.mock.text(200, bad)]), Live() } {
+            assert (try Client.run_instances(input)) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+}
+
+test "property: DescribeInstances forwards XML cursors through encoded Query filters and empty reservations" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let sizes = [5u64, 1000, 5 + t.pick(996)]
+    let size = sizes[t.pick(sizes.len())]
+    let id = t.pick(100000)
+    let input = DescribeInstancesInput {
+        filters: [Filter { name: "tag:Name", values: ["blue & green", "a+$id"] }], max_results: .Some(size),
+    }
+    let first = "<DescribeInstancesResponse><reservationSet/><nextToken>p$id&amp;+/=</nextToken></DescribeInstancesResponse>"
+    let rows = ""
+    let expected: Vec<Instance> = []
+    for i in 0..(1 + t.pick(5)) {
+        rows.push("<item><instanceId>i-$id-$i</instanceId></item>")
+        expected.push(Instance { instance_id: "i-$id-$i" })
+    }
+    let last = "<DescribeInstancesResponse><reservationSet><item><instancesSet>$rows</instancesSet></item></reservationSet></DescribeInstancesResponse>"
+    provide { aws.mock.Backend([aws.mock.text(200, first), aws.mock.text(200, last), aws.mock.text(200, first)]), Live() } {
+        let page = Client.describe_instances(input)?
+        assert page.instances.is_empty() && page.next_token == .Some("p$id&+/=")
+        let .Some(next) = input.next_page(page)? else { std.test.fail_msg("lost EC2 cursor"); return }
+        let end = Client.describe_instances(next)?
+        assert end.instances == expected && next.next_page(end)?.is_none()
+        assert (try Client.describe_instances(next)) is .Err(aws.Error.InvalidResponse { .. })
+        let invalid = input.clone()
+        invalid.max_results = .Some(1001 + t.pick(10000))
+        assert (try Client.describe_instances(invalid)) is .Err(aws.Error.Config { .. })
+        let sent = aws.mock.Recorder.requests()
+        let form = "Action=DescribeInstances&Version=2016-11-15&Filter.1.Name=tag%3AName&Filter.1.Value.1=blue%20%26%20green&Filter.1.Value.2=a%2B$id&MaxResults=$size"
+        assert sent.len() == 3 && std.text.from_utf8(sent[0].body)? == form
+        assert std.text.from_utf8(sent[1].body)? == "$form&NextToken=p$id%26%2B%2F%3D"
+        assert sent[2].body == sent[1].body
+    }
+}

@@ -1,0 +1,110 @@
+namespace lambda
+
+test "property: Invoke encodes labels and qualifiers once and preserves arbitrary payloads" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let id = t.pick(100000)
+    let input = InvokeInput { function_name: "arn:aws:lambda:us-east-1:123456789012:function:f-$id" }
+    let target = "/2015-03-31/functions/arn%3Aaws%3Alambda%3Aus-east-1%3A123456789012%3Afunction%3Af-$id/invocations"
+    if t.pick(2) == 1 {
+        input.qualifier = .Some("v+$id/%2F=&")
+        target.push("?Qualifier=v%2B$id%2F%252F%3D%26")
+    }
+    let mode = t.pick(3)
+    let names = ["RequestResponse", "Event", "DryRun"]
+    if mode == 1 { input.invocation_type = .Event }
+    if mode == 2 { input.invocation_type = .DryRun }
+    let log: Option<str> = match t.pick(3) {
+        0 => { input.log_type = .Some(.Tail); .Some("Tail") },
+        1 => { input.log_type = .Some(.None); .Some("None") },
+        _ => .None,
+    }
+    for _ in 0..t.pick(128) { input.payload.push(t.pick(256).to_u8()) }
+    let response = aws.Response { status: 200, body: input.payload.clone() }
+    if mode == 0 { response.headers.push(aws.Header { name: "X-Amz-Executed-Version", value: "$id" }) }
+    provide { aws.mock.Backend([.Ok(move response)]), Live() } {
+        let out = Client.invoke(input)?
+        assert out.payload == input.payload && out.function_error.is_none()
+        if mode == 0 { assert out.executed_version == .Some("$id") }
+        else { assert out.executed_version.is_none() }
+        input.function_name.push("/other")
+        assert (try Client.invoke(input)) is .Err(aws.Error.Config { .. })
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 1 && sent[0].method == "POST" && sent[0].retryable == (mode == 2)
+        assert aws.request_target(sent[0]) == target && sent[0].body == input.payload
+        assert aws.header_value(sent[0].headers, "x-amz-invocation-type") == .Some(names[mode].clone())
+        assert aws.header_value(sent[0].headers, "x-amz-log-type") == log
+    }
+}
+
+test "property: ListFunctions follows opaque markers across empty pages and stops on exhaustion or repetition" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let sizes = [1u64, 5, 10000, 1 + t.pick(10000)]
+    let size = sizes[t.pick(sizes.len())]
+    let pages = 2 + t.pick(6)
+    let empty = t.pick(pages - 1)
+    let replies: Vec<Result<aws.Response, aws.Error>> = []
+    let expected: Vec<Function> = []
+    let targets: Vec<str> = []
+    let marker = ""
+    let encoded = ""
+    for i in 0..pages {
+        let target = "/2015-03-31/functions/?"
+        if i > 0 { target.push("Marker=$encoded&") }
+        targets.push("${target}MaxItems=$size")
+        let rows: Vec<str> = []
+        let n = if i == empty { 0u64 } else { t.pick(std.num.min(size, 5) + 1) }
+        for j in 0..n {
+            let id = "fn-$i-$j"
+            let row = Function { function_name: id.clone(), function_arn: "arn:$id" }
+            let extra = ",\"Version\":null"
+            if t.pick(2) == 1 {
+                extra = ",\"Runtime\":\"future-$j\""
+                row.runtime = .Some("future-$j")
+            }
+            rows.push("{\"FunctionName\":\"$id\",\"FunctionArn\":\"arn:$id\",\"Unknown\":{\"Version\":7}$extra}")
+            expected.push(move row)
+        }
+        let field = if t.pick(2) == 0 { "" } else { ",\"NextMarker\":\"\"" }
+        if i + 1 < pages {
+            let suffix = t.pick(100000)
+            marker = "p$i+/=%&$suffix"
+            encoded = "p$i%2B%2F%3D%25%26$suffix"
+            field = ",\"NextMarker\":\"$marker\""
+        }
+        replies.push(aws.mock.text(200, "{\"Functions\":[${std.text.join(rows, ",")}]$field}"))
+    }
+    replies.push(aws.mock.text(200, "{\"Functions\":[],\"NextMarker\":\"$marker\"}"))
+    provide { aws.mock.Backend(move replies), Live() } {
+        let input = ListFunctionsInput { max_items: .Some(size) }
+        let actual: Vec<Function> = []
+        for i in 0..pages {
+            let page = Client.list_functions(input)?
+            for row in page.functions { actual.push(row.clone()) }
+            let next = input.next_page(page)?
+            assert next.is_some() == (i + 1 < pages)
+            if next is .Some(req) { input = req.clone() }
+        }
+        assert actual == expected && input.marker == .Some(marker)
+        assert (try Client.list_functions(input)) is .Err(aws.Error.InvalidResponse { .. })
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == pages + 1
+        for i in 0..pages { assert aws.request_target(sent[i]) == targets[i] }
+    }
+}
+
+test "property: ListFunctions rejects malformed JSON and missing or mistyped members" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let id = t.pick(10000)
+    let row = "{\"FunctionName\":\"f$id\",\"FunctionArn\":\"arn:$id\"}"
+    let doc = "{\"Functions\":[$row]}"
+    let bad = [
+        doc.replace("FunctionArn", "Other"), doc.replace("FunctionName", "Unknown"),
+        doc.replace("\"f$id\"", "null"), doc.replace("\"arn:$id\"", "[$id]"),
+        doc.replace("}", ",\"Version\":$id}"), doc[0..(1 + t.pick(doc.len() - 1))].clone(),
+    ]
+    for body in bad {
+        provide { aws.mock.Backend([aws.mock.text(200, body)]), Live() } {
+            assert (try Client.list_functions(ListFunctionsInput {})) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+}

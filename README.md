@@ -125,13 +125,13 @@ ship with the SDK, so applications can build without running the generator.
 
 ## Verification
 
-**159 SDK tests** (including **15 bounded model tests**) · **27 generator tests** · **51 AWS SDK for Go fixtures**
+Run `make test` for the offline SDK suite or `make models` for bounded
+verification. Use [`make properties`](docs/verification.md#property-tests)
+to sweep deterministic seeds across the SDK and Smithy generator.
 
 Run `make check-generated` to check reproducibility and run the generator suite.
 Use `make parity` to compare generated requests and responses with the
 original wire contract and AWS SDK for Go fixtures.
-
-Run `blood test` for the offline suite or `make models` for the finite-state checks.
 
 [Verification and live tests](docs/verification.md) · [Benchmark chart and methodology](docs/benchmarks.md)
 

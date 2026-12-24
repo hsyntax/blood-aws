@@ -1,0 +1,94 @@
+namespace codegen
+
+// Exercise the complete operation emitter on small models. Number the
+// members with single digits so numeric order is also lexicographic order.
+priv fn identity_shapes(fields: Vec<str>) -> str {
+    let rows = std.text.join(fields, ",")
+    let template = r##"{
+        "com.amazonaws.sts#GetCallerIdentity":{"type":"operation"},
+        "In":{"type":"structure","members":{}},
+        "Out":{"type":"structure","members":{FIELDS}},
+        "Text":{"type":"string"}
+    }"##
+    template.replace("FIELDS", rows)
+}
+
+test "property: Query generation is stable across member permutations and rejects incompatible shapes" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let op = Operation { name: "GetCallerIdentity", input: "In", output: "Out", method: "POST",
+        uri: "/", service: "sts", version: "2011-06-15", protocol: "awsQuery" }
+    let members_json: Vec<str> = []
+    let fields = ""
+    let decode = ""
+    for i in 0..(2 + t.pick(8)) {
+        let suffix = t.pick(10000)
+        members_json.push("\"Field${i}Id$suffix\":{\"target\":\"Text\"}")
+        fields.push("    pub field${i}_id$suffix: str\n")
+        decode.push("        field${i}_id$suffix: required_value(values, \"Field${i}Id$suffix\")?,\n")
+    }
+    let shapes = std.json.Value.parse(identity_shapes(members_json))?
+    let code = generate(shapes, op)?
+    assert code.contains(fields) && code.contains(decode)
+    let shuffled: Vec<str> = []
+    while !members_json.is_empty() {
+        let index = t.pick(members_json.len())
+        shuffled.push(members_json.remove(index)?)
+    }
+    let source = identity_shapes(shuffled)
+    assert generate(std.json.Value.parse(source)?, op)? == code
+
+    let selected = shuffled[t.pick(shuffled.len())]
+    for mutation in [
+        selected.replace("Text", "Missing"),
+        selected.replace("\"target\"", r##""traits":{"smithy.api#xmlName":"Renamed"},"target""##),
+        selected.replace("Field", "bad-name"),
+    ] {
+        let changed = std.json.Value.parse(source.replace(selected, mutation))?
+        assert (try generate(changed, op)) is .Err(Invalid { .. })
+    }
+    assert (try generate(std.json.Value.parse(source.replace("string", "integer"))?, op)) is .Err(Invalid { .. })
+}
+
+test "property: projections tolerate unselected optional members and reject required additions" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let extras: Vec<str> = []
+    for i in 0..(1 + t.pick(8)) {
+        extras.push("\"Extra${i}Value${t.pick(1000)}\":{\"target\":\"Text\"}")
+    }
+    let index = t.pick(extras.len())
+    let selected = extras[index].clone()
+    extras.push(r#""Id":{"target":"Text"}"#)
+    extras.push(r#""Arn":{"target":"Text"}"#)
+    let source = identity_shapes(extras)
+    let fields = projected_members(std.json.Value.parse(source)?, "Out", "Id Arn")?
+    assert fields.len() == 2 && fields[0].name == "Id" && fields[1].name == "Arn"
+    let required = selected.replace("\"target\"", r##""traits":{"smithy.api#required":{}},"target""##)
+    let changed = std.json.Value.parse(source.replace(selected, required))?
+    assert (try projected_members(changed, "Out", "Id Arn")) is .Err(Invalid { detail }) && detail.contains("unbound required")
+}
+
+test "property: REST JSON page sizes follow modeled ranges and reject competing bindings" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let lo = 1 + t.pick(100)
+    let hi = lo + t.pick(10000)
+    let label = "size${t.pick(10000)}"
+    let template = r##"{
+        "Limit":{"type":"integer","traits":{"smithy.api#range":{"min":MIN,"max":MAX}}},
+        "In":{"type":"structure","members":{
+            "MaxItems":{"target":"Limit","traits":{"smithy.api#httpQuery":"LABEL"}}
+        }}
+    }"##
+    let source = template.replace("MIN", "$lo").replace("MAX", "$hi").replace("LABEL", label)
+    let shapes = std.json.Value.parse(source)?
+    let src = RestJsonSource {}
+    json_query(shapes, members(shapes, "In")?[0], "integer", "Lambda", mut src)?
+    assert src.input.contains("pub max_items: Option<u64> = .None")
+    assert src.prepare.contains("v < $lo || v > $hi") && src.prepare.contains("name: \"$label\"")
+    for key in ["httpHeader", "httpPayload", "httpLabel", "httpQueryParams", "jsonName", "required"] {
+        let value = if key == "httpHeader" || key == "jsonName" { "\"other\"" } else { "{}" }
+        let changed = source.replace("\"$label\"", "\"$label\",\"smithy.api#$key\":$value")
+        let bad = std.json.Value.parse(changed)?
+        let rejected = RestJsonSource {}
+        assert (try json_query(bad, members(bad, "In")?[0], "integer", "Lambda", mut rejected)) is .Err(Invalid { .. })
+    }
+}

@@ -10,19 +10,78 @@ how to bootstrap the pinned compiler and its matching standard library.
 | Command | Coverage |
 | --- | --- |
 | `blood test` | Offline unit, property, protocol, model and mock conformance tests |
-| `make models` | Run the 15 bounded model tests |
-| `make parity` | [Compare the 19 migrated bindings](codegen.md#protocol-compatibility) with their original wire contract and run AWS SDK for Go fixture tests |
+| `make properties` | Run seeded properties in both the SDK and generator workspaces |
+| `make models` | Explore the bounded SDK models |
+| `make parity` | [Compare migrated bindings](codegen.md#protocol-compatibility) with their original wire contract and run AWS SDK for Go fixture tests |
 | `make check-generated` | [Reproducibility, drift detection and generator tests](codegen.md) |
 | `make check` | Workspace type checks and SDK lint |
 | `make loopback` | Check mock behavior and verify live transport signatures, bytes, retries, redirects, limits and socket reuse on loopback |
-| `make interop` | Regenerate all 51 [AWS SDK for Go v2 fixtures](../aws/interop) in a temporary directory and compare byte-for-byte |
+| `make interop` | Regenerate the [AWS SDK for Go v2 fixtures](../aws/interop) in a temporary directory and compare byte-for-byte |
 | `make install-test` | Build fresh Git consumers and check Linux dynamic linkage |
 | `make bench` | Alternate five rounds of 500 signed, sequential ListFunctions calls per backend after ten warmups per round |
-| `make verify` | All offline checks above except timing, after dependencies have been fetched |
+| `make verify` | Run the offline suites with ordinary test defaults, plus generation, lint, fixture, loopback and install checks |
 
 The harnesses use Python 3, Make and Git. Fixture regeneration also uses the
 Go toolchain specified by [go.mod](../aws/interop/go.mod). Ordinary Blood tests
 use the committed fixtures and need no Go compiler. See the [benchmark guide](benchmarks.md) for timing details.
+
+## Property tests
+
+Run from the repository root after fetching the locked packages.
+
+```sh
+make properties                          # 32 seeds per property, starting at zero
+make properties SEED=100 TRIALS=10       # seeds 100 through 109
+make properties SEED=107 TRIALS=1        # replay one seed in both workspaces
+blood test -k 'property: Invoke' --seed 107
+(cd codegen && blood test -k 'property: Query generation' --seed 107)
+```
+
+The target selects `property:` names and uses Blood's `--seeds START:COUNT`.
+Each `(seed: u64)` test runs once per seed. The `--trials` flag alone leaves
+these tests at Blood's default eight seeds. Check the reported `cases=`
+value and look for skipped tests. A seed may generate several related cases.
+The endpoint and signing tests retain their original fixed corpora at seed zero.
+
+The [nightly job](../.github/workflows/models.yml) runs
+`make properties SEED=0 TRIALS=512` at 04:23 UTC on the default branch.
+It shares the [pinned compiler setup](../.github/actions/setup-blood/action.yml)
+with the regular verification job. Both jobs use GitHub-hosted runners and
+synthetic inputs without AWS credentials or access to Blood Boiler.
+Pull requests still run the ordinary SDK and generator suites, including
+their default property cases.
+
+To reproduce a failure, save the commit, compiler revision, workspace, test
+name and failing seed. Use the matching workspace and a distinctive name
+substring with `--seed` as above. If Blood prints a replay token, pass it
+to the same test with `--replay TOKEN` in place of `--seed`. Preserve the
+smallest failing input as a regression test before fixing the implementation.
+
+The properties cover generated Query, EC2 Query, REST JSON, REST XML and AWS
+JSON requests and responses. They exercise encoding, omitted and explicit
+options, malformed documents, unknown fields, required members, and cursor
+progress across empty pages. Runtime properties probe credential refresh and
+expiry, provider failures, HTTP dates and clock freshness. Generator properties
+vary member order, projected fields, target types and unsupported traits.
+
+## Adding an operation
+
+1. Include a small usage example and focused unit tests for success, validation,
+   modeled and unknown service errors, and malformed success responses.
+2. Add a `property:` test taking `(seed: u64)`. Use `std.tape.fresh(seed)`
+   for bounded inputs and compare with independent expected bytes or values.
+   Exercise defaults, boundaries and invalid mutations. Include empty pages,
+   opaque cursor forwarding, repeat rejection and termination for listings.
+3. Update the replay oracle and add a bounded `verify` model when history
+   affects correctness, such as retries, cancellation or a shared cache.
+   Exercise production paths and assert that the important histories occur.
+4. Record an independent AWS SDK wire fixture using a fake HTTP endpoint,
+   commit the fixture and compare the client against it in `make parity`.
+   See [protocol compatibility](codegen.md#protocol-compatibility) for migration
+   checks. Regenerate through the emitter and run `make check-generated`.
+5. Keep live integration [explicitly opt-in](#opt-in-real-aws-checks).
+   Document any permissions, resources and costs. Keep ordinary tests and
+   CI offline with respect to AWS.
 
 ## Model verification
 
@@ -44,7 +103,8 @@ no AWS credentials. For local development with Blood Boiler, run
 | [Credential selection](../aws/runtime/credentials_selection_model_tests.blood) | Two lookups in each of 162 traces across 110 combinations of environment credentials, ECS settings and IMDS availability. Check temporary tokens, provider precedence, failures, recovery and cache hits. |
 | [ECS and IMDSv2 cache](../aws/runtime/credentials_model_tests.blood) | Two callers and two refresh generations. Compare the real cache and wait flags with the model across refresh, expiry, failure, cancellation and delayed wakeups. Progress assumes metadata calls finish and signalled waiters run. |
 | [Request lifecycle](../aws/runtime/retry_model_tests.blood) | One to three attempts. Replay terminal histories through the retry loop with a scripted clock, rotating credentials, cancellation and transport faults. Check the shared deadline, backoff and dispatch counts. |
-| [Replay safety](../aws/runtime/idempotency_model_tests.blood) | All 31 operations, including tokenized and ordinary launches and all three invocation modes, up to three attempts. Check lost replies, 503s, denials, success, exact send counts, upload ID, part number, tokens, headers and bytes. |
+| [Replay safety](../aws/runtime/idempotency_model_tests.blood) | Explore up to three attempts per operation, including all three invocation modes. Check lost replies, 503s, denials, send counts and identical retry bytes. RunInstances varies omitted, false and true DeleteOnTermination, checks primary DeviceIndex and only replays with a token. |
+| [DynamoDB clock](../aws/runtime/clock_model_tests.blood) | Replay every pair of probes through the runtime. Accept 60 seconds and reject one nanosecond over, including both attempts and backoff. Missing or invalid dates, service errors and transport failures must never return a previous sample. |
 | [DynamoDB transactions](../aws/dynamodb/transaction_model_tests.blood) | Explore up to seven attempts with generated and supplied tokens. Check cancellation reason order, retry limits and ambiguous outcomes. |
 | [Batch processing](../aws/dynamodb/batch_model_tests.blood) | Explore partial reads and writes over three attempts, checking that retries include only outstanding work. |
 | [Paired S3 cursors](../aws/s3/cursor_model_tests.blood) | Follow version and multipart upload listings up to three pages, including repeated and malformed markers. |
