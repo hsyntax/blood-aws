@@ -1,0 +1,128 @@
+namespace aws.runtime
+
+// A trace spans two calls through one TransactionsLive and one runtime.
+// An attempt can consume time even when its response will be retried.
+@derive(Eq, Hash)
+priv struct ClockTrace { probes: Vec<str> = [] }
+
+@derive(Copy)
+priv struct ClockModel {}
+
+impl verify.Named<str> for ClockModel {
+    fn action_name(_m: Self, action: str) -> str { action.clone() }
+}
+
+impl verify.Model<ClockTrace, str> for ClockModel {
+    fn init(_m: Self, mut out: Vec<ClockTrace>) { out.push(ClockTrace {}) }
+    fn actions(_m: Self, s: ClockTrace, mut out: Vec<str>) {
+        if s.probes.len() == 2 { return }
+        for action in ["fresh", "exact", "stale", "retry exact", "retry stale", "invalid", "missing", "service", "transport"] {
+            out.push(action.clone())
+        }
+    }
+    fn step(_m: Self, s: ClockTrace, action: str) -> Option<ClockTrace> {
+        let next = s.clone()
+        next.probes.push(action.clone())
+        .Some(move next)
+    }
+}
+
+priv struct ClockReply {
+    delay_ns: i64
+    response: aws.Response
+}
+
+priv fn probe_script(trace: ClockTrace) -> Vec<ClockReply> {
+    let steps: Vec<ClockReply> = []
+    for i in 0..trace.probes.len() {
+        let action = trace.probes[i]
+        // Retry-After forces one second of backoff on top of 30s + 29s.
+        // Even a valid Date on the failed attempt must not supply a sample.
+        if action.starts_with("retry") {
+            steps.push(ClockReply { delay_ns: 30_000_000_000, response: aws.Response {
+                status: 503, headers: [aws.Header { name: "Retry-After", value: "1" },
+                    aws.Header { name: "Date", value: "Thu, 01 Jan 1970 00:00:09 GMT" }],
+            } })
+        }
+        let delay_ns: i64 = match action {
+            "exact" => 60_000_000_000,
+            "stale" => 60_000_000_001,
+            "retry exact" => 29_000_000_000,
+            "retry stale" => 29_000_000_001,
+            _ => 1,
+        }
+        let response = aws.Response { status: 200, body: std.bytes.of_str("{}") }
+        let date = if action == "invalid" { "invalid" } else { "Thu, 01 Jan 1970 00:00:0${i + 1} GMT" }
+        if action != "missing" { response.headers.push(aws.Header { name: "Date", value: date }) }
+        if action == "service" { response.status = 403 }
+        if action == "transport" { response.status = 0 }
+        steps.push(ClockReply { delay_ns, response })
+    }
+    steps
+}
+
+priv shareable service ProbeLog {
+    fn attempts() -> u64
+}
+
+priv fn release_attempts(move counter: Mutex<u64>) { let _ = Mutex.into_inner(move counter) }
+
+priv layer ProbeBackend(steps: Vec<ClockReply>): Attempt, ProbeLog needs { std.sys.Clock } {
+    let counter: Mutex<u64> = Mutex.new(0u64)
+    defer release_attempts(move counter)
+    fn attempts() -> u64 { Mutex.with(counter) { mut n => n } }
+    fn execute(_cfg: aws.Config, _endpoint: aws.Endpoint, req: aws.Request, _creds: aws.Credentials, _deadline: u64) -> AttemptOutcome {
+        let index = Mutex.with(counter) { mut n => n += 1; n - 1 }
+        if index >= steps.len() || !req.retryable || req.service_name != "dynamodb" ||
+            aws.header_value(req.headers, "x-amz-target") != .Some("DynamoDB_20120810.GetItem") {
+            return .FatalError { error: aws.Error.Transport { detail: "unexpected probe" } }
+        }
+        let step = steps[index]
+        std.sys.Clock.sleep(std.time.Duration { ns: step.delay_ns })
+        if step.response.status == 0 { return .FatalError { error: aws.Error.Transport { detail: "reset" } } }
+        .Done { response: step.response.clone() }
+    }
+}
+
+priv fn replay_probes(trace: ClockTrace) needs { dynamodb.Transactions, ProbeLog, std.sys.Clock, std.test.Asserts } {
+    let key: Map<str, dynamodb.AttributeValue> = Map.new()
+    key.insert("pk", .S("clock"))
+    let attempts: u64 = 0
+    for i in 0..trace.probes.len() {
+        let action = trace.probes[i]
+        let before = std.sys.Clock.now()
+        let result = try dynamodb.Transactions.server_time_ms("rows", key)
+        let elapsed = std.sys.Clock.now() - before
+        attempts += if action.starts_with("retry") { 2u64 } else { 1u64 }
+        assert ProbeLog.attempts() == attempts
+        let matches = match action {
+            "fresh" => result is .Ok(ms) && ms == (i + 1) * 1000,
+            "exact" | "retry exact" => elapsed == 60_000_000_000 && result is .Ok(ms) && ms == (i + 1) * 1000,
+            "stale" | "retry stale" => elapsed == 60_000_000_001 && result is .Err(.InvalidResponse { .. }),
+            "service" => result is .Err(.Service { status: 403, .. }),
+            "transport" => result is .Err(.Transport { detail: "reset" }),
+            _ => result is .Err(.InvalidResponse { .. }),
+        }
+        if !matches { std.test.fail_msg("clock probe $i in ${std.text.join(trace.probes, " then ")}") }
+    }
+}
+
+test "model: DynamoDB clock probes include retry time and never reuse a prior sample" {
+    let graph = verify.spec<ClockModel, ClockTrace, str>(ClockModel {}).explore(.{ name: "DynamoDB clock" })
+    let cfg = aws.Config { r#region: "us-east-1", max_attempts: 2, timeout_ms: 90000 }
+    let creds = aws.Credentials { access_key: "TEST", secret_key: "synthetic" }
+    let histories = Set.new<str>()
+    for i in 0..graph.states_len() {
+        let trace = graph.get_cloned(i) ?? continue
+        if trace.probes.len() != 2 { continue }
+        provide { std.sys.Clock.Test, std.sys.Random.Fixed, StaticCredentials(creds),
+                  ProbeBackend(probe_script(trace)), Live(cfg), dynamodb.TransactionsLive() } {
+            replay_probes(trace)
+        }
+        assert histories.insert(std.text.join(trace.probes, " then "))
+    }
+    assert histories.len() == 81
+    for outcome in ["fresh", "exact", "stale", "retry exact", "retry stale", "missing", "invalid", "service", "transport"] {
+        assert histories.contains("fresh then $outcome") && histories.contains("$outcome then fresh")
+    }
+}

@@ -2,14 +2,20 @@ namespace aws.runtime
 
 // The oracle specifies the allowed replays independently of the retryable
 // flag set by the real service clients. A lost reply may hide a committed write.
-priv struct ReplayCase { operation: str, safe: bool }
+priv struct ReplayCase {
+    operation: str
+    safe: bool
+    delete_on_termination: Option<bool> = .None
+}
 
-priv fn submit_operation(operation: str)
+priv fn submit_operation(operation: str, deletion: Option<bool>)
     needs { ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client } fails { aws.Error } {
     match operation {
         "RunInstances" | "RunInstances:tokenized" => {
             let token: Option<str> = if operation == "RunInstances:tokenized" { .Some("a+b") } else { .None }
-            let _ = ec2.Client.run_instances(ec2.RunInstancesInput { launch_template_id: "lt-abc", client_token: token })?
+            let _ = ec2.Client.run_instances(ec2.RunInstancesInput {
+                launch_template_id: "lt-abc", client_token: token, delete_on_termination: deletion,
+            })?
         },
         "DescribeInstances" => {
             let _ = ec2.Client.describe_instances(ec2.DescribeInstancesInput {})?
@@ -113,15 +119,19 @@ priv fn successful_reply(operation: str) -> aws.Response {
 
 priv fn replay_operation(m: ReplayCase, events: Vec<str>, last: str) -> str
     needs { Recorded, ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client } {
-    let result = try submit_operation(m.operation)
+    let result = try submit_operation(m.operation, m.delete_on_termination)
     let log = Recorded.log()
     if !log.fault.is_empty() { return log.fault.clone() }
     if log.sent.len() != events.len() || log.calls != events.len() { return "wrong send count" }
     let first = log.sent[0].clone()
     if first.retryable != m.safe { return "unsafe retry policy" }
-    if m.operation == "RunInstances:tokenized" {
-        let body = std.text.from_utf8(first.body) ?? return "invalid launch body"
-        if !body.contains("&ClientToken=a%2Bb") { return "missing token" }
+    if m.operation == "RunInstances" || m.operation == "RunInstances:tokenized" {
+        let expected = "Action=RunInstances&Version=2016-11-15&MinCount=1&MaxCount=1&LaunchTemplate.LaunchTemplateId=lt-abc"
+        if m.operation == "RunInstances:tokenized" { expected.push("&ClientToken=a%2Bb") }
+        if m.delete_on_termination is .Some(flag) {
+            expected.push("&NetworkInterface.1.DeviceIndex=0&NetworkInterface.1.DeleteOnTermination=$flag")
+        }
+        if first.body != std.bytes.of_str(expected) { return "wrong launch token or primary interface" }
     }
     if m.operation == "UploadPart" && (first.method != "PUT" || first.path != "/bkt/key" ||
         aws.header_value(first.query, "uploadId") != .Some("id+/") ||
@@ -173,13 +183,24 @@ test "model: idempotency of generated operations and ambiguous writes across all
     for generated in [s3_replay_cases(), sts_replay_cases(), dynamodb_replay_cases(),
                       ec2_replay_cases(), lambda_replay_cases()] {
         assert !generated.is_empty()
-        for item in generated { cases.push(item.clone()) }
+        for item in generated {
+            cases.push(item.clone())
+            if item.operation == "RunInstances" || item.operation == "RunInstances:tokenized" {
+                for flag in [false, true] {
+                    let launch = item.clone()
+                    launch.delete_on_termination = .Some(flag)
+                    cases.push(move launch)
+                }
+            }
+        }
     }
+    let launches = Set.new<str>()
     for model in cases {
         let op = model.operation
         let safe = model.safe
+        let deletion = match model.delete_on_termination { .Some(value) => "$value", .None => "omitted" }
         let spec = verify.spec<ReplayCase, ReplayTrace, str>(model.clone())
-        let space = spec.explore(.{ name: "replay-$op" })
+        let space = spec.explore(.{ name: "replay-$op-$deletion" })
         let lost = false
         let recovered = false
         for i in 0..space.states_len() {
@@ -188,7 +209,7 @@ test "model: idempotency of generated operations and ambiguous writes across all
                     ec2.Live(), lambda.Live(), s3.Live(), dynamodb.Live(), sts.Live() } {
                     replay_operation(model, s.events, s.events[s.events.len() - 1])
                 }
-                if !fault.is_empty() { std.test.fail_msg("$op: $fault") }
+                if !fault.is_empty() { std.test.fail_msg("$op ($deletion): $fault") }
                 if s.events[0] == "lost" {
                     if s.events.len() == 1 { lost = true }
                     if s.events.len() == 3 && s.events[2] == "success" { recovered = true }
@@ -196,7 +217,12 @@ test "model: idempotency of generated operations and ambiguous writes across all
             }
         }
         assert recovered == safe && lost != safe
+        if op == "RunInstances" || op == "RunInstances:tokenized" {
+            assert recovered == (op == "RunInstances:tokenized")
+            assert launches.insert("$op-$deletion")
+        }
     }
+    assert launches.len() == 6
 }
 
 test "operation inputs report replay eligibility separately from retry budgets" {
