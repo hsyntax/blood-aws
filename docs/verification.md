@@ -133,8 +133,8 @@ The [Blood model verification job](../.github/workflows/models.yml) runs
 `make loopback` and both installation targets on pull requests, merge groups and pushes to
 main. It uses an isolated GitHub-hosted Linux runner,
 a checksum-pinned compiler and read-only repository permissions. It receives
-no AWS credentials. For local development with Blood Boiler, run
-`BLOOD_REMOTE=always make models` to require remote execution.
+no AWS credentials. Run `make models` as usual with Blood Boiler.
+To require a remote worker for this check, use `BOILER_REMOTE=always make models`.
 
 | Model | Scope and checks |
 | --- | --- |
