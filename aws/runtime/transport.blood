@@ -39,7 +39,8 @@ pub enum AttemptOutcome {
     FatalError { error: aws.Error }
 }
 
-/// Backends sign and execute one attempt. Retry policy and credentials live above this boundary.
+/// Backends execute one validated request. StsWebIdentity authenticates with
+/// its form token and receives empty credentials. All other calls use SigV4.
 pub shareable service Attempt {
     fn execute(cfg: aws.Config, endpoint: aws.Endpoint, req: aws.Request, creds: aws.Credentials, deadline_ns: u64) -> AttemptOutcome
 }
@@ -65,6 +66,11 @@ priv fn stop_reason(deadline_ns: u64) -> Option<aws.Error> needs { RequestScope,
 priv fn execute_attempt(cfg: aws.Config, endpoint: aws.Endpoint, req: aws.Request, deadline_ns: u64) -> AttemptOutcome
     needs { RequestScope, Attempt, aws.CredentialProvider, std.sys.Clock } {
     if stop_reason(deadline_ns) is .Some(error) { return .FatalError { error } }
+    // Never consult the source provider for web identity. It may itself be
+    // waiting for this STS exchange, or no AWS keys may exist yet.
+    if req.auth == .StsWebIdentity {
+        return Attempt.execute(cfg, endpoint, req, aws.Credentials { access_key: "", secret_key: "" }, deadline_ns)
+    }
     let creds: aws.Credentials = try {
         validate_credentials(move aws.CredentialProvider.resolve()?)?
     } catch {

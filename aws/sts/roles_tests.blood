@@ -1,0 +1,117 @@
+namespace sts
+
+priv const TEST_ROLE: str = "arn:aws:iam::123456789012:role/demo"
+priv const ROLE_FIELDS: str = "<AccessKeyId>ASIA0123456789ABCDEF</AccessKeyId><SecretAccessKey>abc+def/ghi</SecretAccessKey><SessionToken>ab&amp;c=</SessionToken><Expiration>2030-01-01T00:00:00.125Z</Expiration>"
+
+priv fn role_reply(action: str, fields: str) -> Result<aws.Response, aws.Error> {
+    aws.mock.text(200, "<${action}Response><${action}Result>$fields</${action}Result></${action}Response>")
+}
+
+test "STS AssumeRole sends signed Query parameters and decodes nested credentials" {
+    let user = "<AssumedRoleUser><AssumedRoleId>ARO123:session</AssumedRoleId><Arn>arn:test</Arn></AssumedRoleUser>"
+    let fields = "<Credentials>$ROLE_FIELDS</Credentials>$user<SourceIdentity>person</SourceIdentity>"
+    provide { aws.mock.Backend([role_reply("AssumeRole", fields)]), Live() } {
+        let response = Client.assume_role(AssumeRoleInput {
+            role_arn: TEST_ROLE, role_session_name: "app+1", duration_seconds: .Some(900),
+            external_id: .Some("a/b+c"), source_identity: .Some("person"), policy: .Some("{\"Version\": \"2012-10-17\"}"),
+            serial_number: .Some("arn:aws:iam::123456789012:mfa/name"), token_code: .Some("012345"),
+        })?
+        assert response.credentials.access_key_id == "ASIA0123456789ABCDEF"
+        assert response.credentials.secret_access_key == "abc+def/ghi" && response.credentials.session_token == "ab&c="
+        assert response.credentials.expiration == std.time.parse_rfc3339("2030-01-01T00:00:00.125Z")?
+        assert response.assumed_role_user == .Some(AssumedRoleUser { assumed_role_id: "ARO123:session", arn: "arn:test" })
+        assert response.source_identity == .Some("person")
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 1 && sent[0].auth == .SigV4 && !sent[0].retryable
+        assert std.text.from_utf8(sent[0].body)? == "Action=AssumeRole&Version=2011-06-15&RoleArn=arn%3Aaws%3Aiam%3A%3A123456789012%3Arole%2Fdemo&RoleSessionName=app%2B1&DurationSeconds=900&ExternalId=a%2Fb%2Bc&SourceIdentity=person&Policy=%7B%22Version%22%3A%20%222012-10-17%22%7D&SerialNumber=arn%3Aaws%3Aiam%3A%3A123456789012%3Amfa%2Fname&TokenCode=012345"
+    }
+}
+
+test "property: STS web identity never signs or leaks the token into headers or query" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let token = "test"
+    let wire = "test"
+    let fragments = [("+", "%2B"), ("=", "%3D"), ("/", "%2F"), ("&Action=", "%26Action%3D"), ("~", "~"), ("%23", "%2523"), ("é", "%C3%A9")]
+    for _ in 0..(1 + t.pick(8)) {
+        let (raw, escaped) = fragments[t.pick(fragments.len())]
+        token.push(raw)
+        wire.push(escaped)
+    }
+    let fields = "<Credentials>$ROLE_FIELDS</Credentials><Provider>idp</Provider><Audience>client</Audience><SubjectFromWebIdentityToken>subject</SubjectFromWebIdentityToken>"
+    provide { aws.mock.Backend([role_reply("AssumeRoleWithWebIdentity", fields)]), Live() } {
+        let out = Client.assume_role_with_web_identity(AssumeRoleWithWebIdentityInput {
+            role_arn: TEST_ROLE, role_session_name: "app", web_identity_token: token,
+            provider_id: .Some("example.com"), duration_seconds: .Some(43200),
+        })?
+        assert out.provider == .Some("idp") && out.audience == .Some("client")
+        assert out.subject_from_web_identity_token == .Some("subject") && out.assumed_role_user.is_none()
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 1 && sent[0].auth == .StsWebIdentity && !sent[0].retryable
+        assert sent[0].method == "POST" && aws.request_target(sent[0]) == "/"
+        assert sent[0].headers == [aws.Header { name: "content-type", value: "application/x-www-form-urlencoded" }]
+        assert std.text.from_utf8(sent[0].body)? == "Action=AssumeRoleWithWebIdentity&Version=2011-06-15&RoleArn=arn%3Aaws%3Aiam%3A%3A123456789012%3Arole%2Fdemo&RoleSessionName=app&WebIdentityToken=$wire&ProviderId=example.com&DurationSeconds=43200"
+    }
+}
+
+test "STS role calls reject invalid parameters before transport" {
+    provide { aws.mock.Backend([]), Live() } {
+        let input = AssumeRoleInput { role_arn: TEST_ROLE, role_session_name: "name" }
+        for seconds in [899u64, 43201u64] {
+            input.duration_seconds = .Some(seconds)
+            assert (try Client.assume_role(input)) is .Err(aws.Error.Config { .. })
+        }
+        input.duration_seconds = .None
+        input.token_code = .Some("000123")
+        assert (try Client.assume_role(input)) is .Err(aws.Error.Config { .. })
+        input.serial_number = .Some("serial123")
+        input.token_code = .Some("abcdef")
+        assert (try Client.assume_role(input)) is .Err(aws.Error.Config { .. })
+        for name in ["", "a", "app/name", "app\n"] {
+            assert (try Client.assume_role(AssumeRoleInput { role_arn: TEST_ROLE, role_session_name: name.clone() })) is .Err(aws.Error.Config { .. })
+        }
+        for token in ["", "abc", "bad token"] {
+            assert (try Client.assume_role_with_web_identity(AssumeRoleWithWebIdentityInput {
+                role_arn: TEST_ROLE, role_session_name: "test", web_identity_token: token.clone(),
+            })) is .Err(aws.Error.Config { .. })
+        }
+        assert aws.mock.Recorder.requests().is_empty()
+    }
+}
+
+test "STS role response rejects incomplete, spoofed and ambiguous credential paths" {
+    let input = AssumeRoleInput { role_arn: TEST_ROLE, role_session_name: "name" }
+    let valid = "<Credentials>$ROLE_FIELDS</Credentials>"
+    for fields in ["", "<Credentials/>", "$valid$valid", "<Future>$valid</Future>", "$valid<AssumedRoleUser/>",
+                   valid.replace("<Credentials>", "<Credentials>unexpected text"),
+                   valid.replace("ab&amp;c=", ""), valid.replace("ab&amp;c=", "a\nb"),
+                   valid.replace("ab&amp;c=", "a<Fake/>b"), valid.replace("2030-01-01T00:00:00.125Z", "not-a-date"),
+                   valid.replace("<Credentials>", "<Credentials><AccessKeyId>x</AccessKeyId>"),
+                   valid.replace("<SessionToken>ab&amp;c=</SessionToken>", "<Other><SessionToken>nested</SessionToken></Other>"),
+                   valid.replace("<SessionToken>ab&amp;c=</SessionToken>", "<Credentials.SessionToken>spoofed</Credentials.SessionToken>")] {
+        provide { aws.mock.Backend([role_reply("AssumeRole", fields)]), Live() } {
+            assert (try Client.assume_role(input)) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+}
+
+test "STS role errors use AWS Query wire codes and hide reflected values" {
+    let raw = "<ErrorResponse><Error><Code>InvalidIdentityToken</Code><Message>echoed-secret</Message></Error></ErrorResponse>"
+    let reflected = raw.replace("InvalidIdentityToken", "echoed-secret")
+    let policy = raw.replace("InvalidIdentityToken", "MalformedPolicyDocument")
+    provide { aws.mock.Backend([aws.mock.text(400, raw), aws.mock.text(400, policy), aws.mock.text(400, reflected)]), Live() } {
+        let result = try Client.assume_role_with_web_identity(AssumeRoleWithWebIdentityInput {
+            role_arn: TEST_ROLE, role_session_name: "test", web_identity_token: "echoed-secret",
+        })
+        let .Err(error) = result else { std.test.fail_msg("expected web identity failure"); return }
+        assert error is .Service { status: 400, code: "InvalidIdentityToken", message: "STS role request failed" }
+        assert AssumeRoleWithWebIdentityError.classify(error) == .Some(.InvalidIdentityTokenException)
+        let signed = try Client.assume_role(AssumeRoleInput { role_arn: TEST_ROLE, role_session_name: "test", external_id: .Some("echoed-secret") })
+        let .Err(err) = signed else { std.test.fail_msg("expected role failure"); return }
+        assert AssumeRoleError.classify(err) == .Some(.MalformedPolicyDocumentException)
+        assert err is .Service { message: "STS role request failed", .. }
+        let hidden = try Client.assume_role_with_web_identity(AssumeRoleWithWebIdentityInput {
+            role_arn: TEST_ROLE, role_session_name: "test", web_identity_token: "echoed-secret",
+        })
+        assert hidden is .Err(aws.Error.Service { code: "Unknown", message: "STS role request failed", .. })
+    }
+}

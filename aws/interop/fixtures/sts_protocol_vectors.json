@@ -1,0 +1,223 @@
+{
+  "generator": "aws-sdk-go-v2/service/sts",
+  "cases": [
+    {
+      "name": "role",
+      "operation": "AssumeRole",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "test-session-token-+/=0001",
+      "request": {
+        "method": "POST",
+        "host": "sts.us-east-2.amazonaws.com",
+        "escaped_path": "/",
+        "raw_query": "",
+        "target": "/",
+        "headers": [
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/sts/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-security-token, Signature=0b21c053f4bacf0f149dbd038c374ddfcf5cd49c427156b34c1a8b58dd4ba83f"
+          },
+          {
+            "name": "content-length",
+            "value": "196"
+          },
+          {
+            "name": "content-type",
+            "value": "application/x-www-form-urlencoded"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          },
+          {
+            "name": "x-amz-security-token",
+            "value": "test-session-token-+/=0001"
+          }
+        ],
+        "body_hex": "416374696f6e3d417373756d65526f6c65264475726174696f6e5365636f6e64733d313830302645787465726e616c49643d746573742532426964253246253344343226526f6c6541726e3d61726e25334161777325334169616d253341253341313233343536373839303132253341726f6c652532466578616d706c652532467265616426526f6c6553657373696f6e4e616d653d73616d706c65253242746573742534306578616d706c652e636f6d2656657273696f6e3d323031312d30362d3135",
+        "body_text": "Action=AssumeRole&DurationSeconds=1800&ExternalId=test%2Bid%2F%3D42&RoleArn=arn%3Aaws%3Aiam%3A%3A123456789012%3Arole%2Fexample%2Fread&RoleSessionName=sample%2Btest%40example.com&Version=2011-06-15",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/sts/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-security-token, Signature=0b21c053f4bacf0f149dbd038c374ddfcf5cd49c427156b34c1a8b58dd4ba83f",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body_hex": "3c417373756d65526f6c65526573706f6e736520786d6c6e733d2268747470733a2f2f7374732e616d617a6f6e6177732e636f6d2f646f632f323031312d30362d31352f223e3c417373756d65526f6c65526573756c743e3c43726564656e7469616c733e3c4163636573734b657949643e54455354524f4c454b45593030303030303030313c2f4163636573734b657949643e3c5365637265744163636573734b65793e73796e7468657469632f7365637265742b6b65793d3c2f5365637265744163636573734b65793e3c53657373696f6e546f6b656e3e74656d706f726172792b2f3d26616d703b746f6b656e3c2f53657373696f6e546f6b656e3e3c45787069726174696f6e3e323032332d31312d31345432323a34333a32305a3c2f45787069726174696f6e3e3c2f43726564656e7469616c733e3c2f417373756d65526f6c65526573756c743e3c526573706f6e73654d657461646174613e3c5265717565737449643e746573743c2f5265717565737449643e3c2f526573706f6e73654d657461646174613e3c2f417373756d65526f6c65526573706f6e73653e",
+        "body_text": "<AssumeRoleResponse xmlns=\"https://sts.amazonaws.com/doc/2011-06-15/\"><AssumeRoleResult><Credentials><AccessKeyId>TESTROLEKEY000000001</AccessKeyId><SecretAccessKey>synthetic/secret+key=</SecretAccessKey><SessionToken>temporary+/=&amp;token</SessionToken><Expiration>2023-11-14T22:43:20Z</Expiration></Credentials></AssumeRoleResult><ResponseMetadata><RequestId>test</RequestId></ResponseMetadata></AssumeRoleResponse>"
+      },
+      "decoded": {
+        "access_key_id": "TESTROLEKEY000000001",
+        "expiration": "2023-11-14T22:43:20Z",
+        "secret_access_key": "synthetic/secret+key=",
+        "session_token": "temporary+/=&token"
+      }
+    },
+    {
+      "name": "role_error",
+      "operation": "AssumeRole",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "test-session-token-+/=0001",
+      "request": {
+        "method": "POST",
+        "host": "sts.us-east-2.amazonaws.com",
+        "escaped_path": "/",
+        "raw_query": "",
+        "target": "/",
+        "headers": [
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/sts/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-security-token, Signature=0b21c053f4bacf0f149dbd038c374ddfcf5cd49c427156b34c1a8b58dd4ba83f"
+          },
+          {
+            "name": "content-length",
+            "value": "196"
+          },
+          {
+            "name": "content-type",
+            "value": "application/x-www-form-urlencoded"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          },
+          {
+            "name": "x-amz-security-token",
+            "value": "test-session-token-+/=0001"
+          }
+        ],
+        "body_hex": "416374696f6e3d417373756d65526f6c65264475726174696f6e5365636f6e64733d313830302645787465726e616c49643d746573742532426964253246253344343226526f6c6541726e3d61726e25334161777325334169616d253341253341313233343536373839303132253341726f6c652532466578616d706c652532467265616426526f6c6553657373696f6e4e616d653d73616d706c65253242746573742534306578616d706c652e636f6d2656657273696f6e3d323031312d30362d3135",
+        "body_text": "Action=AssumeRole&DurationSeconds=1800&ExternalId=test%2Bid%2F%3D42&RoleArn=arn%3Aaws%3Aiam%3A%3A123456789012%3Arole%2Fexample%2Fread&RoleSessionName=sample%2Btest%40example.com&Version=2011-06-15",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/sts/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-security-token, Signature=0b21c053f4bacf0f149dbd038c374ddfcf5cd49c427156b34c1a8b58dd4ba83f",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 403,
+        "headers": [],
+        "body_hex": "3c4572726f72526573706f6e73653e3c4572726f723e3c547970653e53656e6465723c2f547970653e3c436f64653e41636365737344656e6965643c2f436f64653e3c4d6573736167653e64656e6965643c2f4d6573736167653e3c2f4572726f723e3c5265717565737449643e746573743c2f5265717565737449643e3c2f4572726f72526573706f6e73653e",
+        "body_text": "<ErrorResponse><Error><Type>Sender</Type><Code>AccessDenied</Code><Message>denied</Message></Error><RequestId>test</RequestId></ErrorResponse>"
+      },
+      "decoded": {
+        "code": "AccessDenied"
+      }
+    },
+    {
+      "name": "web",
+      "operation": "AssumeRoleWithWebIdentity",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "test-session-token-+/=0001",
+      "request": {
+        "method": "POST",
+        "host": "sts.us-east-2.amazonaws.com",
+        "escaped_path": "/",
+        "raw_query": "",
+        "target": "/",
+        "headers": [
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "content-length",
+            "value": "257"
+          },
+          {
+            "name": "content-type",
+            "value": "application/x-www-form-urlencoded"
+          }
+        ],
+        "body_hex": "416374696f6e3d417373756d65526f6c65576974685765624964656e74697479264475726174696f6e5365636f6e64733d313830302650726f766964657249643d7777772e616d617a6f6e2e636f6d26526f6c6541726e3d61726e25334161777325334169616d253341253341313233343536373839303132253341726f6c652532466578616d706c652532467265616426526f6c6553657373696f6e4e616d653d73616d706c65253242746573742534306578616d706c652e636f6d2656657273696f6e3d323031312d30362d3135265765624964656e74697479546f6b656e3d73796e746865746963253242253246253344746f6b656e253236636c61696d",
+        "body_text": "Action=AssumeRoleWithWebIdentity&DurationSeconds=1800&ProviderId=www.amazon.com&RoleArn=arn%3Aaws%3Aiam%3A%3A123456789012%3Arole%2Fexample%2Fread&RoleSessionName=sample%2Btest%40example.com&Version=2011-06-15&WebIdentityToken=synthetic%2B%2F%3Dtoken%26claim",
+        "unix_seconds": 0,
+        "authorization": "",
+        "amz_date": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body_hex": "3c417373756d65526f6c65576974685765624964656e74697479526573706f6e736520786d6c6e733d2268747470733a2f2f7374732e616d617a6f6e6177732e636f6d2f646f632f323031312d30362d31352f223e3c417373756d65526f6c65576974685765624964656e74697479526573756c743e3c43726564656e7469616c733e3c4163636573734b657949643e54455354524f4c454b45593030303030303030313c2f4163636573734b657949643e3c5365637265744163636573734b65793e73796e7468657469632f7365637265742b6b65793d3c2f5365637265744163636573734b65793e3c53657373696f6e546f6b656e3e74656d706f726172792b2f3d26616d703b746f6b656e3c2f53657373696f6e546f6b656e3e3c45787069726174696f6e3e323032332d31312d31345432323a34333a32305a3c2f45787069726174696f6e3e3c2f43726564656e7469616c733e3c2f417373756d65526f6c65576974685765624964656e74697479526573756c743e3c526573706f6e73654d657461646174613e3c5265717565737449643e746573743c2f5265717565737449643e3c2f526573706f6e73654d657461646174613e3c2f417373756d65526f6c65576974685765624964656e74697479526573706f6e73653e",
+        "body_text": "<AssumeRoleWithWebIdentityResponse xmlns=\"https://sts.amazonaws.com/doc/2011-06-15/\"><AssumeRoleWithWebIdentityResult><Credentials><AccessKeyId>TESTROLEKEY000000001</AccessKeyId><SecretAccessKey>synthetic/secret+key=</SecretAccessKey><SessionToken>temporary+/=&amp;token</SessionToken><Expiration>2023-11-14T22:43:20Z</Expiration></Credentials></AssumeRoleWithWebIdentityResult><ResponseMetadata><RequestId>test</RequestId></ResponseMetadata></AssumeRoleWithWebIdentityResponse>"
+      },
+      "decoded": {
+        "access_key_id": "TESTROLEKEY000000001",
+        "expiration": "2023-11-14T22:43:20Z",
+        "secret_access_key": "synthetic/secret+key=",
+        "session_token": "temporary+/=&token"
+      }
+    },
+    {
+      "name": "web_error",
+      "operation": "AssumeRoleWithWebIdentity",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "test-session-token-+/=0001",
+      "request": {
+        "method": "POST",
+        "host": "sts.us-east-2.amazonaws.com",
+        "escaped_path": "/",
+        "raw_query": "",
+        "target": "/",
+        "headers": [
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "content-length",
+            "value": "257"
+          },
+          {
+            "name": "content-type",
+            "value": "application/x-www-form-urlencoded"
+          }
+        ],
+        "body_hex": "416374696f6e3d417373756d65526f6c65576974685765624964656e74697479264475726174696f6e5365636f6e64733d313830302650726f766964657249643d7777772e616d617a6f6e2e636f6d26526f6c6541726e3d61726e25334161777325334169616d253341253341313233343536373839303132253341726f6c652532466578616d706c652532467265616426526f6c6553657373696f6e4e616d653d73616d706c65253242746573742534306578616d706c652e636f6d2656657273696f6e3d323031312d30362d3135265765624964656e74697479546f6b656e3d73796e746865746963253242253246253344746f6b656e253236636c61696d",
+        "body_text": "Action=AssumeRoleWithWebIdentity&DurationSeconds=1800&ProviderId=www.amazon.com&RoleArn=arn%3Aaws%3Aiam%3A%3A123456789012%3Arole%2Fexample%2Fread&RoleSessionName=sample%2Btest%40example.com&Version=2011-06-15&WebIdentityToken=synthetic%2B%2F%3Dtoken%26claim",
+        "unix_seconds": 0,
+        "authorization": "",
+        "amz_date": ""
+      },
+      "response": {
+        "status": 400,
+        "headers": [],
+        "body_hex": "3c4572726f72526573706f6e73653e3c4572726f723e3c547970653e53656e6465723c2f547970653e3c436f64653e496e76616c69644964656e74697479546f6b656e3c2f436f64653e3c4d6573736167653e64656e6965643c2f4d6573736167653e3c2f4572726f723e3c5265717565737449643e746573743c2f5265717565737449643e3c2f4572726f72526573706f6e73653e",
+        "body_text": "<ErrorResponse><Error><Type>Sender</Type><Code>InvalidIdentityToken</Code><Message>denied</Message></Error><RequestId>test</RequestId></ErrorResponse>"
+      },
+      "decoded": {
+        "code": "InvalidIdentityToken"
+      }
+    }
+  ]
+}

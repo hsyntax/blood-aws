@@ -1,0 +1,117 @@
+namespace aws.runtime
+
+// Use the Go client's captured headers, fixed clock and synthetic source
+// credentials to compare authentication independently of form field order.
+@derive(std.Json)
+priv struct StsWireRequest {
+    method: str
+    host: str
+    target: str
+    unix_seconds: u64
+    headers: Vec<ComputeHeader>
+    body_hex: str
+}
+
+@derive(std.Json)
+priv struct StsCase {
+    name: str
+    r#region: str
+    access_key: str
+    secret_key: str
+    session_token: str
+    request: StsWireRequest
+    response: ComputeResponse
+    decoded: Map<str, str>
+}
+
+@derive(std.Json)
+priv struct StsFixtures { cases: Vec<StsCase> }
+
+priv fn check_sts_auth(c: StsCase, req: aws.Request, web: bool)
+    needs { std.test.Asserts } fails { aws.Error, std.Malformed } {
+    let headers = compute_headers(c.request.headers)
+    let auth = aws.header_value(headers, "authorization")
+    let date = aws.header_value(headers, "x-amz-date")
+    let token = aws.header_value(headers, "x-amz-security-token")
+    let creds = aws.Credentials {
+        access_key: c.access_key.clone(), secret_key: c.secret_key.clone(), session_token: c.session_token.clone(),
+    }
+    assert !creds.session_token.is_empty()
+    for name in ["authorization", "x-amz-date", "x-amz-security-token"] {
+        assert aws.header_value(req.headers, name).is_none()
+    }
+    if web {
+        assert req.auth == .StsWebIdentity
+        assert auth.is_none() && date.is_none() && token.is_none()
+        assert (try aws.sign(req, c.request.host, c.r#region, creds, c.request.unix_seconds)) is .Err(aws.Error.Config { .. })
+        return
+    }
+    assert req.auth == .SigV4 && auth.is_some() && date.is_some() && token == .Some(creds.session_token.clone())
+    let captured = aws.Request {
+        service_name: "sts", method: c.request.method.clone(), body: std.enc.hex_decode_vec(c.request.body_hex)?,
+        headers: headers.filter { h => h.name != "authorization" && h.name != "x-amz-date" && h.name != "x-amz-security-token" },
+    }
+    let signed = aws.sign(captured, c.request.host, c.r#region, creds, c.request.unix_seconds)?
+    assert aws.header_value(signed.headers, "authorization") == auth
+    assert aws.header_value(signed.headers, "x-amz-date") == date
+    assert aws.header_value(signed.headers, "x-amz-security-token") == token
+}
+
+priv fn exchange_role(web: bool) -> sts.Credentials needs { sts.Client } fails { aws.Error } {
+    let role = "arn:aws:iam::123456789012:role/example/read"
+    let session = "sample+test@example.com"
+    if web {
+        let result = sts.Client.assume_role_with_web_identity(sts.AssumeRoleWithWebIdentityInput {
+            role_arn: role, role_session_name: session, duration_seconds: .Some(1800),
+            web_identity_token: "synthetic+/=token&claim", provider_id: .Some("www.amazon.com"),
+        })?
+        return move result.credentials
+    }
+    let result = sts.Client.assume_role(sts.AssumeRoleInput {
+        role_arn: role, role_session_name: session, duration_seconds: .Some(1800), external_id: .Some("test+id/=42"),
+    })?
+    move result.credentials
+}
+
+test "STS roles match AWS Go SDK v2 authentication, forms, temporary credentials and errors" {
+    let fixtures = provide { std.sys.Host } {
+        let file = "interop/fixtures/sts_protocol_vectors.json"
+        let path = if std.sys.Fs.exists("aws/$file")? { "aws/$file" } else { "../$file" }
+        std.json.decode<StsFixtures>(std.sys.Fs.read_text(path)?)?
+    }
+    let names: Vec<str> = ["role", "role_error", "web", "web_error"]
+    assert fixtures.cases.len() == names.len()
+    let seen = Set.new<str>()
+    for c in fixtures.cases {
+        assert names.contains(c.name) && seen.insert(c.name.clone())
+        let web = c.name.starts_with("web")
+        let reply = aws.Response {
+            status: c.response.status, headers: compute_headers(c.response.headers),
+            body: std.enc.hex_decode_vec(c.response.body_hex)?,
+        }
+        provide { aws.mock.Backend([.Ok(move reply)]), sts.Live() } {
+            if c.name.ends_with("_error") {
+                let .Err(aws.Error.Service { status, code, .. }) = try exchange_role(web) else {
+                    std.test.fail_msg("expected STS service error")
+                    return
+                }
+                assert status == c.response.status && code == c.decoded.get("code")?
+            } else {
+                let issued = exchange_role(web)?
+                assert issued.access_key_id == c.decoded.get("access_key_id")?
+                assert issued.secret_access_key == c.decoded.get("secret_access_key")?
+                assert issued.session_token == c.decoded.get("session_token")?
+                assert issued.expiration == std.time.parse_rfc3339(c.decoded.get("expiration")?)?
+            }
+            let sent = aws.mock.Recorder.requests()
+            assert sent.len() == 1
+            let req = sent[0]
+            assert req.service_name == "sts" && req.method == c.request.method && !req.retryable
+            assert aws.request_target(req) == c.request.target
+            let headers = compute_headers(c.request.headers)
+            assert aws.header_value(req.headers, "content-type") == aws.header_value(headers, "content-type")
+            assert form_parts(req.body)? == form_parts(std.enc.hex_decode_vec(c.request.body_hex)?)?
+            check_sts_auth(c, req, web)?
+        }
+    }
+}

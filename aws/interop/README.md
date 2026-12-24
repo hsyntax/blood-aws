@@ -1,6 +1,6 @@
 # AWS Go SDK v2 Offline Differential Interop Tests
 
-This directory provides deterministic, offline differential tests comparing Blood's SigV4, S3, DynamoDB, EC2 and Lambda implementations against the official AWS SDK for Go v2 pinned in `aws/interop/go.mod`.
+This directory provides deterministic, offline differential tests comparing Blood's SigV4, S3, DynamoDB, EC2, Lambda and STS implementations against the official AWS SDK for Go v2 pinned in `aws/interop/go.mod`.
 
 - **No network I/O**: all signing and client protocol tests run fully offline using an in-memory mock HTTP client.
 - **No real credentials**: uses synthetic non-AWS test keys (`TESTACCESSKEY0000001`).
@@ -22,6 +22,10 @@ This directory provides deterministic, offline differential tests comparing Bloo
    - EC2 covers `DescribeInstances` filters and pagination, `RunInstances` with and without a client token, and `TerminateInstances` state changes and errors. The tokenless case disables Go's automatic UUID injection for that call so both serializers receive the same input. Blood permits launch retries only with a token. Form comparison ignores parameter order and treats `+` and `%20` as equivalent space encodings.
    - Lambda covers `ListFunctions` pagination and `Invoke` with binary payloads, function error headers and a throttling response. The tests pin two existing wire differences. Blood includes a trailing slash on the list path and uses `application/json` for invocation. Go omits that slash and sends the same payload as `application/octet-stream`.
 
+5. **STS Query role exchanges (`fixtures/sts_protocol_vectors.json` -> `aws/runtime/sts_interop_tests.blood`)**
+   - Four cases exercise `AssumeRole` and `AssumeRoleWithWebIdentity` with the same synthetic source credentials. The Go client signs the former with a session token and omits all signing headers on the latter. The generator fixes the invocation ID on unsigned requests after capture.
+   - Blood compares the encoded form fields independent of order, re-signs the exact captured bytes for signed requests, and checks that the web identity request cannot be signed. The mock client verifies nested temporary credentials, expiration, and error status and code for `AccessDenied` and `InvalidIdentityToken`.
+
 ## Commands
 
 Run the Blood interop tests from the repository root. The committed fixtures let you run them without Go.
@@ -36,7 +40,7 @@ Run the full workspace suite with the following command.
 blood test
 ```
 
-Regenerate fixtures after updating `aws/interop/go.mod` or adding cases in `main.go` or `compute.go`. The first build may download Go dependencies.
+Regenerate fixtures after updating `aws/interop/go.mod` or adding cases in `main.go`, `compute.go` or `sts.go`. The first build may download Go dependencies.
 
 ```sh
 python3 aws/interop/regen.py

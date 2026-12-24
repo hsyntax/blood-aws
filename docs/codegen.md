@@ -57,7 +57,7 @@ A missing operation fixture fails verification.
 | [REST XML](../codegen/s3.blood) | [All 15 supported S3 operations](../aws/s3/generated) | Labels, queries, headers, payloads, XML fields, expected status and [original object API bindings](../codegen/s3_core.blood) |
 | [EC2 Query](../codegen/ec2_query.blood) | [DescribeInstances, RunInstances and TerminateInstances](../aws/ec2/generated) | Numbered form fields, launch templates, network overrides, XML paths, pagination and token-aware retries |
 | [REST JSON](../codegen/rest_json.blood) | [Lambda Invoke and ListFunctions](../aws/lambda/generated) | URI labels, query parameters, header enums, raw byte payloads, JSON records and markers |
-| [AWS Query](../codegen/sts.blood) | [GetCallerIdentity](../aws/sts/generated/get_caller_identity.blood) | Empty input, action, API version and string result fields |
+| [AWS Query](../codegen/sts.blood) | [STS](services/sts.md) | GetCallerIdentity and both role exchanges, authentication traits, form parameters, nested credentials and timestamps |
 
 Each operation exposes a reviewed subset of the model. A new optional field
 in a model update does not expand the public API automatically. The

@@ -37,6 +37,8 @@ jobs:
         run: make test
       - name: Check types and lint
         run: make check
+      - name: Verify curl and native signatures and role exchanges on loopback
+        run: make loopback
       - name: Install fresh consumers from the checkout
         run: make install-test
       - name: Install fresh consumers from the published SDK

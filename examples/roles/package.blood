@@ -1,0 +1,9 @@
+Package {
+    name: "roleexample"
+    deps: [
+        Dep { name: "aws" }
+        Dep { name: "sts" }
+        Dep { name: "aws.runtime", caps: [.Env, .Clock, .Random, .Scheduler] }
+        Dep { name: "aws.roles", caps: [.Env, .Clock, .Random, .Scheduler] }
+    ]
+}

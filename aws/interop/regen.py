@@ -17,6 +17,7 @@ EXPECTED_FILES = (
     "dynamodb_protocol_vectors.json",
     "ec2_protocol_vectors.json",
     "lambda_protocol_vectors.json",
+    "sts_protocol_vectors.json",
 )
 
 

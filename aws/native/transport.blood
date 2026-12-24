@@ -295,13 +295,12 @@ priv fn read_opened_response(
 pub layer Signed: aws.runtime.Attempt needs { http.Client, std.sys.Clock } {
     fn execute(cfg: aws.Config, endpoint: aws.Endpoint, req: aws.Request, creds: aws.Credentials, deadline_ns: u64) -> aws.runtime.AttemptOutcome {
         let method = parse_method(req.method) catch { err => return aws.runtime.AttemptOutcome.FatalError { error: err } }
-        let unix_seconds: u64 = try {
-            current_unix_seconds()?
-        } catch {
-            err => return aws.runtime.AttemptOutcome.FatalError { error: err },
-        }
         let signed: aws.SignedRequest = try {
-            aws.sign(req, endpoint.host_header, cfg.r#region, creds, unix_seconds)?
+            if req.auth == .StsWebIdentity {
+                aws.SignedRequest { target: aws.request_target(req), headers: req.headers.clone() }
+            } else {
+                aws.sign(req, endpoint.host_header, cfg.r#region, creds, current_unix_seconds()?)?
+            }
         } catch {
             err => return aws.runtime.AttemptOutcome.FatalError { error: err },
         }

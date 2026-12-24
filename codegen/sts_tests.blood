@@ -1,0 +1,37 @@
+namespace codegen
+
+test "STS unsigned token exchange requires both Smithy auth traits and no signing scheme" {
+    let signed = std.json.Value.parse("{}")?
+    let web = std.json.Value.parse(r#"{"smithy.api#auth":[],"smithy.api#optionalAuth":{}}"#)?
+    check_sts_auth(signed, false)?
+    check_sts_auth(web, true)?
+    assert (try check_sts_auth(web, false)) is .Err(Invalid { .. })
+    assert (try check_sts_auth(signed, true)) is .Err(Invalid { .. })
+    for doc in [r#"{"smithy.api#auth":[]}"#, r#"{"smithy.api#optionalAuth":{}}"#,
+                r#"{"smithy.api#auth":[],"smithy.api#optionalAuth":false}"#,
+                r#"{"smithy.api#auth":["aws.auth#sigv4"],"smithy.api#optionalAuth":{}}"#] {
+        let traits = std.json.Value.parse(doc)?
+        assert (try check_sts_auth(traits, true)) is .Err(Invalid { .. })
+    }
+}
+
+test "STS role bounds are taken from the model and malformed constraints fail generation" {
+    let doc = r#"{"traits":{"smithy.api#range":{"min":900,"max":43200}}}"#
+    let (minimum, maximum) = sts_bounds(std.json.Value.parse(doc)?, "range")?
+    assert minimum == 900 && maximum == 43200
+    for bad in ["0", "43201", "null"] {
+        let shape = std.json.Value.parse(doc.replace("900", bad))?
+        assert (try sts_bounds(shape, "range")) is .Err(Invalid { .. })
+    }
+}
+
+test "STS role exchanges never gain automatic retries from generic Smithy traits" {
+    let traits = std.json.Value.parse(r#"{"smithy.api#idempotent":{}}"#)?
+    let op = Operation { name: "AssumeRole", service: "sts", protocol: "awsQuery", version: "2011-06-15",
+        method: "POST", uri: "/", input: "Input", output: "Output" }
+    for name in ["AssumeRole", "AssumeRoleWithWebIdentity"] {
+        op.name = name.clone()
+        assert !replay_safe(op, traits)
+        assert replay_policy(op.service, name)? == "Never"
+    }
+}

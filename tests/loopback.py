@@ -10,7 +10,7 @@ import re
 import statistics
 import subprocess
 import threading
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote
 
 ROOT = Path(__file__).resolve().parents[1]
 ALGORITHM = "AWS4-HMAC-SHA256"
@@ -20,13 +20,13 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def verify(request, body, service):
+def verify(request, body, service, access="TESTONLY", secret="test-secret", token="test-token"):
     headers = request.headers
-    assert headers["x-amz-security-token"] == "test-token"
+    assert headers["x-amz-security-token"] == token
     stamp = headers["x-amz-date"]
     scope = f"{stamp[:8]}/us-east-1/{service}/aws4_request"
     auth = headers["authorization"]
-    assert auth.startswith(f"{ALGORITHM} Credential=TESTONLY/{scope}, "), auth
+    assert auth.startswith(f"{ALGORITHM} Credential={access}/{scope}, "), auth
     names, signature = auth.split("SignedHeaders=")[1].split(", Signature=")
     fields = names.split(";")
     assert fields == sorted(fields) and "host" in fields
@@ -38,7 +38,7 @@ def verify(request, body, service):
     assert payload == digest(body), (payload, digest(body))
     message = "\n".join([request.command, path, query, canonical, names, payload])
     to_sign = "\n".join([ALGORITHM, stamp, scope, digest(message.encode())])
-    key = b"AWS4test-secret"
+    key = ("AWS4" + secret).encode()
     for part in scope.split("/"):
         key = hmac.digest(key, part.encode(), "sha256")
     expected = hmac.digest(key, to_sign.encode(), "sha256").hex()
@@ -46,12 +46,13 @@ def verify(request, body, service):
 
 
 # The first read must be retried. Invoke must reach the server only once.
+IDENTITY = b"<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>arn:aws:iam::123456789012:user/test</Arn><Account>123456789012</Account><UserId>test</UserId></GetCallerIdentityResult></GetCallerIdentityResponse>"
 LIST = ("GET", "/2015-03-31/functions/?MaxItems=1", "lambda")
 CASES = [
     ("POST", "/", "dynamodb", 503, b"{}", {}),
     ("POST", "/", "dynamodb", 200, b"{}", {}),
     ("POST", "/", "dynamodb", 200, b'{"Responses":{"items":[{"id":{"S":"sample"}}]}}', {}),
-    ("POST", "/", "sts", 200, b"<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>arn:aws:iam::123456789012:user/test</Arn><Account>123456789012</Account><UserId>test</UserId></GetCallerIdentityResult></GetCallerIdentityResponse>", {}),
+    ("POST", "/", "sts", 200, IDENTITY, {}),
     ("HEAD", "/bucket/a?versionId=a%2Bb", "s3", 200, b"hello", {"ETag": "v1"}),
     ("GET", "/bucket/a//../a%20%2B%25/b", "s3", 200, b"hello", {}),
     ("PUT", "/bucket/a", "s3", 200, b"", {"ETag": "test"}),
@@ -63,6 +64,32 @@ CASES = [
     ("GET", "/redirect", "s3", 307, b"", {"Location": "/must-not-follow"}),
     ("GET", "/limit", "s3", 200, b"abc", {}),
 ]
+
+
+def role_reply(request, body, call):
+    # Each session must be exchanged just once, then used for two signed calls.
+    index, step = divmod(call, 3)
+    action = ("AssumeRole", "AssumeRoleWithWebIdentity")[index]
+    access, secret, token = f"ASIA000000000000000{index}", f"secret-{index}", f"token-{index}"
+    if step:
+        assert body == b"Action=GetCallerIdentity&Version=2011-06-15"
+        verify(request, body, "sts", access, secret, token)
+        return IDENTITY
+    expected = {"Action": [action], "Version": ["2011-06-15"],
+                "RoleArn": ["arn:aws:iam::123456789012:role/demo"], "RoleSessionName": ["example"]}
+    if index == 0:
+        verify(request, body, "sts")
+        expected["ExternalId"] = ["client+id"]
+    else:
+        for name in ("authorization", "x-amz-security-token", "x-amz-date"):
+            assert name not in request.headers, name
+        expected["WebIdentityToken"] = ["synthetic+/=token"]
+    assert request.headers.get_content_type() == "application/x-www-form-urlencoded"
+    assert parse_qs(body.decode(), keep_blank_values=True, strict_parsing=True) == expected
+    return (f"<{action}Response><{action}Result><Credentials><AccessKeyId>{access}</AccessKeyId>"
+            f"<SecretAccessKey>{secret}</SecretAccessKey><SessionToken>{token}</SessionToken>"
+            f"<Expiration>2099-01-01T00:00:00Z</Expiration></Credentials>"
+            f"</{action}Result></{action}Response>").encode()
 
 
 class Peer(BaseHTTPRequestHandler):
@@ -77,7 +104,10 @@ class Peer(BaseHTTPRequestHandler):
         try:
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
             state.ports.add(self.client_address[1])
-            if state.benchmark:
+            if state.roles:
+                method, target = "POST", "/"
+                status, reply, headers = 200, role_reply(self, body, state.calls), {}
+            elif state.benchmark:
                 method, target, service = LIST
                 status, reply, headers = 200, b'{"Functions":[]}', {}
             else:
@@ -113,13 +143,16 @@ class Peer(BaseHTTPRequestHandler):
     do_HEAD = do_POST = do_PUT = do_GET
 
 
-def run(backend, iterations):
+def run(backend, iterations, roles=False):
     with ThreadingHTTPServer(("127.0.0.1", 0), Peer) as server:
         server.calls, server.ports, server.errors = 0, set(), []
         server.benchmark = bool(iterations)
+        server.roles = roles
         thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
         thread.start()
         env = {"SDK_TEST_PORT": str(server.server_port)}
+        if roles:
+            env["SDK_TEST_ROLES"] = "1"
         if "LD_LIBRARY_PATH" in os.environ:
             env["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
         if iterations:
@@ -133,11 +166,13 @@ def run(backend, iterations):
         if server.errors:
             raise server.errors[0]
         assert result.returncode == 0, result.stderr
-        assert server.calls == (iterations + 10 if iterations else len(CASES)), server.calls
+        expected = iterations + 10 if iterations else len(CASES)
+        assert server.calls == (6 if roles else expected), server.calls
         assert len(server.ports) == 1, f"expected connection reuse, got {len(server.ports)} sockets"
         if iterations:
             return int(re.search(r"elapsed_ns=(\d+)", result.stderr)[1]) / (iterations * 1000)
-        print(f"{backend} passed all {server.calls} signed exchanges on one connection")
+        mode = "role" if roles else "signed"
+        print(f"{backend} passed all {server.calls} {mode} exchanges on one connection")
 
 
 def main():
@@ -150,6 +185,7 @@ def main():
     samples = {"curl": [], "native": []}
     for backend in samples:
         run(backend, 0)
+        run(backend, 0, roles=True)
     if args.bench:
         for i in range(args.rounds):
             for backend in list(samples)[::1 if i % 2 == 0 else -1]:

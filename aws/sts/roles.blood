@@ -1,0 +1,69 @@
+namespace sts
+
+/// Temporary secrets and their absolute STS expiration. Intentionally no Show.
+@derive(Eq)
+pub struct Credentials {
+    pub access_key_id: str
+    pub secret_access_key: str
+    pub session_token: str
+    pub expiration: std.time.Timestamp
+}
+
+@derive(Eq)
+pub struct AssumedRoleUser {
+    pub assumed_role_id: str
+    pub arn: str
+}
+
+priv fn role_param(mut body: str, name: str, value: str, min: u64, max: u64) fails { aws.Error } {
+    let invalid = aws.Error.Config { detail: "invalid STS $name" }
+    let count: u64 = 0
+    for c in value.chars() {
+        count += 1
+        if count > max || c == 0 || c == 127 { fail invalid }
+        if name == "Policy" {
+            if c > 255 || (c < 32 && c != 9 && c != 10 && c != 13) { fail invalid }
+            continue
+        }
+        if c <= 32 { fail invalid }
+        let digit = c >= '0' && c <= '9'
+        if name == "TokenCode" && !digit { fail invalid }
+        if name == "RoleSessionName" || name == "SourceIdentity" || name == "ExternalId" || name == "SerialNumber" {
+            if digit || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') { continue }
+            if c == '_' || c == '+' || c == '=' || c == ',' || c == '.' || c == '@' || c == '-' { continue }
+            if (name == "ExternalId" || name == "SerialNumber") && (c == ':' || c == '/') { continue }
+            fail invalid
+        }
+    }
+    if count < min || (name == "SourceIdentity" && value.starts_with("aws:")) { fail invalid }
+    body.push("&$name=")
+    std.url.encode_component(mut body, value)
+}
+
+priv fn read_secret(fields: Map<str, str>, key: str) -> str fails { aws.Error } {
+    let value = required_value(fields, key)?
+    for i in 0..value.len() {
+        if value.byte(i) <= 32 || value.byte(i) >= 127 {
+            fail aws.Error.InvalidResponse { detail: "invalid STS $key" }
+        }
+    }
+    value
+}
+
+priv fn decode_credentials(fields: Map<str, str>) -> Credentials fails { aws.Error } {
+    let expiration = std.time.parse_rfc3339(required_value(fields, "Credentials.Expiration")?) ?? fail aws.Error.InvalidResponse { detail: "invalid STS expiration" }
+    let key = required_value(fields, "Credentials.AccessKeyId")?
+    if !aws.is_valid_scope_segment(key) { fail aws.Error.InvalidResponse { detail: "invalid STS access key ID" } }
+    Credentials {
+        access_key_id: key, secret_access_key: read_secret(fields, "Credentials.SecretAccessKey")?,
+        session_token: read_secret(fields, "Credentials.SessionToken")?, expiration,
+    }
+}
+
+priv fn decode_assumed_role_user(fields: Map<str, str>) -> Option<AssumedRoleUser> fails { aws.Error } {
+    if !fields.contains("AssumedRoleUser") { return .None }
+    .Some(AssumedRoleUser {
+        assumed_role_id: required_value(fields, "AssumedRoleUser.AssumedRoleId")?,
+        arn: required_value(fields, "AssumedRoleUser.Arn")?,
+    })
+}

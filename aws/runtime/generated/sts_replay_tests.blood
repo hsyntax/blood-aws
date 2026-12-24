@@ -3,6 +3,8 @@ namespace aws.runtime
 
 priv fn sts_replay_cases() -> Vec<ReplayCase> {
     [
+        ReplayCase { operation: "AssumeRole", safe: false },
+        ReplayCase { operation: "AssumeRoleWithWebIdentity", safe: false },
         ReplayCase { operation: "GetCallerIdentity", safe: true },
     ]
 }

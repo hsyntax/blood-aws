@@ -22,3 +22,111 @@ priv fn emit_sts(shapes: std.json.Value, op: Operation) -> str fails { Invalid }
     out.push("    let values = query(\"$name\", \"${op.version}\", input.replay_policy())?\n    ${name}Output {\n$decode    }\n}\n")
     out
 }
+
+// A web identity token is the only authentication for this exchange. Fail
+// generation if a model update changes the operation's authentication traits.
+priv fn check_sts_auth(traits: std.json.Value, web: bool) fails { Invalid } {
+    let auth = traits.get_view("smithy.api#auth")
+    if web {
+        let .Some(schemes) = auth else { fail Invalid { detail: "missing STS web identity auth" } }
+        let marker = field(traits, "smithy.api#optionalAuth")?
+        if !schemes.is_array() || schemes.len() != 0 || !marker.is_object() || marker.len() != 0 {
+            fail Invalid { detail: "unexpected STS web identity auth" }
+        }
+    } else if auth.is_some() || traits.get_view("smithy.api#optionalAuth").is_some() {
+        fail Invalid { detail: "unexpected STS signing override" }
+    }
+}
+
+priv fn sts_shape(shapes: std.json.Value, m: Member, kind: str, required: bool) -> std.json.Value fails { Invalid } {
+    let shape = field(shapes, m.target)?
+    if string_field(shape, "type")? != kind || m.required != required ||
+        m.traits.get_view("smithy.api#xmlName").is_some() || m.traits.get_view("smithy.api#flattened").is_some() {
+        fail Invalid { detail: "unsupported STS binding for ${m.name}" }
+    }
+    shape
+}
+
+priv fn sts_bounds(shape: std.json.Value, trait_name: str) -> (u64, u64) fails { Invalid } {
+    let bounds = field(field(shape, "traits")?, "smithy.api#$trait_name")?
+    let min = field(bounds, "min")?.as_u64() ?? fail Invalid { detail: "missing STS minimum" }
+    let max = field(bounds, "max")?.as_u64() ?? fail Invalid { detail: "missing STS maximum" }
+    if min == 0 || min > max { fail Invalid { detail: "invalid STS bounds" } }
+    (min, max)
+}
+
+priv fn emit_sts_role(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
+    let name = op.name
+    let web = name == "AssumeRoleWithWebIdentity"
+    let shape = field(shapes, "com.amazonaws.sts#$name")?
+    check_sts_auth(field(shape, "traits")?, web)?
+    let inputs = if web {
+        "RoleArn RoleSessionName WebIdentityToken ProviderId DurationSeconds Policy"
+    } else {
+        "RoleArn RoleSessionName DurationSeconds ExternalId SourceIdentity Policy SerialNumber TokenCode"
+    }
+    let outputs = if web { "Credentials AssumedRoleUser SourceIdentity SubjectFromWebIdentityToken Provider Audience" }
+        else { "Credentials AssumedRoleUser SourceIdentity" }
+    let out = "@derive(Eq)\npub struct ${name}Input {\n"
+    let encode = "    let body = \"Action=$name&Version=${op.version}\"\n    defer std.text.zeroize(mut body)\n"
+    if !web {
+        encode.push("    if input.serial_number.is_some() != input.token_code.is_some() { fail aws.Error.Config { detail: \"STS requires both SerialNumber and TokenCode for MFA\" } }\n")
+    }
+    for m in projected_members(shapes, op.input, inputs)? {
+        let key = snake(m.name)
+        // Request a concrete session name for both flows, even though the
+        // pinned web identity model also allows a name supplied by the IdP.
+        let required = m.name == "RoleArn" || m.name == "RoleSessionName" || m.name == "WebIdentityToken"
+        if m.name == "DurationSeconds" {
+            let duration = sts_shape(shapes, m, "integer", false)?
+            let (min, max) = sts_bounds(duration, "range")?
+            out.push("    pub $key: Option<u64> = .None\n")
+            encode.push("    if input.$key is .Some(seconds) {\n")
+            encode.push("        if seconds < $min || seconds > $max { fail aws.Error.Config { detail: \"STS DurationSeconds must be $min..$max\" } }\n")
+            encode.push(r#"        body.push("&DurationSeconds=$seconds")
+    }
+"#)
+        } else {
+            let string = sts_shape(shapes, m, "string", required && !(web && m.name == "RoleSessionName"))?
+            if m.name == "WebIdentityToken" && field(string, "traits")?.get_view("smithy.api#sensitive").is_none() {
+                fail Invalid { detail: "expected sensitive WebIdentityToken" }
+            }
+            // Both operations accept at most 2,048 characters of inline policy.
+            let (min, max) = if m.name == "Policy" && !web { (1u64, 2048u64) } else { sts_bounds(string, "length")? }
+            if required {
+                out.push("    pub $key: str\n")
+                encode.push("    role_param(mut body, \"${m.name}\", input.$key, $min, $max)?\n")
+            } else {
+                out.push("    pub $key: Option<str> = .None\n")
+                encode.push("    if input.$key is .Some(v) { role_param(mut body, \"${m.name}\", v, $min, $max)? }\n")
+            }
+        }
+    }
+    out.push("}\n\n@derive(Eq)\npub struct ${name}Output {\n")
+    let decode = ""
+    for m in projected_members(shapes, op.output, outputs)? {
+        let key = snake(m.name)
+        if m.name == "Credentials" || m.name == "AssumedRoleUser" {
+            let _ = sts_shape(shapes, m, "structure", false)?
+            let credentials = m.name == "Credentials"
+            let projection = if credentials { "AccessKeyId SecretAccessKey SessionToken Expiration" } else { "Arn AssumedRoleId" }
+            for nested in projected_members(shapes, m.target, projection)? {
+                let kind = if nested.name == "Expiration" { "timestamp" } else { "string" }
+                let _ = sts_shape(shapes, nested, kind, true)?
+            }
+            if credentials { out.push("    pub credentials: Credentials\n") }
+            else { out.push("    pub assumed_role_user: Option<AssumedRoleUser> = .None\n") }
+            decode.push("        $key: decode_$key(values)?,\n")
+        } else {
+            let _ = sts_shape(shapes, m, "string", false)?
+            out.push("    pub $key: Option<str> = .None\n")
+            decode.push("        $key: values.lookup(\"${m.name}\"),\n")
+        }
+    }
+    let method = snake(name)
+    let auth = if web { "StsWebIdentity" } else { "SigV4" }
+    out.push("}\n\npriv fn op_$method(input: ${name}Input) -> ${name}Output needs { aws.Transport } fails { aws.Error } {\n")
+    out.push(encode)
+    out.push("    let values = send_query(\"$name\", body, .$auth, input.replay_policy())?\n    ${name}Output {\n$decode    }\n}\n")
+    out
+}

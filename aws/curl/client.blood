@@ -66,7 +66,7 @@ priv fn exchange(pool: Mutex<Vec<u64>>, url: str, scope: str, req: aws.Request, 
         fields.push_str("${h.name}: ${h.value}")
         fields.push_byte(0)
     }
-    if !creds.session_token.is_empty() {
+    if !scope.is_empty() && !creds.session_token.is_empty() {
         fields.push_str("x-amz-security-token: ${creds.session_token}")
         fields.push_byte(0)
     }
@@ -112,7 +112,7 @@ pub layer Signed: aws.runtime.Attempt needs { Raw, std.sys.Clock } {
     fn execute(cfg: aws.Config, endpoint: aws.Endpoint, req: aws.Request, creds: aws.Credentials,
         deadline_ns: u64) -> aws.runtime.AttemptOutcome {
         let url = "${endpoint.origin}${aws.request_target(req)}"
-        let scope = "aws:amz:${cfg.r#region}:${req.service_name}"
+        let scope = if req.auth == .StsWebIdentity { "" } else { "aws:amz:${cfg.r#region}:${req.service_name}" }
         exchange(pool, url, scope, req, creds, deadline_ns) catch {
             err => aws.runtime.AttemptOutcome.FatalError { error: err },
         }

@@ -3,10 +3,18 @@ namespace sts
 
 /// Typed operations over a single transport. Each method performs one logical request.
 pub shareable service Client {
+    fn assume_role(input: AssumeRoleInput) -> AssumeRoleOutput fails { aws.Error }
+    fn assume_role_with_web_identity(input: AssumeRoleWithWebIdentityInput) -> AssumeRoleWithWebIdentityOutput fails { aws.Error }
     fn get_caller_identity(input: GetCallerIdentityInput) -> GetCallerIdentityOutput fails { aws.Error }
 }
 
 pub layer Live(): Client needs { aws.Transport } {
+    fn assume_role(input: AssumeRoleInput) -> AssumeRoleOutput fails { aws.Error } {
+        op_assume_role(input)?
+    }
+    fn assume_role_with_web_identity(input: AssumeRoleWithWebIdentityInput) -> AssumeRoleWithWebIdentityOutput fails { aws.Error } {
+        op_assume_role_with_web_identity(input)?
+    }
     fn get_caller_identity(input: GetCallerIdentityInput) -> GetCallerIdentityOutput fails { aws.Error } {
         op_get_caller_identity(input)?
     }

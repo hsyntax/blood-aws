@@ -11,6 +11,7 @@ priv fn replay_policy(service: str, name: str) -> str fails { Invalid } {
         "s3.ListMultipartUploads" | "s3.ListParts" => "ReadOnly",
         // The transport owns the buffered bytes and reuses the upload ID and part number.
         "ec2.TerminateInstances" | "s3.UploadPart" => "Idempotent",
+        "sts.AssumeRole" | "sts.AssumeRoleWithWebIdentity" |
         "s3.PutObject" | "s3.DeleteObject" | "s3.DeleteObjects" | "s3.CopyObject" |
         "s3.CreateMultipartUpload" | "s3.AbortMultipartUpload" | "s3.UploadPartCopy" |
         "s3.CompleteMultipartUpload" | "dynamodb.PutItem" | "dynamodb.UpdateItem" |

@@ -74,6 +74,17 @@ priv fn submit_operation(operation: str, deletion: Option<bool>)
             items.insert("demo", dynamodb.KeysAndAttributes { keys: [key] })
             let _ = dynamodb.Client.batch_get_item(dynamodb.BatchGetItemInput { request_items: items })?
         },
+        "AssumeRole" => {
+            let _ = sts.Client.assume_role(sts.AssumeRoleInput {
+                role_arn: "arn:aws:iam::123456789012:role/test", role_session_name: "test",
+            })?
+        },
+        "AssumeRoleWithWebIdentity" => {
+            let _ = sts.Client.assume_role_with_web_identity(sts.AssumeRoleWithWebIdentityInput {
+                role_arn: "arn:aws:iam::123456789012:role/test", role_session_name: "test",
+                web_identity_token: "test.jwt.token",
+            })?
+        },
         "GetCallerIdentity" => {
             let _ = sts.Client.get_caller_identity(sts.GetCallerIdentityInput {})?
         },
@@ -99,6 +110,9 @@ priv fn successful_reply(operation: str) -> aws.Response {
         "TerminateInstances" => "<TerminateInstancesResponse/>",
         "ListFunctions" => r#"{"Functions":[]}"#,
         "BatchGetItem" => "{}",
+        "AssumeRole" | "AssumeRoleWithWebIdentity" => {
+            "<${operation}Response><${operation}Result><Credentials><AccessKeyId>ASIAEXAMPLE12345</AccessKeyId><SecretAccessKey>secret</SecretAccessKey><SessionToken>session</SessionToken><Expiration>2035-01-01T00:00:00Z</Expiration></Credentials></${operation}Result></${operation}Response>"
+        },
         "GetCallerIdentity" => "<GetCallerIdentityResponse><GetCallerIdentityResult><Account>a</Account><Arn>b</Arn><UserId>c</UserId></GetCallerIdentityResult></GetCallerIdentityResponse>",
         "ListParts" => "<ListPartsResult><IsTruncated>false</IsTruncated></ListPartsResult>",
         "ListMultipartUploads" => "<ListMultipartUploadsResult><IsTruncated>false</IsTruncated></ListMultipartUploadsResult>",
@@ -122,7 +136,10 @@ priv fn replay_operation(m: ReplayCase, events: Vec<str>, last: str) -> str
     let result = try submit_operation(m.operation, m.delete_on_termination)
     let log = Recorded.log()
     if !log.fault.is_empty() { return log.fault.clone() }
-    if log.sent.len() != events.len() || log.calls != events.len() { return "wrong send count" }
+    let web = m.operation == "AssumeRoleWithWebIdentity"
+    if log.sent.len() != events.len() { return "wrong send count" }
+    let lookups = if web { 0u64 } else { events.len() }
+    if log.calls != lookups { return "wrong credential lookup count" }
     // A logical call exposes only the terminal response, including when a
     // retry returns the same status or fails after an earlier HTTP response.
     let captured = aws.Captured.drain()
@@ -152,6 +169,7 @@ priv fn replay_operation(m: ReplayCase, events: Vec<str>, last: str) -> str
         return "wrong multipart identity or bytes"
     }
     for req in log.sent {
+        if (req.auth == .StsWebIdentity) != web { return "wrong authentication mode" }
         if req.retryable != m.safe || req.service_name != first.service_name || req.method != first.method || req.path != first.path
             || req.query != first.query || req.headers != first.headers || req.body != first.body {
             return "changed request on retry"

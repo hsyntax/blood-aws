@@ -1,0 +1,105 @@
+namespace aws.roles
+
+// Each trace starts with a 15-minute session, rotates or removes its source,
+// then probes the cache before refresh, exactly at refresh or exactly at expiry.
+// A final lookup after the old expiry proves whether the new session was cached.
+@derive(Eq, Hash)
+priv struct Rotation {
+    second: u64 = 0
+    change: str = ""
+}
+
+@derive(Copy)
+priv struct RotationModel {}
+
+impl verify.Named<str> for RotationModel {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+impl verify.Model<Rotation, str> for RotationModel {
+    fn init(_m: Self, mut out: Vec<Rotation>) { out.push(Rotation {}) }
+
+    fn actions(_m: Self, s: Rotation, mut out: Vec<str>) {
+        if s.second == 0 {
+            for a in ["hit", "due", "expired"] { out.push(a.clone()) }
+        } else if s.change.is_empty() {
+            for a in ["rotated", "missing", "denied", "expired reply"] { out.push(a.clone()) }
+        }
+    }
+
+    fn step(_m: Self, s: Rotation, a: str) -> Option<Rotation> {
+        if s.second != 0 { return .Some(Rotation { second: s.second, change: a.clone() }) }
+        let second: u64 = match a { "hit" => 599, "due" => 600, _ => 900 }
+        .Some(Rotation { second })
+    }
+}
+
+priv fn rotation_replies(s: Rotation) -> Vec<Result<aws.Response, aws.Error>> {
+    let due = s.second >= 600
+    let sends = due && s.change != "missing"
+    let renewed = due && s.change == "rotated"
+    let replies: Vec<Result<aws.Response, aws.Error>> = [session_reply(WEB, "0001", "1970-01-01T00:15:00Z")]
+    if sends {
+        replies.push(match s.change {
+            "rotated" => session_reply(WEB, "0002", "1970-01-01T00:30:00Z"),
+            "expired reply" => session_reply(WEB, "0002", "1970-01-01T00:10:00Z"),
+            _ => aws.mock.text(403, "<ErrorResponse><Error><Code>AccessDenied</Code><Message>token-two</Message></Error></ErrorResponse>"),
+        })
+    }
+    if !renewed { replies.push(session_reply(WEB, "0003", "1970-01-01T00:30:00Z")) }
+    replies
+}
+
+priv fn replay_rotation(s: Rotation)
+    needs { std.sys.Fs, std.sys.Clock.TestControl, aws.CredentialProvider, aws.mock.Recorder }
+    fails { aws.Error, std.sys.IoError, std.Malformed } {
+    let due = s.second >= 600
+    let sends = due && s.change != "missing"
+    let renewed = due && s.change == "rotated"
+    std.sys.write_text(TOKEN_FILE, "token-one\n")?
+    assert aws.CredentialProvider.resolve()?.session_token == "session-0001"
+    std.sys.Fs.remove(TOKEN_FILE)?
+    if s.change != "missing" { std.sys.write_text(TOKEN_FILE, "token-two\r\n")? }
+    std.sys.Clock.Test.advance(std.time.seconds(s.second.to_i64()))
+    let attempt = try aws.CredentialProvider.resolve()
+    if renewed {
+        assert attempt is .Ok(c) && c.session_token == "session-0002"
+    } else if s.second < 900 {
+        assert attempt is .Ok(c) && c.session_token == "session-0001"
+    } else {
+        assert attempt is .Err(.Credentials { detail }) && !detail.contains("token-two")
+    }
+    let count: u64 = if sends { 2 } else { 1 }
+    assert aws.mock.Recorder.requests().len() == count
+    std.sys.write_text(TOKEN_FILE, "token-three")?
+    std.sys.Clock.Test.advance(std.time.seconds(901 - s.second.to_i64()))
+    let last = aws.CredentialProvider.resolve()?
+    assert last.session_token == (if renewed { "session-0002" } else { "session-0003" })
+    let sent = aws.mock.Recorder.requests()
+    assert aws.mock.Recorder.remaining() == 0
+    assert sent.len() == (if renewed { count } else { count + 1 })
+    for i in 0..sent.len() {
+        assert sent[i].auth == .StsWebIdentity
+        let token = if i == 0 { "one" } else if i == 1 && sends { "two" } else { "three" }
+        let fields = std.text.from_utf8(sent[i].body)?.split("&")
+        assert fields.contains("WebIdentityToken=token-$token")
+    }
+}
+
+test "model: roles: token rotation, failed refresh, hard expiry and recovery" {
+    let graph = verify.spec<RotationModel, Rotation, str>(RotationModel {}).explore(.{ name: "web identity rotation" })
+    let histories: u64 = 0
+    for i in 0..graph.states_len() {
+        let s = graph.get_cloned(i) ?? continue
+        if s.change.is_empty() { continue }
+        let config = WebIdentityConfig { role_arn: ROLE, token_file: TOKEN_FILE }
+        provide {
+            std.sys.MemFs, std.sys.Clock.Test, aws.mock.Backend(rotation_replies(s)),
+            sts.Live(), WebIdentity(config), aws.runtime.CachedCredentials,
+        } {
+            replay_rotation(s)?
+        }
+        histories += 1
+    }
+    assert histories == 12
+}

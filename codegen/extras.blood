@@ -4,6 +4,8 @@ namespace codegen
 // with an open-ended case for codes introduced by a newer AWS service.
 priv fn emit_errors(shapes: std.json.Value, op: Operation, shape: std.json.Value) -> str fails { Invalid } {
     let names: Vec<str> = []
+    let query_codes = Map.new<str, str>()
+    let wire_names = Set.new<str>()
     if shape.get_view("errors") is .Some(errors) {
         if !errors.is_array() { fail Invalid { detail: "invalid errors on ${op.name}" } }
         for i in 0..errors.len() {
@@ -13,6 +15,15 @@ priv fn emit_errors(shapes: std.json.Value, op: Operation, shape: std.json.Value
             let traits = field(field(shapes, target)?, "traits")?
             if parts.len() != 2 || !valid_name(parts[1]) || parts[1] == "Other" || traits.get_view("smithy.api#error").is_none() || names.contains(parts[1]) {
                 fail Invalid { detail: "bad error shape $target" }
+            }
+            if op.protocol == "awsQuery" {
+                let code = if traits.get_view("aws.protocols#awsQueryError") is .Some(binding) {
+                    string_field(binding, "code")?
+                } else { parts[1].clone() }
+                if !valid_name(code) || !wire_names.insert(code.clone()) {
+                    fail Invalid { detail: "invalid or duplicate AWS Query error code on $target" }
+                }
+                query_codes.insert(parts[1].clone(), move code)
             }
             names.push(parts[1].clone())
         }
@@ -48,7 +59,8 @@ priv fn emit_errors(shapes: std.json.Value, op: Operation, shape: std.json.Value
     code.push("    match code {\n")
     for name in names {
         let variant = name.replace(".", "")
-        code.push("        \"$name\" => .Some(.$variant),\n")
+        let wire = query_codes.lookup(name) ?? name.clone()
+        code.push("        \"$wire\" => .Some(.$variant),\n")
     }
     code.push("        _ => .Some(.Other(code.clone())),\n    }\n}\n")
     code
@@ -143,6 +155,7 @@ priv fn emit_cursor(op: Operation, shape: std.json.Value) -> str fails { Invalid
 // Independent of the encoder's retry bit. Smithy does not annotate every
 // AWS operation, so record reviewed exceptions for specific wire semantics.
 priv fn replay_safe(op: Operation, traits: std.json.Value) -> bool {
+    if op.service == "sts" { return op.name == "GetCallerIdentity" }
     if op.service == "ec2" {
         return op.name == "DescribeInstances" || op.name == "TerminateInstances"
     }
@@ -164,8 +177,7 @@ priv fn replay_safe(op: Operation, traits: std.json.Value) -> bool {
             _ => {},
         }
     }
-    (op.service == "sts" && op.name == "GetCallerIdentity") ||
-        op.method == "GET" || op.method == "HEAD" ||
+    op.method == "GET" || op.method == "HEAD" ||
         traits.get_view("smithy.api#readonly").is_some() || traits.get_view("smithy.api#idempotent").is_some()
 }
 
