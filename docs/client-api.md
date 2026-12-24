@@ -2,8 +2,8 @@
 
 # Using the unified clients
 
-This checkout changes the pre-1.0 API. Pin every SDK package to the same revision.
-The published v0.1.0 tag predates these changes.
+Version v0.2.0 combines the split clients and changes several fields from
+v0.1.0. [Install all SDK packages](installation.md) at the same version.
 
 Provide one `Live()` layer per AWS service over the transport of your choice.
 The [shared example](../examples/common/sample.blood) runs the same operations
