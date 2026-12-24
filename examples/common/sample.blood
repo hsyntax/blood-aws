@@ -61,7 +61,16 @@ pub fn synthetic() -> aws.Credentials {
 }
 
 pub fn local() needs { aws.Transport, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { aws.Error } {
-    if std.sys.Env.var("SDK_BENCH_CALLS") is .Some(raw) {
+    if std.sys.Env.var("SDK_TEST_COPY") == .Some("1") {
+        provide { s3.Live() } {
+            let result = s3.Client.copy_object(s3.CopyObjectInput {
+                bucket: "bucket", key: "copy", if_none_match: .Some("*"),
+                copy_source: s3.CopySource { bucket: "bucket", key: "a" },
+                copy_source_if_match: .Some("\"v1\""),
+            })?
+            assert result.etag == "\"v2\""
+        }
+    } else if std.sys.Env.var("SDK_BENCH_CALLS") is .Some(raw) {
         let n = std.num.parse_u64(raw) ?? fail aws.Error.Config { detail: "invalid iterations" }
         provide { lambda.Live() } {
             let input = lambda.ListFunctionsInput { max_items: .Some(1) }

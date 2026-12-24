@@ -33,6 +33,19 @@ on each backend. It verifies the source signature, checks that web identity
 sends no AWS signing headers, and validates two signed requests per returned
 session. All six exchanges must share one connection.
 
+## Conditional S3 copy
+
+After `make loopback`, run `python3 tests/loopback.py --conditional-copy`
+to check the libcurl loaded by the example and the native signer with synthetic
+credentials. The peer verifies the signature and requires both the source and
+its ETag condition in the signed headers. The test uses no AWS resources.
+
+On Linux we observed libcurl 8.5.0 sorting `x-amz-copy-source-if-match`
+before `x-amz-copy-source`. AWS rejected the request with
+`SignatureDoesNotMatch`. This affects conditional CopyObject and UploadPartCopy.
+Use a newer build that passes this check, such as the tested 8.21.0.
+Keep the precondition to protect against copying a changed object.
+
 ## Consumer installation
 
 Both installation targets build separate mock, curl and native consumers on

@@ -61,7 +61,10 @@ Dep {
 Install the libcurl development headers
 with [AWS SigV4 support](https://curl.se/libcurl/c/CURLOPT_AWS_SIGV4.html)
 on the build machine (`libcurl4-openssl-dev` on Ubuntu). The SDK was tested
-with Clang 18 and libcurl 8.5 on Linux x86-64.
+with Clang 18 on Linux x86-64. For conditional S3 copies, use a libcurl
+build that passes the [copy signing check](verification.md#conditional-s3-copy).
+We verified libcurl 8.21.0 against AWS. The 8.5.0 build we tested signs
+the copy source headers in the wrong order.
 
 ```sh
 blood pkg add "$sdk" --name aws.runtime --path aws/runtime --caps Env,Clock,Random,Scheduler
