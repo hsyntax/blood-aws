@@ -300,3 +300,78 @@ test "property: cancellations round-trip in order and retry exactly while transi
     }
     assert_identical_attempts(state, sent)
 }
+
+priv const PROBE_DATE: str = "Sun, 06 Nov 1994 08:49:37 GMT"
+
+priv fn probe_key() -> Map<str, AttributeValue> {
+    let key: Map<str, AttributeValue> = Map.new()
+    key.insert("SK", .S("META"))
+    key.insert("PK", .S("row#1"))
+    key
+}
+
+priv fn queue_probe(state: Shared<Mutex<FakeTransportState>>, date: str, body: str) {
+    queue_response(state, aws.Response {
+        status: 200,
+        headers: [aws.Header { name: "dAtE", value: date.clone() }],
+        body: std.bytes.of_str(body),
+    })
+}
+
+test "Transactions.server_time_ms sends a projected retryable GetItem for every sample" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+    queue_probe(state, PROBE_DATE, "{}")
+    queue_probe(state, "Thu, 01 Jan 1970 00:00:01 GMT", r#"{"Item":{"PK":{"S":"row#1"}}}"#)
+    let st_ref = state.share()
+    provide { FakeTransport(move st_ref), std.sys.Clock.Test, NoRandom(), TransactionsLive() } {
+        assert Transactions.server_time_ms("rows", probe_key())? == 784_111_777_000
+        std.sys.Clock.Test.set_step(std.time.seconds(60))
+        assert Transactions.server_time_ms("rows", probe_key())? == 1_000
+    }
+    let reqs = recorded_requests(state)
+    assert reqs.len() == 2
+    for req in reqs {
+        assert_wire_envelope(req, "GetItem", true)
+        assert req_body_str(req) == r##"{"TableName":"rows","Key":{"PK":{"S":"row#1"},"SK":{"S":"META"}},"ProjectionExpression":"#k","ExpressionAttributeNames":{"#k":"PK"}}"##
+    }
+}
+
+test "Transactions.server_time_ms rejects missing, invalid, nonpositive and stale dates" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+    queue_json_response(state, 200, "{}")
+    let invalid: Vec<str> = [
+        "", "yesterday", "Mon, 06 Nov 1994 08:49:37 GMT", "Sun, 06 Nov 1994 08:49:37 UTC",
+        "Sun, 06 Nov 1994 24:00:00 GMT", "Thu, 29 Feb 2023 00:00:00 GMT",
+        "Wed, 31 Dec 1969 23:59:59 GMT", "Thu, 01 Jan 1970 00:00:00 GMT",
+    ]
+    for date in invalid { queue_probe(state, date, "{}") }
+    queue_probe(state, PROBE_DATE, "{}")
+    let st_ref = state.share()
+    provide { FakeTransport(move st_ref), std.sys.Clock.Test, std.sys.Random.Fixed, TransactionsLive() } {
+        for _ in 0..=invalid.len() {
+            assert (try Transactions.server_time_ms("rows", probe_key())) is .Err(aws.Error.InvalidResponse { .. })
+        }
+        std.sys.Clock.Test.set_step(std.time.seconds(61))
+        assert (try Transactions.server_time_ms("rows", probe_key())) is .Err(aws.Error.InvalidResponse { .. })
+    }
+}
+
+test "Transactions.server_time_ms preserves GetItem validation and errors" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+    queue_json_response(state, 400, error_json("ResourceNotFoundException"))
+    queue_error(state, aws.Error.Transport { detail: "reset" })
+    queue_probe(state, PROBE_DATE, "[]")
+    queue_probe(state, PROBE_DATE, r#"{"Item":false}"#)
+    let st_ref = state.share()
+    provide { FakeTransport(move st_ref), std.sys.Clock.Test, std.sys.Random.Fixed, TransactionsLive() } {
+        assert (try Transactions.server_time_ms("rows", Map.new())) is .Err(aws.Error.Config { .. })
+        assert (try Transactions.server_time_ms("rows", probe_key())) is .Err(aws.Error.Service { code: "ResourceNotFoundException", .. })
+        assert (try Transactions.server_time_ms("rows", probe_key())) is .Err(aws.Error.Transport { detail: "reset" })
+        assert (try Transactions.server_time_ms("rows", probe_key())) is .Err(aws.Error.InvalidResponse { .. })
+        assert (try Transactions.server_time_ms("rows", probe_key())) is .Err(aws.Error.InvalidResponse { .. })
+    }
+    assert recorded_requests(state).len() == 4
+}

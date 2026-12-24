@@ -6,6 +6,9 @@ pub const MAX_TRANSACTION_ATTEMPTS: u64 = 7
 /// Jittered backoff ceiling after the first failed attempt. It doubles on each retry up to 640 ms.
 priv const TRANSACTION_BASE_DELAY_MS: u64 = 20
 
+/// Maximum age of a clock sample, including transport retries.
+priv const MAX_CLOCK_PROBE_NS: u64 = 60_000_000_000
+
 /// Normalized error code for a request whose token is still being processed.
 pub const ERR_TRANSACTION_IN_PROGRESS: str = "TransactionInProgressException"
 
@@ -27,7 +30,7 @@ pub struct Canceled {
     pub reasons: Vec<CancellationReason>
 }
 
-/// Transactional writes with structured cancellations.
+/// Transactional writes with structured cancellations and DynamoDB clock samples.
 pub shareable service Transactions {
     /// Applies every operation or none.
     ///
@@ -36,6 +39,10 @@ pub shareable service Transactions {
     /// is returned once attempts run out: see [[Canceled.is_transient]]. An `aws.Error.Transport` or
     /// a 5xx service error leaves the outcome unknown.
     fn write(input: TransactWriteItemsInput) -> TransactWriteItemsOutput fails { aws.Error, Canceled }
+
+    /// Reads DynamoDB's time in Unix milliseconds from a fresh GetItem response.
+    /// The item may be absent. The Date header has whole-second precision.
+    fn server_time_ms(table_name: str, key: Map<str, AttributeValue>) -> u64 fails { aws.Error }
 }
 
 /// Whether contention or throttling alone canceled the transaction, so an unchanged request
@@ -191,9 +198,58 @@ priv fn exec_transaction(input: TransactWriteItemsInput) -> TransactWriteItemsOu
     }
 }
 
+/// Parse DynamoDB's IMF-fixdate (e.g. "Sun, 06 Nov 1994 08:49:37 GMT").
+/// Check the weekday against the civil date before a leap second can roll it forward.
+priv fn parse_server_date(raw: str) -> Option<std.time.Timestamp> {
+    if raw.len() != 29 { return .None }
+    let parts = raw.split(" ")
+    if parts.len() != 6 || parts[1].len() != 2 || parts[3].len() != 4
+        || parts[4].len() != 8 || parts[5] != "GMT" { return .None }
+    for month in 1..=12 {
+        if parts[2] != std.time.month_short(std.time.Month(month.to_u8())) { continue }
+        let mm = if month < 10 { "0$month" } else { "$month" }
+        let ymd = "${parts[3]}-$mm-${parts[1]}"
+        let date = std.time.parse_date(ymd) ?? return .None
+        if parts[0] != "${std.time.weekday_short(std.time.weekday(date))}," { return .None }
+        return .Some(std.time.parse_rfc3339("${ymd}T${parts[4]}Z") ?? return .None)
+    }
+    .None
+}
+
+priv fn exec_server_time_ms(table_name: str, key: Map<str, AttributeValue>) -> u64
+    needs { aws.Transport, std.sys.Clock } fails { aws.Error } {
+    let input = GetItemInput { table_name: table_name.clone(), key: key.clone() }
+    // Project one key attribute even if the item contains a large payload.
+    if sorted_attr_keys(key).get_cloned(0) is .Some(name) {
+        input.projection_expression = .Some("#k")
+        input.expression_attribute_names.insert("#k", name)
+    }
+    let payload = encode_get_item_input(input)?
+    let started = std.sys.Clock.now()
+    let resp = send_rpc("GetItem", move payload, input.replay_policy())?
+    let elapsed = std.sys.Clock.now().saturating_sub(started)
+    let _ = decode_get_item_output(decode_rpc("GetItem", resp)?)?
+    if elapsed > MAX_CLOCK_PROBE_NS {
+        fail aws.Error.InvalidResponse { detail: "stale DynamoDB clock sample" }
+    }
+    let .Some(date) = aws.header_value(resp.headers.view_of(), "date") else {
+        fail aws.Error.InvalidResponse { detail: "DynamoDB response has no Date header" }
+    }
+    let .Some(at) = parse_server_date(date) else {
+        fail aws.Error.InvalidResponse { detail: "DynamoDB response has an invalid Date header" }
+    }
+    if at.ns <= 0 {
+        fail aws.Error.InvalidResponse { detail: "DynamoDB response Date is not after the Unix epoch" }
+    }
+    (at.ns / 1_000_000).to_u64()
+}
+
 /// Production [[Transactions]] layer backed by [[aws.Transport]].
 pub layer TransactionsLive(): Transactions needs { aws.Transport, std.sys.Clock, std.sys.Random } {
     fn write(input: TransactWriteItemsInput) -> TransactWriteItemsOutput fails { aws.Error, Canceled } {
         exec_transaction(input)?
+    }
+    fn server_time_ms(table_name: str, key: Map<str, AttributeValue>) -> u64 fails { aws.Error } {
+        exec_server_time_ms(table_name, key)?
     }
 }
