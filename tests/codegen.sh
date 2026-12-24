@@ -95,6 +95,53 @@ test ! -e aws/lambda
 "$generator" --check ec2
 "$generator" lambda
 test -f aws/lambda/generated/invoke.blood
+test -f aws/lambda/generated/get_function_concurrency.blood
+test -f aws/lambda/generated/list_tags.blood
+test -f aws/lambda/generated/list_layers.blood
+test -f aws/lambda/generated/read_types.blood
+
+# Simulate a reviewed digest update. Unsupported semantics must fail even
+# with a valid checksum and before a single source file can be written.
+python3 - "$generator" <<'DRIFT'
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+root = Path("drift")
+(root / "models").mkdir(parents=True)
+lock = json.loads(Path("models/models.lock").read_text())
+pin = next(p for p in lock["models"] if p["service"] == "lambda")
+for change, expected in [
+    ("auth", "unsupported REST JSON read trait"),
+    ("signing", "unsupported Lambda service trait"),
+    ("write", "expected reviewed read-only GET"),
+    ("pagination", "invalid page member"),
+    ("endpoint", "endpoint conformance failure at test index 0"),
+]:
+    model = json.loads(Path("models/lambda.json").read_text())
+    service = model["shapes"][pin["shape"]]["traits"]
+    operation = model["shapes"]["com.amazonaws.lambda#ListLayers"]["traits"]
+    if change == "auth":
+        operation["smithy.api#auth"] = []
+    elif change == "signing":
+        service["smithy.api#optionalAuth"] = {}
+    elif change == "write":
+        operation["smithy.api#http"]["method"] = "POST"
+    elif change == "pagination":
+        operation["smithy.api#paginated"]["items"] = "NextMarker"
+    else:
+        case = service["smithy.rules#endpointTests"]["testCases"][0]
+        case["expect"]["endpoint"]["url"] = "https://example.invalid"
+    data = json.dumps(model).encode()
+    pin["sha256"] = hashlib.sha256(data).hexdigest()
+    (root / "models/lambda.json").write_bytes(data)
+    (root / "models/models.lock").write_text(json.dumps(lock))
+    result = subprocess.run([sys.argv[1], "lambda"], cwd=root, capture_output=True, text=True)
+    assert result.returncode and expected in result.stderr, (change, result.stderr)
+    assert not (root / "aws").exists()
+DRIFT
 cases=aws/runtime/generated/lambda_replay_tests.blood
 echo '// changed' >>"$cases"
 expect_failure --check lambda

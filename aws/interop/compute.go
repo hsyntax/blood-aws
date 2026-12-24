@@ -126,6 +126,41 @@ func buildComputeCases() (map[string]*ProtocolFixtureFile, error) {
 	f := listed.Functions[0]
 	record("lambda", "ListFunctions", "list", map[string]any{"name": aws.ToString(f.FunctionName), "arn": aws.ToString(f.FunctionArn), "version": aws.ToString(f.Version), "runtime": string(f.Runtime), "next": aws.ToString(listed.NextMarker)})
 
+	const functionARN = "arn:aws:lambda:us-east-2:123456789012:function:sample"
+	mock.resp = makeMockResp(200, nil, []byte(`{"ReservedConcurrentExecutions":0}`))
+	concurrency, err := functions.GetFunctionConcurrency(ctx, &lambda.GetFunctionConcurrencyInput{FunctionName: aws.String(functionARN)})
+	if err != nil {
+		return nil, err
+	}
+	if concurrency.ReservedConcurrentExecutions == nil {
+		return nil, fmt.Errorf("expected an explicit zero concurrency")
+	}
+	record("lambda", "GetFunctionConcurrency", "concurrency", map[string]any{"reserved": strconv.Itoa(int(*concurrency.ReservedConcurrentExecutions))})
+
+	mock.resp = makeMockResp(200, nil, []byte(`{"Tags":{"team":"one/two","empty":""}}`))
+	tags, err := functions.ListTags(ctx, &lambda.ListTagsInput{Resource: aws.String(functionARN)})
+	if err != nil {
+		return nil, err
+	}
+	record("lambda", "ListTags", "tags", map[string]any{"team": tags.Tags["team"], "empty": tags.Tags["empty"]})
+
+	mock.resp = makeMockResp(200, nil, []byte(`{"Layers":[{"LayerName":"tools","LatestMatchingVersion":{"Version":9,"CompatibleRuntimes":["python3.12"],"CompatibleArchitectures":["arm64"]}}],"NextMarker":"another+/="}`))
+	layers, err := functions.ListLayers(ctx, &lambda.ListLayersInput{
+		CompatibleArchitecture: "arm64", CompatibleRuntime: "python3.12", Marker: aws.String("a+/="), MaxItems: aws.Int32(2),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(layers.Layers) != 1 || layers.Layers[0].LatestMatchingVersion == nil {
+		return nil, fmt.Errorf("expected one layer with a matching version")
+	}
+	layer := layers.Layers[0]
+	version := layer.LatestMatchingVersion
+	record("lambda", "ListLayers", "layers", map[string]any{
+		"name": aws.ToString(layer.LayerName), "version": strconv.FormatInt(version.Version, 10),
+		"runtime": string(version.CompatibleRuntimes[0]), "arch": string(version.CompatibleArchitectures[0]), "next": aws.ToString(layers.NextMarker),
+	})
+
 	invoke := &lambda.InvokeInput{FunctionName: aws.String("sample"), Qualifier: aws.String("v1"), InvocationType: lambdatypes.InvocationTypeRequestResponse, LogType: lambdatypes.LogTypeTail, Payload: []byte{0, 255, 1}}
 	mock.resp = makeMockResp(200, []HeaderPair{{"X-Amz-Function-Error", "Handled"}, {"X-Amz-Executed-Version", "7"}, {"X-Amz-Log-Result", "bG9n"}}, []byte{255, 0, 1})
 	called, err := functions.Invoke(ctx, invoke)

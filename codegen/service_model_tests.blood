@@ -8,7 +8,7 @@ priv fn sample_pin() -> Pin {
 test "service lowering resolves foreign namespaces, common errors and selected REST bindings" {
     let doc = r##"{
         "demo#Service":{"type":"service","operations":[{"target":"other#Read"}],"errors":[{"target":"demo#Denied"}]},
-        "other#Read":{"type":"operation","traits":{"smithy.api#http":{"method":"GET","uri":"/items"}}},
+        "other#Read":{"type":"operation","traits":{"smithy.api#http":{"method":"GET","uri":"/items","code":200}}},
         "demo#Denied":{"type":"structure","traits":{"smithy.api#error":"client"}}
     }"##
     let pin = sample_pin()

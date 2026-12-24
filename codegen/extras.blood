@@ -103,15 +103,16 @@ priv fn emit_cursor(op: Operation, shape: std.json.Value) -> str fails { Invalid
     let output = "${op.name}Output"
     let code = "\n/// Build the next request without performing I/O. Preserves filters and page size.\n"
     code.push("pub fn $input.next_page(input: $input, page: $output) -> Option<$input> fails { aws.Error } {\n")
-    if (op.service == "lambda" && op.name == "ListFunctions") || (op.service == "ec2" && op.name == "DescribeInstances") {
+    let rest_page = op.service == "lambda" && !op.pagination.is_null()
+    if rest_page || (op.service == "lambda" && op.name == "ListFunctions") || (op.service == "ec2" && op.name == "DescribeInstances") {
         let page = field(field(shape, "traits")?, "smithy.api#paginated")?
         let start = page_trait(op, page, "inputToken")?
         let end = page_trait(op, page, "outputToken")?
         let size = page_trait(op, page, "pageSize")?
         let items = page_trait(op, page, "items")?
         let lambda = op.service == "lambda"
-        if (lambda && (start != "Marker" || end != "NextMarker" || size != "MaxItems" || items != "Functions")) ||
-            (!lambda && (start != "NextToken" || end != "NextToken" || size != "MaxResults" || items != "Reservations")) {
+        if (lambda && op.name == "ListFunctions" && (start != "Marker" || end != "NextMarker" || size != "MaxItems" || items != "Functions")) ||
+            (op.service == "ec2" && (start != "NextToken" || end != "NextToken" || size != "MaxResults" || items != "Reservations")) {
             fail Invalid { detail: "unsupported ${op.name} pagination" }
         }
         let from = snake(start)

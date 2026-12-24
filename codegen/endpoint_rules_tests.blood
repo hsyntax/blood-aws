@@ -1,0 +1,73 @@
+namespace codegen
+
+priv fn endpoint_fixture() -> str {
+    r###"{
+        "smithy.rules#endpointRuleSet":{
+            "version":"1.0",
+            "parameters":{
+                "Region":{"type":"string","builtIn":"AWS::Region","required":false},
+                "Endpoint":{"type":"string","builtIn":"SDK::Endpoint","required":false},
+                "UseDualStack":{"type":"boolean","builtIn":"AWS::UseDualStack","required":true,"default":false},
+                "UseFIPS":{"type":"boolean","builtIn":"AWS::UseFIPS","required":true,"default":false}
+            },
+            "rules":[
+                {"type":"tree","conditions":[{"fn":"isSet","argv":[{"ref":"Endpoint"}]}],"rules":[
+                    {"type":"error","conditions":[{"fn":"booleanEquals","argv":[{"ref":"UseFIPS"},true]}],"error":"no fips"},
+                    {"type":"endpoint","conditions":[],"endpoint":{"url":{"ref":"Endpoint"}}}
+                ]},
+                {"type":"tree","conditions":[
+                    {"fn":"isSet","argv":[{"ref":"Region"}]},
+                    {"fn":"aws.partition","argv":[{"ref":"Region"}],"assign":"PartitionResult"}
+                ],"rules":[
+                    {"type":"endpoint","conditions":[
+                        {"fn":"booleanEquals","argv":[true,{"ref":"UseDualStack"}]},
+                        {"fn":"booleanEquals","argv":[{"fn":"getAttr","argv":[{"ref":"PartitionResult"},"supportsDualStack"]},true]}
+                    ],"endpoint":{"url":"https://svc.{Region}.{PartitionResult#dualStackDnsSuffix}"}},
+                    {"type":"endpoint","conditions":[],"endpoint":{"url":"https://svc.{Region}.{PartitionResult#dnsSuffix}"}}
+                ]},
+                {"type":"error","conditions":[],"error":"no region"}
+            ]
+        },
+        "smithy.rules#endpointTests":{"version":"1.0","testCases":[
+            {"params":{"Endpoint":"https://custom","UseFIPS":true},"expect":{"error":"no fips"}},
+            {"params":{"Endpoint":"https://custom","Region":"us-west-2"},"expect":{"endpoint":{"url":"https://custom"}}},
+            {"params":{"Region":"us-gov-west-1"},"expect":{"endpoint":{"url":"https://svc.us-gov-west-1.amazonaws.com"}}},
+            {"params":{"Region":"cn-north-1","UseDualStack":true},"expect":{"endpoint":{"url":"https://svc.cn-north-1.api.amazonwebservices.com.cn"}}},
+            {"expect":{"error":"no region"}}
+        ]}
+    }"###
+}
+
+test "endpoint rules evaluate ordered paths, defaults, partition suffixes and errors" {
+    let traits = std.json.Value.parse(endpoint_fixture())?
+    assert verify_endpoint_rules(traits)? == 5
+    for (name, expected) in [
+        ("us-iso-east-1", "c2s.ic.gov"), ("us-isob-west-1", "sc2s.sgov.gov"),
+        ("eu-isoe-west-1", "cloud.adc-e.uk"), ("us-isof-east-1", "csp.hci.ic.gov"),
+        ("eusc-de-east-1", "amazonaws.eu"),
+    ] {
+        let (suffix, _) = partition_dns(name)?
+        assert suffix == expected
+    }
+    for name in ["unknown-east-1", "us-east", "us-east-1.invalid", "us-isoc-west-1"] {
+        assert (try partition_dns(name)) is .Err(Invalid { .. })
+    }
+}
+
+test "endpoint verification refuses unsupported bindings, signing changes and expectation drift" {
+    let fixture = endpoint_fixture()
+    for (before, after) in [
+        ("AWS::Region", "AWS::Other"), ("aws.partition", "other"), ("supportsDualStack", "name"),
+        ("#dualStackDnsSuffix", "#unknown"), ("api.amazonwebservices.com.cn", "api.aws"),
+        (r#""default":false"#, r#""default":true"#),
+        (r#""UseDualStack":true"#, r#""UseDualStack":"true""#),
+        (r#""UseFIPS":true"#, r#""UseFIPS":false"#),
+        (r#""type":"error","conditions":[],"error":"no region""#, r#""type":"error","conditions":[],"error":"changed""#),
+        (r#""endpoint":{"url":{"ref":"Endpoint"}}"#, r#""endpoint":{"url":{"ref":"Endpoint"},"properties":{"authSchemes":[]}}"#),
+        // This last rule never wins. Its unsupported condition must still fail compilation.
+        (r#""conditions":[],"error":"no region"}"#, r#""conditions":[],"error":"no region"},{"type":"error","conditions":[{"fn":"future","argv":[]}],"error":"bad"}"#),
+    ] {
+        let changed = std.json.Value.parse(fixture.replace(before, after))?
+        assert (try verify_endpoint_rules(changed)) is .Err(Invalid { .. })
+    }
+}

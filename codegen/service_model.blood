@@ -61,11 +61,13 @@ priv fn selected_operation(model: ServiceModel, pin: Pin, name: str, defaults: s
         id: shape.id.clone(), name: name.clone(), input: shape.input.clone(), output: shape.output.clone(),
         method: "POST", uri: "/", service: pin.service.clone(), errors: shape.errors.clone(),
         version: pin.version.clone(), protocol: pin.protocol.clone(),
+        pagination: field(shape.traits, "smithy.api#paginated") ?? std.json.Value.Null,
         pagination_defaults: field(defaults, "smithy.api#paginated") ?? std.json.Value.Null,
     }
     if pin.protocol == "restXml" || pin.protocol == "restJson1" {
         let binding = field(shape.traits, "smithy.api#http")?
         op.method = string_field(binding, "method")?
+        op.status = field(binding, "code")?.as_u64() ?? fail Invalid { detail: "missing HTTP status on ${op.id}" }
         op.uri = string_field(binding, "uri")?
     }
     op

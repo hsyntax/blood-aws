@@ -52,6 +52,149 @@
       }
     },
     {
+      "name": "concurrency",
+      "operation": "GetFunctionConcurrency",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "GET",
+        "host": "lambda.us-east-2.amazonaws.com",
+        "escaped_path": "/2019-09-30/functions/arn%3Aaws%3Alambda%3Aus-east-2%3A123456789012%3Afunction%3Asample/concurrency",
+        "raw_query": "",
+        "target": "/2019-09-30/functions/arn%3Aaws%3Alambda%3Aus-east-2%3A123456789012%3Afunction%3Asample/concurrency",
+        "headers": [
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=7aa075096a6f2dc4b275051b9b33c247cc33a297f5d7028b73597e4580a5b7e8"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=7aa075096a6f2dc4b275051b9b33c247cc33a297f5d7028b73597e4580a5b7e8",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body_hex": "7b225265736572766564436f6e63757272656e74457865637574696f6e73223a307d",
+        "body_text": "{\"ReservedConcurrentExecutions\":0}"
+      },
+      "decoded": {
+        "reserved": "0"
+      }
+    },
+    {
+      "name": "tags",
+      "operation": "ListTags",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "GET",
+        "host": "lambda.us-east-2.amazonaws.com",
+        "escaped_path": "/2017-03-31/tags/arn%3Aaws%3Alambda%3Aus-east-2%3A123456789012%3Afunction%3Asample",
+        "raw_query": "",
+        "target": "/2017-03-31/tags/arn%3Aaws%3Alambda%3Aus-east-2%3A123456789012%3Afunction%3Asample",
+        "headers": [
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=2e2ccbd701fe741ed4eeac073d1bb2676c56514a33cbaf3480164bf16a80a8ce"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=2e2ccbd701fe741ed4eeac073d1bb2676c56514a33cbaf3480164bf16a80a8ce",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body_hex": "7b2254616773223a7b227465616d223a226f6e652f74776f222c22656d707479223a22227d7d",
+        "body_text": "{\"Tags\":{\"team\":\"one/two\",\"empty\":\"\"}}"
+      },
+      "decoded": {
+        "empty": "",
+        "team": "one/two"
+      }
+    },
+    {
+      "name": "layers",
+      "operation": "ListLayers",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "GET",
+        "host": "lambda.us-east-2.amazonaws.com",
+        "escaped_path": "/2018-10-31/layers",
+        "raw_query": "CompatibleArchitecture=arm64&CompatibleRuntime=python3.12&Marker=a%2B%2F%3D&MaxItems=2",
+        "target": "/2018-10-31/layers?CompatibleArchitecture=arm64&CompatibleRuntime=python3.12&Marker=a%2B%2F%3D&MaxItems=2",
+        "headers": [
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=65b8ce48b12599abcbc06207df18969f85d7955644c06dec514e6788384939c9"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=65b8ce48b12599abcbc06207df18969f85d7955644c06dec514e6788384939c9",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body_hex": "7b224c6179657273223a5b7b224c617965724e616d65223a22746f6f6c73222c224c61746573744d61746368696e6756657273696f6e223a7b2256657273696f6e223a392c22436f6d70617469626c6552756e74696d6573223a5b22707974686f6e332e3132225d2c22436f6d70617469626c6541726368697465637475726573223a5b2261726d3634225d7d7d5d2c224e6578744d61726b6572223a22616e6f746865722b2f3d227d",
+        "body_text": "{\"Layers\":[{\"LayerName\":\"tools\",\"LatestMatchingVersion\":{\"Version\":9,\"CompatibleRuntimes\":[\"python3.12\"],\"CompatibleArchitectures\":[\"arm64\"]}}],\"NextMarker\":\"another+/=\"}"
+      },
+      "decoded": {
+        "arch": "arm64",
+        "name": "tools",
+        "next": "another+/=",
+        "runtime": "python3.12",
+        "version": "9"
+      }
+    },
+    {
       "name": "invoke",
       "operation": "Invoke",
       "region": "us-east-2",

@@ -58,6 +58,10 @@ priv fn generate(shapes: std.json.Value, op: Operation) -> str fails { Invalid }
         },
         _ => fail Invalid { detail: "unsupported operation ${op.name} (${op.protocol})" },
     }
+    finish_operation(shapes, op, body)?
+}
+
+priv fn finish_operation(shapes: std.json.Value, op: Operation, body: str) -> str fails { Invalid } {
     if body.is_empty() { fail Invalid { detail: "empty output for ${op.name}" } }
     let shape = field(shapes, op.id)?
     let extras = emit_replay_policy(op)?
@@ -104,6 +108,12 @@ priv fn run() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Invalid, 
             continue
         }
         let defaults = field(field(shapes, pin.shape)?, "traits")?
+        if pin.service == "lambda" {
+            for trait_name in ["smithy.api#auth", "smithy.api#optionalAuth", "aws.auth#sigv4a", "smithy.api#endpoint"] {
+                if defaults.get_view(trait_name).is_some() { fail Invalid { detail: "unsupported Lambda service trait $trait_name" } }
+            }
+            let _ = verify_endpoint_rules(defaults)?
+        }
         if !model.unions.is_empty() {
             output.insert("$dir/unions.blood", emit_unions(pin.service, model.unions)?)
         }
@@ -114,12 +124,26 @@ priv fn run() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Invalid, 
         output.insert("$dir/client.blood", emit_client(pin.service, operations))
         if pin.service == "ec2" { output.insert("$dir/xml.blood", ec2_shared(shapes, pin)?) }
         if pin.service == "sts" { output.insert("$dir/xml.blood", sts_shared(shapes, pin)?) }
+        let reads: Vec<Operation> = []
         for name in operations {
             let path = "$dir/${snake(name)}.blood"
             if output.contains(path) { fail Invalid { detail: "duplicate output $path" } }
             let op = selected_operation(model, pin, name, defaults)?
-            output.insert(path, generate(shapes, op)?)
+            // Keep the reviewed Invoke and ListFunctions projections during migration.
+            if op.service == "lambda" && op.protocol == "restJson1" && op.name != "ListFunctions" && op.name != "Invoke" {
+                validate_read(model.graph, op, field(shapes, op.id)?)?
+                let body = emit_rest_json_get(model.graph, op)?
+                output.insert(path, finish_operation(shapes, op, body)?)
+                reads.push(op.clone())
+            } else {
+                output.insert(path, generate(shapes, op)?)
+            }
             cases.push(replay_case(shapes, op)?)
+        }
+        if !reads.is_empty() {
+            let path = "$dir/read_types.blood"
+            if output.contains(path) { fail Invalid { detail: "duplicate output $path" } }
+            output.insert(path, emit_public_types(model.graph, reads)?)
         }
         cases.push("    ]\n}\n")
         output.insert("$cases_dir/${pin.service}_replay_tests.blood", move cases)

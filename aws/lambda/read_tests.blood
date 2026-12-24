@@ -1,0 +1,99 @@
+namespace lambda
+
+test "Lambda reads reject invalid labels, page sizes and list lengths before transport" {
+    provide { aws.mock.Backend([]), Live() } {
+        let long = ""
+        for _ in 0..141 { long.push("a") }
+        for name in ["", ".", "..", "bad/name", "bad?query", long] {
+            assert (try Client.get_function_concurrency(GetFunctionConcurrencyInput { function_name: name.clone() })) is .Err(aws.Error.Config { .. })
+        }
+        for resource in ["sample", "arn:aws:lambda:us-east-2:123456789012:function:bad/name"] {
+            assert (try Client.list_tags(ListTagsInput { resource: resource.clone() })) is .Err(aws.Error.Config { .. })
+        }
+        for size in [0u64, 51] {
+            assert (try Client.list_layers(ListLayersInput { max_items: .Some(size) })) is .Err(aws.Error.Config { .. })
+        }
+        let lists: Vec<Vec<LayerStateFilter>> = [[], [.Active, .Pending, .Deleting, .Failed, .None, .Active]]
+        for states in lists {
+            assert (try Client.list_layers(ListLayersInput { states: .Some(states.clone()) })) is .Err(aws.Error.Config { .. })
+        }
+        assert aws.mock.Recorder.requests().is_empty()
+    }
+}
+
+test "property: ListLayers signs repeated filters and preserves unknown output enums" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let size = 1 + t.pick(50)
+    let id = t.pick(100000)
+    let body = r#"{"FutureField":true,"Layers":[{"State":"Future","LatestMatchingVersion":{"CompatibleArchitectures":["future-cpu"],"CompatibleRuntimes":["future-runtime"]}}],"NextMarker":""}"#
+    provide { aws.mock.Backend([aws.mock.text(200, body)]), Live() } {
+        let input = ListLayersInput { compatible_architecture: .Some(.Arm64), compatible_runtime: .Some(.Python312),
+            marker: .Some("a+/=$id"), max_items: .Some(size), states: .Some([.Pending, .Active]) }
+        let page = Client.list_layers(input)?
+        assert input.next_page(page)?.is_none()
+        let .Some(rows) = page.layers else { std.test.fail_msg("missing layers"); return }
+        assert rows.len() == 1 && rows[0].state == .Some(.Unknown("Future"))
+        let .Some(version) = rows[0].latest_matching_version else { std.test.fail_msg("missing version"); return }
+        assert version.version == 0
+        assert version.compatible_architectures == .Some([.Unknown("future-cpu")])
+        assert version.compatible_runtimes == .Some([.Unknown("future-runtime")])
+        let sent = aws.mock.Recorder.requests()
+        assert sent[0].query[4].value == "Pending" && sent[0].query[5].value == "Active"
+        assert aws.request_target(sent[0]) == "/2018-10-31/layers?CompatibleArchitecture=arm64&CompatibleRuntime=python3.12&Marker=a%2B%2F%3D$id&MaxItems=$size&States=Active&States=Pending"
+    }
+}
+
+test "Lambda reads reject malformed records, maps, lists and out of range integers" {
+    for body in ["{", "[]", r#"{"Layers":[],"Layers":[]}"#, r#"{"Layers":[null]}"#, r#"{"Layers":[{"State":false}]}"#,
+        r#"{"Layers":[{"LatestMatchingVersion":{"Version":-1}}]}"#, r#"{"Layers":[{"LatestMatchingVersion":{"CompatibleRuntimes":{}}}]}"#] {
+        provide { aws.mock.Backend([aws.mock.text(200, body)]), Live() } {
+            assert (try Client.list_layers(ListLayersInput {})) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+    for body in [r#"{"Tags":{"k":"v","k":"w"}}"#, r#"{"Tags":{"":""}}"#, r#"{"Tags":{"k":1}}"#, r#"{"Tags":[]}"#] {
+        provide { aws.mock.Backend([aws.mock.text(200, body)]), Live() } {
+            let input = ListTagsInput { resource: "arn:aws:lambda:us-east-2:123456789012:function:sample" }
+            assert (try Client.list_tags(input)) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+    for body in [r#"{"ReservedConcurrentExecutions":2147483648}"#, r#"{"ReservedConcurrentExecutions":"0"}"#] {
+        provide { aws.mock.Backend([aws.mock.text(200, body)]), Live() } {
+            assert (try Client.get_function_concurrency(GetFunctionConcurrencyInput { function_name: "f" })) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+}
+
+test "Lambda reads distinguish omitted concurrency from zero and classify errors per operation" {
+    let missing = aws.mock.text(404, r#"{"__type":"lambda#ResourceNotFoundException","message":"missing"}"#)
+    provide { aws.mock.Backend([aws.mock.text(200, "{}"), aws.mock.text(200, r#"{"ReservedConcurrentExecutions":0}"#), missing]), Live() } {
+        let input = GetFunctionConcurrencyInput { function_name: "sample" }
+        assert Client.get_function_concurrency(input)?.reserved_concurrent_executions.is_none()
+        assert Client.get_function_concurrency(input)?.reserved_concurrent_executions == .Some(0)
+        let result = try Client.list_tags(ListTagsInput { resource: "arn:aws:lambda:us-east-2:123456789012:function:sample" })
+        let .Err(err) = result else { std.test.fail_msg("expected service error"); return }
+        assert ListTagsError.classify(err) == .Some(.ResourceNotFoundException)
+        assert ListLayersError.classify(err) == .Some(.Other("ResourceNotFoundException"))
+    }
+}
+
+test "property: Lambda read labels encode ARNs once and tag lengths count Unicode characters" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let id = t.pick(100000)
+    let arn = "arn:aws:lambda:us-east-2:123456789012:function:f-$id"
+    let encoded = "arn%3Aaws%3Alambda%3Aus-east-2%3A123456789012%3Afunction%3Af-$id"
+    let key = ""
+    for _ in 0..128 { key.push("é") }
+    let valid = "{\"Tags\":{\"$key\":\"$id\"}}"
+    let invalid = "{\"Tags\":{\"${key}x\":\"$id\"}}"
+    provide { aws.mock.Backend([aws.mock.text(200, "{}"), aws.mock.text(200, valid), aws.mock.text(200, invalid)]), Live() } {
+        let _ = Client.get_function_concurrency(GetFunctionConcurrencyInput { function_name: arn.clone() })?
+        let input = ListTagsInput { resource: arn }
+        let out = Client.list_tags(input)?
+        let .Some(tags) = out.tags else { std.test.fail_msg("missing tags"); return }
+        assert tags.get(key)? == "$id"
+        assert (try Client.list_tags(input)) is .Err(aws.Error.InvalidResponse { .. })
+        let sent = aws.mock.Recorder.requests()
+        assert aws.request_target(sent[0]) == "/2019-09-30/functions/$encoded/concurrency"
+        assert aws.request_target(sent[1]) == "/2017-03-31/tags/$encoded"
+    }
+}

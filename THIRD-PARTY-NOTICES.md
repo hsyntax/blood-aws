@@ -34,3 +34,9 @@ operations from these models. See the [Apache 2.0 license](models/LICENSE)
 and [upstream notice](models/NOTICE).
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+
+## AWS endpoint partitions
+
+The [generator's partition DNS suffixes](codegen/endpoint_rules.blood) are
+adapted from [AWS SDK for Go v2 v1.49.1](https://github.com/aws/aws-sdk-go-v2/blob/v1.49.1/internal/endpoints/awsrulesfn/partitions.json)
+under the [Apache 2.0 license](models/LICENSE).

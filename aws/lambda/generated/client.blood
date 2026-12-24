@@ -3,15 +3,27 @@ namespace lambda
 
 /// Typed operations over a single transport. Each method performs one logical request.
 pub shareable service Client {
+    fn get_function_concurrency(input: GetFunctionConcurrencyInput) -> GetFunctionConcurrencyOutput fails { aws.Error }
     fn invoke(input: InvokeInput) -> InvokeOutput fails { aws.Error }
     fn list_functions(input: ListFunctionsInput) -> ListFunctionsOutput fails { aws.Error }
+    fn list_layers(input: ListLayersInput) -> ListLayersOutput fails { aws.Error }
+    fn list_tags(input: ListTagsInput) -> ListTagsOutput fails { aws.Error }
 }
 
 pub layer Live(): Client needs { aws.Transport } {
+    fn get_function_concurrency(input: GetFunctionConcurrencyInput) -> GetFunctionConcurrencyOutput fails { aws.Error } {
+        op_get_function_concurrency(input)?
+    }
     fn invoke(input: InvokeInput) -> InvokeOutput fails { aws.Error } {
         op_invoke(input)?
     }
     fn list_functions(input: ListFunctionsInput) -> ListFunctionsOutput fails { aws.Error } {
         op_list_functions(input)?
+    }
+    fn list_layers(input: ListLayersInput) -> ListLayersOutput fails { aws.Error } {
+        op_list_layers(input)?
+    }
+    fn list_tags(input: ListTagsInput) -> ListTagsOutput fails { aws.Error } {
+        op_list_tags(input)?
     }
 }

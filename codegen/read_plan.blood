@@ -1,0 +1,38 @@
+namespace codegen
+
+// New GET bindings are ordinary signed reads. Refuse operations that need
+// different authentication, endpoints or unimplemented wire semantics.
+priv fn validate_read(graph: ShapeGraph, op: Operation, shape: std.json.Value) fails { Invalid } {
+    let traits = field(shape, "traits")?
+    let .Object { keys, .. } = traits else { fail Invalid { detail: "invalid traits on ${op.id}" } }
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        match key {
+            "aws.iam#iamAction" | "aws.iam#conditionKeys" | "smithy.api#documentation" |
+            "smithy.api#examples" | "smithy.api#http" | "smithy.api#paginated" |
+            "smithy.api#readonly" | "smithy.api#tags" | "smithy.test#smokeTests" => {},
+            _ => fail Invalid { detail: "unsupported REST JSON read trait $key on ${op.id}" },
+        }
+    }
+    let marker = field(traits, "smithy.api#readonly")?
+    if op.method != "GET" || replay_policy(op.id)? != .ReadOnly || !marker.is_object() || marker.len() != 0 {
+        fail Invalid { detail: "expected reviewed read-only GET ${op.id}" }
+    }
+    if traits.get_view("smithy.api#paginated").is_none() {
+        if op.id == "com.amazonaws.lambda#ListLayers" { fail Invalid { detail: "missing ListLayers pagination" } }
+        return
+    }
+    if !op.pagination.is_object() { fail Invalid { detail: "invalid pagination on ${op.id}" } }
+    // Token bindings are checked by the GET emitter. Also ensure an updated
+    // model cannot silently redirect the page size or results collection.
+    let size = page_trait(op, op.pagination, "pageSize")?
+    let items = page_trait(op, op.pagination, "items")?
+    for (id, name, kind) in [(op.input.clone(), size, ShapeKind.Integer), (op.output.clone(), items, ShapeKind.List)] {
+        let .Some(record) = graph.nodes.get_view(id) else { fail Invalid { detail: "missing page shape $id" } }
+        let matched = false
+        for m in record.members {
+            if m.name == name && graph.nodes.get_view(m.target) is .Some(target) && target.kind == kind { matched = true }
+        }
+        if !matched { fail Invalid { detail: "invalid page member $id.$name" } }
+    }
+}

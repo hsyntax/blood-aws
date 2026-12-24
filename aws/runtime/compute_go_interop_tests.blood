@@ -115,7 +115,7 @@ test "EC2 Query matches AWS Go SDK v2 filters, launch tokens, state changes and 
 
 test "Lambda REST JSON matches AWS Go SDK v2 markers, binary payloads and service errors" {
     let fixtures = provide { std.sys.Host } { compute_fixtures("lambda")? }
-    let expected: Vec<str> = ["list", "invoke", "invoke_error"]
+    let expected: Vec<str> = ["list", "concurrency", "tags", "layers", "invoke", "invoke_error"]
     assert fixtures.cases.len() == expected.len()
     let seen = Set.new<str>()
     for c in fixtures.cases {
@@ -123,7 +123,27 @@ test "Lambda REST JSON matches AWS Go SDK v2 markers, binary payloads and servic
         assert expected.contains(name) && seen.insert(name.clone())
         let want = c.decoded
         provide { aws.mock.Backend([compute_reply(c)?]), lambda.Live() } {
-            if name == "list" {
+            let arn = "arn:aws:lambda:us-east-2:123456789012:function:sample"
+            if name == "concurrency" {
+                let out = lambda.Client.get_function_concurrency(lambda.GetFunctionConcurrencyInput { function_name: arn })?
+                let .Some(n) = out.reserved_concurrent_executions else { assert false; return }
+                assert "$n" == want.get("reserved")?
+            } else if name == "tags" {
+                let out = lambda.Client.list_tags(lambda.ListTagsInput { resource: arn })?
+                let .Some(tags) = out.tags else { assert false; return }
+                assert tags.len() == 2 && tags.get("team")? == want.get("team")? && tags.get("empty")? == want.get("empty")?
+            } else if name == "layers" {
+                let out = lambda.Client.list_layers(lambda.ListLayersInput {
+                    compatible_architecture: .Some(.Arm64), compatible_runtime: .Some(.Python312),
+                    marker: .Some("a+/="), max_items: .Some(2),
+                })?
+                let .Some(layers) = out.layers else { assert false; return }
+                assert layers.len() == 1 && out.next_marker == want.lookup("next") && layers[0].layer_name == want.lookup("name")
+                let .Some(version) = layers[0].latest_matching_version else { assert false; return }
+                assert "${version.version}" == want.get("version")?
+                assert version.compatible_runtimes == .Some([.Python312]) && want.get("runtime")? == "python3.12"
+                assert version.compatible_architectures == .Some([.Arm64]) && want.get("arch")? == "arm64"
+            } else if name == "list" {
                 let page = lambda.Client.list_functions(lambda.ListFunctionsInput { marker: .Some("a+/="), max_items: .Some(2) })?
                 assert page.next_marker == want.lookup("next") && page.functions.len() == 1
                 let f = page.functions[0]
@@ -150,14 +170,18 @@ test "Lambda REST JSON matches AWS Go SDK v2 markers, binary payloads and servic
             let sent = aws.mock.Recorder.requests()
             assert sent.len() == 1
             let req = sent[0]
-            assert req.service_name == "lambda" && req.method == c.request.method && req.retryable == (name == "list")
+            assert req.service_name == "lambda" && req.method == c.request.method && req.retryable == (c.request.method == "GET")
             assert std.enc.hex_str(req.body.view_of()) == c.request.body_hex
             if name == "list" {
                 // The v0.2.0 client appends a slash before ListFunctions query parameters.
                 assert aws.request_target(req) == c.request.target.replace("/functions?", "/functions/?")
             } else {
                 assert aws.request_target(req) == c.request.target
-                let headers = compute_headers(c.request.headers)
+            }
+            let headers = compute_headers(c.request.headers)
+            if c.request.method == "GET" {
+                assert req.headers.is_empty() && aws.header_value(headers.view_of(), "content-type").is_none()
+            } else {
                 for key in ["x-amz-invocation-type", "x-amz-log-type"] {
                     assert aws.header_value(req.headers.view_of(), key) == aws.header_value(headers.view_of(), key)
                 }

@@ -1,0 +1,87 @@
+namespace codegen
+
+priv fn get_example() -> Operation {
+    Operation { id: "sample#Fetch", name: "Fetch", service: "sample", version: "1", protocol: "restJson1",
+        method: "GET", status: 200, uri: "/v1/items/{Id}", input: "In", output: "Out" }
+}
+
+priv fn get_graph(source: str) -> ShapeGraph fails { Invalid } {
+    let shapes = std.json.Value.parse(source) ?? fail Invalid { detail: "invalid GET test model" }
+    build_shape_graph(shapes, ["In", "Out"])?
+}
+
+test "REST JSON GET emits constrained labels and rejects unsupported methods, status, paths and bindings" {
+    let source = r##"{
+        "In":{"type":"structure","members":{
+            "Id":{"target":"Key","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}}
+        }},
+        "Key":{"type":"string","traits":{"smithy.api#length":{"min":2,"max":81},"smithy.api#pattern":"^[a-z]+$"}},
+        "Out":{"type":"structure","members":{"Value":{"target":"Key"}}}
+    }"##
+    let graph = get_graph(source)?
+    let op = get_example()
+    let code = emit_rest_json_get(graph, op)?
+    assert code.contains(r#"path: "/v1/items/$label""#)
+    assert code.contains("label.len() < 2 || label.len() > 81")
+    assert code.contains(r#"regex.Matcher.compile(r"^[a-z]+$""#)
+    assert code.contains("priv const FETCH_LABEL_PATTERN: Option<regex.Matcher>")
+    assert code.contains("let .Some(rule) = FETCH_LABEL_PATTERN else { fail aws.Error.Config")
+    assert code.contains("decode_fetch_output(doc)?")
+    assert code.contains("retryable: input.replay_policy().allows_retry()")
+    for changed in [
+        source.replace("httpLabel", "httpQuery"),
+        source.replace("smithy.api#required", "smithy.api#httpHeader"),
+        source.replace("^[a-z]+$", r#"^a\"b$"#),
+        source.replace("^[a-z]+$", "unanchored"),
+        source.replace(r#""Value":{"target":"Key"}"#, r##""Value":{"target":"Key","traits":{"smithy.api#httpHeader":"X-Value"}}"##),
+    ] {
+        let bad = get_graph(changed)?
+        assert (try emit_rest_json_get(bad, op)) is .Err(Invalid { .. })
+    }
+    for uri in ["/bad", "/{Id+}", "/{Id}/{Id}", "/{Id}/..", "/{Id}?flag", "//{Id}", "/{Id}/$"] {
+        op.uri = uri.clone()
+        assert (try emit_rest_json_get(graph, op)) is .Err(Invalid { .. })
+    }
+    op.uri = "/{Id}"
+    op.method = "POST"
+    assert (try emit_rest_json_get(graph, op)) is .Err(Invalid { .. })
+    op.method = "GET"
+    op.status = 204
+    assert (try emit_rest_json_get(graph, op)) is .Err(Invalid { .. })
+}
+
+test "REST JSON GET binds repeated enum queries, page bounds and inherited optional tokens" {
+    let source = r##"{
+        "In":{"type":"structure","members":{
+            "Flags":{"target":"Flags","traits":{"smithy.api#httpQuery":"Flag"}},
+            "Count":{"target":"Limit","traits":{"smithy.api#httpQuery":"Count"}},
+            "After":{"target":"smithy.api#String","traits":{"smithy.api#httpQuery":"Token"}}
+        }},
+        "Flags":{"type":"list","member":{"target":"s#Status"},"traits":{"smithy.api#length":{"min":1,"max":4}}},
+        "s#Status":{"type":"enum","members":{"Ready":{"target":"smithy.api#Unit"}}},
+        "Limit":{"type":"integer","traits":{"smithy.api#range":{"min":1,"max":17}}},
+        "Out":{"type":"structure","members":{"More":{"target":"smithy.api#String"}}}
+    }"##
+    let graph = get_graph(source)?
+    let op = get_example()
+    op.uri = "/items"
+    op.pagination = std.json.Value.parse(r#"{"outputToken":"More"}"#)?
+    op.pagination_defaults = std.json.Value.parse(r#"{"inputToken":"After","outputToken":"Ignored"}"#)?
+    let code = emit_rest_json_get(graph, op)?
+    assert code.contains("v.len() < 1 || v.len() > 4")
+    assert code.contains("for item in v {")
+    assert code.contains(r#"name: "Flag", value: status_wire(item)"#)
+    assert code.contains("v < 1 || v > 17")
+    assert code.contains("result.more == input.after")
+    for changed in [
+        source.replace(r##""smithy.api#httpQuery":"Flag""##, r##""smithy.api#httpQuery":"Count""##),
+        source.replace(r##""smithy.api#httpQuery":"Flag""##, r##""smithy.api#httpQuery":"bad$wire""##),
+        source.replace(r##""smithy.api#httpQuery":"Flag""##, r##""smithy.api#httpQuery":"Flag","smithy.api#httpPayload":{}"##),
+        source.replace(r#""max":17"#, r#""max":0"#),
+        source.replace(r#""target":"s#Status""#, r##""target":"smithy.api#String""##),
+        source.replace(r#""More""#, r#""Wrong""#),
+    ] {
+        let bad = get_graph(changed)?
+        assert (try emit_rest_json_get(bad, op)) is .Err(Invalid { .. })
+    }
+}

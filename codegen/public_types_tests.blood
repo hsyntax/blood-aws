@@ -1,0 +1,87 @@
+namespace codegen
+
+priv fn sample_public_source(source: str) -> str fails { Invalid } {
+    let shapes = std.json.Value.parse(source) ?? fail Invalid { detail: "invalid public type fixture" }
+    let graph = build_shape_graph(shapes, ["a#In", "a#Out"])?
+    emit_public_types(graph, [Operation {
+        id: "a#List", name: "List", service: "example", input: "a#In", output: "a#Out",
+        method: "GET", uri: "/", version: "1", protocol: "restJson1",
+    }])?
+}
+
+test "REST JSON shares nested types and keeps unknown enum values out of inputs" {
+    let code = sample_public_source(r##"{
+        "a#In":{"type":"structure","members":{"Mode":{"target":"a#Mode"}}},
+        "a#Out":{"type":"structure","members":{"First":{"target":"a#Row"},"Last":{"target":"a#Row"}}},
+        "a#Row":{"type":"structure","members":{"Mode":{"target":"a#Mode"},"Secret":{"target":"a#Secret"}}},
+        "a#Secret":{"type":"string","traits":{"smithy.api#sensitive":{},"smithy.api#length":{"min":2,"max":16}}},
+        "a#Mode":{"type":"enum","members":{
+            "test1":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"test.1"}}
+        }}
+    }"##)?
+    assert code.contains("namespace example")
+    assert code.contains("pub mode: Option<Mode> = .None")
+    assert code.contains("pub mode: Option<ModeOutput> = .None")
+    assert code.contains(".Test1 => \"test.1\"")
+    assert code.contains("\"test.1\" => .Test1")
+    assert code.contains("json_text(v, 2, 16)?")
+    assert code.split("Unknown(str)").len() == 2 && code.split("pub struct Row {").len() == 2
+    assert !code.contains("Show")
+}
+
+test "REST JSON rejects incompatible shape changes before emitting public types" {
+    let source = r##"{
+        "a#In":{"type":"structure","members":{"Name":{"target":"smithy.api#String","traits":{"smithy.api#required":{}}}}},
+        "a#Out":{"type":"structure","members":{"Sizes":{"target":"a#List"}}},
+        "a#List":{"type":"list","member":{"target":"a#Size"}},
+        "a#Size":{"type":"integer","traits":{"smithy.api#range":{"min":1,"max":12}}}
+    }"##
+    let code = sample_public_source(source)?
+    assert code.contains("pub name: str") && code.contains("pub sizes: Option<Vec<u64>> = .None")
+    assert code.contains("json_uint(items.get(i), 1, 12)?")
+    for bad in [
+        source.replace("integer", "blob"),
+        source.replace(r##""smithy.api#required":{}"##, r##""smithy.api#required":false"##),
+        source.replace(r##""smithy.api#required":{}"##, r##""smithy.api#length":{"max":2}"##),
+        source.replace(r#""max":12"#, r#""max":0"#),
+        source.replace(r#""target":"a#Size""#, r#""target":"a#Out""#),
+        source.replace(r#""type":"list""#, r##""type":"list","traits":{"smithy.api#sparse":{}}"##),
+    ] {
+        assert (try sample_public_source(bad)) is .Err(Invalid { .. })
+    }
+}
+
+test "REST JSON emits a zero default only when target and member agree" {
+    let source = r##"{
+        "a#In":{"type":"structure","members":{}},
+        "a#Out":{"type":"structure","members":{"Version":{"target":"a#Version","traits":{"smithy.api#default":0}}}},
+        "a#Version":{"type":"long","traits":{"smithy.api#default":0}}
+    }"##
+    let code = sample_public_source(source)?
+    assert code.contains("pub version: u64 = 0")
+    assert code.contains("result.version = json_uint(v, 0, 9223372036854775807)?")
+    assert code.contains("@derive(Copy, Eq)\npub struct ListOutput")
+    for bad in [
+        source.replace(r#""long","traits":{"smithy.api#default":0}"#, r#""long""#),
+        source.replace(r#""long","traits":{"smithy.api#default":0}"#, r#""long","traits":{"smithy.api#default":1}"#),
+        source.replace(r#""long","traits":{"#, r#""long","traits":{"smithy.api#range":{"min":1},"#),
+    ] {
+        assert (try sample_public_source(bad)) is .Err(Invalid { .. })
+    }
+}
+
+test "REST JSON rejects ambiguous enum wires and untrusted source characters" {
+    let source = r##"{
+        "a#In":{"type":"structure","members":{}},
+        "a#Out":{"type":"structure","members":{"State":{"target":"a#State"}}},
+        "a#State":{"type":"enum","members":{
+            "Ready":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"ready"}},
+            "Busy":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"busy"}}
+        }}
+    }"##
+    let code = sample_public_source(source)?
+    assert code.contains("pub enum StateOutput")
+    for bad in [source.replace("busy", "ready"), source.replace("Ready", "Unknown"), source.replace("busy", r"$value")] {
+        assert (try sample_public_source(bad)) is .Err(Invalid { .. })
+    }
+}

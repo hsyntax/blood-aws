@@ -31,3 +31,14 @@ test "installed EC2 client sends the primary interface deletion setting" {
         assert fields.contains("NetworkInterface.1.DeleteOnTermination=true")
     }
 }
+
+test "installed Lambda reads validate labels and preserve new layer states" {
+    let layer = aws.mock.text(200, r#"{"Layers":[{"State":"Future"}]}"#)
+    provide { aws.mock.Backend([aws.mock.text(200, "{}"), layer]), lambda.Live() } {
+        let out = lambda.Client.get_function_concurrency(lambda.GetFunctionConcurrencyInput { function_name: "sample" })?
+        assert out.reserved_concurrent_executions.is_none()
+        let page = lambda.Client.list_layers(lambda.ListLayersInput { states: .Some([.Active]) })?
+        let .Some(rows) = page.layers else { std.test.fail_msg("missing layers"); return }
+        assert rows[0].state == .Some(.Unknown("Future"))
+    }
+}

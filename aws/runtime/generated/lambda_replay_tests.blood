@@ -3,9 +3,12 @@ namespace aws.runtime
 
 priv fn lambda_replay_cases() -> Vec<ReplayCase> {
     [
+        ReplayCase { operation: "GetFunctionConcurrency", safe: true },
         ReplayCase { operation: "Invoke", safe: false },
         ReplayCase { operation: "Invoke:Event", safe: false },
         ReplayCase { operation: "Invoke:DryRun", safe: true },
         ReplayCase { operation: "ListFunctions", safe: true },
+        ReplayCase { operation: "ListLayers", safe: true },
+        ReplayCase { operation: "ListTags", safe: true },
     ]
 }

@@ -1,0 +1,35 @@
+namespace lambda
+
+// Check the entire object before get_view can choose between duplicate fields.
+// Unknown fields are allowed for forward compatibility.
+priv fn json_record(doc: std.json.Value) fails { aws.Error } {
+    let .Object { keys, .. } = doc else { fail aws.Error.InvalidResponse { detail: "expected JSON object" } }
+    let seen = Set.new<str>()
+    for i in 0..keys.len() {
+        if !seen.insert(keys.get(i).clone()) { fail aws.Error.InvalidResponse { detail: "duplicate JSON field" } }
+    }
+}
+
+priv fn json_length(count: u64, minimum: u64, maximum: u64) fails { aws.Error } {
+    if count < minimum || count > maximum { fail aws.Error.InvalidResponse { detail: "invalid JSON length" } }
+}
+
+// Smithy string lengths count Unicode scalar values, including in map keys.
+priv fn json_text_length(text: str, minimum: u64, maximum: u64) fails { aws.Error } {
+    if minimum == 0 && text.len() <= maximum { return }
+    let count: u64 = 0
+    for _ in text.chars() { count += 1 }
+    json_length(count, minimum, maximum)?
+}
+
+priv fn json_text(doc: std.json.Value, minimum: u64, maximum: u64) -> str fails { aws.Error } {
+    let value = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected JSON string" }
+    json_text_length(value, minimum, maximum)?
+    value
+}
+
+priv fn json_uint(doc: std.json.Value, minimum: u64, maximum: u64) -> u64 fails { aws.Error } {
+    let value = doc.as_u64() ?? fail aws.Error.InvalidResponse { detail: "expected non-negative integer" }
+    if value < minimum || value > maximum { fail aws.Error.InvalidResponse { detail: "integer out of range" } }
+    value
+}

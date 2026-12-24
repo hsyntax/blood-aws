@@ -41,6 +41,10 @@ impl verify.Model<CursorState, str> for CursorModel {
 priv fn page_reply(api: str, token: str) -> Result<aws.Response, aws.Error> {
     let more = !token.is_empty()
     let body = match api {
+        "layers" => {
+            let field = if more { ",\"NextMarker\":\"$token\"" } else { "" }
+            "{\"Layers\":[]$field}"
+        },
         "lambda" => {
             let field = if more { ",\"NextMarker\":\"$token\"" } else { "" }
             "{\"Functions\":[]$field}"
@@ -57,6 +61,19 @@ priv fn page_reply(api: str, token: str) -> Result<aws.Response, aws.Error> {
 priv fn fetch_cursor(api: str, token: Option<str>) -> Option<str>
     needs { lambda.Client, ec2.Client, s3.Client } fails { aws.Error } {
     match api {
+        "layers" => {
+            let input = lambda.ListLayersInput {
+                marker: token.clone(), max_items: .Some(5), states: .Some([.Active, .Pending]),
+                compatible_architecture: .Some(.Arm64), compatible_runtime: .Some(.Python312),
+            }
+            let page = lambda.Client.list_layers(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            if next.max_items != input.max_items || next.states != input.states ||
+                next.compatible_architecture != input.compatible_architecture || next.compatible_runtime != input.compatible_runtime {
+                fail aws.Error.Config { detail: "lost Lambda layer filters" }
+            }
+            next.marker
+        },
         "lambda" => {
             let input = lambda.ListFunctionsInput { marker: token.clone(), max_items: .Some(5) }
             let page = lambda.Client.list_functions(input)?
@@ -98,6 +115,12 @@ test "next_page validates caller-supplied string cursors without a transport" {
     lambda_page.next_marker = .Some("")
     assert functions.next_page(lambda_page)?.is_none()
 
+    let layers = lambda.ListLayersInput { marker: .Some("current") }
+    let layer_page = lambda.ListLayersOutput { next_marker: .Some("current") }
+    assert (try layers.next_page(layer_page)) is .Err(aws.Error.InvalidResponse { .. })
+    layer_page.next_marker = .Some("")
+    assert layers.next_page(layer_page)?.is_none()
+
     let describe = ec2.DescribeInstancesInput { next_token: .Some("current") }
     let ec2_page = ec2.DescribeInstancesOutput { instances: [], next_token: .Some("current") }
     assert (try describe.next_page(ec2_page)) is .Err(aws.Error.InvalidResponse { .. })
@@ -123,7 +146,7 @@ test "model: S3, Lambda and EC2 preserve opaque cursors and reject immediate rep
         if s.outcome.is_empty() { continue }
         let n = s.tokens.len()
         if n == 2 { outcomes.push(s.outcome.clone()) }
-        for api in ["s3", "ec2", "lambda"] {
+        for api in ["s3", "ec2", "lambda", "layers"] {
             let replies: Vec<Result<aws.Response, aws.Error>> = []
             for token in s.tokens { replies.push(page_reply(api, token)) }
             match s.outcome {
