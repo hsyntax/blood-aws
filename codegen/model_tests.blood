@@ -19,7 +19,7 @@ test "model digest and schema guard against incompatible updates" {
 }
 
 test "unsupported Query shapes and operations fail generation" {
-    let shapes = std.json.Value.parse(r#"{"In":{"type":"structure","members":{}},"Out":{"type":"structure","members":{"Arn":{"target":"Text"}}},"Text":{"type":"string"}}"#)?
+    let shapes = std.json.Value.parse(r#"{"In":{"type":"structure","members":{}},"Out":{"type":"structure","members":{"Arn":{"target":"Text"},"Account":{"target":"Text"},"UserId":{"target":"Text"}}},"Text":{"type":"string"}}"#)?
     let op = Operation { name: "GetCallerIdentity", input: "In", output: "Out", method: "POST", uri: "/", service: "sts", version: "1", protocol: "awsQuery" }
     assert emit_sts(shapes, op)?.contains("pub arn: str")
     op.input = "Out"

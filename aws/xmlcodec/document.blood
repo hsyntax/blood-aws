@@ -1,0 +1,93 @@
+/// Bounded XML response reader for generated AWS protocol bindings.
+namespace aws.xmlcodec
+
+// Indices keep paths structural. An extension named "A.B" can never be
+// mistaken for B below A. Deliberately no Show on the document or its nodes.
+priv struct Element {
+    name: str
+    same_namespace: bool
+    value: str = ""
+    children: Vec<u64> = []
+}
+
+pub struct Document {
+    priv elements: Vec<Element> = []
+    priv root_uri: str = ""
+}
+
+priv fn invalid() -> aws.Error { aws.Error.InvalidResponse { detail: "invalid XML response" } }
+
+/// Wipe the reader's temporary field values, including unmodeled fields.
+pub fn Document.clear(mut doc: Document) {
+    for element in mut doc.elements { std.text.zeroize(mut element.value) }
+    doc.elements.clear()
+}
+
+/// Accept an unqualified document or one in the service's modeled namespace.
+/// All modeled descendants must use the same namespace as the root.
+pub fn Document.root(doc: Document, name: str, uri: str) -> u64 fails { aws.Error } {
+    if doc.elements.is_empty() || doc.elements[0].name != name ||
+        (!doc.root_uri.is_empty() && doc.root_uri != uri) { fail invalid() }
+    0
+}
+
+priv fn container(doc: Document, node: u64) fails { aws.Error } {
+    if node >= doc.elements.len() || !doc.elements[node].value.trim().is_empty() { fail invalid() }
+}
+
+/// Repeated direct children in wire order, for list members only.
+pub fn Document.children(doc: Document, parent: u64, name: str) -> Vec<u64> fails { aws.Error } {
+    container(doc, parent)?
+    let matches: Vec<u64> = []
+    for i in doc.elements[parent].children {
+        if doc.elements[i].same_namespace && doc.elements[i].name == name { matches.push(i) }
+    }
+    matches
+}
+
+/// Even an empty first occurrence counts for duplicate detection.
+pub fn Document.optional(doc: Document, parent: u64, name: str) -> Option<u64> fails { aws.Error } {
+    container(doc, parent)?
+    let found: Option<u64> = .None
+    for i in doc.elements[parent].children {
+        if doc.elements[i].same_namespace && doc.elements[i].name == name {
+            if found.is_some() { fail invalid() }
+            found = .Some(i)
+        }
+    }
+    found
+}
+
+pub fn Document.required(doc: Document, parent: u64, name: str) -> u64 fails { aws.Error } {
+    doc.optional(parent, name)? ?? fail invalid()
+}
+
+/// Scalars never admit child elements, even from unknown namespaces.
+pub fn Document.text(doc: Document, node: u64) -> str fails { aws.Error } {
+    if node >= doc.elements.len() || !doc.elements[node].children.is_empty() { fail invalid() }
+    doc.elements[node].value.clone()
+}
+
+pub fn Document.required_text(doc: Document, parent: u64, name: str) -> str fails { aws.Error } {
+    let value = doc.text(doc.required(parent, name)?)?
+    if value.is_empty() { fail invalid() }
+    value
+}
+
+pub fn Document.optional_text(doc: Document, parent: u64, name: str) -> Option<str> fails { aws.Error } {
+    let .Some(node) = doc.optional(parent, name)? else { return .None }
+    .Some(doc.text(node)?)
+}
+
+pub fn Document.timestamp(doc: Document, parent: u64, name: str) -> std.time.Timestamp fails { aws.Error } {
+    std.time.parse_rfc3339(doc.required_text(parent, name)?) ?? fail invalid()
+}
+
+/// AWS Query has a fixed error envelope independent of the operation's output.
+/// The service applies its error code classifier and message redaction policy.
+pub fn query_error(bytes: [u8], limits: Limits, uri: str) -> (str, Option<str>) fails { aws.Error } {
+    let doc = parse(bytes, limits)?
+    defer doc.clear()
+    let node = doc.required(doc.root("ErrorResponse", uri)?, "Error")?
+    (doc.optional_text(node, "Code")? ?? "Unknown", doc.optional_text(node, "Message")?)
+}

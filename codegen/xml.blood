@@ -1,0 +1,153 @@
+namespace codegen
+
+// Protocols choose envelopes, projected members, stronger requiredness and
+// validation hooks. A member always reads a direct child of the current node.
+priv struct XmlFields {
+    declarations: str = ""
+    values: str = ""
+    sensitive: bool = false
+}
+
+priv fn xml_label(traits: std.json.Value, fallback: str) -> str fails { Invalid } {
+    let tag = if traits.get_view("smithy.api#xmlName").is_some() {
+        string_field(traits, "smithy.api#xmlName")?
+    } else { fallback.clone() }
+    // Wire names go into Blood literals. XML names can contain dots and dashes.
+    if !valid_name(tag.replace("-", "_").replace(".", "_")) || tag.starts_with("-") || tag.starts_with(".") {
+        fail Invalid { detail: "unsupported XML name for $fallback" }
+    }
+    tag
+}
+
+priv fn xml_traits(traits: std.json.Value, list: bool) fails { Invalid } {
+    if !traits.is_null() && !traits.is_object() { fail Invalid { detail: "invalid XML traits" } }
+    for key in ["required", "sensitive"] {
+        if traits.get_view("smithy.api#$key") is .Some(marker) && (!marker.is_object() || marker.len() != 0) {
+            fail Invalid { detail: "malformed ${key} trait" }
+        }
+    }
+    for key in ["xmlAttribute", "xmlNamespace", "flattened", "sparse"] {
+        if traits.get_view("smithy.api#$key").is_some() { fail Invalid { detail: "unsupported XML trait $key" } }
+    }
+    if traits.get_view("smithy.api#xmlFlattened") is .Some(marker) && (!list || !marker.is_object() || marker.len() != 0) {
+        fail Invalid { detail: "invalid xmlFlattened binding" }
+    }
+    if traits.get_view("smithy.api#timestampFormat").is_some() &&
+        string_field(traits, "smithy.api#timestampFormat")? != "date-time" {
+        fail Invalid { detail: "unsupported XML timestamp format" }
+    }
+}
+
+priv fn xml_shape_traits(shape: std.json.Value) -> std.json.Value fails { Invalid } {
+    let traits = field(shape, "traits") ?? std.json.Value.Null
+    xml_traits(traits, false)?
+    if traits.get_view("smithy.api#xmlName").is_some() || traits.get_view("smithy.api#required").is_some() {
+        fail Invalid { detail: "unexpected shape-level XML binding" }
+    }
+    traits
+}
+
+priv fn xml_type(id: str) -> str fails { Invalid } {
+    if id.is_empty() { fail Invalid { detail: "empty XML type" } }
+    let parts = id.split("#")
+    let name = parts[parts.len() - 1]
+    if parts.len() > 2 || !valid_name(name) { fail Invalid { detail: "invalid XML type $id" } }
+    name.clone()
+}
+
+// Wrapped lists distinguish an absent container from a present, empty one.
+// In a flattened list each occurrence of the member is an item.
+priv fn xml_list(shapes: std.json.Value, shape: std.json.Value, tag: str, flattened: bool,
+    required: bool, default_item: str) -> (str, str) fails { Invalid } {
+    let item = field(shape, "member")?
+    let traits = field(item, "traits") ?? std.json.Value.Null
+    xml_traits(traits, false)?
+    if flattened && traits.get_view("smithy.api#xmlName").is_some() {
+        fail Invalid { detail: "competing flattened XML item name" }
+    }
+    let row = if flattened { tag.clone() } else { xml_label(traits, default_item)? }
+    let target = string_field(item, "target")?
+    let element = field(shapes, target)?
+    let _ = xml_shape_traits(element)?
+    let (ty, read) = match string_field(element, "type")? {
+        "string" => ("str", "doc.text(item)?"),
+        "structure" => {
+            let name = xml_type(target)?
+            (name.clone(), "decode_${snake(name)}(doc, item)?")
+        },
+        _ => fail Invalid { detail: "unsupported XML list item $target" },
+    }
+    let nodes = if flattened { "doc.children(node, \"$row\")?" } else { "doc.children(wrapper, \"$row\")?" }
+    let collect = "let items: Vec<$ty> = []\n                for item in $nodes { items.push($read) }"
+    let value = if flattened {
+        let finish = if required { "items" } else { "if items.is_empty() { .None } else { .Some(move items) }" }
+        "{\n                $collect\n                $finish\n            }"
+    } else if required {
+        "{\n                let wrapper = doc.required(node, \"$tag\")?\n                $collect\n                items\n            }"
+    } else {
+        "if doc.optional(node, \"$tag\")? is .Some(wrapper) {\n                $collect\n                .Some(move items)\n            } else { .None }"
+    }
+    ("Vec<$ty>", move value)
+}
+
+priv fn xml_fields(shapes: std.json.Value, owner: str, selected: Vec<Member>, force_required: Vec<str>,
+    secrets: Vec<str>, default_item: str) -> XmlFields fails { Invalid } {
+    let container = xml_shape_traits(field(shapes, owner)?)?
+    let src = XmlFields { sensitive: container.get_view("smithy.api#sensitive").is_some() }
+    let seen = Set.new<str>()
+    for m in selected {
+        let target = field(shapes, m.target)?
+        let kind = string_field(target, "type")?
+        let traits = xml_shape_traits(target)?
+        xml_traits(m.traits, kind == "list")?
+        let tag = xml_label(m.traits, m.name)?
+        if !seen.insert(tag.clone()) { fail Invalid { detail: "duplicate XML binding $tag" } }
+        // Nested structures may contain unmarked secrets. Only plain scalar
+        // structures with no sensitive member may opt into display.
+        if kind == "structure" || kind == "list" || secrets.contains(m.name) ||
+            traits.get_view("smithy.api#sensitive").is_some() || m.traits.get_view("smithy.api#sensitive").is_some() {
+            src.sensitive = true
+        }
+        let required = m.required || force_required.contains(m.name)
+        let (ty, value) = match kind {
+            "string" => {
+                let get = if required { "required_text" } else { "optional_text" }
+                ("str", "doc.$get(node, \"$tag\")?")
+            },
+            "timestamp" if required => ("std.time.Timestamp", "doc.timestamp(node, \"$tag\")?"),
+            "timestamp" => ("std.time.Timestamp", "if doc.optional(node, \"$tag\")?.is_some() { .Some(doc.timestamp(node, \"$tag\")?) } else { .None }"),
+            "structure" => {
+                let name = xml_type(m.target)?
+                let decode = "decode_${snake(name)}"
+                let expr = if required { "$decode(doc, doc.required(node, \"$tag\")?)?" } else {
+                    "if doc.optional(node, \"$tag\")? is .Some(child) { .Some($decode(doc, child)?) } else { .None }"
+                }
+                (move name, move expr)
+            },
+            "list" => xml_list(shapes, target, tag, m.traits.get_view("smithy.api#xmlFlattened").is_some(), required, default_item)?,
+            _ => fail Invalid { detail: "unsupported XML field ${m.name} ($kind)" },
+        }
+        let key = snake(m.name)
+        let decl = if required { ty.clone() } else { "Option<$ty> = .None" }
+        src.declarations.push("    pub $key: $decl\n")
+        src.values.push("        $key: $value,\n")
+    }
+    src
+}
+
+priv fn xml_struct(name: str, src: XmlFields, display: bool) -> str {
+    let derive = if display && !src.sensitive { "Eq, Show" } else { "Eq" }
+    "@derive($derive)\npub struct $name {\n${src.declarations}}\n\n"
+}
+
+priv fn xml_decoder(name: str, src: XmlFields, validator: str) -> str {
+    let code = "priv fn decode_${snake(name)}(doc: aws.xmlcodec.Document, node: u64) -> $name fails { aws.Error } {\n"
+    let fields = "$name {\n${src.values}    }"
+    if validator.is_empty() {
+        code.push("    $fields\n")
+    } else {
+        code.push("    let value = $fields\n    $validator(move value)?\n")
+    }
+    code.push("}\n")
+    code
+}

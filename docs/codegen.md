@@ -70,6 +70,38 @@ classifiers for modeled service failures. Shared Blood code handles endpoint
 routing, credentials, signing, transport, retries, nested DynamoDB values and
 actions, bounded XML parsing, range validation and transfers.
 
+## Generated XML response decoders
+
+The [XML emitter](../codegen/xml.blood) generates direct child lookups,
+nested structure decoders, required and optional strings and timestamps,
+and wrapped or flattened lists of strings or structures. Member
+`xmlName` traits control wire labels independently of Blood field names.
+Each service selects its envelope, list item convention, public projection
+and validation hooks. Unsupported bindings and ambiguous wire names fail
+generation. EC2 and S3 still use their existing response readers.
+
+The [STS projection](../codegen/sts.blood) generates all three success
+decoders and emits [shared XML types](../aws/sts/generated/xml.blood) once.
+The generated code checks the operation's response and result wrappers,
+then reads only the modeled fields under each parent. Successful role
+responses must include credentials. GetCallerIdentity requires all three
+identity fields. These checks strengthen the optional Smithy output members
+to preserve the public Blood API.
+
+The [shared reader](../aws/xmlcodec) uses Blood's XML scanner. It builds a
+bounded index of elements, checks closing names and namespace scopes, and
+keeps repeated list items in document order. Unknown branches are validated
+but cannot satisfy a modeled path. STS limits a response to 64 KiB, 16 levels,
+4,096 elements and 32 attributes per element. The reader also handles the
+common AWS Query error envelope.
+
+The projection treats both `SecretAccessKey` and `SessionToken` as sensitive,
+including when the pinned model omits a sensitivity marker. Credential
+types and role outputs omit `Show`. The generated decoder calls
+[handwritten credential validation](../aws/sts/roles.blood) before returning.
+The service retains its error redaction policy. The [role providers](credentials.md)
+own refresh and expiration decisions.
+
 ## Protocol compatibility
 
 The [parity test](../aws/runtime/protocol_parity_tests.blood) records calls to

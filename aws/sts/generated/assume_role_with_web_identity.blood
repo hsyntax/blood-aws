@@ -34,14 +34,17 @@ priv fn op_assume_role_with_web_identity(input: AssumeRoleWithWebIdentityInput) 
         body.push("&DurationSeconds=$seconds")
     }
     if input.policy is .Some(v) { role_param(mut body, "Policy", v, 1, 2048)? }
-    let values = send_query("AssumeRoleWithWebIdentity", body, .StsWebIdentity, input.replay_policy())?
+    let doc = send_query("AssumeRoleWithWebIdentity", body, .StsWebIdentity, input.replay_policy())?
+    defer doc.clear()
+    let root = doc.root("AssumeRoleWithWebIdentityResponse", XML_NAMESPACE)?
+    let node = doc.required(root, "AssumeRoleWithWebIdentityResult")?
     AssumeRoleWithWebIdentityOutput {
-        credentials: decode_credentials(values)?,
-        assumed_role_user: decode_assumed_role_user(values)?,
-        source_identity: values.lookup("SourceIdentity"),
-        subject_from_web_identity_token: values.lookup("SubjectFromWebIdentityToken"),
-        provider: values.lookup("Provider"),
-        audience: values.lookup("Audience"),
+        credentials: decode_credentials(doc, doc.required(node, "Credentials")?)?,
+        assumed_role_user: if doc.optional(node, "AssumedRoleUser")? is .Some(child) { .Some(decode_assumed_role_user(doc, child)?) } else { .None },
+        source_identity: doc.optional_text(node, "SourceIdentity")?,
+        subject_from_web_identity_token: doc.optional_text(node, "SubjectFromWebIdentityToken")?,
+        provider: doc.optional_text(node, "Provider")?,
+        audience: doc.optional_text(node, "Audience")?,
     }
 }
 

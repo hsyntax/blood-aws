@@ -16,6 +16,15 @@ expect_failure() {
 "$generator" sts
 test -f aws/sts/generated/assume_role.blood
 test -f aws/sts/generated/assume_role_with_web_identity.blood
+file=aws/sts/generated/xml.blood
+test -f "$file"
+grep -q 'pub struct Credentials' "$file"
+grep -q 'pub struct AssumedRoleUser' "$file"
+grep -q 'validate_credentials(move value)' "$file"
+echo '// changed' >>"$file"
+expect_failure --check sts
+grep -q "$file needs regeneration" report
+"$generator" sts
 test ! -e aws/s3
 test ! -e aws/dynamodb
 "$generator" --check sts
