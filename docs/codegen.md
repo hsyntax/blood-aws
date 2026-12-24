@@ -134,8 +134,9 @@ independent of code generation.
    `sha256sum models/*.json`. Review changed shapes and protocol traits.
 3. To add an operation, extend the relevant emitter and allowlist and provide
    an explicit [transport replay policy](../codegen/replay.blood). Add a typed
-   request and successful response to the replay model. Include tests
-   for both successful and failed responses, plus a wire fixture where available.
+   request and successful response to the replay model. Follow the
+   [operation test checklist](verification.md#adding-an-operation) for examples,
+   unit and property tests, stateful models and independent wire fixtures.
 4. Regenerate, inspect the diff, run `make check-generated`, then exercise the
    SDK, mock and both signed transports. A model change alone cannot enable
    an operation or alter the application's backend.

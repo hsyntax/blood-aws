@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := test
-.PHONY: generator generate check-generated test parity models check build verify interop loopback install-test bench
+.PHONY: generator generate check-generated test parity models properties check build verify interop loopback install-test bench
 
 generator:
 	mkdir -p target
@@ -19,6 +19,14 @@ test:
 parity:
 	blood test -k 'protocol parity'
 	blood test -k 'AWS Go SDK v2'
+
+# Blood runs one case per seed for tests with a (seed: u64) parameter.
+TRIALS ?= 32
+SEED ?= 0
+
+properties:
+	blood test -k 'property:' --seeds '$(SEED):$(TRIALS)'
+	cd codegen && blood test -k 'property:' --seeds '$(SEED):$(TRIALS)'
 
 models:
 	blood test -k 'model:'
