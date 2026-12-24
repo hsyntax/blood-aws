@@ -40,7 +40,7 @@ priv fn core_xml_list(shapes: std.json.Value, m: Member, tag: str, projection: s
         fail Invalid { detail: "expected flattened S3 list ${m.name}" }
     }
     let item = string_field(field(field(shapes, m.target)?, "member")?, "target")?
-    for member in s3_select(shapes, item, projection)? {
+    for member in projected_members(shapes, item, projection)? {
         let kind = match member.name {
             "LastModified" => "timestamp",
             "Size" => "long",
@@ -55,7 +55,7 @@ priv fn core_delete_input(shapes: std.json.Value, m: Member, mut src: RestSource
         fail Invalid { detail: "expected DeleteObjects payload" }
     }
     core_xml_member(shapes, m, "Delete", "structure")?
-    let members = s3_select(shapes, m.target, "Objects Quiet")?
+    let members = projected_members(shapes, m.target, "Objects Quiet")?
     core_xml_list(shapes, members[0], "Object", "Key")?
     core_xml_member(shapes, members[1], "Quiet", "boolean")?
     src.input.push("    pub keys: Vec<str>\n    /// Quiet mode returns only per-key errors.\n    pub quiet: bool = true\n")
@@ -69,18 +69,6 @@ priv fn core_delete_input(shapes: std.json.Value, m: Member, mut src: RestSource
     headers.push(aws.Header { name: "content-md5", value: content_md5_base64(body.view_of()) })
 "##)
     src.payload = "body, "
-}
-
-// Resolve case once at generation time. Preserves lowercase diagnostic
-// names without allocating a new string on every response.
-priv fn core_header(traits: std.json.Value) -> str fails { Invalid } {
-    let wire = rest_binding(traits, "httpHeader")?
-    let bytes = std.bytes.Bytes.new()
-    for i in 0..wire.len() {
-        let b = wire.byte(i)
-        bytes.push_byte(if upper(b) { b + 32u8 } else { b })
-    }
-    bytes.to_str() ?? fail Invalid { detail: "invalid S3 header" }
 }
 
 priv fn core_input(shapes: std.json.Value, m: Member, mut src: RestSource) fails { Invalid } {
@@ -243,14 +231,14 @@ priv fn emit_s3_core(shapes: std.json.Value, op: Operation) -> str fails { Inval
     }
     // Validate VersionId after labels and headers on both operations.
     let version = RestSource {}
-    for m in s3_select(shapes, op.input, projection.inputs)? {
+    for m in projected_members(shapes, op.input, projection.inputs)? {
         if m.name == "VersionId" {
             core_input(shapes, m, mut version)?
             src.input.push(version.input)
         } else { core_input(shapes, m, mut src)? }
     }
     src.prepare.push(version.prepare)
-    for m in s3_select(shapes, op.output, projection.outputs)? { core_output(shapes, m, mut src)? }
+    for m in projected_members(shapes, op.output, projection.outputs)? { core_output(shapes, m, mut src)? }
     let cap = if xml { "DEFAULT_XML_MAX_RESPONSE_BYTES" }
         else if name == "GetObject" { "get_object_max_response_bytes(input)" }
         else { "DEFAULT_CONTROL_MAX_RESPONSE_BYTES" }

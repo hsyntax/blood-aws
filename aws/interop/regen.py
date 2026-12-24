@@ -15,6 +15,8 @@ EXPECTED_FILES = (
     "sigv4_vectors.json",
     "s3_protocol_vectors.json",
     "dynamodb_protocol_vectors.json",
+    "ec2_protocol_vectors.json",
+    "lambda_protocol_vectors.json",
 )
 
 

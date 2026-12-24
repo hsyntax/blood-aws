@@ -96,8 +96,8 @@ typed errors, pagination and replay policies.
 | [Lambda](docs/services/lambda.md) | 2 | Invoke and list functions |
 | [STS](docs/services/sts.md) | 1 | GetCallerIdentity |
 
-The [Blood Smithy generator](docs/codegen.md) produces all 26 S3, DynamoDB
-and STS bindings. EC2 and Lambda are handwritten. Generated Blood sources
+The [Blood Smithy generator](docs/codegen.md) produces all 31 operation
+bindings across the five services. Generated Blood sources
 ship with the SDK, so applications can build without running the generator.
 
 ## Working with AWS
@@ -125,7 +125,7 @@ ship with the SDK, so applications can build without running the generator.
 
 ## Verification
 
-**149 SDK tests** (including **15 bounded model tests**) · **18 generator tests** · **43 AWS SDK for Go fixtures**
+**159 SDK tests** (including **15 bounded model tests**) · **27 generator tests** · **51 AWS SDK for Go fixtures**
 
 Run `make check-generated` to check reproducibility and run the generator suite.
 Use `make parity` to compare generated requests and responses with the

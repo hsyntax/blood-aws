@@ -1,0 +1,85 @@
+namespace codegen
+
+test "REST JSON verifies a single non-greedy label and rejects unsupported paths" {
+    assert json_path("/v1/functions/{FunctionName}/invoke", "FunctionName")? == r"/v1/functions/$label/invoke"
+    assert json_path("/v1/functions", "")? == "/v1/functions"
+    for uri in ["/v1/{FunctionName+}", "/{FunctionName}/{FunctionName}", "/{FunctionName}?op=x", "/v1/functions"] {
+        assert (try json_path(uri, "FunctionName")) is .Err(Invalid { .. })
+    }
+}
+
+test "Lambda invocation preserves raw payloads and rejects enum or binding drift" {
+    let source = r##"{
+        "com.amazonaws.lambda#Invoke":{"traits":{"smithy.api#http":{"code":200}}},
+        "Str":{"type":"string"}, "Int":{"type":"integer"}, "Blob":{"type":"blob"},
+        "InvocationType":{"type":"enum","members":{
+            "DryRun":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"DryRun"}},
+            "Event":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"Event"}},
+            "RequestResponse":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"RequestResponse"}}
+        }},
+        "LogType":{"type":"enum","members":{
+            "Tail":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"Tail"}},
+            "None":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"None"}}
+        }},
+        "In":{"type":"structure","members":{
+            "FunctionName":{"target":"Str","traits":{"smithy.api#required":{},"smithy.api#httpLabel":{}}},
+            "Payload":{"target":"Blob","traits":{"smithy.api#httpPayload":{}}},
+            "InvocationType":{"target":"InvocationType","traits":{"smithy.api#httpHeader":"X-Mode"}},
+            "LogType":{"target":"LogType","traits":{"smithy.api#httpHeader":"X-Log"}},
+            "Qualifier":{"target":"Str","traits":{"smithy.api#httpQuery":"revision"}}
+        }},
+        "Out":{"type":"structure","members":{
+            "StatusCode":{"target":"Int","traits":{"smithy.api#httpResponseCode":{}}},
+            "Payload":{"target":"Blob","traits":{"smithy.api#httpPayload":{}}},
+            "FunctionError":{"target":"Str","traits":{"smithy.api#httpHeader":"X-Failure"}},
+            "ExecutedVersion":{"target":"Str","traits":{"smithy.api#httpHeader":"X-Version"}},
+            "LogResult":{"target":"Str","traits":{"smithy.api#httpHeader":"X-Output"}}
+        }}
+    }"##
+    let op = Operation { service: "lambda", name: "Invoke", input: "In", output: "Out",
+        method: "POST", uri: "/v1/{FunctionName}", version: "1", protocol: "restJson1" }
+    let code = emit_lambda(std.json.Value.parse(source)?, op)?
+    assert code.contains("body: input.payload.clone()") && code.contains("payload: resp.body")
+    assert code.contains("name: \"x-mode\"") && code.contains("name: \"revision\"")
+    assert code.contains("x-failure") && code.contains("status_code: resp.status")
+    assert code.contains("InvocationType = .RequestResponse")
+    for bad in [
+        source.replace("enumValue\":\"DryRun", "enumValue\":\"Event"),
+        source.replace("httpPayload", "httpLabel"),
+        source.replace("httpQuery", "httpHeader"),
+        source.replace("X-Output", "error header"),
+    ] {
+        assert (try emit_lambda(std.json.Value.parse(bad)?, op)) is .Err(Invalid { .. })
+    }
+}
+
+test "REST JSON binds modeled ranges and nested JSON names while preserving open response enums" {
+    let source = r##"{
+        "com.amazonaws.lambda#ListFunctions":{"traits":{"smithy.api#http":{"code":200}}},
+        "Str":{"type":"string"}, "Runtime":{"type":"enum","members":{}},
+        "Limit":{"type":"integer","traits":{"smithy.api#range":{"min":2,"max":12}}},
+        "In":{"type":"structure","members":{
+            "Marker":{"target":"Str","traits":{"smithy.api#httpQuery":"cursor"}},
+            "MaxItems":{"target":"Limit","traits":{"smithy.api#httpQuery":"pageSize"}}
+        }},
+        "Out":{"type":"structure","members":{
+            "Functions":{"target":"Rows","traits":{"smithy.api#jsonName":"items"}},
+            "NextMarker":{"target":"Str","traits":{"smithy.api#jsonName":"next"}}
+        }},
+        "Rows":{"type":"list","member":{"target":"Row"}},
+        "Row":{"type":"structure","members":{
+            "FunctionName":{"target":"Str","traits":{"smithy.api#jsonName":"name"}},
+            "FunctionArn":{"target":"Str"}, "Version":{"target":"Str"}, "Runtime":{"target":"Runtime"}
+        }}
+    }"##
+    let op = Operation { service: "lambda", name: "ListFunctions", input: "In", output: "Out",
+        method: "GET", uri: "/v1/functions", version: "1", protocol: "restJson1" }
+    let code = emit_lambda(std.json.Value.parse(source)?, op)?
+    assert code.contains("v < 2 || v > 12") && code.contains("name: \"pageSize\"")
+    assert code.contains("doc.get_view(\"items\")") && code.contains("function_name: field(item, \"name\")")
+    assert code.contains("field(doc, \"next\")") && code.contains("pub runtime: Option<str> = .None")
+    assert code.contains("path: \"/v1/functions/\"")
+    for bad in [source.replace("max\":12", "max\":1"), source.replace("list", "map"), source.replace("enum", "integer")] {
+        assert (try emit_lambda(std.json.Value.parse(bad)?, op)) is .Err(Invalid { .. })
+    }
+}

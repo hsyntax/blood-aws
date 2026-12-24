@@ -1,0 +1,71 @@
+namespace codegen
+
+test "EC2 Query distinguishes request names from XML list and row names" {
+    let model = r##"{
+        "Strings":{"type":"list","member":{"target":"Text","traits":{"smithy.api#xmlName":"row"}}},
+        "Text":{"type":"string"},
+        "Params":{"type":"structure","members":{
+            "Ids":{"target":"Strings","traits":{"smithy.api#xmlName":"instanceSet","aws.protocols#ec2QueryName":"InstanceId"}},
+            "Label":{"target":"Text","traits":{"smithy.api#xmlName":"labelText"}},
+            "Name":{"target":"Text"}
+        }}
+    }"##
+    let doc = std.json.Value.parse(model)?
+    let params = projected_members(doc, "Params", "Ids Label Name")?
+    let ids = ec2_binding(doc, params[0], "list:string", false)?
+    assert ids.query == "InstanceId" && ids.xml == "instanceSet/row"
+    assert ec2_binding(doc, params[1], "string", false)?.query == "LabelText"
+    assert ec2_binding(doc, params[2], "string", false)?.query == "Name"
+    assert (try ec2_binding(doc, params[0], "list:integer", false)) is .Err(Invalid { .. })
+    assert (try ec2_binding(doc, params[0], "list:string", true)) is .Err(Invalid { .. })
+    let bad = std.json.Value.parse(model.replace("row", "bad/item"))?
+    assert (try ec2_binding(bad, params[0], "list:string", false)) is .Err(Invalid { .. })
+}
+
+test "EC2 termination derives numbered query prefixes and nested response paths" {
+    let model = r##"{
+        "In":{"type":"structure","members":{
+            "InstanceIds":{"target":"Ids","traits":{"smithy.api#required":{},"smithy.api#xmlName":"RecordId"}}
+        }},
+        "Ids":{"type":"list","member":{"target":"Text"}},
+        "Text":{"type":"string"},
+        "Out":{"type":"structure","members":{
+            "TerminatingInstances":{"target":"Rows","traits":{"smithy.api#xmlName":"changes"}}
+        }},
+        "Rows":{"type":"list","member":{"target":"Change","traits":{"smithy.api#xmlName":"row"}}},
+        "Change":{"type":"structure","members":{
+            "InstanceId":{"target":"Text","traits":{"smithy.api#xmlName":"recordId"}},
+            "CurrentState":{"target":"State","traits":{"smithy.api#xmlName":"active"}}
+        }},
+        "State":{"type":"structure","members":{"Name":{"target":"Label","traits":{"smithy.api#xmlName":"label"}}}},
+        "Label":{"type":"enum"}
+    }"##
+    let op = Operation { name: "TerminateInstances", service: "ec2", protocol: "ec2Query", version: "2020-02-01",
+        method: "POST", uri: "/", input: "In", output: "Out" }
+    let src = emit_ec2(std.json.Value.parse(model)?, op)?
+    assert src.contains("numbered(mut params, \"RecordId\", input.instance_ids)")
+    assert src.contains("Action=TerminateInstances&Version=2020-02-01")
+    assert src.contains("TerminateInstancesResponse/changes/row/recordId")
+    assert src.contains("TerminateInstancesResponse/changes/row/active/label")
+    let drift = std.json.Value.parse(model.replace("CurrentState", "PreviousState"))?
+    assert (try emit_ec2(drift, op)) is .Err(Invalid { .. })
+    op.version = "2020-02-0&"
+    assert (try ec2_send(op)) is .Err(Invalid { .. })
+}
+
+test "EC2 launch rejects a lost token guarantee before emitting a replayable request" {
+    let model = r##"{
+        "In":{"type":"structure","members":{
+            "MinCount":{"target":"Count","traits":{"smithy.api#required":{}}},
+            "MaxCount":{"target":"Count","traits":{"smithy.api#required":{}}},
+            "LaunchTemplate":{"target":"Launch"},
+            "ClientToken":{"target":"Text"},
+            "NetworkInterfaces":{"target":"Adapters"}
+        }},
+        "Text":{"type":"string"},"Count":{"type":"integer"},"Launch":{"type":"structure"}
+    }"##
+    let op = Operation { name: "RunInstances", service: "ec2", protocol: "ec2Query", version: "2016-11-15",
+        method: "POST", uri: "/", input: "In", output: "Out" }
+    let shapes = std.json.Value.parse(model)?
+    assert (try ec2_run(shapes, op)) is .Err(Invalid { detail: "RunInstances lost ClientToken idempotency" })
+}

@@ -12,6 +12,7 @@ priv struct Operation {
     service: str
     version: str
     protocol: str
+    pagination_defaults: std.json.Value = .Null
 }
 
 priv struct Member {
@@ -79,4 +80,50 @@ priv fn valid_name(name: str) -> bool {
         if !upper(b) && !(b >= 'a' && b <= 'z') && b != '_' && !(i > 0 && b >= '0' && b <= '9') { return false }
     }
     true
+}
+
+// Preserve projection order and reject duplicate or missing required members.
+priv fn projected_members(shapes: std.json.Value, id: str, projection: str) -> Vec<Member> fails { Invalid } {
+    let names = projection.split(" ")
+    let fields: Map<str, Member> = Map.new()
+    for m in members(shapes, id)? {
+        if m.required && !names.contains(m.name) { fail Invalid { detail: "unbound required member $id.${m.name}" } }
+        fields.insert(m.name.clone(), m.clone())
+    }
+    let ordered: Vec<Member> = []
+    for name in names {
+        let .Some(m) = fields.remove(name) else { fail Invalid { detail: "missing or duplicate binding $id.$name" } }
+        ordered.push(move m)
+    }
+    ordered
+}
+
+// Smithy binds operations to services directly or through resources. Follow
+// only resources reachable from this service, including lifecycle bindings.
+priv fn has_operation(shapes: std.json.Value, service: str, id: str) -> bool fails { Invalid } {
+    let queue: Vec<str> = [service.clone()]
+    let seen = Set.new<str>()
+    while !queue.is_empty() {
+        let key = queue.pop() ?? break
+        if !seen.insert(key.clone()) { continue }
+        let node = field(shapes, key)?
+        let kind = if key == service { "service" } else { "resource" }
+        if string_field(node, "type")? != kind { fail Invalid { detail: "expected $kind $key" } }
+        if kind == "resource" {
+            for slot in ["create", "put", "read", "update", "delete", "list"] {
+                if node.get_view(slot) is .Some(binding) && string_field(binding, "target")? == id { return true }
+            }
+        }
+        for slot in ["operations", "collectionOperations", "resources"] {
+            let .Some(refs) = node.get_view(slot) else { continue }
+            if !refs.is_array() { fail Invalid { detail: "invalid $slot on $key" } }
+            for i in 0..refs.len() {
+                let .Some(item) = refs.at_view(i) else { fail Invalid { detail: "missing $slot entry" } }
+                let target = string_field(item, "target")?
+                if slot == "resources" { queue.push(move target) }
+                else if target == id { return true }
+            }
+        }
+    }
+    false
 }

@@ -53,3 +53,19 @@ test "transport replay policies require review and distinguish copy from buffere
     assert replay_policy("s3", "UploadPart")? == "Idempotent"
     assert replay_policy("s3", "UploadPartCopy")? == "Never"
 }
+
+test "operation discovery follows only reachable Smithy resources and tolerates cycles" {
+    let graph = r#"{
+        "Service":{"type":"service","resources":[{"target":"Parent"}]},
+        "Parent":{"type":"resource","resources":[{"target":"Child"}]},
+        "Child":{"type":"resource","resources":[{"target":"Parent"}],
+            "list":{"target":"ListFunctions"},"collectionOperations":[{"target":"Invoke"}]},
+        "Other":{"type":"resource","operations":[{"target":"Hidden"}]}
+    }"#
+    let shapes = std.json.Value.parse(graph)?
+    assert has_operation(shapes, "Service", "Invoke")?
+    assert has_operation(shapes, "Service", "ListFunctions")?
+    assert !has_operation(shapes, "Service", "Hidden")?
+    let broken = std.json.Value.parse(graph.replace(r#""Child":{"type""#, r#""Missing":{"type""#))?
+    assert (try has_operation(broken, "Service", "Invoke")) is .Err(Invalid { .. })
+}

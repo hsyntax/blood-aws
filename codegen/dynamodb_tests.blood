@@ -18,11 +18,11 @@ test "DynamoDB binds modeled names through the JSON writer and reader" {
 
 test "DynamoDB projection preserves wire order and rejects missing or newly required members" {
     let shapes = std.json.Value.parse(r#"{"Input":{"type":"structure","members":{"Limit":{"target":"Integer"},"TableName":{"target":"Text","traits":{"smithy.api#required":{}}}}}}"#)?
-    let ordered = ddb_fields(shapes, "Input", "TableName Limit")?
+    let ordered = projected_members(shapes, "Input", "TableName Limit")?
     assert ordered[0].name == "TableName" && ordered[1].name == "Limit"
-    assert (try ddb_fields(shapes, "Input", "Limit")) is .Err(Invalid { .. })
-    assert (try ddb_fields(shapes, "Input", "TableName Key")) is .Err(Invalid { .. })
-    assert (try ddb_fields(shapes, "Input", "TableName TableName")) is .Err(Invalid { .. })
+    assert (try projected_members(shapes, "Input", "Limit")) is .Err(Invalid { .. })
+    assert (try projected_members(shapes, "Input", "TableName Key")) is .Err(Invalid { .. })
+    assert (try projected_members(shapes, "Input", "TableName TableName")) is .Err(Invalid { .. })
 }
 
 test "transaction limits and idempotency are checked against the DynamoDB model" {

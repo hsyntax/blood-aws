@@ -67,9 +67,12 @@ priv fn is_missing(err: aws.Error) -> bool {
 
 Unknown service codes return `.Some(.Other(code))`. Transport and other
 non-service failures return `.None`. The generated classifiers use the
-pinned Smithy models. Operations with no modeled errors still preserve
-unknown codes. [EC2](../aws/ec2/errors.blood) and [Lambda](../aws/lambda/errors.blood)
-recognize selected codes in handwritten classifiers.
+pinned Smithy models. The EC2 model omits operation errors, so the
+[generator](../codegen/extras.blood) supplies a reviewed set of codes.
+For example, `InvalidInstanceID.NotFound` maps to `.InvalidInstanceIDNotFound`.
+[Lambda Invoke](../aws/lambda/generated/invoke.blood) now recognizes all 45
+modeled errors. Update exhaustive matches on `InvokeError` when upgrading
+from v0.2.0, which recognized nine.
 
 Use `input.replay_policy()` to inspect a valid request's eligibility for
 automatic retransmission. See [retry behavior](configuration.md#timeouts-and-retries)

@@ -21,6 +21,29 @@
       ]
     },
     {
+      "service": "ec2",
+      "shape": "com.amazonaws.ec2#AmazonEC2",
+      "version": "2016-11-15",
+      "protocol": "ec2Query",
+      "sha256": "68d869d70e95071cc210d299231ce3d8bae8584407a111513220e4b6aeca6c0a",
+      "operations": [
+        "DescribeInstances",
+        "RunInstances",
+        "TerminateInstances"
+      ]
+    },
+    {
+      "service": "lambda",
+      "shape": "com.amazonaws.lambda#AWSGirApiService",
+      "version": "2015-03-31",
+      "protocol": "restJson1",
+      "sha256": "75228807ee5eaa1396208280f79e2c433ac0398797b153bef7e560e2e41dc8a7",
+      "operations": [
+        "Invoke",
+        "ListFunctions"
+      ]
+    },
+    {
       "service": "s3",
       "shape": "com.amazonaws.s3#AmazonS3",
       "version": "2006-03-01",

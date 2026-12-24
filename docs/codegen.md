@@ -35,7 +35,11 @@ service shape, version, protocol, SHA-256 digest and enabled operations.
 The input format is the [Smithy 2.0 JSON AST](https://smithy.io/2.0/spec/json-ast.html).
 The generator validates the service identity, signing name and endpoint
 prefix, resolves selected operations and their structures, and emits one
-source file per operation in the service's namespace. The sorted operation list
+source file per operation in the service's namespace. It follows resource
+references from the service, including nested resources and lifecycle
+operations. Lambda binds `Invoke` and `ListFunctions` through its Function
+resource. The generator resolves pagination attributes individually, so
+`ListFunctions` inherits its marker names and page size from the service. The sorted operation list
 also produces the [service and layer](../codegen/client.blood) in `generated/client.blood`.
 
 The generator also emits [test-only replay cases](../aws/runtime/generated)
@@ -51,14 +55,20 @@ A missing operation fixture fails verification.
 | --- | --- | --- |
 | [AWS JSON 1.0](../codegen/dynamodb_core.blood) | [All ten supported DynamoDB operations](../aws/dynamodb/generated) | Ordered structures, JSON readers and writers, batch and transaction limits, pagination checks and [BatchGetItem](../codegen/dynamodb.blood) |
 | [REST XML](../codegen/s3.blood) | [All 15 supported S3 operations](../aws/s3/generated) | Labels, queries, headers, payloads, XML fields, expected status and [original object API bindings](../codegen/s3_core.blood) |
+| [EC2 Query](../codegen/ec2_query.blood) | [DescribeInstances, RunInstances and TerminateInstances](../aws/ec2/generated) | Numbered form fields, launch templates, network overrides, XML paths, pagination and token-aware retries |
+| [REST JSON](../codegen/rest_json.blood) | [Lambda Invoke and ListFunctions](../aws/lambda/generated) | URI labels, query parameters, header enums, raw byte payloads, JSON records and markers |
 | [AWS Query](../codegen/sts.blood) | [GetCallerIdentity](../aws/sts/generated/get_caller_identity.blood) | Empty input, action, API version and string result fields |
 
 Each operation exposes a reviewed subset of the model. A new optional field
-in a model update does not expand the public API automatically. The Query
-emitter supports one parameterless operation. EC2 and Lambda retain their
-handwritten codecs. The runtime owns endpoint routing, credential
-resolution, signing, transport, retry orchestration, nested DynamoDB values
-and actions, bounded XML parsing, range validation and transfers.
+in a model update does not expand the public API automatically. The
+[EC2 projection](../codegen/ec2.blood) maps a single count to both launch
+bounds and supplies exact XML paths to the [instance parser](../aws/ec2/client.blood).
+The model omits EC2 errors, so the generator preserves the reviewed codes
+and fails if a later model starts declaring them. The [Lambda projection](../codegen/lambda.blood)
+keeps function failures in successful invocation results and generates
+classifiers for modeled service failures. Shared Blood code handles endpoint
+routing, credentials, signing, transport, retries, nested DynamoDB values and
+actions, bounded XML parsing, range validation and transfers.
 
 ## Protocol compatibility
 
@@ -66,6 +76,9 @@ The [parity test](../aws/runtime/protocol_parity_tests.blood) records calls to
 all nine previously handwritten DynamoDB operations and five S3 operations.
 Its expectations were verified against the original clients at
 [`0530799`](https://github.com/hsyntax/blood-aws/commit/0530799de4098c6cb3e4f80daee863e9e162a6a6).
+The [EC2 and Lambda parity test](../aws/runtime/compute_parity_tests.blood)
+pins the five remaining operations against the handwritten
+[v0.2.0 clients](https://github.com/hsyntax/blood-aws/tree/v0.2.0/aws).
 Run `make parity` to compare the current clients with those fixed expectations
 and the independent [AWS SDK for Go v2 fixtures](../aws/interop). CI uses the
 committed fixtures and needs no historical Git checkout or Go toolchain.
@@ -76,6 +89,13 @@ and invalid success responses. For example, GetObject, PutObject and
 DeleteObject continue to omit the model's optional `x-id` hint to keep the
 same signed request targets. Query and Scan preserve empty-page behavior and
 binary cursors. TransactWriteItems leaves retries to the token-aware service.
+
+The [Go comparisons](../aws/runtime/compute_go_interop_tests.blood) allow
+EC2 form fields in different orders and equivalent space encodings. The
+v0.2.0 test checks exact bytes independently. Lambda retains two deliberate
+differences from Go for compatibility with existing signed requests. Blood
+includes the trailing slash on `ListFunctions` and sends `application/json`
+on `Invoke`. Go omits the slash and sends `application/octet-stream`.
 
 For another migration, run the same recording test on the handwritten revision
 before removing its bindings. Review any difference against the AWS SDK
@@ -108,7 +128,7 @@ independent of code generation.
 ## Update a model
 
 1. Choose a reviewed commit from [aws/api-models-aws](https://github.com/aws/api-models-aws).
-   Copy the three files from `models/<service>/service/<version>/<service>-<version>.json`
+   Copy each service model from `models/<service>/service/<version>/<service>-<version>.json`
    into `models/<service>.json` without reformatting. Review the license and notice.
 2. Update the shared revision and digests in the lockfile using
    `sha256sum models/*.json`. Review changed shapes and protocol traits.

@@ -34,3 +34,14 @@ test "modeled errors are deterministic and cannot shadow Other" {
         assert (try emit_errors(shapes, op, invalid)) is .Err(Invalid { .. })
     }
 }
+
+test "EC2 classifiers retain dotted wire names and flag newly modeled errors for review" {
+    let op = error_operation()
+    op.service = "ec2"
+    op.name = "DescribeInstances"
+    let shapes = std.json.Value.parse(r##"{"ns#Denied":{"traits":{"smithy.api#error":"client"}}}"##)?
+    let code = emit_errors(shapes, op, std.json.Value.parse("{}")?)?
+    assert code.contains("\"InvalidInstanceID.NotFound\" => .Some(.InvalidInstanceIDNotFound)")
+    let updated = std.json.Value.parse(r#"{"errors":[{"target":"ns#Denied"}]}"#)?
+    assert (try emit_errors(shapes, op, updated)) is .Err(Invalid { .. })
+}

@@ -36,21 +36,18 @@ priv fn validate_model(pin: Pin, source: str) -> std.json.Value fails { Invalid 
 
 priv fn operation(shapes: std.json.Value, pin: Pin, name: str) -> Operation fails { Invalid } {
     let id = "com.amazonaws.${pin.service}#$name"
-    let refs = field(field(shapes, pin.shape)?, "operations")?
-    let found = for i in 0..refs.len() {
-        let .Some(r) = refs.at_view(i) else { fail Invalid { detail: "invalid operation reference" } }
-        if string_field(r, "target")? == id { break true }
-    } else { false }
-    if !found { fail Invalid { detail: "$id absent from ${pin.shape}" } }
+    if !has_operation(shapes, pin.shape, id)? { fail Invalid { detail: "$id absent from ${pin.shape}" } }
     let shape = field(shapes, id)?
     if string_field(shape, "type")? != "operation" { fail Invalid { detail: "expected operation $id" } }
+    let defaults = field(field(shapes, pin.shape)?, "traits")?
     let op = Operation {
         name: name.clone(), input: string_field(field(shape, "input")?, "target")?,
         output: string_field(field(shape, "output")?, "target")?,
         method: "POST", uri: "/", service: pin.service.clone(),
         version: pin.version.clone(), protocol: pin.protocol.clone(),
+        pagination_defaults: field(defaults, "smithy.api#paginated") ?? std.json.Value.Null,
     }
-    if pin.protocol == "restXml" {
+    if pin.protocol == "restXml" || pin.protocol == "restJson1" {
         let binding = field(field(shape, "traits")?, "smithy.api#http")?
         op.method = string_field(binding, "method")?
         op.uri = string_field(binding, "uri")?
@@ -60,6 +57,8 @@ priv fn operation(shapes: std.json.Value, pin: Pin, name: str) -> Operation fail
 
 priv fn generate(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
     let body = match op.protocol {
+        "ec2Query" if op.service == "ec2" => emit_ec2(shapes, op)?,
+        "restJson1" if op.service == "lambda" => emit_lambda(shapes, op)?,
         "restXml" if op.service == "s3" => match op.name {
             "GetObject" | "PutObject" | "DeleteObject" | "DeleteObjects" | "ListObjectsV2" => emit_s3_core(shapes, op)?,
             _ => emit_s3(shapes, op)?,
@@ -78,14 +77,15 @@ priv fn generate(shapes: std.json.Value, op: Operation) -> str fails { Invalid }
 }
 
 priv fn run() needs { std.sys.Fs, std.sys.Env } fails { Invalid, std.sys.IoError, std.Malformed } {
+    let services: Vec<str> = ["dynamodb", "ec2", "lambda", "s3", "sts"]
     let args = std.os.args()
     let check = false
     let only = ""
     for arg in args {
         match arg {
             "--check" => check = true,
-            "dynamodb" | "s3" | "sts" if only.is_empty() => only = arg.clone(),
-            _ => fail Invalid { detail: "usage: codegen [--check] [dynamodb|s3|sts]" },
+            service if only.is_empty() && services.contains(service) => only = arg.clone(),
+            _ => fail Invalid { detail: "usage: codegen [--check] [dynamodb|ec2|lambda|s3|sts]" },
         }
     }
     let lock = std.json.decode<Lock>(std.sys.Fs.read_text("models/models.lock")?) ?? fail Invalid { detail: "invalid models.lock" }
@@ -94,7 +94,7 @@ priv fn run() needs { std.sys.Fs, std.sys.Env } fails { Invalid, std.sys.IoError
     let dirs: Vec<str> = [cases_dir.clone()]
     for pin in lock.models {
         if !only.is_empty() && only != pin.service { continue }
-        if pin.service != "dynamodb" && pin.service != "s3" && pin.service != "sts" {
+        if !services.contains(pin.service) {
             fail Invalid { detail: "unsupported service ${pin.service}" }
         }
         let dir = "aws/${pin.service}/generated"

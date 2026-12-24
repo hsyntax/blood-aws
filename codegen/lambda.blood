@@ -1,0 +1,104 @@
+namespace codegen
+
+// The operation names determine the public API. Lambda calls its Invoke
+// shapes InvocationRequest and InvocationResponse in the service model.
+priv fn lambda_invoke(shapes: std.json.Value, op: Operation, mut src: RestJsonSource) -> str fails { Invalid } {
+    if op.method != "POST" { fail Invalid { detail: "unexpected Invoke method" } }
+    let path = json_path(op.uri, "FunctionName")?
+    src.headers.push("    let headers: Vec<aws.Header> = [aws.Header { name: \"content-type\", value: \"application/json\" }]\n")
+    for m in projected_members(shapes, op.input, "FunctionName Payload Qualifier InvocationType LogType")? {
+        let key = snake(m.name)
+        match m.name {
+            "FunctionName" => {
+                let _ = json_binding(shapes, m, "string", "httpLabel")?
+                src.input.push("    pub $key: str\n")
+                src.prepare.push("    let label = input.$key\n")
+                src.prepare.push(r##"    if label.is_empty() || label.contains("/") || label == "." || label == ".." {
+        fail aws.Error.Config { detail: "invalid Lambda function name" }
+    }
+"##)
+            },
+            "Payload" => {
+                let _ = json_binding(shapes, m, "blob", "httpPayload")?
+                src.input.push("    pub $key: Vec<u8> = []\n")
+                src.body = "headers, body: input.$key.clone(), "
+            },
+            "Qualifier" => json_query(shapes, m, "string", "Lambda", mut src)?,
+            "InvocationType" => json_enum_header(shapes, m, "RequestResponse Event DryRun", "RequestResponse", mut src)?,
+            "LogType" => json_enum_header(shapes, m, "None Tail", "", mut src)?,
+            _ => fail Invalid { detail: "unexpected Invoke input $key" },
+        }
+    }
+    for m in projected_members(shapes, op.output, "StatusCode Payload FunctionError ExecutedVersion LogResult")? {
+        let key = snake(m.name)
+        match m.name {
+            "StatusCode" => {
+                let _ = json_binding(shapes, m, "integer", "httpResponseCode")?
+                src.output.push("    pub $key: u16\n")
+                src.values.push("        $key: resp.status,\n")
+            },
+            "Payload" => {
+                let _ = json_binding(shapes, m, "blob", "httpPayload")?
+                src.output.push("    pub $key: Vec<u8>\n")
+                src.values.push("        $key: resp.body,\n")
+            },
+            _ => json_response_header(shapes, m, mut src)?,
+        }
+    }
+    // The model specifies 200 but asynchronous and dry-run calls use
+    // other 2xx codes. Function errors remain part of the typed result.
+    src.decode.push("    if resp.status < 200 || resp.status >= 300 { fail service_error(resp) }\n")
+    path
+}
+
+priv fn lambda_list(shapes: std.json.Value, op: Operation, status: u64, mut src: RestJsonSource) -> str fails { Invalid } {
+    if op.method != "GET" { fail Invalid { detail: "unexpected ListFunctions method" } }
+    let path = json_path(op.uri, "")?
+    // Preserve the trailing slash on the v0.2.0 signed ListFunctions URI.
+    if !path.ends_with("/") { path.push("/") }
+    for m in projected_members(shapes, op.input, "Marker MaxItems")? {
+        let kind = if m.name == "MaxItems" { "integer" } else { "string" }
+        json_query(shapes, m, kind, "Lambda", mut src)?
+    }
+    src.decode.push("    if resp.status != $status { fail service_error(resp) }\n")
+    src.decode.push("    let doc = std.json.Value.parse_bytes(resp.body.view_of()) ?? fail aws.Error.InvalidResponse { detail: \"invalid Lambda JSON\" }\n")
+    for m in projected_members(shapes, op.output, "Functions NextMarker")? {
+        if m.name == "Functions" {
+            json_record_list(shapes, m, "Function", "FunctionName FunctionArn Version Runtime",
+                ["FunctionName", "FunctionArn"], ["Runtime"], "Lambda", mut src)?
+        } else {
+            let _ = json_binding(shapes, m, "string", "")?
+            let key = snake(m.name)
+            let wire = json_key(m)?
+            src.output.push("    pub $key: Option<str> = .None\n")
+            src.decode.push("    let $key = field(doc, \"$wire\")?\n")
+            src.decode.push("    if $key == .Some(\"\") { $key = .None }\n")
+            src.decode.push("    if $key.is_some() && $key == input.marker { fail aws.Error.InvalidResponse { detail: \"repeated Lambda marker\" } }\n")
+            src.values.push("        $key,\n")
+        }
+    }
+    path
+}
+
+priv fn emit_lambda(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
+    let name = op.name
+    let shape = field(shapes, "com.amazonaws.lambda#$name")?
+    let http = field(field(shape, "traits")?, "smithy.api#http")?
+    let status = field(http, "code")?.as_u64() ?? fail Invalid { detail: "missing Lambda success code" }
+    if status < 200 || status >= 300 { fail Invalid { detail: "invalid Lambda success code" } }
+    let src = RestJsonSource {}
+    let path = match name {
+        "Invoke" => lambda_invoke(shapes, op, mut src)?,
+        "ListFunctions" => lambda_list(shapes, op, status, mut src)?,
+        _ => fail Invalid { detail: "unsupported Lambda operation $name" },
+    }
+    let code = "${src.extra}@derive(Eq)\npub struct ${name}Input {\n${src.input}}\n\n"
+    if name == "Invoke" { code.push("/// A successful HTTP exchange can still carry a function failure. Inspect function_error.\n") }
+    code.push("@derive(Eq)\npub struct ${name}Output {\n${src.output}}\n\n")
+    code.push("priv fn op_${snake(name)}(input: ${name}Input) -> ${name}Output needs { aws.Transport } fails { aws.Error } {\n")
+    code.push("    let query: Vec<aws.Header> = []\n${src.prepare}${src.headers}")
+    code.push("    let resp = aws.Transport.send(aws.Request {\n        service_name: \"lambda\", method: \"${op.method}\", path: \"$path\",\n")
+    code.push("        query, ${src.body}retryable: input.replay_policy().allows_retry(),\n    })?\n")
+    code.push("${src.decode}    ${name}Output {\n${src.values}    }\n}\n")
+    code
+}

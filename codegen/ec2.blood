@@ -1,0 +1,199 @@
+namespace codegen
+
+priv struct Ec2Request {
+    extra: str = ""
+    fields: str
+    params: str
+}
+
+// The public projection requires named filters and a launch template. The
+// two network-interface aliases keep the flattened v0.2 API stable.
+priv fn ec2_fields(bindings: Vec<Ec2Binding>) -> str fails { Invalid } {
+    let fields = ""
+    for b in bindings {
+        let name = match b.name {
+            "Groups" => "security_group_ids",
+            "AssociatePublicIpAddress" => "associate_public_ip",
+            _ => snake(b.name),
+        }
+        let ty = match b.kind {
+            "string" => "str",
+            "boolean" => "bool",
+            "integer" => "u64",
+            "list:string" => "Vec<str>",
+            "list:structure" if b.name == "Filters" => "Vec<Filter>",
+            _ => fail Invalid { detail: "unhandled EC2 input field $name" },
+        }
+        let declaration = if b.required || b.name == "Name" || b.name == "Values" || b.name == "LaunchTemplateId" {
+            ty.clone()
+        } else if b.kind.starts_with("list:") { "$ty = []" }
+        else { "Option<$ty> = .None" }
+        if b.name == "DeleteOnTermination" {
+            fields.push("    /// Whether EC2 deletes the primary network interface on instance termination.\n")
+        }
+        fields.push("    pub $name: $declaration\n")
+    }
+    fields
+}
+
+priv fn ec2_describe(shapes: std.json.Value, op: Operation) -> Ec2Request fails { Invalid } {
+    let fields = projected_members(shapes, op.input, "Filters InstanceIds NextToken MaxResults")?
+    let filters = ec2_binding(shapes, fields[0], "list:structure", false)?
+    let ids = ec2_binding(shapes, fields[1], "list:string", false)?
+    let token = ec2_binding(shapes, fields[2], "string", false)?
+    let limit = ec2_binding(shapes, fields[3], "integer", false)?
+    let nested = projected_members(shapes, filters.target, "Name Values")?
+    let name = ec2_binding(shapes, nested[0], "string", false)?
+    let values = ec2_binding(shapes, nested[1], "list:string", false)?
+    let code = r##"    let params = ""
+    numbered(mut params, "@ids", input.instance_ids)?
+    for i in 0..input.filters.len() {
+        let f = input.filters[i]
+        if f.values.is_empty() { fail aws.Error.Config { detail: "missing EC2 filter values" } }
+        param(mut params, "@filters.${i + 1}.@name", f.name)?
+        numbered(mut params, "@filters.${i + 1}.@values", f.values)?
+    }
+    if input.max_results is .Some(n) {
+        if n < 5 || n > 1000 || !input.instance_ids.is_empty() { fail aws.Error.Config { detail: "invalid EC2 MaxResults" } }
+        param(mut params, "@limit", "$n")?
+    }
+    if input.next_token is .Some(t) { param(mut params, "@token", t)? }
+"##
+    let filter_fields = ec2_fields([name.clone(), values.clone()])?
+    Ec2Request {
+        extra: "@derive(Eq)\npub struct Filter {\n${filter_fields}}\n\n",
+        fields: ec2_fields([filters.clone(), ids.clone(), token.clone(), limit.clone()])?,
+        params: code.replace("@ids", ids.query).replace("@filters", filters.query)
+            .replace("@name", name.query).replace("@values", values.query)
+            .replace("@limit", limit.query).replace("@token", token.query),
+    }
+}
+
+// A launch uses the SDK's flattened launch-template projection. Equal counts
+// request an exact size. Optional network overrides all apply to device zero.
+priv fn ec2_run(shapes: std.json.Value, op: Operation) -> Ec2Request fails { Invalid } {
+    let fields = projected_members(shapes, op.input, "MinCount MaxCount LaunchTemplate ClientToken NetworkInterfaces")?
+    let minimum = ec2_binding(shapes, fields[0], "integer", true)?
+    let maximum = ec2_binding(shapes, fields[1], "integer", true)?
+    let template = ec2_binding(shapes, fields[2], "structure", false)?
+    let token = ec2_binding(shapes, fields[3], "string", false)?
+    if fields[3].traits.get_view("smithy.api#idempotencyToken").is_none() {
+        fail Invalid { detail: "RunInstances lost ClientToken idempotency" }
+    }
+    let interfaces = ec2_binding(shapes, fields[4], "list:structure", false)?
+    let launch = projected_members(shapes, template.target, "LaunchTemplateId Version")?
+    let id = ec2_binding(shapes, launch[0], "string", false)?
+    let version = ec2_binding(shapes, launch[1], "string", false)?
+    let network = projected_members(shapes, interfaces.target, "DeviceIndex SubnetId AssociatePublicIpAddress Groups DeleteOnTermination")?
+    let device = ec2_binding(shapes, network[0], "integer", false)?
+    let subnet = ec2_binding(shapes, network[1], "string", false)?
+    let public_ip = ec2_binding(shapes, network[2], "boolean", false)?
+    let groups = ec2_binding(shapes, network[3], "list:string", false)?
+    let delete_on_termination = ec2_binding(shapes, network[4], "boolean", false)?
+    let code = r##"    if input.count == 0 { fail aws.Error.Config { detail: "empty launch count" } }
+    let params = "&@min=${input.count}&@max=${input.count}"
+    param(mut params, "@template.@id", input.launch_template_id)?
+    if input.version is .Some(v) { param(mut params, "@template.@version", v)? }
+    if input.client_token is .Some(t) { param(mut params, "@token", t)? }
+    if input.subnet_id.is_some() || input.associate_public_ip.is_some()
+            || input.delete_on_termination.is_some() || !input.security_group_ids.is_empty() {
+        params.push("&@interface.1.@device=0")
+        if input.subnet_id is .Some(s) { param(mut params, "@interface.1.@subnet", s)? }
+        if input.associate_public_ip is .Some(flag) { params.push("&@interface.1.@ip=$flag") }
+        if input.delete_on_termination is .Some(flag) { params.push("&@interface.1.@delete=$flag") }
+        numbered(mut params, "@interface.1.@groups", input.security_group_ids)?
+    }
+"##
+    let declarations = ec2_fields([id.clone(), version.clone(), subnet.clone(), groups.clone(), public_ip.clone(), delete_on_termination.clone(), token.clone()])?
+    declarations.push("    pub count: u64 = 1\n")
+    Ec2Request {
+        fields: declarations,
+        params: code.replace("@min", minimum.query).replace("@max", maximum.query)
+            .replace("@template", template.query).replace("@id", id.query).replace("@version", version.query)
+            .replace("@token", token.query).replace("@interface", interfaces.query)
+            .replace("@device", device.query).replace("@subnet", subnet.query)
+            .replace("@ip", public_ip.query).replace("@delete", delete_on_termination.query).replace("@groups", groups.query),
+    }
+}
+
+priv fn ec2_terminate(shapes: std.json.Value, op: Operation) -> Ec2Request fails { Invalid } {
+    let fields = projected_members(shapes, op.input, "InstanceIds")?
+    let ids = ec2_binding(shapes, fields[0], "list:string", true)?
+    Ec2Request {
+        fields: ec2_fields([ids.clone()])?,
+        params: "    if input.instance_ids.is_empty() { fail aws.Error.Config { detail: \"missing EC2 instance ids\" } }\n    let params = \"\"\n    numbered(mut params, \"${ids.query}\", input.instance_ids)?\n",
+    }
+}
+
+// DescribeInstances adds a reservation wrapper. TerminateInstances returns
+// state changes, so map CurrentState.Name instead of the previous state.
+priv fn ec2_paths(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
+    let root = "${op.name}Response"
+    let prefix = root.clone()
+    let container = op.output.clone()
+    let paths = "    let page = parse_ec2(raw, InstancePaths {\n        root: \"$root\",\n"
+    if op.name == "DescribeInstances" {
+        let result = projected_members(shapes, container, "Reservations NextToken")?
+        let reservations = ec2_binding(shapes, result[0], "list:structure", false)?
+        let token = ec2_binding(shapes, result[1], "string", false)?
+        container = reservations.target.clone()
+        prefix.push("/${reservations.xml}")
+        paths.push("        next_token: \"$root/${token.xml}\",\n")
+    }
+    let termination = op.name == "TerminateInstances"
+    let list_name = if termination { "TerminatingInstances" } else { "Instances" }
+    let lists = projected_members(shapes, container, list_name)?
+    let rows = ec2_binding(shapes, lists[0], "list:structure", false)?
+    let item = "$prefix/${rows.xml}"
+    paths.push("        item: \"$item\",\n")
+    let members = if termination { "InstanceId CurrentState" }
+        else { "InstanceId State ClientToken LaunchTime InstanceType SubnetId" }
+    for m in projected_members(shapes, rows.target, members)? {
+        let kind = match m.name {
+            "State" | "CurrentState" => "structure",
+            "InstanceType" => "enum",
+            "LaunchTime" => "timestamp",
+            _ => "string",
+        }
+        let member = ec2_binding(shapes, m, kind, false)?
+        if kind == "structure" {
+            let state = projected_members(shapes, member.target, "Name")?
+            let name = ec2_binding(shapes, state[0], "enum", false)?
+            paths.push("        state: \"$item/${member.xml}/${name.xml}\",\n")
+        } else {
+            paths.push("        ${snake(m.name)}: \"$item/${member.xml}\",\n")
+        }
+    }
+    paths.push("    })?\n")
+    paths
+}
+
+priv fn emit_ec2(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
+    let name = op.name
+    let request = match name {
+        "DescribeInstances" => ec2_describe(shapes, op)?,
+        "RunInstances" => ec2_run(shapes, op)?,
+        "TerminateInstances" => ec2_terminate(shapes, op)?,
+        _ => fail Invalid { detail: "unsupported EC2 operation $name" },
+    }
+    let src = "${request.extra}@derive(Eq)\npub struct ${name}Input {\n${request.fields}}\n\n"
+    src.push("@derive(Eq)\npub struct ${name}Output {\n    pub instances: Vec<Instance> = []\n")
+    if name == "DescribeInstances" { src.push("    pub next_token: Option<str> = .None\n") }
+    src.push("}\n\npriv fn op_${snake(name)}(input: ${name}Input) -> ${name}Output needs { aws.Transport } fails { aws.Error } {\n")
+    src.push(request.params)
+    src.push(ec2_send(op)?)
+    src.push(ec2_paths(shapes, op)?)
+    if name == "RunInstances" {
+        src.push("    if page.instances.len() != input.count { fail aws.Error.InvalidResponse { detail: \"unexpected EC2 launch count\" } }\n")
+    }
+    if name == "DescribeInstances" {
+        src.push(r##"    let next: Option<str> = if page.next.is_empty() { .None } else { .Some(page.next.clone()) }
+    if next.is_some() && next == input.next_token { fail aws.Error.InvalidResponse { detail: "repeated EC2 page token" } }
+    DescribeInstancesOutput { instances: page.instances, next_token: next }
+"##)
+    } else {
+        src.push("    ${name}Output { instances: page.instances }\n")
+    }
+    src.push("}\n")
+    src
+}

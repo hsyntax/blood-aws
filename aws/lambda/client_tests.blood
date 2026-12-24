@@ -27,3 +27,18 @@ test "ListFunctions pagination and REST JSON service errors" {
         assert (try Client.list_functions(ListFunctionsInput {})) is .Err(aws.Error.InvalidResponse { .. })
     }
 }
+
+test "Lambda validates labels and page sizes before sending and accepts an unknown runtime" {
+    let page = r#"{"Functions":[{"FunctionName":"fn","FunctionArn":"arn:fn","Runtime":"future","Version":null}],"NextMarker":""}"#
+    provide { aws.mock.Backend([aws.mock.text(200, page)]), Live() } {
+        for name in ["", ".", "..", "a/b"] {
+            assert (try Client.invoke(InvokeInput { function_name: name.clone() })) is .Err(aws.Error.Config { .. })
+        }
+        for size in [0u64, 10001] {
+            assert (try Client.list_functions(ListFunctionsInput { max_items: .Some(size) })) is .Err(aws.Error.Config { .. })
+        }
+        let out = Client.list_functions(ListFunctionsInput { max_items: .Some(10000) })?
+        assert out.functions[0].runtime == .Some("future") && out.functions[0].version.is_none()
+        assert out.next_marker.is_none() && aws.mock.Recorder.requests().len() == 1
+    }
+}

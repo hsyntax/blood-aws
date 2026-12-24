@@ -1,0 +1,73 @@
+namespace codegen
+
+// EC2 Query uses separate names for URL-encoded requests and XML responses.
+// A list has a numbered request prefix but a wrapped XML path to its rows.
+priv struct Ec2Binding {
+    name: str
+    kind: str
+    required: bool
+    query: str
+    xml: str
+    target: str
+}
+
+priv fn ec2_wire(traits: std.json.Value, key: str, fallback: str) -> str fails { Invalid } {
+    let name = if traits.get_view(key).is_some() { string_field(traits, key)? } else { fallback.clone() }
+    if !valid_name(name) { fail Invalid { detail: "unsupported EC2 wire name for $key" } }
+    name
+}
+
+priv fn ec2_capitalize(name: str) -> str fails { Invalid } {
+    let first = name.byte(0)
+    if first < 'a' || first > 'z' { return name.clone() }
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_byte(first - 32u8)
+    bytes.push_str(name[1..name.len()].clone())
+    bytes.to_str() ?? fail Invalid { detail: "invalid EC2 name" }
+}
+
+// The selected member must have the expected scalar kind, structure or
+// list element kind. Do not silently switch XML representations on update.
+priv fn ec2_binding(shapes: std.json.Value, m: Member, kind: str, required: bool) -> Ec2Binding fails { Invalid } {
+    if m.required != required || m.traits.get_view("smithy.api#xmlFlattened").is_some() ||
+        m.traits.get_view("smithy.api#xmlAttribute").is_some() {
+        fail Invalid { detail: "unsupported EC2 traits on ${m.name}" }
+    }
+    let xml = ec2_wire(m.traits, "smithy.api#xmlName", m.name)?
+    let query = ec2_wire(m.traits, "aws.protocols#ec2QueryName", ec2_capitalize(xml)?)?
+    let target = m.target.clone()
+    let shape = field(shapes, target)?
+    let actual = string_field(shape, "type")?
+    if actual == "list" {
+        let item = field(shape, "member")?
+        let traits = field(item, "traits") ?? std.json.Value.Null
+        let tag = ec2_wire(traits, "smithy.api#xmlName", "item")?
+        xml.push("/$tag")
+        target = string_field(item, "target")?
+        actual = "list:${string_field(field(shapes, target)?, "type")?}"
+    }
+    if actual != kind { fail Invalid { detail: "unexpected EC2 kind $actual for ${m.name}, expected $kind" } }
+    Ec2Binding { name: m.name.clone(), kind: actual, required, query, xml, target }
+}
+
+// Smithy's EC2 Query protocol defines POST and the action response envelope.
+// The action and version are part of the signed form, never the URI.
+priv fn ec2_send(op: Operation) -> str fails { Invalid } {
+    if !valid_name(op.name) || op.method != "POST" || op.uri != "/" || op.version.len() != 10 {
+        fail Invalid { detail: "invalid EC2 operation or version" }
+    }
+    for i in 0..op.version.len() {
+        let b = op.version.byte(i)
+        if i == 4 || i == 7 {
+            if b != '-' { fail Invalid { detail: "invalid EC2 version" } }
+        } else if b < '0' || b > '9' { fail Invalid { detail: "invalid EC2 version" } }
+    }
+    let code = r##"    let reply = aws.Transport.send(aws.Request {
+        service_name: "ec2", method: "POST", retryable: input.replay_policy().allows_retry(),
+        headers: [aws.Header { name: "content-type", value: "application/x-www-form-urlencoded" }],
+        body: std.bytes.of_str("Action=@action&Version=@version$params"),
+    })?
+    let raw = query_body(reply, "@action")?
+"##
+    code.replace("@action", op.name).replace("@version", op.version)
+}

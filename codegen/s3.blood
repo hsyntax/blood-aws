@@ -53,47 +53,12 @@ priv fn s3_projection(name: str) -> RestProjection fails { Invalid } {
     }
 }
 
-priv fn s3_select(shapes: std.json.Value, id: str, names: str) -> Vec<Member> fails { Invalid } {
-    let fields = members(shapes, id)?
-    let wanted = names.split(" ")
-    let selected: Vec<Member> = []
-    for name in wanted {
-        let found = for m in fields {
-            if m.name == name { selected.push(m.clone()); break true }
-        } else { false }
-        if !found { fail Invalid { detail: "missing S3 member $id.$name" } }
-    }
-    for m in fields {
-        if m.required && !wanted.contains(m.name) {
-            fail Invalid { detail: "unhandled required S3 member $id.${m.name}" }
-        }
-    }
-    selected
-}
-
 priv fn s3_kind(shapes: std.json.Value, m: Member) -> str fails { Invalid } {
     string_field(field(shapes, m.target)?, "type")?
 }
 
 priv fn s3_field(m: Member) -> str {
     if m.name == "ETag" { "etag" } else { snake(m.name) }
-}
-
-// S3 currently uses only ASCII identifiers for these bindings. Reject
-// unsupported names before interpolating them into generated Blood source.
-priv fn rest_wire_name(name: str) -> str fails { Invalid } {
-    if name.is_empty() { fail Invalid { detail: "empty S3 wire name" } }
-    for i in 0..name.len() {
-        let b = name.byte(i)
-        if !upper(b) && !(b >= 'a' && b <= 'z') && !(b >= '0' && b <= '9') && b != '-' {
-            fail Invalid { detail: "unsupported character in S3 binding $name" }
-        }
-    }
-    name.clone()
-}
-
-priv fn rest_binding(traits: std.json.Value, key: str) -> str fails { Invalid } {
-    rest_wire_name(string_field(traits, "smithy.api#$key")?)?
 }
 
 priv fn s3_tag(m: Member) -> str fails { Invalid } {
@@ -139,14 +104,14 @@ priv fn emit_rest_input(shapes: std.json.Value, m: Member, mut src: RestSource) 
     if payload {
         if m.name == "Body" { src.payload = "body: input.body.clone(), " }
         else if m.name == "MultipartUpload" {
-            let parts = s3_select(shapes, m.target, "Parts")?
+            let parts = projected_members(shapes, m.target, "Parts")?
             let part = s3_tag(parts[0])?
             let root = s3_tag(m)?
             if parts[0].traits.get_view("smithy.api#xmlFlattened").is_none() {
                 fail Invalid { detail: "expected flattened S3 completion parts" }
             }
             let target = string_field(field(field(shapes, parts[0].target)?, "member")?, "target")?
-            for item in s3_select(shapes, target, "PartNumber ETag")? {
+            for item in projected_members(shapes, target, "PartNumber ETag")? {
                 let expected = if item.name == "PartNumber" { "integer" } else { "string" }
                 if s3_kind(shapes, item)? != expected || s3_tag(item)? != item.name {
                     fail Invalid { detail: "unsupported XML binding for completed part ${item.name}" }
@@ -211,7 +176,7 @@ priv fn emit_rest_list(shapes: std.json.Value, m: Member, mut src: RestSource) f
     let tag = s3_tag(m)?
     let values = ""
     src.extra.push("@derive(Eq)\npub struct $ty {\n")
-    for field in s3_select(shapes, id, projection)? {
+    for field in projected_members(shapes, id, projection)? {
         emit_rest_xml_scalar(shapes, field, "row", mut src.extra, mut values, "            ")?
     }
     src.extra.push("}\n\n")
@@ -243,7 +208,7 @@ priv fn emit_rest_output(shapes: std.json.Value, m: Member, part: bool, mut src:
         src.values.push("        $name: rest_metadata(resp.headers, \"$prefix\")?,\n")
     } else if kind == "structure" && m.traits.get_view("smithy.api#httpPayload").is_some() {
         src.root = s3_tag(m)?
-        for field in s3_select(shapes, m.target, "ETag LastModified")? {
+        for field in projected_members(shapes, m.target, "ETag LastModified")? {
             emit_rest_xml_scalar(shapes, field, "doc.values", mut src.output, mut src.values, "        ")?
         }
     } else if kind == "list" {
@@ -295,10 +260,10 @@ priv fn emit_s3(shapes: std.json.Value, op: Operation) -> str fails { Invalid } 
     let src = RestSource {}
     let shape = field(shapes, "com.amazonaws.s3#$name")?
     let (method, path, status) = rest_target(shapes, op, false, mut src)?
-    for m in s3_select(shapes, op.input, projection.inputs)? { emit_rest_input(shapes, m, mut src)? }
+    for m in projected_members(shapes, op.input, projection.inputs)? { emit_rest_input(shapes, m, mut src)? }
     let traits = field(field(shapes, op.output)?, "traits")?
     if traits.get_view("smithy.api#xmlName").is_some() { src.root = rest_binding(traits, "xmlName")? }
-    for m in s3_select(shapes, op.output, projection.outputs)? { emit_rest_output(shapes, m, name == "UploadPart", mut src)? }
+    for m in projected_members(shapes, op.output, projection.outputs)? { emit_rest_output(shapes, m, name == "UploadPart", mut src)? }
     if src.root.is_empty() && (src.has_xml_scalars || !src.records.is_empty()) {
         fail Invalid { detail: "missing S3 XML root on $name" }
     }
