@@ -15,7 +15,7 @@
   <a href="docs/architecture.md">Architecture</a>
 </p>
 
-**v0.3.0-beta.1** supports 79 operations across eight services. It adds
+**v0.3.0** supports 79 operations across eight services. It adds
 [STS role operations](docs/services/sts.md#temporary-credentials),
 [37 Lambda reads](docs/services/lambda.md#read-function-settings-and-tags),
 [EC2 security groups](docs/services/ec2.md), [Secrets Manager](docs/services/secretsmanager.md),
@@ -23,11 +23,9 @@
 Use the same typed calls with libcurl, pure Blood or a scripted mock. Install only the
 service clients and backend your application needs.
 
-**This is a prerelease.** Use curl for live requests. We verified 68 of 79 operations
+Use curl for live requests. We verified 68 of 79 operations
 against AWS in `us-west-1`. See the [live results and limits](docs/conformance.md#live-coverage)
 and [migration guide](docs/client-api.md#upgrading-from-v020) before upgrading.
-The [stable release](https://github.com/hsyntax/blood-aws/releases/tag/v0.2.0)
-remains v0.2.0.
 
 ## Quickstart
 
@@ -76,7 +74,7 @@ Install libcurl development headers with AWS SigV4 support on the build machine.
 Run these commands beside your application's `package.blood`.
 
 ```sh
-sdk=github:hsyntax/blood-aws@v0.3.0-beta.1
+sdk=github:hsyntax/blood-aws@v0.3.0
 blood pkg add "$sdk" --name aws --path aws/core
 blood pkg add "$sdk" --path aws/lambda
 blood pkg add "$sdk" --name aws.runtime --path aws/runtime --caps Env,Clock,Random,Scheduler
@@ -147,8 +145,7 @@ original wire contract and AWS SDK for Go fixtures.
 Use the [AWS conformance scenarios](docs/conformance.md) to check selected
 operations against real AWS and compare inventory with the Go SDK.
 Run `make install-test` to exercise fresh consumers of the checkout or
-`make install-release-test` to check the stable Git tag. Use
-`make install-beta-test` to check the published beta tag.
+`make install-release-test` to check the published v0.3.0 tag.
 
 [Verification and live tests](docs/verification.md) · [Benchmark chart and methodology](docs/benchmarks.md)
 

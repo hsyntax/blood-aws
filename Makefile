@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := test
-.PHONY: conformance-build conformance-check integration-build generator generate check-generated test parity models properties check build verify interop loopback install-test install-release-test install-beta-test bench
+.PHONY: conformance-build conformance-check integration-build generator generate check-generated test parity models properties check build verify interop loopback install-test install-release-test install-v0.2.0-test bench
 
 generator:
 	mkdir -p target
@@ -57,8 +57,8 @@ loopback: build
 install-release-test:
 	sh tests/install.sh --release
 
-install-beta-test:
-	sh tests/install.sh --beta
+install-v0.2.0-test:
+	sh tests/install.sh --v0.2.0
 
 bench: build
 	python3 tests/loopback.py --bench 500 --rounds 5

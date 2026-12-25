@@ -56,7 +56,7 @@ can export temporary credentials from an AWS CLI profile.
 
 ## Refreshing STS roles
 
-[Install the optional `aws.roles` package](installation.md) from the beta tag.
+[Install the optional `aws.roles` package](installation.md) from the v0.3.0 tag.
 Choose a source explicitly for each role. Bind `sts.Live()` to the **base**
 transport first. The inner transport then resolves the new session without
 calling itself. Bind application clients inside that inner scope.
