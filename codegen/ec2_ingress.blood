@@ -1,0 +1,191 @@
+namespace codegen
+
+// EC2 accepts both a single top-level IPv4 rule and numbered permission
+// lists. Project one representation per action to prevent mixing them.
+priv fn ec2_ingress(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
+    let name = op.name
+    let read = name == "DescribeSecurityGroups"
+    let request = if read { ec2_group_request(shapes, op)? }
+        else if name == "RevokeSecurityGroupIngress" { ec2_revoke_request(shapes, op)? }
+        else { ec2_permission_request(shapes, op)? }
+    let code = "@derive(Eq)\npub struct ${name}Input {\n${request.fields}}\n\n"
+    code.push(if read { "@derive(Eq)\n" } else { "@derive(Copy, Eq)\n" })
+    code.push("pub struct ${name}Output {\n")
+    if read { code.push("    pub security_groups: Vec<SecurityGroup>\n    pub next_token: Option<str> = .None\n") }
+    code.push("}\n\npriv fn op_${snake(name)}(input: ${name}Input) -> ${name}Output needs { aws.Transport } fails { aws.Error } {\n")
+    code.push(request.params)
+    code.push(ec2_send(op)?)
+    code.push("    defer doc.clear()\n    let root = response_root(doc, \"${name}Response\")?\n")
+    if read {
+        code.push(ec2_group_response(shapes, op)?)
+    } else {
+        let revoke = name == "RevokeSecurityGroupIngress"
+        let fields = ec2_bound_fields(shapes, op.output, if revoke { "Return UnknownIpPermissions" } else { "Return" })?
+        code.push("    if doc.required_text(root, \"${fields[0].xml}\")? != \"true\" { fail aws.Error.InvalidResponse { detail: \"EC2 did not confirm $name\" } }\n")
+        if revoke {
+            let unknown = fields[1]
+            code.push("    if !checked_rows(doc, root, \"${unknown.xml}\", \"${unknown.item}\", false)?.is_empty() {\n")
+            code.push("        fail aws.Error.InvalidResponse { detail: \"EC2 reported unmatched ingress permissions\" }\n    }\n")
+        }
+        code.push("    ${name}Output {}\n")
+    }
+    code.push("}\n")
+    code
+}
+
+priv fn ec2_group_request(shapes: std.json.Value, op: Operation) -> Ec2Request fails { Invalid } {
+    let fields = ec2_bound_fields(shapes, op.input, "GroupIds NextToken")?
+    let body = r##"    if input.group_ids.is_empty() { fail aws.Error.Config { detail: "missing EC2 group ids" } }
+    let params = ""
+    numbered(mut params, "@ids", input.group_ids)?
+    if input.next_token is .Some(token) { param(mut params, "@token", token)? }
+"##
+    Ec2Request {
+        fields: "    pub group_ids: Vec<str>\n    pub next_token: Option<str> = .None\n",
+        params: body.replace("@ids", fields[0].query).replace("@token", fields[1].query),
+    }
+}
+
+priv fn ec2_revoke_request(shapes: std.json.Value, op: Operation) -> Ec2Request fails { Invalid } {
+    let fields = ec2_bound_fields(shapes, op.input, "GroupId IpProtocol FromPort ToPort CidrIp")?
+    let body = r##"    check_ports(input.ip_protocol, input.from_port, input.to_port)?
+    check_cidr(input.cidr_ip, false)?
+    let params = ""
+    param(mut params, "@group", input.group_id)?
+    param(mut params, "@protocol", input.ip_protocol)?
+    param(mut params, "@from", "${input.from_port}")?
+    param(mut params, "@to", "${input.to_port}")?
+    param(mut params, "@cidr", input.cidr_ip)?
+"##
+    Ec2Request {
+        fields: "    pub group_id: str\n    pub ip_protocol: str\n    pub from_port: u16\n    pub to_port: u16\n    pub cidr_ip: str\n",
+        params: body.replace("@group", fields[0].query).replace("@protocol", fields[1].query)
+            .replace("@from", fields[2].query).replace("@to", fields[3].query).replace("@cidr", fields[4].query),
+    }
+}
+
+priv fn permission_fields(shapes: std.json.Value, owner: str) -> Vec<Ec2Binding> fails { Invalid } {
+    let names = "IpProtocol FromPort ToPort IpRanges Ipv6Ranges UserIdGroupPairs PrefixListIds"
+    let fields = ec2_bound_fields(shapes, owner, names)?
+    if members(shapes, owner)?.len() != fields.len() {
+        fail Invalid { detail: "review new EC2 ingress permission fields" }
+    }
+    fields
+}
+
+priv fn permission_source(shapes: std.json.Value, collection: Ec2Binding) -> (str, Ec2Binding, Ec2Binding) fails { Invalid } {
+    let (name, key) = match collection.name {
+        "IpRanges" => ("IpRange", "CidrIp"),
+        "Ipv6Ranges" => ("Ipv6Range", "CidrIpv6"),
+        "UserIdGroupPairs" => ("UserIdGroupPair", "GroupId"),
+        "PrefixListIds" => ("PrefixListId", "PrefixListId"),
+        _ => fail Invalid { detail: "unknown EC2 ingress source" },
+    }
+    let fields = ec2_bound_fields(shapes, collection.target, "$key Description")?
+    (name, fields[0].clone(), fields[1].clone())
+}
+
+priv fn ec2_permission_request(shapes: std.json.Value, op: Operation) -> Ec2Request fails { Invalid } {
+    let fields = ec2_bound_fields(shapes, op.input, "GroupId IpPermissions")?
+    let permission = permission_fields(shapes, fields[1].target)?
+    let template = r##"    if input.ip_permissions.is_empty() { fail aws.Error.Config { detail: "missing EC2 permissions" } }
+    let params = ""
+    param(mut params, "@group", input.group_id)?
+    for i in 0..input.ip_permissions.len() {
+        let rule = input.ip_permissions[i]
+        check_ports(rule.ip_protocol, rule.from_port, rule.to_port)?
+        if rule.ip_ranges.is_empty() && rule.ipv6_ranges.is_empty() && rule.user_id_group_pairs.is_empty() && rule.prefix_list_ids.is_empty() {
+            fail aws.Error.Config { detail: "missing ingress source" }
+        }
+        let prefix = "@permissions.${i + 1}"
+        param(mut params, "$prefix.@protocol", rule.ip_protocol)?
+        param(mut params, "$prefix.@from", "${rule.from_port}")?
+        param(mut params, "$prefix.@to", "${rule.to_port}")?
+"##
+    let body = template.replace("@group", fields[0].query).replace("@permissions", fields[1].query)
+        .replace("@protocol", permission[0].query).replace("@from", permission[1].query).replace("@to", permission[2].query)
+    for i in 3..permission.len() {
+        let binding = permission[i]
+        let (_, key, description) = permission_source(shapes, binding)?
+        let rows = snake(binding.name)
+        let value = snake(key.name)
+        let source = r##"        for j in 0..rule.@rows.len() {
+            let item = rule.@rows[j]
+            let source = "$prefix.@wire.${j + 1}"
+@check            param(mut params, "$source.@key", item.@value)?
+            if item.description is .Some(text) { param(mut params, "$source.@description", text)? }
+        }
+"##
+        let check = match key.name {
+            "CidrIp" => "            check_cidr(item.cidr_ip, false)?\n",
+            "CidrIpv6" => "            check_cidr(item.cidr_ipv6, true)?\n",
+            _ => "",
+        }
+        body.push(source.replace("@rows", rows).replace("@wire", binding.query).replace("@check", check)
+            .replace("@key", key.query).replace("@value", value).replace("@description", description.query))
+    }
+    body.push("    }\n")
+    Ec2Request { fields: "    pub group_id: str\n    pub ip_permissions: Vec<IpPermission>\n", params: move body }
+}
+
+priv fn ec2_group_response(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
+    let fields = ec2_bound_fields(shapes, op.output, "SecurityGroups NextToken")?
+    let groups = fields[0]
+    let group = ec2_bound_fields(shapes, groups.target, "GroupId IpPermissions")?
+    let rules = group[1]
+    let permission = permission_fields(shapes, rules.target)?
+    let allowed: Vec<str> = []
+    for f in permission { allowed.push("\"${f.xml}\"") }
+    let template = r##"    let security_groups: Vec<SecurityGroup> = []
+    let ids = Set.new<str>()
+    for node in checked_rows(doc, root, "@groups", "@row", true)? {
+        let group_id = doc.required_text(node, "@id")?
+        if !input.group_ids.contains(group_id) || !ids.insert(group_id.clone()) {
+            fail aws.Error.InvalidResponse { detail: "unexpected EC2 security group" }
+        }
+        let ip_permissions: Vec<IpPermissionOutput> = []
+        for rule in checked_rows(doc, node, "@rules", "@item", true)? {
+            doc.only_children(rule, [@allowed])?
+            let permission = IpPermissionOutput {
+                ip_protocol: doc.required_text(rule, "@protocol")?,
+                from_port: ingress_port(doc, rule, "@from")?,
+                to_port: ingress_port(doc, rule, "@to")?,
+            }
+"##
+    let out = template.replace("@groups", groups.xml).replace("@row", groups.item).replace("@id", group[0].xml)
+        .replace("@rules", rules.xml).replace("@item", rules.item).replace("@allowed", std.text.join(allowed, ", "))
+        .replace("@protocol", permission[0].xml).replace("@from", permission[1].xml).replace("@to", permission[2].xml)
+    for i in 3..permission.len() {
+        let binding = permission[i]
+        let (ty, key, description) = permission_source(shapes, binding)?
+        let source = r##"            for source in checked_rows(doc, rule, "@wire", "@row", false)? {
+                let value = doc.required_text(source, "@key")?
+@check                permission.@rows.push(@type {
+                    @value: value,
+                    description: doc.optional_text(source, "@description")?,
+                })
+            }
+"##
+        let check = if key.name == "CidrIp" || key.name == "CidrIpv6" {
+            let ipv6 = key.name == "CidrIpv6"
+            "                check_cidr(value, $ipv6) ?? fail aws.Error.InvalidResponse { detail: \"invalid EC2 ingress CIDR\" }\n"
+        } else { "" }
+        out.push(source.replace("@check", check).replace("@wire", binding.xml).replace("@rows", snake(binding.name)).replace("@row", binding.item)
+            .replace("@type", ty).replace("@key", key.xml).replace("@value", snake(key.name)).replace("@description", description.xml))
+    }
+    let finish = r##"            if permission.ip_ranges.is_empty() && permission.ipv6_ranges.is_empty() &&
+                permission.user_id_group_pairs.is_empty() && permission.prefix_list_ids.is_empty() {
+                fail aws.Error.InvalidResponse { detail: "missing EC2 ingress source" }
+            }
+            ip_permissions.push(move permission)
+        }
+        security_groups.push(SecurityGroup { group_id, ip_permissions })
+    }
+    let token = doc.optional_text(root, "@token")?
+    let next: Option<str> = if token == .Some("") { .None } else { move token }
+    if next.is_some() && next == input.next_token { fail aws.Error.InvalidResponse { detail: "repeated EC2 page token" } }
+    DescribeSecurityGroupsOutput { security_groups, next_token: next }
+"##
+    out.push(finish.replace("@token", fields[1].xml))
+    out
+}

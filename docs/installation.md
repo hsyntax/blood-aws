@@ -13,8 +13,8 @@ before rebuilding your application.
 
 The commands below install the published v0.2.0 tag. The checkout also
 includes [STS role providers](credentials.md#refreshing-sts-roles),
-DynamoDB's `Transactions.server_time_ms` and EC2's
-`RunInstancesInput.delete_on_termination`. To try them before
+DynamoDB's `Transactions.server_time_ms`, EC2 security groups, KMS, SES v1
+and Secrets Manager. To try them before
 the next release, pin every SDK dependency to the same Git revision with
 `rev` in place of `tag`.
 
@@ -40,6 +40,16 @@ blood pkg add "$sdk" --path aws/sts
 
 For `dynamodb.TransactionsLive()` and the batch retry helpers, append `--caps Clock,Random` to the
 DynamoDB command. S3, EC2 and STS pull in the XML parser automatically.
+
+For the checkout-only clients, use the same revision as the rest of the
+SDK. Include the services your application needs. Secrets Manager uses
+randomness to generate a version token when creating a secret.
+
+```blood
+Dep { name: "secretsmanager", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", rev: "<commit>", path: "aws/secretsmanager" }, caps: [.Random] }
+Dep { name: "kms", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", rev: "<commit>", path: "aws/kms" } }
+Dep { name: "ses", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", rev: "<commit>", path: "aws/ses" } }
+```
 
 For refreshing role credentials, include `sts` and `aws.runtime` and add
 this optional dependency. Replace `<commit>` with the same checkout revision

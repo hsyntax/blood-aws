@@ -6,6 +6,9 @@ Package {
         Dep { name: "verify", source: .Blood }
         Dep { name: "aws.mock" }
         Dep { name: "ec2" }
+        Dep { name: "secretsmanager" }
+        Dep { name: "kms" }
+        Dep { name: "ses" }
         Dep { name: "lambda" }
         Dep { name: "s3" }
         Dep { name: "sts" }

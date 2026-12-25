@@ -90,7 +90,7 @@ uploads and DynamoDB transaction retries, produce one event per send.
 ### Reading the fields
 
 Low-level callers can also use `response.metadata()` directly. The same
-`aws.ResponseMetadata` fields apply to all five services.
+`aws.ResponseMetadata` fields apply to all eight services.
 
 | Field | Meaning |
 | --- | --- |
@@ -147,7 +147,7 @@ untrusted correlation values. The SDK logs nothing by default.
 
 Call `input.next_page(page)?` on ListObjectsV2, ListObjectVersions,
 ListMultipartUploads, ListParts, Query, Scan, DescribeInstances or ListFunctions.
-The checkout also supports ListLayers, ListLayerVersions, ListFunctionUrlConfigs,
+The checkout also supports DescribeSecurityGroups, ListLayers, ListLayerVersions, ListFunctionUrlConfigs,
 ListAliases, ListCodeSigningConfigs, ListFunctionsByCodeSigningConfig,
 ListFunctionEventInvokeConfigs, ListFunctionVersionsByCapacityProvider,
 ListProvisionedConcurrencyConfigs, GetDurableExecutionHistory,

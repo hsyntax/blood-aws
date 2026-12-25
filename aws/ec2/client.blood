@@ -1,6 +1,15 @@
 namespace ec2
 
 @derive(Eq, Show)
+pub struct Tag {
+    pub key: str
+    pub value: str
+}
+
+@derive(Eq, Show)
+pub struct GroupIdentifier { pub group_id: str }
+
+@derive(Eq, Show)
 pub struct Instance {
     pub instance_id: str
     pub client_token: Option<str> = .None
@@ -8,6 +17,9 @@ pub struct Instance {
     pub state: Option<str> = .None
     pub instance_type: Option<str> = .None
     pub subnet_id: Option<str> = .None
+    pub public_ip_address: Option<str> = .None
+    pub tags: Vec<Tag> = []
+    pub security_groups: Vec<GroupIdentifier> = []
 }
 
 priv fn param(mut body: str, name: str, value: str) fails { aws.Error } {

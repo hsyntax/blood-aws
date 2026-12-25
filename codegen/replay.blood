@@ -7,6 +7,12 @@ priv enum ReplayRule { Never, ReadOnly, Idempotent, WithClientToken, DryRunOnly 
 // Keep this separate from the verifier's trait-based replay oracle.
 priv fn replay_policy(id: str) -> ReplayRule fails { Invalid } {
     match id {
+        "com.amazonaws.ec2#DescribeSecurityGroups" | "com.amazonaws.secretsmanager#GetSecretValue" => .ReadOnly,
+        // Ingress mutations can race with renewals. A repeated send can deliver a second email.
+        "com.amazonaws.ec2#AuthorizeSecurityGroupIngress" | "com.amazonaws.ec2#RevokeSecurityGroupIngress" |
+        "com.amazonaws.ec2#UpdateSecurityGroupRuleDescriptionsIngress" | "com.amazonaws.ses#SendEmail" |
+        "com.amazonaws.secretsmanager#CreateSecret" | "com.amazonaws.secretsmanager#DeleteSecret" |
+        "com.amazonaws.kms#GenerateMac" => .Never,
         "com.amazonaws.ec2#RunInstances" => .WithClientToken,
         "com.amazonaws.lambda#Invoke" => .DryRunOnly,
         "com.amazonaws.lambda#GetAccountSettings" | "com.amazonaws.lambda#GetAlias" |

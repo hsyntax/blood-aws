@@ -23,6 +23,9 @@ func buildComputeCases() (map[string]*ProtocolFixtureFile, error) {
 		"ec2":    {Generator: "aws-sdk-go-v2/service/ec2"},
 		"lambda": {Generator: "aws-sdk-go-v2/service/lambda"},
 	}
+	for _, name := range []string{"secretsmanager", "kms", "ses"} {
+		cases[name] = &ProtocolFixtureFile{Generator: "aws-sdk-go-v2/service/" + name}
+	}
 	mock := &mockHTTPClient{}
 	signer := fixedTimeSigner{inner: v4.NewSigner(), now: time.Unix(defaultUnixTime, 0).UTC()}
 	creds := credentials.NewStaticCredentialsProvider(testAccessKey, testSecretKey, "")
@@ -52,7 +55,7 @@ func buildComputeCases() (map[string]*ProtocolFixtureFile, error) {
 		return nil
 	}
 
-	mock.resp = makeMockResp(200, nil, []byte(`<DescribeInstancesResponse><reservationSet><item><instancesSet><item><instanceId>i-123</instanceId><instanceState><name>running</name></instanceState><instanceType>t3.micro</instanceType><subnetId>subnet-1</subnetId></item></instancesSet></item></reservationSet><nextToken>next&amp;+</nextToken></DescribeInstancesResponse>`))
+	mock.resp = makeMockResp(200, nil, []byte(`<DescribeInstancesResponse><reservationSet><item><instancesSet><item><instanceId>i-123</instanceId><instanceState><name>running</name></instanceState><instanceType>t3.micro</instanceType><subnetId>subnet-1</subnetId><ipAddress>192.0.2.9</ipAddress><tagSet><item><key>Role</key><value>worker</value></item></tagSet><groupSet><item><groupId>sg-123</groupId></item></groupSet></item></instancesSet></item></reservationSet><nextToken>next&amp;+</nextToken></DescribeInstancesResponse>`))
 	page, err := instances.DescribeInstances(ctx, &ec2.DescribeInstancesInput{
 		NextToken: aws.String("a+/="), MaxResults: aws.Int32(5),
 		Filters: []ec2types.Filter{{Name: aws.String("tag:Name"), Values: []string{"a & b", "c+d"}}},
@@ -64,7 +67,10 @@ func buildComputeCases() (map[string]*ProtocolFixtureFile, error) {
 		return nil, fmt.Errorf("expected one described instance")
 	}
 	first := page.Reservations[0].Instances[0]
-	record("ec2", "DescribeInstances", "describe", map[string]any{"id": aws.ToString(first.InstanceId), "type": string(first.InstanceType), "state": string(first.State.Name), "subnet": aws.ToString(first.SubnetId), "next": aws.ToString(page.NextToken)})
+	if len(first.Tags) != 1 || len(first.SecurityGroups) != 1 {
+		return nil, fmt.Errorf("missing identity fields")
+	}
+	record("ec2", "DescribeInstances", "describe", map[string]any{"id": aws.ToString(first.InstanceId), "type": string(first.InstanceType), "state": string(first.State.Name), "subnet": aws.ToString(first.SubnetId), "ip": aws.ToString(first.PublicIpAddress), "key": aws.ToString(first.Tags[0].Key), "value": aws.ToString(first.Tags[0].Value), "group": aws.ToString(first.SecurityGroups[0].GroupId), "next": aws.ToString(page.NextToken)})
 
 	for _, token := range []string{"stable+/=", ""} {
 		input := &ec2.RunInstancesInput{
@@ -260,6 +266,9 @@ func buildComputeCases() (map[string]*ProtocolFixtureFile, error) {
 	mock.resp = makeMockResp(429, []HeaderPair{{"X-Amzn-Errortype", "TooManyRequestsException:detail"}}, []byte(`{"message":"slow down"}`))
 	_, err = functions.Invoke(ctx, invoke)
 	if err = failure("lambda", "Invoke", "invoke_error", err); err != nil {
+		return nil, err
+	}
+	if err := controlPlaneCases(ctx, instances, mock, creds, signer, record); err != nil {
 		return nil, err
 	}
 	return cases, nil

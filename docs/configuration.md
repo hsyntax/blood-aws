@@ -7,8 +7,8 @@
 `aws.runtime.from_env()` reads `AWS_REGION` first and then
 `AWS_DEFAULT_REGION`. For explicit configuration, use
 `aws.Config.default_for_region("us-west-2")?`. Both use regional HTTPS
-origins. The checkout resolves Lambda using the region’s partition. Other
-services retain their standard AWS partition defaults.
+origins. The checkout resolves Lambda, KMS, Secrets Manager and SES v1 using
+the region’s partition. Other services retain their standard AWS partition defaults.
 Pass raw keys and query values so the signer encodes them exactly once.
 
 | Service | Endpoint override |
@@ -18,6 +18,9 @@ Pass raw keys and query values so the signer encodes them exactly once.
 | EC2 | `AWS_ENDPOINT_URL_EC2` |
 | Lambda | `AWS_ENDPOINT_URL_LAMBDA` |
 | STS | `AWS_ENDPOINT_URL_STS` |
+| Secrets Manager | `AWS_ENDPOINT_URL_SECRETS_MANAGER` |
+| KMS | `AWS_ENDPOINT_URL_KMS` |
+| SES v1 | `AWS_ENDPOINT_URL_SES` |
 
 Only use trusted origins. They can receive signed traffic, session tokens and web identity tokens.
 Overrides reject paths, userinfo, queries and fragments. Both transports
@@ -77,6 +80,10 @@ retry transient transport failures and HTTP 408, 429, 500, 502, 503 and 504
 with bounded full jitter and numeric `Retry-After`.
 
 - [EC2](services/ec2.md) retries launches only with a nonempty client token.
+- Security group reads and `GetSecretValue` may retry. Ingress changes,
+  secret creation and deletion, `GenerateMac` and `SendEmail` run once.
+  A lost email response leaves delivery uncertain. Reconcile at the
+  application level before sending another code.
 - Ordinary [Lambda invocations](services/lambda.md), [S3 writes](services/s3.md)
   and ordinary [DynamoDB writes](services/dynamodb.md) are never automatically
   replayed by the transport.
@@ -89,7 +96,8 @@ with bounded full jitter and numeric `Retry-After`.
 
 Every operation exposes a [typed error classifier](client-api.md#errors-and-retries).
 The underlying service error retains the status, code and message.
-STS role exchanges replace potentially sensitive service messages. The
+STS role exchanges, SES, KMS and Secrets Manager replace potentially
+sensitive service messages. The
 refresh cache also sanitizes credential source failures.
 
 | [`aws.Error`](../aws/core/types.blood) variant | What to check |

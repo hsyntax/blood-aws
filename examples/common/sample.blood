@@ -9,7 +9,7 @@ pub fn run() needs { aws.Transport, std.sys.Stdio } fails { aws.Error } {
 }
 
 /// Only the synthetic loopback harness and mock call this function.
-pub fn conformance() needs { aws.Transport } fails { aws.Error } {
+pub fn conformance() needs { aws.Transport, std.sys.Random } fails { aws.Error } {
     provide { s3.Live(), dynamodb.Live(), ec2.Live(), lambda.Live(), sts.Live() } {
         let key: Map<str, dynamodb.AttributeValue> = Map.new()
         key.insert("id", .S("sample"))
@@ -29,6 +29,7 @@ pub fn conformance() needs { aws.Transport } fails { aws.Error } {
         assert uploaded.etag == .Some("test")
         let instances = ec2.Client.describe_instances(ec2.DescribeInstancesInput { max_results: .Some(5) })?
         assert instances.instances.is_empty()
+        control_plane()?
         let list = lambda.ListFunctionsInput { max_items: .Some(1) }
         let first = lambda.Client.list_functions(list)?
         assert first.next_marker == .Some("x/y+z")
@@ -65,6 +66,7 @@ pub fn loopback() -> aws.Config needs { std.sys.Env } fails { aws.Error } {
     let _ = aws.parse_endpoint(origin)?
     aws.Config {
         r#region: "us-east-1", s3_endpoint: origin.clone(), dynamodb_endpoint: origin.clone(),
+        kms_endpoint: origin.clone(), secretsmanager_endpoint: origin.clone(), ses_endpoint: origin.clone(),
         ec2_endpoint: origin.clone(), sts_endpoint: origin.clone(), lambda_endpoint: origin.clone(), timeout_ms: 3000,
     }
 }
@@ -73,7 +75,7 @@ pub fn synthetic() -> aws.Credentials {
     aws.Credentials { access_key: "TESTONLY", secret_key: "test-secret", session_token: "test-token" }
 }
 
-pub fn local() needs { aws.Transport, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { aws.Error } {
+pub fn local() needs { aws.Transport, std.sys.Random, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { aws.Error } {
     if std.sys.Env.var("SDK_TEST_COPY") == .Some("1") {
         provide { s3.Live() } {
             let result = s3.Client.copy_object(s3.CopyObjectInput {

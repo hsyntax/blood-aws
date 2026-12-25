@@ -82,3 +82,25 @@ test "installed Lambda exposes durable jobs and enum-keyed event source endpoint
             endpoints.get(.KAFKA_BOOTSTRAP_SERVERS)? == ["a:9092"]
     }
 }
+
+test "installed control plane clients use generated types over a shared mock" {
+    let responses: Vec<Result<aws.Response, aws.Error>> = [
+        aws.mock.text(200, "<DescribeSecurityGroupsResponse><securityGroupInfo><item><groupId>sg-123</groupId><ipPermissions/></item></securityGroupInfo></DescribeSecurityGroupsResponse>"),
+        aws.mock.text(200, r#"{"ARN":"arn:aws:secretsmanager:us-east-2:123456789012:secret:boiler-abcdef","VersionId":"12345678-1234-4321-8321-123456789012","SecretString":"test"}"#),
+        aws.mock.text(200, r#"{"KeyId":"key","MacAlgorithm":"HMAC_SHA_256","Mac":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}"#),
+        aws.mock.text(200, "<SendEmailResponse><SendEmailResult><MessageId>mid</MessageId></SendEmailResult></SendEmailResponse>"),
+    ]
+    provide { aws.mock.Backend(move responses), std.sys.Random.Fixed, ec2.Live(), secretsmanager.Live(), kms.Live(), ses.Live() } {
+        let page = ec2.Client.describe_security_groups(ec2.DescribeSecurityGroupsInput { group_ids: ["sg-123"] })?
+        assert page.security_groups[0].ip_permissions.is_empty()
+        let secret = secretsmanager.Client.get_secret_value(secretsmanager.GetSecretValueInput { secret_id: "boiler" })?
+        assert secret.secret_string == "test"
+        let mac = kms.Client.generate_mac(kms.GenerateMacInput { key_id: "alias/otp", message: [0, 255], mac_algorithm: .HMAC_SHA_256 })?
+        assert mac.mac.len() == 32
+        let sent = ses.Client.send_email(ses.SendEmailInput {
+            source: "from@example.com", destination: ses.Destination { to_addresses: ["to@example.com"] },
+            message: ses.Message { subject: ses.Content { data: "Verify" }, body: ses.Body { text: ses.Content { data: "Code" } } },
+        })?
+        assert sent.message_id == "mid"
+    }
+}

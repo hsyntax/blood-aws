@@ -16,8 +16,10 @@
 </p>
 
 **v0.2.0** supports 31 operations across five services. The checkout adds
-[two STS role operations](docs/services/sts.md#temporary-credentials-checkout)
-and [37 Lambda reads](docs/services/lambda.md#read-function-settings-and-tags-checkout).
+[STS role operations](docs/services/sts.md#temporary-credentials-checkout),
+[37 Lambda reads](docs/services/lambda.md#read-function-settings-and-tags-checkout),
+[EC2 security groups](docs/services/ec2.md), [Secrets Manager](docs/services/secretsmanager.md),
+[KMS](docs/services/kms.md) and [SES v1](docs/services/ses.md).
 Use the same typed calls with libcurl, pure Blood or a scripted mock. Install only the
 service clients and backend your application needs.
 
@@ -94,12 +96,15 @@ typed errors, pagination and replay policies.
 | --- | ---: | --- |
 | [DynamoDB](docs/services/dynamodb.md) | 10 | Items, queries, scans, batch reads and writes, transactions |
 | [S3](docs/services/s3.md) | 15 | Objects, versions, metadata, copies, multipart transfers and bulk deletes |
-| [EC2](docs/services/ec2.md) | 3 | Describe, launch and terminate instances |
+| [EC2](docs/services/ec2.md) | 7 | Inspect instances, tags and groups, launch and terminate workers, manage ingress |
+| [Secrets Manager](docs/services/secretsmanager.md) | 3 | Create, read and delete text secrets |
+| [KMS](docs/services/kms.md) | 1 | Generate a MAC from a byte message using an HMAC key |
+| [SES v1](docs/services/ses.md) | 1 | Send a plain-text email |
 | [Lambda](docs/services/lambda.md) | 39 | Invoke and list functions, inspect durable executions, jobs, event sources, capacity, policies, aliases, URLs, layers and versions |
 | [STS](docs/services/sts.md) | 3 | GetCallerIdentity, AssumeRole and AssumeRoleWithWebIdentity |
 
-The [Blood Smithy generator](docs/codegen.md) produces all 70 checkout operation
-bindings across the five services. Generated Blood sources
+The [Blood Smithy generator](docs/codegen.md) produces all 79 checkout operation
+bindings across eight services. Generated Blood sources
 ship with the SDK, so applications can build without running the generator.
 
 ## Working with AWS
@@ -116,8 +121,8 @@ ship with the SDK, so applications can build without running the generator.
   requests to three attempts by default.
 - **Response metadata (checkout).** Use [`aws.Capture` or a diagnostic hook](docs/client-api.md#response-metadata)
   to read HTTP status, AWS request IDs, S3 extended IDs and server time
-  on successful calls and service errors across all five clients.
-- **Pagination.** All 24 paginated operations offer
+  on successful calls and service errors across all eight clients.
+- **Pagination.** All 25 paginated operations offer
   [`input.next_page(page)?`](docs/client-api.md#pagination). The helper keeps
   filters and page size, rejects an immediately repeated cursor and returns
   `.None` at the end.

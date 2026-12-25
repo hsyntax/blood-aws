@@ -6,23 +6,8 @@ priv fn validate_lambda_options(custom: str, fips: bool, dual: bool) fails { Err
     if dual { fail Error.Config { detail: "Invalid Configuration: Dualstack and custom endpoint are not supported" } }
 }
 
-// The final two components are the area and number. Keep multi-part
-// partition prefixes intact, including us-gov and the isolated partitions.
 priv fn lambda_regional_origin(name: str, fips: bool, dual: bool) -> str fails { Error } {
-    let parts = name.split("-")
-    if !is_valid_region(name) || (parts.len() != 3 && parts.len() != 4) {
-        fail Error.Config { detail: "invalid Lambda region" }
-    }
-    let area = parts[parts.len() - 2]
-    let number = parts[parts.len() - 1]
-    for i in 0..area.len() {
-        if area.byte(i) < 'a' || area.byte(i) > 'z' { fail Error.Config { detail: "invalid Lambda region" } }
-    }
-    for i in 0..number.len() {
-        if number.byte(i) < '0' || number.byte(i) > '9' { fail Error.Config { detail: "invalid Lambda region" } }
-    }
-    let prefix = if parts.len() == 4 { "${parts[0]}-${parts[1]}" } else { parts[0].clone() }
-    let (standard, dual_stack) = lambda_suffixes(prefix)?
+    let (standard, dual_stack) = regional_suffixes(name)?
     let label = if fips { "lambda-fips" } else { "lambda" }
     let suffix = if dual { dual_stack } else { standard }
     "https://$label.$name.$suffix"

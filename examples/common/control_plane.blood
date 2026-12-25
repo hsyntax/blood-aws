@@ -1,0 +1,44 @@
+namespace sample
+
+// Only invoked against the scripted mock and synthetic loopback peer.
+priv fn control_plane() needs { aws.Transport, std.sys.Random } fails { aws.Error } {
+    provide { ec2.Live(), secretsmanager.Live(), kms.Live(), ses.Live() } {
+        let groups = ec2.Client.describe_security_groups(ec2.DescribeSecurityGroupsInput { group_ids: ["sg-123"] })?
+        assert groups.security_groups.len() == 1 && groups.security_groups[0].ip_permissions.is_empty()
+        let rule = ec2.IpPermission {
+            ip_protocol: "tcp", from_port: 22, to_port: 22,
+            ip_ranges: [ec2.IpRange { cidr_ip: "192.0.2.1/32", description: .Some("boiler-123") }],
+        }
+        let _ = ec2.Client.authorize_security_group_ingress(ec2.AuthorizeSecurityGroupIngressInput {
+            group_id: "sg-123", ip_permissions: [rule.clone()],
+        })?
+        rule.ip_ranges[0].description = .Some("boiler-456")
+        let _ = ec2.Client.update_security_group_rule_descriptions_ingress(ec2.UpdateSecurityGroupRuleDescriptionsIngressInput {
+            group_id: "sg-123", ip_permissions: [move rule],
+        })?
+        let _ = ec2.Client.revoke_security_group_ingress(ec2.RevokeSecurityGroupIngressInput {
+            group_id: "sg-123", ip_protocol: "tcp", from_port: 22, to_port: 22, cidr_ip: "192.0.2.1/32",
+        })?
+        let secret = secretsmanager.Client.create_secret(secretsmanager.CreateSecretInput {
+            name: "boiler", secret_string: "fake", client_request_token: .Some("12345678-1234-4321-8321-123456789012"),
+        })?
+        let read = secretsmanager.Client.get_secret_value(secretsmanager.GetSecretValueInput { secret_id: secret.arn.clone() })?
+        assert read.version_id == secret.version_id && read.secret_string == "fake"
+        let _ = secretsmanager.Client.delete_secret(secretsmanager.DeleteSecretInput {
+            secret_id: secret.arn.clone(), force_delete_without_recovery: true,
+        })?
+        let mac = kms.Client.generate_mac(kms.GenerateMacInput {
+            key_id: "alias/otp", message: [0, 255, 1], mac_algorithm: .HMAC_SHA_256,
+        })?
+        assert mac.mac.len() == 32
+        // A 503 after submitting the message must end the call after one attempt.
+        let sent = try ses.Client.send_email(ses.SendEmailInput {
+            source: "from@example.com", destination: ses.Destination { to_addresses: ["to+test@example.com"] },
+            message: ses.Message {
+                subject: ses.Content { data: "Verify" },
+                body: ses.Body { text: ses.Content { data: "Code: 123", charset: .Some("UTF-8") } },
+            },
+        })
+        assert sent is .Err(aws.Error.Service { status: 503, .. })
+    }
+}

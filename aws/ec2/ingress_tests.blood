@@ -1,0 +1,151 @@
+namespace ec2
+
+priv fn group_page(permissions: str, suffix: str) -> str {
+    "<DescribeSecurityGroupsResponse><securityGroupInfo><item><groupId>sg-123</groupId><ipPermissions>$permissions</ipPermissions></item></securityGroupInfo>$suffix</DescribeSecurityGroupsResponse>"
+}
+
+priv fn ssh_rule(cidr: str) -> IpPermission {
+    IpPermission { ip_protocol: "tcp", from_port: 22, to_port: 22, ip_ranges: [IpRange { cidr_ip: cidr.clone(), description: .Some("boiler-123") }] }
+}
+
+test "EC2 instance identity uses direct IP, group IDs and unique tags with explicit empty values" {
+    let fields = "<ipAddress>192.0.2.1</ipAddress><tagSet><item><key>Role</key><value>worker</value></item><item><key>Empty</key><value/></item></tagSet><groupSet><item><groupId>sg-123</groupId></item></groupSet>"
+    let nested = "<networkInterfaceSet><item><ipAddress>192.0.2.2</ipAddress><groupSet><item><groupId>sg-other</groupId></item></groupSet></item></networkInterfaceSet>"
+    let body = "<DescribeInstancesResponse><reservationSet><item><instancesSet><item><instanceId>i-123</instanceId>$nested$fields</item></instancesSet></item></reservationSet></DescribeInstancesResponse>"
+    let input = DescribeInstancesInput { instance_ids: ["i-123"] }
+    provide { aws.mock.Backend([aws.mock.text(200, body)]), Live() } {
+        let rows = Client.describe_instances(input)?.instances
+        assert rows.len() == 1 && rows[0].public_ip_address == .Some("192.0.2.1")
+        assert rows[0].tags == [Tag { key: "Role", value: "worker" }, Tag { key: "Empty", value: "" }]
+        assert rows[0].security_groups == [GroupIdentifier { group_id: "sg-123" }]
+    }
+    for invalid in [body.replace("Empty", "Role"), body.replace("<value/>", ""), body.replace("<groupId>sg-123</groupId>", "")] {
+        provide { aws.mock.Backend([aws.mock.text(200, invalid)]), Live() } {
+            assert (try Client.describe_instances(input)) is .Err(.InvalidResponse { .. })
+        }
+    }
+}
+
+test "EC2 ingress preserves unexpected sources, ICMP sentinels and all-protocol rules across pages" {
+    let ipv4 = "<ipRanges><item><cidrIp>192.0.2.9/32</cidrIp><description>boiler-123</description></item></ipRanges>"
+    let ipv6 = "<ipv6Ranges><item><cidrIpv6>2001:db8::/64</cidrIpv6></item></ipv6Ranges>"
+    let pairs = "<groups><item><groupId>sg-other</groupId></item></groups>"
+    let ids = "<prefixListIds><item><prefixListId>pl-123</prefixListId></item></prefixListIds>"
+    let rules = "<item><ipProtocol>tcp</ipProtocol><fromPort>22</fromPort><toPort>22</toPort>$ipv4$ipv6$pairs$ids</item><item><ipProtocol>icmp</ipProtocol><fromPort>-1</fromPort><toPort>-1</toPort>$ipv4</item><item><ipProtocol>-1</ipProtocol>$ipv4</item>"
+    let page = group_page(rules, "<nextToken>a+/=</nextToken>")
+    let empty = group_page("", "")
+    provide { aws.mock.Backend([aws.mock.text(200, page), aws.mock.text(200, empty), aws.mock.text(200, page)]), Live() } {
+        let input = DescribeSecurityGroupsInput { group_ids: ["sg-123", "sg-456"] }
+        let first = Client.describe_security_groups(input)?
+        let group = first.security_groups[0]
+        assert group.group_id == "sg-123" && group.ip_permissions.len() == 3
+        let ssh = group.ip_permissions[0]
+        assert ssh.ip_protocol == "tcp" && ssh.from_port == .Some(22) && ssh.to_port == .Some(22)
+        assert ssh.ip_ranges == [IpRange { cidr_ip: "192.0.2.9/32", description: .Some("boiler-123") }]
+        assert ssh.ipv6_ranges[0].cidr_ipv6 == "2001:db8::/64" && ssh.user_id_group_pairs[0].group_id == "sg-other"
+        assert ssh.prefix_list_ids[0].prefix_list_id == "pl-123"
+        assert group.ip_permissions[1].from_port == .Some(-1) && group.ip_permissions[2].from_port.is_none()
+        let .Some(next) = input.next_page(first)? else { std.test.fail_msg("missing group cursor"); return }
+        assert next.group_ids == input.group_ids && next.next_token == .Some("a+/=")
+        let last = Client.describe_security_groups(next)?
+        assert last.security_groups[0].ip_permissions.is_empty() && next.next_page(last)?.is_none()
+        assert (try next.next_page(first)) is .Err(.InvalidResponse { .. })
+        assert (try Client.describe_security_groups(next)) is .Err(.InvalidResponse { .. })
+        let req = aws.mock.Recorder.requests()[1]
+        assert req.retryable && std.text.from_utf8(req.body)?.ends_with("&GroupId.1=sg-123&GroupId.2=sg-456&NextToken=a%2B%2F%3D")
+    }
+}
+
+test "EC2 ingress fails closed on malformed or unrecognized permission data" {
+    let rule = "<item><ipProtocol>tcp</ipProtocol><fromPort>22</fromPort><toPort>22</toPort><ipRanges><item><cidrIp>192.0.2.1/32</cidrIp></item></ipRanges></item>"
+    let valid = group_page(rule, "")
+    for invalid in [
+        valid.replace("sg-123", "sg-other"), valid.replace("ipPermissions", "outbound"),
+        valid.replace("ipProtocol", "notProtocol"), valid.replace("22", "65536"), valid.replace("22", "22.0"),
+        valid.replace("192.0.2.1", "invalid"), valid.replace("cidrIp", "source"), valid.replace("<ipRanges>", "<groups><wrong/></groups><ipRanges>"),
+        valid.replace("<ipRanges>", "<futureSources/><ipRanges>"), valid.replace("<ipRanges>", "<ipRanges/><ipRanges>"),
+        valid.replace("<ipRanges>", "<ipRanges xmlns='other'>"), valid.replace("<ipPermissions>", "<ipPermissions><wrong/>"),
+        group_page("<item><ipProtocol>-1</ipProtocol></item>", ""),
+    ] {
+        provide { aws.mock.Backend([aws.mock.text(200, invalid)]), Live() } {
+            assert (try Client.describe_security_groups(DescribeSecurityGroupsInput { group_ids: ["sg-123"] })) is .Err(.InvalidResponse { .. })
+        }
+    }
+}
+
+test "property: EC2 ingress preserves nested source numbering, escaped expiry descriptions and single-attempt writes" (seed: u64) {
+    let tape = std.tape.fresh(seed)
+    let n = tape.pick(254) + 1
+    let stamp = tape.pick(1000000)
+    let ssh = ssh_rule("192.0.2.$n/32")
+    ssh.ip_ranges[0].description = .Some("boiler-$stamp")
+    let other = ssh_rule("192.0.2.1/32")
+    other.ip_ranges.push(IpRange { cidr_ip: "192.0.2.2/32", description: .Some("test +/=") })
+    other.ipv6_ranges.push(Ipv6Range { cidr_ipv6: "2001:db8::/64" })
+    other.user_id_group_pairs.push(UserIdGroupPair { group_id: "sg-other" })
+    other.prefix_list_ids.push(PrefixListId { prefix_list_id: "pl-1" })
+    let replies: Vec<Result<aws.Response, aws.Error>> = [
+        aws.mock.text(200, "<AuthorizeSecurityGroupIngressResponse><return>true</return></AuthorizeSecurityGroupIngressResponse>"),
+        aws.mock.text(200, "<UpdateSecurityGroupRuleDescriptionsIngressResponse><return>true</return></UpdateSecurityGroupRuleDescriptionsIngressResponse>"),
+        aws.mock.text(200, "<RevokeSecurityGroupIngressResponse><return>true</return></RevokeSecurityGroupIngressResponse>"),
+    ]
+    provide { aws.mock.Backend(move replies), Live() } {
+        let _ = Client.authorize_security_group_ingress(AuthorizeSecurityGroupIngressInput { group_id: "sg-123", ip_permissions: [ssh.clone(), other] })?
+        let _ = Client.update_security_group_rule_descriptions_ingress(UpdateSecurityGroupRuleDescriptionsIngressInput { group_id: "sg-123", ip_permissions: [ssh] })?
+        let _ = Client.revoke_security_group_ingress(RevokeSecurityGroupIngressInput {
+            group_id: "sg-123", ip_protocol: "tcp", from_port: 22, to_port: 22, cidr_ip: "192.0.2.$n/32",
+        })?
+        let requests = aws.mock.Recorder.requests()
+        assert requests.len() == 3
+        for req in requests { assert !req.retryable }
+        for i in 0..2 {
+            let fields = std.text.from_utf8(requests[i].body)?.split("&")
+            assert fields.contains("IpPermissions.1.IpRanges.1.Description=boiler-$stamp")
+            assert fields.contains("IpPermissions.1.IpRanges.1.CidrIp=192.0.2.$n%2F32")
+        }
+        let fields = std.text.from_utf8(requests[0].body)?.split("&")
+        assert fields.contains("IpPermissions.2.IpRanges.2.Description=test%20%2B%2F%3D")
+        assert fields.contains("IpPermissions.2.Ipv6Ranges.1.CidrIpv6=2001%3Adb8%3A%3A%2F64")
+        assert fields.contains("IpPermissions.2.Groups.1.GroupId=sg-other")
+        assert fields.contains("IpPermissions.2.PrefixListIds.1.PrefixListId=pl-1")
+        assert std.text.from_utf8(requests[2].body)?.ends_with("&GroupId=sg-123&IpProtocol=tcp&FromPort=22&ToPort=22&CidrIp=192.0.2.$n%2F32")
+    }
+}
+
+test "EC2 ingress rejects invalid inputs before dispatch and preserves service failures" {
+    let duplicate = "<Response><Errors><Error><Code>InvalidPermission.Duplicate</Code></Error></Errors></Response>"
+    let failure = "<Response><Errors><Error><Code>FutureFailure</Code></Error></Errors></Response>"
+    provide { aws.mock.Backend([aws.mock.text(400, duplicate), aws.mock.text(400, failure)]), Live() } {
+        assert (try Client.describe_security_groups(DescribeSecurityGroupsInput { group_ids: [] })) is .Err(.Config { .. })
+        let input = AuthorizeSecurityGroupIngressInput { group_id: "sg-123", ip_permissions: [] }
+        assert (try Client.authorize_security_group_ingress(input)) is .Err(.Config { .. })
+        for cidr in ["", "192.0.2.1", "192.0.2.1/33", "192.0.2.1/32&x=y", "0/0"] {
+            input.ip_permissions = [ssh_rule(cidr)]
+            assert (try Client.authorize_security_group_ingress(input)) is .Err(.Config { .. })
+        }
+        input.ip_permissions = [IpPermission { ip_protocol: "tcp", from_port: 22, to_port: 22 }]
+        assert (try Client.authorize_security_group_ingress(input)) is .Err(.Config { .. })
+        input.ip_permissions = [ssh_rule("192.0.2.1/32")]
+        input.ip_permissions[0].to_port = 1
+        assert (try Client.authorize_security_group_ingress(input)) is .Err(.Config { .. })
+        assert aws.mock.Recorder.requests().is_empty()
+        input.ip_permissions[0].to_port = 22
+        let .Err(first) = try Client.authorize_security_group_ingress(input) else { std.test.fail_msg("missing duplicate"); return }
+        assert AuthorizeSecurityGroupIngressError.classify(first) == .Some(.InvalidPermissionDuplicate)
+        let .Err(second) = try Client.authorize_security_group_ingress(input) else { std.test.fail_msg("missing failure"); return }
+        assert AuthorizeSecurityGroupIngressError.classify(second) == .Some(.Other("FutureFailure"))
+    }
+}
+
+test "EC2 ingress requires positive confirmation and refuses unmatched revocations" {
+    for body in ["", "<return>false</return>", "<return>true</return><return>true</return>",
+        "<return>true</return><unknownIpPermissionSet><item/></unknownIpPermissionSet>"] {
+        let reply = "<RevokeSecurityGroupIngressResponse>$body</RevokeSecurityGroupIngressResponse>"
+        provide { aws.mock.Backend([aws.mock.text(200, reply)]), Live() } {
+            let input = RevokeSecurityGroupIngressInput {
+                group_id: "sg-123", ip_protocol: "tcp", from_port: 22, to_port: 22, cidr_ip: "192.0.2.1/32",
+            }
+            assert (try Client.revoke_security_group_ingress(input)) is .Err(.InvalidResponse { .. })
+        }
+    }
+}

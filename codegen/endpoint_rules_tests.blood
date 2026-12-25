@@ -71,3 +71,15 @@ test "endpoint verification refuses unsupported bindings, signing changes and ex
         assert (try verify_endpoint_rules(changed)) is .Err(Invalid { .. })
     }
 }
+
+test "standard service routing checks regional prefixes independently of model examples" {
+    let traits = std.json.Value.parse(endpoint_fixture())?
+    verify_standard_routes(traits, "svc")?
+    assert (try verify_standard_routes(traits, "other")) is .Err(Invalid { .. })
+    let expr = r#"{"fn":"stringEquals","argv":["aws-cn",{"fn":"getAttr","argv":[{"ref":"PartitionResult"},"name"]}]}"#
+    assert endpoint_predicate(std.json.Value.parse(expr)?, true)? == .China
+    assert (try endpoint_predicate(std.json.Value.parse(expr)?, false)) is .Err(Invalid { .. })
+    for bad in [expr.replace("aws-cn", "future"), expr.replace("name", "dnsSuffix"), expr.replace("PartitionResult", "Region")] {
+        assert (try endpoint_predicate(std.json.Value.parse(bad)?, true)) is .Err(Invalid { .. })
+    }
+}

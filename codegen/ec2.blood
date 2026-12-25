@@ -127,6 +127,10 @@ priv fn ec2_terminate(shapes: std.json.Value, op: Operation) -> Ec2Request fails
 
 priv fn emit_ec2(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
     let name = op.name
+    if name == "DescribeSecurityGroups" || name == "AuthorizeSecurityGroupIngress" ||
+        name == "UpdateSecurityGroupRuleDescriptionsIngress" || name == "RevokeSecurityGroupIngress" {
+        return ec2_ingress(shapes, op)?
+    }
     let request = match name {
         "DescribeInstances" => ec2_describe(shapes, op)?,
         "RunInstances" => ec2_run(shapes, op)?,

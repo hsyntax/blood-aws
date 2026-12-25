@@ -1,5 +1,26 @@
 namespace codegen
 
+priv fn partition_groups() -> Vec<str> { ["af ap ca eu il me mx sa us us-gov", "cn", "eusc-de", "us-iso", "us-isob", "eu-isoe", "us-isof"] }
+
+// The new clients expose standard regional HTTPS endpoints and explicit
+// overrides. Check both against the model independently of its example cases.
+priv fn verify_standard_routes(traits: std.json.Value, prefix: str) fails { Invalid } {
+    let _ = verify_endpoint_rules(traits)?
+    let leaves = regional_rules(field(traits, "smithy.rules#endpointRuleSet")?)?
+    for label in std.text.join(partition_groups(), " ").split(" ") {
+        let name = "$label-east-1"
+        let (suffix, _) = partition_dns(name)?
+        let args = EndpointArgs { region_name: .Some(name.clone()) }
+        if evaluate_endpoint(leaves, args)? != .Url("https://$prefix.$name.$suffix") {
+            fail Invalid { detail: "unsupported $prefix regional route for $label" }
+        }
+        args.custom = .Some("https://example.invalid")
+        if evaluate_endpoint(leaves, args)? != .Url("https://example.invalid") {
+            fail Invalid { detail: "unsupported $prefix endpoint override for $label" }
+        }
+    }
+}
+
 // Runtime trusts only these four URL templates. Even a coordinated model
 // and test change must not redirect signed requests to an unreviewed host.
 priv fn lambda_templates(leaves: Vec<EndpointLeaf>) fails { Invalid } {
@@ -48,8 +69,8 @@ priv fn lambda_overrides(leaves: Vec<EndpointLeaf>) fails { Invalid } {
 priv fn lambda_routes(leaves: Vec<EndpointLeaf>) -> str fails { Invalid } {
     lambda_templates(leaves)?
     lambda_overrides(leaves)?
-    let out = "priv fn lambda_suffixes(prefix: str) -> (str, str) fails { Error } {\n    match prefix {\n"
-    for group in ["af ap ca eu il me mx sa us us-gov", "cn", "eusc-de", "us-iso", "us-isob", "eu-isoe", "us-isof"] {
+    let out = "priv fn partition_suffixes(prefix: str) -> (str, str) fails { Error } {\n    match prefix {\n"
+    for group in partition_groups() {
         let labels: Vec<str> = []
         let (standard, dual) = partition_dns("${group.split(" ")[0]}-east-1")?
         for prefix in group.split(" ") {
@@ -68,7 +89,7 @@ priv fn lambda_routes(leaves: Vec<EndpointLeaf>) -> str fails { Invalid } {
         }
         out.push("        ${std.text.join(labels, " | ")} => (\"$standard\", \"$dual\"),\n")
     }
-    out.push("        _ => fail Error.Config { detail: \"unsupported Lambda region partition\" },\n    }\n}\n")
+    out.push("        _ => fail Error.Config { detail: \"unsupported AWS region partition\" },\n    }\n}\n")
     out
 }
 

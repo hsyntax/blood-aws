@@ -7,6 +7,7 @@ priv struct ComputeHeader { name: str, value: str }
 
 @derive(std.Json)
 priv struct ComputeRequest {
+    host: str
     method: str
     target: str
     headers: Vec<ComputeHeader>
@@ -59,7 +60,8 @@ priv fn form_parts(body: Vec<u8>) -> Vec<str> fails { std.Malformed } {
 
 test "EC2 Query matches AWS Go SDK v2 filters, launch tokens, state changes and errors" {
     let fixtures = provide { std.sys.Host } { compute_fixtures("ec2")? }
-    let expected: Vec<str> = ["describe", "launch_with_token", "launch_without_token", "terminate", "terminate_error"]
+    let expected: Vec<str> = ["describe", "launch_with_token", "launch_without_token", "terminate", "terminate_error",
+        "groups", "authorize", "renew", "revoke"]
     assert fixtures.cases.len() == expected.len()
     let seen = Set.new<str>()
     for c in fixtures.cases {
@@ -77,6 +79,32 @@ test "EC2 Query matches AWS Go SDK v2 filters, launch tokens, state changes and 
                 let instance = page.instances[0]
                 assert instance.instance_id == want.get("id")? && instance.state == want.lookup("state")
                 assert instance.instance_type == want.lookup("type") && instance.subnet_id == want.lookup("subnet")
+                assert instance.public_ip_address == want.lookup("ip")
+                assert instance.tags == [ec2.Tag { key: want.get("key")?, value: want.get("value")? }]
+                assert instance.security_groups == [ec2.GroupIdentifier { group_id: want.get("group")? }]
+            } else if name == "groups" {
+                let page = ec2.Client.describe_security_groups(ec2.DescribeSecurityGroupsInput { group_ids: ["sg-123"] })?
+                assert page.security_groups.len() == 1
+                let group = page.security_groups[0]
+                assert group.group_id == want.get("group")? && group.ip_permissions.len() == 1
+                let permission = group.ip_permissions[0]
+                assert permission.ip_protocol == "tcp" && permission.from_port == .Some(22) && permission.to_port == .Some(22)
+                assert permission.ip_ranges[0].cidr_ip == want.get("cidr")? && permission.ip_ranges[0].description == want.lookup("description")
+                assert permission.ipv6_ranges[0].cidr_ipv6 == want.get("ipv6")?
+                assert permission.user_id_group_pairs[0].group_id == want.get("pair")?
+                assert permission.prefix_list_ids[0].prefix_list_id == want.get("prefix")?
+            } else if name == "authorize" {
+                let _ = ec2.Client.authorize_security_group_ingress(ec2.AuthorizeSecurityGroupIngressInput {
+                    group_id: "sg-123", ip_permissions: [ssh_rule()],
+                })?
+            } else if name == "renew" {
+                let _ = ec2.Client.update_security_group_rule_descriptions_ingress(ec2.UpdateSecurityGroupRuleDescriptionsIngressInput {
+                    group_id: "sg-123", ip_permissions: [ssh_rule()],
+                })?
+            } else if name == "revoke" {
+                let _ = ec2.Client.revoke_security_group_ingress(ec2.RevokeSecurityGroupIngressInput {
+                    group_id: "sg-123", ip_protocol: "tcp", from_port: 22, to_port: 22, cidr_ip: "192.0.2.1/32",
+                })?
             } else if name.starts_with("launch") {
                 let input = ec2.RunInstancesInput {
                     launch_template_id: "lt-abc", version: .Some(r"$Latest"), subnet_id: .Some("subnet-1"),
@@ -105,7 +133,7 @@ test "EC2 Query matches AWS Go SDK v2 filters, launch tokens, state changes and 
             let req = sent[0]
             assert req.service_name == "ec2" && req.method == c.request.method
             assert aws.request_target(req) == c.request.target
-            assert req.retryable == (name != "launch_without_token")
+            assert req.retryable == (name != "launch_without_token" && name != "authorize" && name != "renew" && name != "revoke")
             let headers = compute_headers(c.request.headers)
             assert aws.header_value(req.headers.view_of(), "content-type") == aws.header_value(headers.view_of(), "content-type")
             assert form_parts(req.body)? == form_parts(std.enc.hex_decode_vec(c.request.body_hex)?)?

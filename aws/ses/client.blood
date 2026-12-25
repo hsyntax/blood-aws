@@ -1,0 +1,82 @@
+namespace ses
+
+priv const RESPONSE_LIMIT: u64 = 65_536
+
+// application/x-www-form-urlencoded encodes spaces as plus. An actual plus
+// has already been escaped as %2B by the component encoder.
+priv fn param(mut body: str, key: str, value: str) {
+    body.push("&$key=")
+    let encoded = ""
+    defer std.text.zeroize(mut encoded)
+    std.url.encode_component(mut encoded, value)
+    body.push(encoded.replace("%20", "+"))
+}
+
+priv fn address(mut body: str, key: str, value: str) fails { aws.Error } {
+    let invalid = aws.Error.Config { detail: "invalid SES address" }
+    // SES v1 requires ASCII mailbox addresses. Support display names and
+    // leave full mailbox syntax and identity verification to the service.
+    if !value.contains("@") || value.starts_with("@") || value.ends_with("@") { fail invalid }
+    for c in value.chars() {
+        if c < 32 || c >= 127 { fail invalid }
+    }
+    param(mut body, key, value)
+}
+
+priv fn recipients(mut body: str, key: str, addresses: Vec<str>) fails { aws.Error } {
+    if addresses.is_empty() || addresses.len() > 50 {
+        fail aws.Error.Config { detail: "SES requires 1 to 50 recipients" }
+    }
+    for i in 0..addresses.len() {
+        address(mut body, "$key.${i + 1}", addresses[i])?
+    }
+}
+
+priv fn content(mut body: str, key: str, value: Content, multiline: bool) fails { aws.Error } {
+    if value.data.is_empty() || value.data.len() > 10 * 1024 * 1024 {
+        fail aws.Error.Config { detail: "invalid SES content length" }
+    }
+    for c in value.data.chars() {
+        if multiline && (c == '\r' || c == '\n' || c == '\t') { continue }
+        if c < 32 || c == 127 { fail aws.Error.Config { detail: "invalid SES content" } }
+    }
+    if value.charset is .Some(charset) {
+        let invalid = aws.Error.Config { detail: "invalid SES charset" }
+        if charset.is_empty() { fail invalid }
+        for c in charset.chars() {
+            if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { continue }
+            if c != '-' && c != '_' && c != '.' { fail invalid }
+        }
+        param(mut body, "$key.Charset", charset)
+    }
+    param(mut body, "$key.Data", value.data)
+}
+
+// Preserve unknown error codes but do not expose server prose, addresses or
+// a verification code echoed from a form field.
+priv fn safe_code(code: str, body: str) -> str {
+    if code.is_empty() || code.len() > 128 { return "Unknown" }
+    for c in code.chars() {
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { continue }
+        if c != '_' && c != '-' && c != '.' { return "Unknown" }
+    }
+    if body.contains("=$code&") { return "Unknown" }
+    code.clone()
+}
+
+priv fn send_query(body: str, replay: aws.ReplayPolicy) -> aws.xmlcodec.Document needs { aws.Transport } fails { aws.Error } {
+    let req = aws.Request {
+        service_name: "ses", method: "POST", retryable: replay.allows_retry(), max_response_bytes: RESPONSE_LIMIT,
+        headers: [aws.Header { name: "content-type", value: "application/x-www-form-urlencoded" }],
+        body: std.bytes.of_str(body),
+    }
+    defer req.body.zeroize()
+    let response = aws.Transport.send(req)?
+    defer response.body.zeroize()
+    let limits = aws.xmlcodec.Limits { max_bytes: RESPONSE_LIMIT }
+    if response.status != 200 {
+        let (code, _) = aws.xmlcodec.query_error(response.body.view_of(), limits, XML_NAMESPACE) ?? ("Unknown", .None)
+        fail aws.Error.Service { status: response.status, code: safe_code(code, body), message: "SES SendEmail failed" }
+    }
+    aws.xmlcodec.parse(response.body.view_of(), limits)?
+}

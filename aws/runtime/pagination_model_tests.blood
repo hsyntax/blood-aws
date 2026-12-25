@@ -73,6 +73,7 @@ priv fn page_reply(api: str, token: str) -> Result<aws.Response, aws.Error> {
             } else { "" }
             "{\"$items\":[]$extra$field}"
         },
+        "groups" => "<DescribeSecurityGroupsResponse><securityGroupInfo/><nextToken>$token</nextToken></DescribeSecurityGroupsResponse>",
         "ec2" => "<DescribeInstancesResponse><nextToken>$token</nextToken></DescribeInstancesResponse>",
         _ => {
             let field = if more { "<NextContinuationToken>$token</NextContinuationToken>" } else { "" }
@@ -281,6 +282,13 @@ priv fn fetch_cursor(api: str, token: Option<str>) -> Option<str>
             if next.max_items != input.max_items { fail aws.Error.Config { detail: "lost Lambda page size" } }
             next.marker
         },
+        "groups" => {
+            let input = ec2.DescribeSecurityGroupsInput { group_ids: ["sg-123"], next_token: token.clone() }
+            let page = ec2.Client.describe_security_groups(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            if next.group_ids != input.group_ids { fail aws.Error.Config { detail: "lost security group IDs" } }
+            next.next_token
+        },
         "ec2" => {
             let input = ec2.DescribeInstancesInput {
                 next_token: token.clone(), max_results: .Some(5),
@@ -346,7 +354,7 @@ test "model: S3, Lambda and EC2 preserve opaque cursors and reject immediate rep
         if s.outcome.is_empty() { continue }
         let n = s.tokens.len()
         if n == 2 { outcomes.push(s.outcome.clone()) }
-        for api in ["s3", "ec2", "lambda", "layers", "versions", "urls",
+        for api in ["s3", "ec2", "groups", "lambda", "layers", "versions", "urls",
             "GetDurableExecutionHistory", "GetDurableExecutionState",
             "ListCapacityProviders", "ListDurableExecutionJobs", "ListDurableExecutionsByFunction",
             "ListEventSourceMappings", "ListVersionsByFunction",
@@ -377,7 +385,7 @@ test "model: S3, Lambda and EC2 preserve opaque cursors and reject immediate rep
                 for j in 0..n {
                     let req = sent[j + 1]
                     let token = s.tokens[j]
-                    if api == "ec2" {
+                    if api == "ec2" || api == "groups" {
                         let encoded = if token == "a+b" { "a%2Bb" } else { "c%2Fd" }
                         assert std.text.from_utf8(req.body)?.ends_with("&NextToken=$encoded")
                     } else {

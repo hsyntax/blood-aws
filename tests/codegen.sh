@@ -43,7 +43,8 @@ assert report["revision"] == lock["revision"]
 services = {s["service"]: s for s in report["services"]}
 assert read("lambda.json")["services"] == [services["lambda"]]
 assert {k: len(v["operations"]) for k, v in services.items()} == {
-    "dynamodb": 62, "ec2": 869, "lambda": 99, "s3": 115, "sts": 15,
+    "dynamodb": 62, "ec2": 869, "kms": 56, "lambda": 99, "s3": 115,
+    "secretsmanager": 26, "ses": 71, "sts": 15,
 }
 streams = set()
 for pin in lock["models"]:
@@ -71,11 +72,11 @@ for service in coverage["services"]:
         scoped = read("lambda-coverage.json")
         assert scoped["services"] == [service] and scoped["summary"] == service["summary"]
 summary = coverage["summary"]
-assert summary["total"] == len(rows) == 1160
-assert summary["selected"] == sum(o["selected"] for o in rows) == 70
+assert summary["total"] == len(rows) == 1313
+assert summary["selected"] == sum(o["selected"] for o in rows) == 79
 assert summary["unreviewed"] == sum(o["replay"] == "Unreviewed" for o in rows)
 assert summary["candidates"] == sum(o["status"] == "candidate" for o in rows) == 0
-assert summary["blocked"] == sum(o["status"] == "blocked" for o in rows) == 1090
+assert summary["blocked"] == sum(o["status"] == "blocked" for o in rows) == 1234
 assert all((o["status"] == "selected") == o["selected"] for o in rows)
 assert all((o["status"] == "blocked") == bool(o["blockers"]) for o in rows)
 assert {o["id"] for o in rows if any(b["code"] == "event_stream" for b in o["blockers"])} == streams

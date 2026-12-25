@@ -46,8 +46,8 @@ of a trait grants permission to retry. `event_stream` flags a reachable
 streaming union, including through recursive shapes. A streaming blob such as
 an S3 object does not set it.
 
-The five pinned services currently contain 1,160 reachable operations.
-The SDK exposes 70 of them. Run [`./target/codegen --coverage`](coverage.md)
+The eight pinned services currently contain 1,313 reachable operations.
+The SDK exposes 79 of them. Run [`./target/codegen --coverage`](coverage.md)
 to see which remaining operations pass the generator’s individual checks
 and which traits or shapes prevent generation. Inventory can inspect a new service pin with
 `operations: []` before its endpoint, signing name or protocol emitter is
@@ -89,10 +89,12 @@ A missing operation fixture fails verification.
 | Protocol | Selected operations | Generated behavior |
 | --- | --- | --- |
 | [AWS JSON 1.0](../codegen/dynamodb_core.blood) | [All ten supported DynamoDB operations](../aws/dynamodb/generated) | Ordered structures, JSON readers and writers, batch and transaction limits, pagination checks and [BatchGetItem](../codegen/dynamodb.blood) |
+| [AWS JSON 1.1](../codegen/aws_json.blood) | [Secrets Manager](services/secretsmanager.md) and [KMS](services/kms.md) | JSON target headers, explicit or generated version tokens, sensitive fields, binary payloads and MAC lengths |
 | [REST XML](../codegen/s3.blood) | [All 15 supported S3 operations](../aws/s3/generated) | Labels, queries, headers, payloads, XML fields, expected status and [original object API bindings](../codegen/s3_core.blood) |
-| [EC2 Query](../codegen/ec2_query.blood) | [DescribeInstances, RunInstances and TerminateInstances](../aws/ec2/generated) | Numbered form fields, launch templates, network overrides, XML paths, pagination and token-aware retries |
+| [EC2 Query](../codegen/ec2_query.blood) | [Instance and security group operations](../aws/ec2/generated) | Numbered form fields, nested ingress rules, instance tags, launch templates, XML paths, pagination and token-aware retries |
 | [REST JSON](../codegen/rest_json.blood) | [39 Lambda operations](../aws/lambda/generated) | [GET bindings](../codegen/get_bindings.blood), repeated query parameters, header enums, raw byte payloads, JSON records, maps and markers |
 | [AWS Query](../codegen/sts.blood) | [STS](services/sts.md) | GetCallerIdentity and both role exchanges, authentication traits, form parameters, nested credentials and timestamps |
+| [AWS Query](../codegen/ses.blood) | [SES v1](services/ses.md) | Numbered recipients, text and charset fields, strict response envelope and modeled wire error codes |
 
 The 37 Lambda reads described below expose every supported member of
 their request and response shapes. Review their generated API diff on model
@@ -105,6 +107,27 @@ keeps function failures in successful invocation results and generates
 classifiers for modeled service failures. Shared Blood code handles endpoint
 routing, credentials, signing, transport, retries, nested DynamoDB values and
 actions, bounded XML parsing, range validation and transfers.
+
+## Control plane bindings
+
+The generator checks all 160 endpoint examples in the KMS, Secrets Manager
+and SES models. It also checks the standard regional host and custom
+override for each supported partition. SES uses `email` in the hostname
+and `ses` in the signing scope. These clients expose standard HTTPS and
+explicit overrides. Lambda’s FIPS and dual-stack options remain specific
+to Lambda.
+
+The [AWS JSON 1.1 emitter](../codegen/aws_json.blood) validates the selected
+members, wire types, modeled bounds and sensitivity traits before generating
+each client. The [shared runtime](../aws/jsonrpc) handles the target header,
+bounded JSON responses and redacted service errors. KMS verifies the
+algorithm and decoded byte count. The Secrets Manager layer requires
+`std.sys.Random` to supply a version token when the caller omits one.
+
+The [EC2 ingress emitter](../codegen/ec2_ingress.blood) validates nested
+numbered query bindings and keeps all four ingress source collections
+visible to the caller. The reader rejects unknown permission children so
+a new source category cannot appear to be an empty rule.
 
 ## Generated XML response decoders
 

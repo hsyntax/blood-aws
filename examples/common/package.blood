@@ -4,6 +4,9 @@ Package {
         Dep { name: "aws" }
         Dep { name: "lambda" }
         Dep { name: "ec2" }
+        Dep { name: "secretsmanager" }
+        Dep { name: "kms" }
+        Dep { name: "ses" }
         Dep { name: "sts" }
         Dep { name: "s3" }
         Dep { name: "dynamodb" }

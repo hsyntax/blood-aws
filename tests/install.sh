@@ -54,6 +54,15 @@ for backend in mock curl native; do
         Grant { via: ["aws.native", "http", "tls"], caps: [.Fs] }
         Grant { via: ["aws.native", "http", "tls.io"], caps: [.Fs, .Net] }';;
         esac
+        control_plane=""
+        if [ -z "${1-}" ]; then
+            control_plane=$(cat <<DEPS
+        Dep { name: "kms", source: .Git { $sdk, path: "aws/kms" } }
+        Dep { name: "secretsmanager", source: .Git { $sdk, path: "aws/secretsmanager" }, caps: [.Random] }
+        Dep { name: "ses", source: .Git { $sdk, path: "aws/ses" } }
+DEPS
+)
+        fi
         dynamodb_caps=""
         if [ "$backend" = mock ] && [ -z "${1-}" ]; then
             dynamodb_caps=', caps: [.Clock, .Random]'
@@ -66,6 +75,7 @@ Package {
     deps: [
         Dep { name: "aws", source: .Git { $sdk, path: "aws/core" } }
         $runtime
+        $control_plane
         Dep { name: "lambda", source: .Git { $sdk, path: "aws/lambda" } }
         Dep { name: "s3", source: .Git { $sdk, path: "aws/s3" } }
         Dep { name: "dynamodb", source: .Git { $sdk, path: "aws/dynamodb" }$dynamodb_caps }

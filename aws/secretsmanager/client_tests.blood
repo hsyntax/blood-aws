@@ -1,0 +1,107 @@
+namespace secretsmanager
+
+priv const VERSION: str = "12345678-1234-4321-8321-123456789012"
+priv const CREATED: str = r#"{"ARN":"arn:aws:secretsmanager:us-east-2:123456789012:secret:boiler-abcdef","Name":"boiler","VersionId":"12345678-1234-4321-8321-123456789012"}"#
+
+priv layer NoEntropy(): std.sys.Random {
+    fn bytes(_n: u64) -> Vec<u8> fails { std.os.Errno } { fail std.os.Errno { code: 5 } }
+}
+
+test "text secret creation and deletion preserve explicit token and false and never replay" {
+    provide { NoEntropy(), aws.mock.Backend([aws.mock.text(200, CREATED), aws.mock.text(200, "{}")]), Live() } {
+        let created = Client.create_secret(CreateSecretInput {
+            name: "boiler", secret_string: "line\n\"two\"", client_request_token: .Some(VERSION),
+        })?
+        assert created.name == "boiler" && created.version_id == VERSION && created.arn.ends_with(":boiler-abcdef")
+        let _ = Client.delete_secret(DeleteSecretInput { secret_id: "boiler", force_delete_without_recovery: false })?
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 2 && !sent[0].retryable && !sent[1].retryable
+        assert std.text.from_utf8(sent[0].body)? == r#"{"ClientRequestToken":"12345678-1234-4321-8321-123456789012","Name":"boiler","SecretString":"line\n\"two\""}"#
+        assert std.text.from_utf8(sent[1].body)? == r#"{"ForceDeleteWithoutRecovery":false,"SecretId":"boiler"}"#
+    }
+}
+
+test "a competing CA creator is identified by typed service errors before reading the winning version" {
+    let not_found = aws.mock.text(400, r#"{"__type":"com.amazonaws.secretsmanager#ResourceNotFoundException"}"#)
+    let collision = aws.Response {
+        status: 400, headers: [aws.Header { name: "X-Amzn-ErrorType", value: "ResourceExistsException:extra" }],
+        body: std.bytes.of_str("not JSON"),
+    }
+    let winner = CREATED.replace(r#""Name":"boiler""#, r#""SecretString":"winning key""#)
+    provide { std.sys.Random.Fixed, aws.mock.Backend([not_found, .Ok(collision), aws.mock.text(200, winner)]), Live() } {
+        let input = GetSecretValueInput { secret_id: "boiler" }
+        let first = try Client.get_secret_value(input)
+        assert first is .Err(e) && GetSecretValueError.classify(e) == .Some(.ResourceNotFoundException)
+        let second = try Client.create_secret(CreateSecretInput { name: "boiler", secret_string: "losing key" })
+        assert second is .Err(e) && CreateSecretError.classify(e) == .Some(.ResourceExistsException)
+        let winner_key = Client.get_secret_value(input)?
+        assert winner_key.secret_string == "winning key" && winner_key.version_id == VERSION
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 3 && sent[0].retryable && !sent[1].retryable && sent[2].retryable
+        let doc = std.json.Value.parse_bytes(sent[1].body.view_of())?
+        let token = aws.jsonrpc.text(doc, "ClientRequestToken", 36, 36)?
+        assert token.split("-").len() == 5 && token.byte(14) == '4'
+        assert token.byte(19) == '8' || token.byte(19) == '9' || token.byte(19) == 'a' || token.byte(19) == 'b'
+    }
+}
+
+test "text secrets reject missing randomness, invalid token lengths and empty values before I/O" {
+    provide { NoEntropy(), aws.mock.Backend([]), Live() } {
+        let input = CreateSecretInput { name: "boiler", secret_string: "sensitive" }
+        assert (try Client.create_secret(input)) is .Err(aws.Error.Config { .. })
+        input.client_request_token = .Some("short")
+        assert (try Client.create_secret(input)) is .Err(aws.Error.Config { .. })
+        input.client_request_token = .Some(VERSION)
+        input.secret_string = ""
+        assert (try Client.create_secret(input)) is .Err(aws.Error.Config { .. })
+        assert (try Client.get_secret_value(GetSecretValueInput { secret_id: "" })) is .Err(aws.Error.Config { .. })
+        assert (try Client.delete_secret(DeleteSecretInput { secret_id: "", force_delete_without_recovery: true })) is .Err(aws.Error.Config { .. })
+        assert aws.mock.Recorder.requests().is_empty()
+    }
+}
+
+test "malformed successes and reflected diagnostics never reveal a secret" {
+    let value = CREATED.replace(r#""Name":"boiler""#, r#""SecretString":"sensitive""#)
+    for bad in ["", "[]", "{}", CREATED, value.replace(VERSION, "short"), r#"{"SecretString":"sensitive","SecretString":"other"}"#,
+        CREATED.replace(r#""Name":"boiler""#, r#""SecretBinary":"QQ==","SecretString":"sensitive""#)] {
+        provide { std.sys.Random.Fixed, aws.mock.Backend([aws.mock.text(200, bad)]), Live() } {
+            let read = try Client.get_secret_value(GetSecretValueInput { secret_id: "boiler" })
+            assert read is .Err(aws.Error.InvalidResponse { detail }) && !detail.contains("sensitive")
+        }
+    }
+    for (code, expected) in [("FutureException", "FutureException"), ("sensitive", "Unknown"), ("bad code", "Unknown")] {
+        let body = "{\"code\":\"$code\",\"Message\":\"sensitive\"}"
+        provide { std.sys.Random.Fixed, aws.mock.Backend([aws.mock.text(400, body)]), Live() } {
+            let result = try Client.create_secret(CreateSecretInput { name: "boiler", secret_string: "sensitive" })
+            assert result is .Err(err) && CreateSecretError.classify(err) == .Some(.Other(expected.clone())) &&
+                err is .Service { message, .. } && !message.contains("sensitive")
+        }
+    }
+}
+
+test "property: text secrets round trip Unicode and JSON escapes across valid name lengths" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let name = ""
+    for _ in 0..(1 + t.pick(512)) { name.push("x") }
+    let secret = "secret-$seed\n\"\\\t\u{03c0}"
+    provide { std.sys.Random.Fixed, aws.mock.Backend([aws.mock.text(200, CREATED)]), Live() } {
+        let _ = Client.create_secret(CreateSecretInput { name: name.clone(), secret_string: secret.clone() })?
+        let sent = aws.mock.Recorder.requests()
+        let doc = std.json.Value.parse_bytes(sent[0].body.view_of())?
+        assert aws.jsonrpc.text(doc, "Name", 1, 512)? == name && aws.jsonrpc.text(doc, "SecretString", 1, 65536)? == secret
+    }
+}
+
+test "secrets reject invalid create and delete successes and classify future errors" {
+    let bad_create = aws.mock.text(200, CREATED.replace(VERSION, "short"))
+    let bad_delete = aws.mock.text(200, "null")
+    let future = aws.mock.text(400, r#"{"__type":"aws#FutureConflict:extra","message":"private"}"#)
+    provide { std.sys.Random.Fixed, aws.mock.Backend([bad_create, bad_delete, future]), Live() } {
+        let create = CreateSecretInput { name: "boiler", secret_string: "value" }
+        assert (try Client.create_secret(create)) is .Err(aws.Error.InvalidResponse { .. })
+        let delete = DeleteSecretInput { secret_id: "boiler", force_delete_without_recovery: true }
+        assert (try Client.delete_secret(delete)) is .Err(aws.Error.InvalidResponse { .. })
+        let result = try Client.delete_secret(delete)
+        assert result is .Err(err) && DeleteSecretError.classify(err) == .Some(.Other("FutureConflict"))
+    }
+}

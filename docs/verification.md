@@ -28,7 +28,12 @@ The harnesses use Python 3, Make and Git. Fixture regeneration also uses the
 Go toolchain specified by [go.mod](../aws/interop/go.mod). Ordinary Blood tests
 use the committed fixtures and need no Go compiler. See the [benchmark guide](benchmarks.md) for timing details.
 
-The [loopback peer](../tests/loopback.py) also exercises both STS providers
+The [loopback peer](../tests/loopback.py) checks ingress reads and changes,
+text secret creation, retrieval and deletion, a binary KMS request and an
+SES v1 submission. A simulated SES 503 must result in a single send. All
+keys, messages, recipients and credentials are synthetic.
+
+The peer also exercises both STS providers
 on each backend. It verifies the source signature, checks that web identity
 sends no AWS signing headers, and validates two signed requests per returned
 session. All six exchanges must share one connection.

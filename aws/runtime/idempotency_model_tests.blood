@@ -9,7 +9,7 @@ priv struct ReplayCase {
 }
 
 priv fn submit_operation(operation: str, deletion: Option<bool>)
-    needs { ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client } fails { aws.Error } {
+    needs { ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client, secretsmanager.Client, kms.Client, ses.Client } fails { aws.Error } {
     match operation {
         "RunInstances" | "RunInstances:tokenized" => {
             let token: Option<str> = if operation == "RunInstances:tokenized" { .Some("a+b") } else { .None }
@@ -17,6 +17,31 @@ priv fn submit_operation(operation: str, deletion: Option<bool>)
                 launch_template_id: "lt-abc", client_token: token, delete_on_termination: deletion,
             })?
         },
+        "DescribeSecurityGroups" => {
+            let _ = ec2.Client.describe_security_groups(ec2.DescribeSecurityGroupsInput { group_ids: ["sg-123"] })?
+        },
+        "AuthorizeSecurityGroupIngress" => {
+            let _ = ec2.Client.authorize_security_group_ingress(ec2.AuthorizeSecurityGroupIngressInput {
+                group_id: "sg-123", ip_permissions: [ssh_rule()],
+            })?
+        },
+        "RevokeSecurityGroupIngress" => {
+            let _ = ec2.Client.revoke_security_group_ingress(ec2.RevokeSecurityGroupIngressInput {
+                group_id: "sg-123", ip_protocol: "tcp", from_port: 22, to_port: 22, cidr_ip: "192.0.2.1/32",
+            })?
+        },
+        "UpdateSecurityGroupRuleDescriptionsIngress" => {
+            let _ = ec2.Client.update_security_group_rule_descriptions_ingress(ec2.UpdateSecurityGroupRuleDescriptionsIngressInput {
+                group_id: "sg-123", ip_permissions: [ssh_rule()],
+            })?
+        },
+        "CreateSecret" => { let _ = secretsmanager.Client.create_secret(test_secret())? },
+        "GetSecretValue" => { let _ = secretsmanager.Client.get_secret_value(secretsmanager.GetSecretValueInput { secret_id: "boiler" })? },
+        "DeleteSecret" => {
+            let _ = secretsmanager.Client.delete_secret(secretsmanager.DeleteSecretInput { secret_id: "boiler", force_delete_without_recovery: true })?
+        },
+        "GenerateMac" => { let _ = kms.Client.generate_mac(test_mac())? },
+        "SendEmail" => { let _ = ses.Client.send_email(test_email())? },
         "DescribeInstances" => {
             let _ = ec2.Client.describe_instances(ec2.DescribeInstancesInput {})?
         },
@@ -286,6 +311,14 @@ priv fn successful_reply(operation: str) -> aws.Response {
     let body = match operation {
         "RunInstances" | "RunInstances:tokenized" => "<RunInstancesResponse><instancesSet><item><instanceId>i-abc</instanceId></item></instancesSet></RunInstancesResponse>",
         "DescribeInstances" => "<DescribeInstancesResponse/>",
+        "DescribeSecurityGroups" => "<DescribeSecurityGroupsResponse><securityGroupInfo><item><groupId>sg-123</groupId><ipPermissions/></item></securityGroupInfo></DescribeSecurityGroupsResponse>",
+        "AuthorizeSecurityGroupIngress" | "RevokeSecurityGroupIngress" | "UpdateSecurityGroupRuleDescriptionsIngress" =>
+            "<${operation}Response><return>true</return></${operation}Response>",
+        "CreateSecret" => r#"{"ARN":"arn:aws:secretsmanager:us-east-2:123456789012:secret:boiler-abcdef","Name":"boiler","VersionId":"12345678-1234-4321-8321-123456789012"}"#,
+        "GetSecretValue" => r#"{"ARN":"arn:aws:secretsmanager:us-east-2:123456789012:secret:boiler-abcdef","SecretString":"fake","VersionId":"12345678-1234-4321-8321-123456789012"}"#,
+        "DeleteSecret" => "{}",
+        "GenerateMac" => r#"{"KeyId":"key","MacAlgorithm":"HMAC_SHA_256","Mac":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}"#,
+        "SendEmail" => "<SendEmailResponse><SendEmailResult><MessageId>mid</MessageId></SendEmailResult></SendEmailResponse>",
         "TerminateInstances" => "<TerminateInstancesResponse/>",
         "ListFunctions" => r#"{"Functions":[]}"#,
         "GetDurableExecutionJob" => r#"{"JobId":"job-42","JobStatus":"COMPLETED","JobType":"StopDurableExecutionsByFunction","StartTimestamp":1700000000.125}"#,
@@ -334,7 +367,7 @@ priv fn successful_reply(operation: str) -> aws.Response {
 }
 
 priv fn replay_operation(m: ReplayCase, events: Vec<str>, last: str) -> str
-    needs { Recorded, aws.Captured, ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client } {
+    needs { Recorded, aws.Captured, ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client, secretsmanager.Client, kms.Client, ses.Client } {
     let result = try submit_operation(m.operation, m.delete_on_termination)
     let log = Recorded.log()
     if !log.fault.is_empty() { return log.fault.clone() }
@@ -414,7 +447,7 @@ impl verify.Model<ReplayTrace, str> for ReplayCase {
 test "model: idempotency of generated operations and ambiguous writes across all clients" {
     let cases: Vec<ReplayCase> = []
     for generated in [s3_replay_cases(), sts_replay_cases(), dynamodb_replay_cases(),
-                      ec2_replay_cases(), lambda_replay_cases()] {
+                      ec2_replay_cases(), lambda_replay_cases(), kms_replay_cases(), secretsmanager_replay_cases(), ses_replay_cases()] {
         assert !generated.is_empty()
         for item in generated {
             cases.push(item.clone())
@@ -439,7 +472,7 @@ test "model: idempotency of generated operations and ambiguous writes across all
         for i in 0..space.states_len() {
             if space.get_cloned(i) is .Some(s) && s.terminal {
                 let fault = provide { Scenario(s.events, successful_reply(op)), Live(scenario_config(3)), aws.Capture,
-                    ec2.Live(), lambda.Live(), s3.Live(), dynamodb.Live(), sts.Live() } {
+                    ec2.Live(), lambda.Live(), s3.Live(), dynamodb.Live(), sts.Live(), secretsmanager.Live(), kms.Live(), ses.Live() } {
                     replay_operation(model, s.events, s.events[s.events.len() - 1])
                 }
                 if !fault.is_empty() { std.test.fail_msg("$op ($deletion): $fault") }

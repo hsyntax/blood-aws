@@ -6,7 +6,7 @@
 account, a short-lived role and an isolated namespace. Budget for S3 requests
 and storage and on-demand DynamoDB reads, writes and storage. Resources left
 behind after a failure can keep accruing charges. For read-only checks across
-all five services, use [the smoke test](verification.md#opt-in-real-aws-checks).
+S3, DynamoDB, EC2, Lambda and STS, use [the smoke test](verification.md#opt-in-real-aws-checks).
 
 ## Run
 

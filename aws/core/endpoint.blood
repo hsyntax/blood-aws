@@ -271,11 +271,35 @@ pub fn parse_endpoint(raw: str) -> Endpoint fails { Error } {
     }
 }
 
+// The final two components are the area and number. Keep multi-part
+// partition prefixes intact, including us-gov and the isolated partitions.
+priv fn regional_suffixes(name: str) -> (str, str) fails { Error } {
+    let parts = name.split("-")
+    if !is_valid_region(name) || (parts.len() != 3 && parts.len() != 4) {
+        fail Error.Config { detail: "invalid AWS region" }
+    }
+    let area = parts[parts.len() - 2]
+    let number = parts[parts.len() - 1]
+    for i in 0..area.len() {
+        if area.byte(i) < 'a' || area.byte(i) > 'z' { fail Error.Config { detail: "invalid AWS region" } }
+    }
+    for i in 0..number.len() {
+        if number.byte(i) < '0' || number.byte(i) > '9' { fail Error.Config { detail: "invalid AWS region" } }
+    }
+    let prefix = if parts.len() == 4 { "${parts[0]}-${parts[1]}" } else { parts[0].clone() }
+    partition_suffixes(prefix)?
+}
+
 /// Resolve the standard regional origin. Only registered service labels are accepted.
 pub fn default_endpoint(service_name: str, r#region: str) -> str fails { Error } {
     if !is_valid_region(r#region) { fail Error.Config { detail: "invalid AWS region" } }
     match service_name {
         "lambda" => lambda_regional_origin(r#region, false, false)?,
+        "ses" | "kms" | "secretsmanager" => {
+            let prefix = if service_name == "ses" { "email" } else { service_name.clone() }
+            let (suffix, _) = regional_suffixes(r#region)?
+            "https://$prefix.${r#region}.$suffix"
+        },
         "s3" | "dynamodb" | "ec2" | "sts" => "https://$service_name.${r#region}.amazonaws.com",
         _ => fail Error.Config { detail: "unsupported AWS service" },
     }
@@ -287,15 +311,18 @@ pub fn resolve_endpoint(cfg: Config, service_name: str) -> Endpoint fails { Erro
         if !is_valid_region(cfg.r#region) { fail Error.Config { detail: "invalid AWS region" } }
         return lambda_endpoint(cfg.r#region, cfg.lambda_endpoint, cfg.lambda_fips, cfg.lambda_dual_stack)?
     }
-    let origin = default_endpoint(service_name, cfg.r#region)?
+    if !is_valid_region(cfg.r#region) { fail Error.Config { detail: "invalid AWS region" } }
     let custom = match service_name {
         "s3" => cfg.s3_endpoint.clone(),
         "dynamodb" => cfg.dynamodb_endpoint.clone(),
         "ec2" => cfg.ec2_endpoint.clone(),
         "sts" => cfg.sts_endpoint.clone(),
+        "ses" => cfg.ses_endpoint.clone(),
+        "kms" => cfg.kms_endpoint.clone(),
+        "secretsmanager" => cfg.secretsmanager_endpoint.clone(),
         _ => fail Error.Config { detail: "unsupported AWS service" },
     }
-    parse_endpoint(if custom.is_empty() { origin } else { custom })?
+    parse_endpoint(if custom.is_empty() { default_endpoint(service_name, cfg.r#region)? } else { custom })?
 }
 
 /// Validates static transport settings in `cfg` (`r#region`, `max_attempts`, `timeout_ms`).
@@ -310,7 +337,8 @@ pub fn validate_config(cfg: Config) fails { Error } {
         fail Error.Config { detail: "timeout_ms must be greater than 0" }
     }
     validate_lambda_options(cfg.lambda_endpoint, cfg.lambda_fips, cfg.lambda_dual_stack)?
-    for origin in [cfg.s3_endpoint.clone(), cfg.dynamodb_endpoint.clone(), cfg.ec2_endpoint.clone(), cfg.lambda_endpoint.clone(), cfg.sts_endpoint.clone()] {
+    for origin in [cfg.s3_endpoint.clone(), cfg.dynamodb_endpoint.clone(), cfg.ec2_endpoint.clone(), cfg.lambda_endpoint.clone(), cfg.sts_endpoint.clone(),
+        cfg.secretsmanager_endpoint.clone(), cfg.kms_endpoint.clone(), cfg.ses_endpoint.clone()] {
         if !origin.is_empty() { let _ = parse_endpoint(origin)? }
     }
 }

@@ -1,0 +1,99 @@
+namespace codegen
+
+// Text-only SES v1 projection. New required members, different query names,
+// authentication overrides or changes to the XML envelope require review.
+priv fn ses_traits(traits: std.json.Value) fails { Invalid } {
+    if traits.is_null() { return }
+    let .Object { keys, .. } = traits else { fail Invalid { detail: "invalid SES traits" } }
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        match key {
+            "smithy.api#documentation" | "smithy.api#examples" | "smithy.api#input" |
+            "smithy.api#output" | "smithy.api#required" => {},
+            _ => fail Invalid { detail: "unsupported SES trait $key" },
+        }
+    }
+    xml_traits(traits, false)?
+}
+
+priv fn ses_record(shapes: std.json.Value, name: str, projection: str) -> str fails { Invalid } {
+    let id = "com.amazonaws.ses#$name"
+    ses_traits(data_traits(field(shapes, id)?, id)?)?
+    let ty = if name == "SendEmailRequest" { "SendEmailInput" } else { name.clone() }
+    let code = "@derive(Eq)\npub struct $ty {\n"
+    for m in projected_members(shapes, id, projection)? {
+        ses_traits(m.traits)?
+        let (target, kind, output, required) = match m.name {
+            "ToAddresses" => ("AddressList", "list", "Vec<str>", false),
+            "Source" => ("Address", "string", "str", true),
+            "Destination" | "Message" | "Body" => (m.name.clone(), "structure", m.name.clone(), true),
+            "Subject" | "Text" => ("Content", "structure", "Content", m.name == "Subject"),
+            "Data" => ("MessageData", "string", "str", true),
+            "Charset" => ("Charset", "string", "Option<str> = .None", false),
+            _ => fail Invalid { detail: "unknown SES member $id.${m.name}" },
+        }
+        let shape = field(shapes, m.target)?
+        ses_traits(data_traits(shape, m.target)?)?
+        if m.target != "com.amazonaws.ses#$target" || string_field(shape, "type")? != kind || required != m.required {
+            fail Invalid { detail: "unsupported SES binding $id.${m.name}" }
+        }
+        if kind == "list" {
+            let member = field(shape, "member")?
+            ses_traits(data_traits(member, m.target)?)?
+            if string_field(member, "target")? != "com.amazonaws.ses#Address" {
+                fail Invalid { detail: "unsupported SES recipient list" }
+            }
+        }
+        // With no Cc/Bcc or HTML alternatives, ToAddresses and Text are
+        // required in the public API even though optional in Smithy.
+        code.push("    pub ${snake(m.name)}: $output\n")
+    }
+    code.push("}\n\n")
+    code
+}
+
+priv fn emit_ses(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
+    if op.id != "com.amazonaws.ses#SendEmail" || op.name != "SendEmail" || op.version != "2010-12-01" ||
+        op.input != "com.amazonaws.ses#SendEmailRequest" || op.output != "com.amazonaws.ses#SendEmailResponse" ||
+        op.protocol != "awsQuery" || op.service != "ses" || op.method != "POST" || op.uri != "/" {
+        fail Invalid { detail: "unsupported SES operation ${op.id}" }
+    }
+    ses_traits(data_traits(field(shapes, op.id)?, op.id)?)?
+    let service = field(field(shapes, "com.amazonaws.ses#SimpleEmailService")?, "traits")?
+    let ns = field(service, "smithy.api#xmlNamespace")?
+    let uri = string_field(ns, "uri")?
+    if ns.len() != 1 || uri != "http://ses.amazonaws.com/doc/${op.version}/" ||
+        service.get_view("smithy.api#optionalAuth").is_some() || service.get_view("smithy.api#auth").is_some() {
+        fail Invalid { detail: "unexpected SES namespace or auth" }
+    }
+
+    let out = "priv const XML_NAMESPACE: str = \"$uri\"\n\n"
+    for (name, fields) in [
+        ("Destination", "ToAddresses"), ("Content", "Data Charset"), ("Body", "Text"),
+        ("Message", "Subject Body"), ("SendEmailRequest", "Source Destination Message"),
+    ] {
+        out.push(ses_record(shapes, name, fields)?)
+    }
+    let result = projected_members(shapes, op.output, "MessageId")?
+    ses_traits(data_traits(field(shapes, op.output)?, op.output)?)?
+    ses_traits(result[0].traits)?
+    let target = field(shapes, result[0].target)?
+    ses_traits(data_traits(target, result[0].target)?)?
+    if !result[0].required || result[0].target != "com.amazonaws.ses#MessageId" || string_field(target, "type")? != "string" {
+        fail Invalid { detail: "unexpected SES MessageId binding" }
+    }
+    let fields = xml_fields(shapes, op.output, result, [], [], "member")?
+    out.push(xml_struct("SendEmailOutput", fields, true))
+    out.push("priv fn op_send_email(input: SendEmailInput) -> SendEmailOutput needs { aws.Transport } fails { aws.Error } {\n")
+    out.push("    let body = \"Action=${op.name}\"\n    defer std.text.zeroize(mut body)\n")
+    out.push("    recipients(mut body, \"Destination.ToAddresses.member\", input.destination.to_addresses)?\n")
+    out.push("    content(mut body, \"Message.Body.Text\", input.message.body.text, true)?\n")
+    out.push("    content(mut body, \"Message.Subject\", input.message.subject, false)?\n")
+    out.push("    address(mut body, \"Source\", input.source)?\n")
+    out.push("    body.push(\"&Version=${op.version}\")\n")
+    out.push("    let doc = send_query(body, input.replay_policy())?\n    defer doc.clear()\n")
+    out.push("    let root = doc.root(\"${op.name}Response\", XML_NAMESPACE)?\n")
+    out.push("    let node = doc.required(root, \"${op.name}Result\")?\n")
+    out.push("    SendEmailOutput {\n${fields.values}    }\n}\n")
+    out
+}

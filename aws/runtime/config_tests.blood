@@ -141,3 +141,35 @@ test "EC2, Lambda and STS support independent validated overrides" {
         assert (try from_env()) is .Err(aws.Error.Config { .. })
     }
 }
+
+test "control plane services resolve partition DNS independently of their signing names" {
+    let cfg = aws.Config.default_for_region("us-west-2")?
+    assert aws.resolve_endpoint(cfg, "ses")?.origin == "https://email.us-west-2.amazonaws.com"
+    assert aws.resolve_endpoint(cfg, "kms")?.origin == "https://kms.us-west-2.amazonaws.com"
+    assert aws.resolve_endpoint(cfg, "secretsmanager")?.origin == "https://secretsmanager.us-west-2.amazonaws.com"
+    assert (try aws.resolve_endpoint(cfg, "email")) is .Err(aws.Error.Config { .. })
+    cfg.r#region = "cn-north-1"
+    assert aws.resolve_endpoint(cfg, "secretsmanager")?.origin == "https://secretsmanager.cn-north-1.amazonaws.com.cn"
+    cfg.r#region = "us-iso-east-1"
+    assert aws.resolve_endpoint(cfg, "kms")?.origin == "https://kms.us-iso-east-1.c2s.ic.gov"
+    cfg.r#region = "us-isob-east-1"
+    assert aws.resolve_endpoint(cfg, "ses")?.origin == "https://email.us-isob-east-1.sc2s.sgov.gov"
+}
+
+test "control plane endpoint overrides are independent and reject non-loopback cleartext" {
+    for (service, variable) in [("kms", "AWS_ENDPOINT_URL_KMS"), ("ses", "AWS_ENDPOINT_URL_SES"),
+        ("secretsmanager", "AWS_ENDPOINT_URL_SECRETS_MANAGER")] {
+        let vars = env_map_of([("AWS_REGION", "us-east-1"), (variable.clone(), "http://127.0.0.1:8080/")])
+        provide { std.sys.Env.Fixed(move vars) } {
+            let cfg = from_env()?
+            aws.validate_config(cfg)?
+            for name in ["kms", "ses", "secretsmanager"] {
+                assert aws.resolve_endpoint(cfg, name)?.loopback == (name == service)
+            }
+        }
+        let bad = env_map_of([("AWS_REGION", "us-east-1"), (variable.clone(), "http://example.com")])
+        provide { std.sys.Env.Fixed(move bad) } {
+            assert (try from_env()) is .Err(aws.Error.Config { .. })
+        }
+    }
+}

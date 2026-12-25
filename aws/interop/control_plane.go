@@ -1,0 +1,94 @@
+package main
+
+import (
+	"context"
+	"encoding/hex"
+	"fmt"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	et "github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	"github.com/aws/aws-sdk-go-v2/service/kms"
+	kt "github.com/aws/aws-sdk-go-v2/service/kms/types"
+	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
+	"github.com/aws/aws-sdk-go-v2/service/ses"
+	st "github.com/aws/aws-sdk-go-v2/service/ses/types"
+)
+
+// Drive the official serializers and decoders through the same recording peer.
+// All identifiers, secret strings, MAC bytes and email contents are synthetic.
+func controlPlaneCases(ctx context.Context, instances *ec2.Client, mock *mockHTTPClient, creds aws.CredentialsProvider, signer fixedTimeSigner, record func(string, string, string, map[string]any)) error {
+	reply := func(body string) { mock.resp = makeMockResp(200, nil, []byte(body)) }
+	group := aws.String("sg-123")
+	proto, port, cidr := aws.String("tcp"), aws.Int32(22), aws.String("192.0.2.1/32")
+	rules := []et.IpPermission{{IpProtocol: proto, FromPort: port, ToPort: port, IpRanges: []et.IpRange{{CidrIp: cidr, Description: aws.String("boiler-123")}}}}
+	reply(`<DescribeSecurityGroupsResponse><securityGroupInfo><item><groupId>sg-123</groupId><ipPermissions><item><ipProtocol>tcp</ipProtocol><fromPort>22</fromPort><toPort>22</toPort><ipRanges><item><cidrIp>192.0.2.1/32</cidrIp><description>boiler-123</description></item></ipRanges><ipv6Ranges><item><cidrIpv6>2001:db8::/64</cidrIpv6></item></ipv6Ranges><groups><item><groupId>sg-456</groupId></item></groups><prefixListIds><item><prefixListId>pl-1</prefixListId></item></prefixListIds></item></ipPermissions></item></securityGroupInfo></DescribeSecurityGroupsResponse>`)
+	groups, err := instances.DescribeSecurityGroups(ctx, &ec2.DescribeSecurityGroupsInput{GroupIds: []string{*group}})
+	if err != nil {
+		return err
+	}
+	if len(groups.SecurityGroups) != 1 || len(groups.SecurityGroups[0].IpPermissions) != 1 {
+		return fmt.Errorf("expected one ingress rule")
+	}
+	g := groups.SecurityGroups[0]
+	p := g.IpPermissions[0]
+	if len(p.IpRanges) != 1 || len(p.Ipv6Ranges) != 1 || len(p.UserIdGroupPairs) != 1 || len(p.PrefixListIds) != 1 {
+		return fmt.Errorf("missing ingress source")
+	}
+	record("ec2", "DescribeSecurityGroups", "groups", map[string]any{"group": aws.ToString(g.GroupId), "cidr": aws.ToString(p.IpRanges[0].CidrIp), "description": aws.ToString(p.IpRanges[0].Description), "ipv6": aws.ToString(p.Ipv6Ranges[0].CidrIpv6), "pair": aws.ToString(p.UserIdGroupPairs[0].GroupId), "prefix": aws.ToString(p.PrefixListIds[0].PrefixListId)})
+	ok := func(op string) { reply("<" + op + "Response><return>true</return></" + op + "Response>") }
+	ok("AuthorizeSecurityGroupIngress")
+	if _, err = instances.AuthorizeSecurityGroupIngress(ctx, &ec2.AuthorizeSecurityGroupIngressInput{GroupId: group, IpPermissions: rules}); err != nil {
+		return err
+	}
+	record("ec2", "AuthorizeSecurityGroupIngress", "authorize", map[string]any{})
+	ok("UpdateSecurityGroupRuleDescriptionsIngress")
+	if _, err = instances.UpdateSecurityGroupRuleDescriptionsIngress(ctx, &ec2.UpdateSecurityGroupRuleDescriptionsIngressInput{GroupId: group, IpPermissions: rules}); err != nil {
+		return err
+	}
+	record("ec2", "UpdateSecurityGroupRuleDescriptionsIngress", "renew", map[string]any{})
+	ok("RevokeSecurityGroupIngress")
+	if _, err = instances.RevokeSecurityGroupIngress(ctx, &ec2.RevokeSecurityGroupIngressInput{GroupId: group, IpProtocol: proto, FromPort: port, ToPort: port, CidrIp: cidr}); err != nil {
+		return err
+	}
+	record("ec2", "RevokeSecurityGroupIngress", "revoke", map[string]any{})
+
+	const region = "us-east-2"
+	vault := secretsmanager.New(secretsmanager.Options{Region: region, Credentials: creds, HTTPClient: mock, HTTPSignerV4: signer, RetryMaxAttempts: 1, DisableClockSkewCorrection: true})
+	const version = "12345678-1234-4321-8321-123456789012"
+	const arn = "arn:aws:secretsmanager:us-east-2:123456789012:secret:boiler-abcdef"
+	name := aws.String("boiler")
+	reply(`{"ARN":"` + arn + `","Name":"boiler","VersionId":"` + version + `"}`)
+	created, err := vault.CreateSecret(ctx, &secretsmanager.CreateSecretInput{Name: name, SecretString: aws.String("fake\nvalue"), ClientRequestToken: aws.String(version)})
+	if err != nil {
+		return err
+	}
+	record("secretsmanager", "CreateSecret", "create", map[string]any{"arn": aws.ToString(created.ARN), "name": aws.ToString(created.Name), "version": aws.ToString(created.VersionId)})
+	reply(`{"ARN":"` + arn + `","SecretString":"fake\nvalue","VersionId":"` + version + `"}`)
+	read, err := vault.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: name})
+	if err != nil {
+		return err
+	}
+	record("secretsmanager", "GetSecretValue", "read", map[string]any{"arn": aws.ToString(read.ARN), "value": aws.ToString(read.SecretString), "version": aws.ToString(read.VersionId)})
+	reply(`{}`)
+	if _, err = vault.DeleteSecret(ctx, &secretsmanager.DeleteSecretInput{SecretId: name, ForceDeleteWithoutRecovery: aws.Bool(true)}); err != nil {
+		return err
+	}
+	record("secretsmanager", "DeleteSecret", "delete", map[string]any{})
+
+	keys := kms.New(kms.Options{Region: region, Credentials: creds, HTTPClient: mock, HTTPSignerV4: signer, RetryMaxAttempts: 1, DisableClockSkewCorrection: true})
+	reply(`{"KeyId":"arn:aws:kms:us-east-2:123456789012:key/` + version + `","MacAlgorithm":"HMAC_SHA_256","Mac":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="}`)
+	mac, err := keys.GenerateMac(ctx, &kms.GenerateMacInput{KeyId: aws.String("alias/otp"), Message: []byte{0, 255, 1}, MacAlgorithm: kt.MacAlgorithmSpecHmacSha256})
+	if err != nil {
+		return err
+	}
+	record("kms", "GenerateMac", "mac", map[string]any{"key": aws.ToString(mac.KeyId), "algorithm": string(mac.MacAlgorithm), "hex": hex.EncodeToString(mac.Mac)})
+	mail := ses.New(ses.Options{Region: region, Credentials: creds, HTTPClient: mock, HTTPSignerV4: signer, RetryMaxAttempts: 1, DisableClockSkewCorrection: true})
+	reply(`<SendEmailResponse xmlns="http://ses.amazonaws.com/doc/2010-12-01/"><SendEmailResult><MessageId>mid</MessageId></SendEmailResult></SendEmailResponse>`)
+	sent, err := mail.SendEmail(ctx, &ses.SendEmailInput{Source: aws.String("from@example.com"), Destination: &st.Destination{ToAddresses: []string{"to+test@example.com", "other@example.com"}}, Message: &st.Message{Subject: &st.Content{Data: aws.String("Verify & sign in")}, Body: &st.Body{Text: &st.Content{Data: aws.String("Your code: 123 + 456"), Charset: aws.String("UTF-8")}}}})
+	if err != nil {
+		return err
+	}
+	record("ses", "SendEmail", "send", map[string]any{"id": aws.ToString(sent.MessageId)})
+	return nil
+}

@@ -1,0 +1,11 @@
+namespace kms
+
+priv fn decode_mac(doc: std.json.Value, size: u64) -> Vec<u8> fails { aws.Error } {
+    let width = ((size + 2) / 3) * 4
+    let encoded = aws.jsonrpc.text(doc, "Mac", width, width)?
+    let raw = std.bytes.of_str(encoded)
+    let invalid = aws.Error.InvalidResponse { detail: "invalid KMS MAC encoding or size" }
+    let mac = std.enc.base64_decode_vec_with(raw.view_of(), std.enc.Base64.Standard, std.enc.Base64Mode.Strict) ?? fail invalid
+    if mac.len() != size || std.enc.base64_str(mac.view_of(), std.enc.Base64.Standard) != encoded { fail invalid }
+    mac
+}

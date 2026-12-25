@@ -1,0 +1,48 @@
+namespace codegen
+
+test "SES projects required text-only delivery fields and rejects unreviewed wire bindings" {
+    let source = r##"{
+        "com.amazonaws.ses#Destination":{"type":"structure","members":{
+          "CcAddresses":{"target":"com.amazonaws.ses#AddressList"},
+          "ToAddresses":{"target":"com.amazonaws.ses#AddressList"}}},
+        "com.amazonaws.ses#AddressList":{"type":"list","member":{"target":"com.amazonaws.ses#Address"}},
+        "com.amazonaws.ses#Address":{"type":"string"},
+        "com.amazonaws.ses#Body":{"type":"structure","members":{"Text":{"target":"com.amazonaws.ses#Content"}}},
+        "com.amazonaws.ses#Content":{"type":"structure","members":{
+          "Charset":{"target":"com.amazonaws.ses#Charset"},
+          "Data":{"target":"com.amazonaws.ses#MessageData","traits":{"smithy.api#required":{}}}}},
+        "com.amazonaws.ses#Charset":{"type":"string"},
+        "com.amazonaws.ses#MessageData":{"type":"string"}
+    }"##
+    let shapes = std.json.Value.parse(source)?
+    let destination = ses_record(shapes, "Destination", "ToAddresses")?
+    assert destination.contains("pub to_addresses: Vec<str>") && !destination.contains("cc_addresses")
+    assert ses_record(shapes, "Body", "Text")?.contains("pub text: Content")
+    let content = ses_record(shapes, "Content", "Data Charset")?
+    assert content.contains("pub data: str") && content.contains("pub charset: Option<str> = .None")
+    assert !content.contains("Show")
+    for bad in [
+        source.replace("ToAddresses", "BccAddresses"),
+        source.replace(r#""CcAddresses":{"target""#, r##""CcAddresses":{"traits":{"smithy.api#required":{}},"target""##),
+        source.replace(r#""ToAddresses":{"target""#, r##""ToAddresses":{"traits":{"smithy.api#xmlFlattened":{}},"target""##),
+        source.replace(r#""member":{"target""#, r##""member":{"traits":{"smithy.api#xmlName":"email"},"target""##),
+        source.replace(r#""type":"list""#, r#""type":"set""#),
+        source.replace("ses#Address\"", "ses#Other\""),
+    ] {
+        let model = std.json.Value.parse(bad)?
+        assert (try ses_record(model, "Destination", "ToAddresses")) is .Err(Invalid { .. })
+    }
+    let changed = std.json.Value.parse(source.replace("smithy.api#required", "smithy.api#documentation"))?
+    assert (try ses_record(changed, "Content", "Data Charset")) is .Err(Invalid { .. })
+}
+
+test "SES SendEmail remains a signed non-replayable write" {
+    let op = Operation { id: "com.amazonaws.ses#SendEmail", name: "SendEmail", service: "ses", protocol: "awsQuery",
+        version: "2010-12-01", method: "POST", uri: "/", input: "com.amazonaws.ses#SendEmailRequest", output: "com.amazonaws.ses#SendEmailResponse" }
+    assert replay_policy(op.id)? == .Never
+    for key in ["idempotent", "readonly", "auth", "optionalAuth", "endpoint", "http"] {
+        let traits = std.json.Value.parse("{\"smithy.api#$key\":{}}")?
+        assert (try ses_traits(traits)) is .Err(Invalid { .. })
+        assert !replay_safe(op, traits)
+    }
+}

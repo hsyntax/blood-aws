@@ -1,0 +1,94 @@
+namespace ec2
+
+@derive(Eq)
+pub struct IpRange {
+    pub cidr_ip: str
+    pub description: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct Ipv6Range {
+    pub cidr_ipv6: str
+    pub description: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct UserIdGroupPair {
+    pub group_id: str
+    pub description: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct PrefixListId {
+    pub prefix_list_id: str
+    pub description: Option<str> = .None
+}
+
+/// Writes support TCP and UDP port ranges. A source must be explicit.
+@derive(Eq)
+pub struct IpPermission {
+    pub ip_protocol: str
+    pub from_port: u16
+    pub to_port: u16
+    pub ip_ranges: Vec<IpRange> = []
+    pub ipv6_ranges: Vec<Ipv6Range> = []
+    pub user_id_group_pairs: Vec<UserIdGroupPair> = []
+    pub prefix_list_ids: Vec<PrefixListId> = []
+}
+
+/// Reads also preserve all-protocol rules, missing ports and signed ICMP values.
+@derive(Eq)
+pub struct IpPermissionOutput {
+    pub ip_protocol: str
+    pub from_port: Option<i64>
+    pub to_port: Option<i64>
+    pub ip_ranges: Vec<IpRange> = []
+    pub ipv6_ranges: Vec<Ipv6Range> = []
+    pub user_id_group_pairs: Vec<UserIdGroupPair> = []
+    pub prefix_list_ids: Vec<PrefixListId> = []
+}
+
+@derive(Eq)
+pub struct SecurityGroup {
+    pub group_id: str
+    pub ip_permissions: Vec<IpPermissionOutput> = []
+}
+
+priv fn check_ports(protocol: str, first: u16, last: u16) fails { aws.Error } {
+    if (protocol != "tcp" && protocol != "udp") || first > last {
+        fail aws.Error.Config { detail: "invalid EC2 ingress protocol or port range" }
+    }
+}
+
+priv fn check_cidr(value: str, ipv6: bool) fails { aws.Error } {
+    let parts = value.split("/")
+    let invalid = aws.Error.Config { detail: "invalid EC2 ingress CIDR" }
+    if parts.len() != 2 { fail invalid }
+    let prefix = std.num.parse_u64(parts[1]) ?? fail invalid
+    if parts[1] != "$prefix" { fail invalid }
+    if ipv6 {
+        if prefix > 128 || !(try std.sys.Ipv6Addr.parse(parts[0])).is_ok() { fail invalid }
+    } else {
+        if prefix > 32 || !(try std.sys.Ipv4Addr.parse(parts[0])).is_ok() { fail invalid }
+    }
+}
+
+priv fn ingress_port(doc: aws.xmlcodec.Document, node: u64, name: str) -> Option<i64> fails { aws.Error } {
+    let .Some(text) = doc.optional_text(node, name)? else { return .None }
+    let invalid = aws.Error.InvalidResponse { detail: "invalid EC2 ingress port" }
+    let n = std.num.parse_i64(text) ?? fail invalid
+    if n < -1 || n > 65535 { fail invalid }
+    .Some(n)
+}
+
+// A missing optional collection can be empty. A malformed collection
+// must never be treated as an empty set of access rules.
+priv fn checked_rows(doc: aws.xmlcodec.Document, node: u64, wrapper: str, item: str, required: bool)
+    -> Vec<u64> fails { aws.Error } {
+    let .Some(list) = doc.optional(node, wrapper)? else {
+        if required { fail aws.Error.InvalidResponse { detail: "missing EC2 $wrapper" } }
+        return []
+    }
+    doc.only_children(list, [item.clone()])?
+    doc.children(list, item)?
+}

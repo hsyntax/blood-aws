@@ -1,0 +1,60 @@
+{
+  "generator": "aws-sdk-go-v2/service/ses",
+  "cases": [
+    {
+      "name": "send",
+      "operation": "SendEmail",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "POST",
+        "host": "email.us-east-2.amazonaws.com",
+        "escaped_path": "/",
+        "raw_query": "",
+        "target": "/",
+        "headers": [
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/ses/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date, Signature=6ad57002f9ad99617c6b40d86a1a2da3bd9c5009ba17061d607c466ea3921847"
+          },
+          {
+            "name": "content-length",
+            "value": "291"
+          },
+          {
+            "name": "content-type",
+            "value": "application/x-www-form-urlencoded"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "416374696f6e3d53656e64456d61696c2644657374696e6174696f6e2e546f4164647265737365732e6d656d6265722e313d746f253242746573742534306578616d706c652e636f6d2644657374696e6174696f6e2e546f4164647265737365732e6d656d6265722e323d6f746865722534306578616d706c652e636f6d264d6573736167652e426f64792e546578742e436861727365743d5554462d38264d6573736167652e426f64792e546578742e446174613d596f75722b636f64652533412b3132332b2532422b343536264d6573736167652e5375626a6563742e446174613d5665726966792b2532362b7369676e2b696e26536f757263653d66726f6d2534306578616d706c652e636f6d2656657273696f6e3d323031302d31322d3031",
+        "body_text": "Action=SendEmail&Destination.ToAddresses.member.1=to%2Btest%40example.com&Destination.ToAddresses.member.2=other%40example.com&Message.Body.Text.Charset=UTF-8&Message.Body.Text.Data=Your+code%3A+123+%2B+456&Message.Subject.Data=Verify+%26+sign+in&Source=from%40example.com&Version=2010-12-01",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/ses/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date, Signature=6ad57002f9ad99617c6b40d86a1a2da3bd9c5009ba17061d607c466ea3921847",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body_hex": "3c53656e64456d61696c526573706f6e736520786d6c6e733d22687474703a2f2f7365732e616d617a6f6e6177732e636f6d2f646f632f323031302d31322d30312f223e3c53656e64456d61696c526573756c743e3c4d65737361676549643e6d69643c2f4d65737361676549643e3c2f53656e64456d61696c526573756c743e3c2f53656e64456d61696c526573706f6e73653e",
+        "body_text": "<SendEmailResponse xmlns=\"http://ses.amazonaws.com/doc/2010-12-01/\"><SendEmailResult><MessageId>mid</MessageId></SendEmailResult></SendEmailResponse>"
+      },
+      "decoded": {
+        "id": "mid"
+      }
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "generator": "aws-sdk-go-v2/service/kms",
+  "cases": [
+    {
+      "name": "mac",
+      "operation": "GenerateMac",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "POST",
+        "host": "kms.us-east-2.amazonaws.com",
+        "escaped_path": "/",
+        "raw_query": "",
+        "target": "/",
+        "headers": [
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/kms/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=a68688d5ae339de67b4b2957d2f2594230c52fc934d775507e09faa4f737c9fc"
+          },
+          {
+            "name": "content-length",
+            "value": "68"
+          },
+          {
+            "name": "content-type",
+            "value": "application/x-amz-json-1.1"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          },
+          {
+            "name": "x-amz-target",
+            "value": "TrentService.GenerateMac"
+          }
+        ],
+        "body_hex": "7b224b65794964223a22616c6961732f6f7470222c224d6163416c676f726974686d223a22484d41435f5348415f323536222c224d657373616765223a2241503842227d",
+        "body_text": "{\"KeyId\":\"alias/otp\",\"MacAlgorithm\":\"HMAC_SHA_256\",\"Message\":\"AP8B\"}",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/kms/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date;x-amz-target, Signature=a68688d5ae339de67b4b2957d2f2594230c52fc934d775507e09faa4f737c9fc",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body_hex": "7b224b65794964223a2261726e3a6177733a6b6d733a75732d656173742d323a3132333435363738393031323a6b65792f31323334353637382d313233342d343332312d383332312d313233343536373839303132222c224d6163416c676f726974686d223a22484d41435f5348415f323536222c224d6163223a2241414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868383d227d",
+        "body_text": "{\"KeyId\":\"arn:aws:kms:us-east-2:123456789012:key/12345678-1234-4321-8321-123456789012\",\"MacAlgorithm\":\"HMAC_SHA_256\",\"Mac\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\"}"
+      },
+      "decoded": {
+        "algorithm": "HMAC_SHA_256",
+        "hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "key": "arn:aws:kms:us-east-2:123456789012:key/12345678-1234-4321-8321-123456789012"
+      }
+    }
+  ]
+}
