@@ -92,10 +92,21 @@ priv fn get_string_checks(shape: DataShape, m: Member, symbol: str, variable: st
     if shape.traits.get_view("smithy.api#length").is_some() {
         out.push("$indent${get_bounds(shape, "length", m.name, "$variable.len()")?}")
     }
-    if shape.traits.get_view("smithy.api#pattern").is_some() ||
+    // Lambda models event source UUIDs only by width. Keep their canonical
+    // hexadecimal form explicit and require review if the model changes.
+    let uuid = m.target == "com.amazonaws.lambda#UUIDString"
+    if uuid {
+        let bounds = public_bounds(shape)?
+        if bounds.min != 36 || bounds.max != 36 || shape.traits.get_view("smithy.api#pattern").is_some() {
+            fail Invalid { detail: "unexpected Lambda UUID constraints" }
+        }
+    }
+    if uuid || shape.traits.get_view("smithy.api#pattern").is_some() ||
         m.target == "com.amazonaws.lambda#Alias" || get_arn_segment(m) ||
         m.target == "com.amazonaws.lambda#FunctionUrlFunctionName" || m.target == "com.amazonaws.lambda#FunctionUrlQualifier" {
-        let pattern = get_pattern(m.target, string_field(shape.traits, "smithy.api#pattern")?)?
+        let pattern = if uuid {
+            "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+        } else { get_pattern(m.target, string_field(shape.traits, "smithy.api#pattern")?)? }
         let key = "${std.text.ascii_upper_str(symbol)}_PATTERN"
         // The bounded function name plus optional ARN prefixes exceed the
         // small DFA budget. Allow the regex package's linear PikeVM fallback.

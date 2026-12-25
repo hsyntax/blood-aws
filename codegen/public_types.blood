@@ -55,10 +55,10 @@ priv fn public_bounds(shape: DataShape) -> JsonBounds fails { Invalid } {
 }
 
 priv fn public_enum(shape: DataShape, ty: str, output: bool, mut src: PublicSource) -> PublicType fails { Invalid } {
-    let decl = if output { "@derive(Eq)" } else { "@derive(Copy, Eq)" }
+    let numeric = shape.kind == .IntEnum
+    let decl = if output && !numeric { "@derive(Eq, Hash)" } else { "@derive(Copy, Eq)" }
     src.code.push("\n$decl\npub enum $ty {\n")
     let decoder = "decode_${snake(ty)}"
-    let numeric = shape.kind == .IntEnum
     let wire_type = if numeric { "i64" } else { "str" }
     let body = if output && numeric {
         "priv fn $decoder(doc: std.json.Value) -> $ty fails { aws.Error } {\n    let number = json_int(doc, -2147483648, 2147483647)?\n"
@@ -91,7 +91,8 @@ priv fn public_enum(shape: DataShape, ty: str, output: bool, mut src: PublicSour
         }
         src.code.push("}\n\n$body    }\n}\n")
     }
-    PublicType { ty: ty.clone(), decoder, copy_words: if output { .None } else { .Some(1) } }
+    let words: Option<u64> = if !output { .Some(1) } else if numeric { .Some(2) } else { .None }
+    PublicType { ty: ty.clone(), decoder, copy_words: words }
 }
 
 priv fn decode_expr(t: PublicType, value: str) -> str {
@@ -109,44 +110,111 @@ priv fn public_collection(graph: ShapeGraph, shape: DataShape, name: str, output
     let bounds = public_bounds(shape)?.arguments()
     if map {
         let .Some(key) = graph.nodes.get_view(shape.members[0].target) else { fail Invalid { detail: "missing $name key" } }
-        if key.kind != .String { fail Invalid { detail: "unsupported $name key" } }
+        let key_decoder = ""
+        if output && key.kind == .Enum {
+            // Reuse the output enum decoder, including its lossless Unknown case.
+            let kind = public_shape(graph, shape.members[0].target, "", true, mut src)?
+            ty = "Map<${kind.ty}, ${inner.ty}>"
+            key_decoder = kind.decoder.clone()
+        } else if key.kind != .String {
+            fail Invalid { detail: "unsupported $name key" }
+        }
         let key_bounds = public_bounds(key)?.arguments()
         if output {
             let value = decode_expr(inner, "values.get(i)")
             src.code.push("\npriv fn $decoder(doc: std.json.Value) -> $ty fails { aws.Error } {\n")
             src.code.push("    let .Object { keys, values } = doc else { fail aws.Error.InvalidResponse { detail: \"expected $name map\" } }\n")
             src.code.push("    json_length(keys.len()$bounds)?\n    let out: $ty = Map.new()\n    for i in 0..keys.len() {\n")
-            src.code.push("        let key = keys.get(i)\n        json_text_length(key$key_bounds)?\n")
+            let owned_key = if key_decoder.is_empty() {
+                src.code.push("        let key = keys.get(i)\n        json_text_length(key$key_bounds)?\n")
+                "key.clone()"
+            } else {
+                src.code.push("        let raw = keys.get(i)\n        json_text_length(raw$key_bounds)?\n")
+                src.code.push("        let key = $key_decoder(std.json.Value.Str { value: raw.clone() })?\n")
+                "move key"
+            }
             src.code.push("        if out.contains(key) { fail aws.Error.InvalidResponse { detail: \"duplicate $name key\" } }\n")
-            src.code.push("        out.insert(key.clone(), $value)\n    }\n    out\n}\n")
+            src.code.push("        out.insert($owned_key, $value)\n    }\n    out\n}\n")
         }
     } else if output {
         let value = decode_expr(inner, "items.get(i)")
         src.code.push("\npriv fn $decoder(doc: std.json.Value) -> $ty fails { aws.Error } {\n")
         src.code.push("    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: \"expected $name list\" } }\n")
         src.code.push("    json_length(items.len()$bounds)?\n    let out: $ty = []\n")
-        src.code.push("    for i in 0..items.len() { out.push($value) }\n    out\n}\n")
+        if shape.traits.get_view("smithy.api#uniqueItems") is .Some(unique) {
+            let .Some(item) = graph.nodes.get_view(element.target) else { fail Invalid { detail: "missing $name element" } }
+            if !unique.is_object() || unique.len() != 0 || (item.kind != .Enum && item.kind != .IntEnum) {
+                fail Invalid { detail: "unsupported uniqueItems on $name" }
+            }
+            src.code.push("    let seen = Set.new<${inner.ty}>()\n    for i in 0..items.len() {\n        let item = $value\n")
+            src.code.push("        if !seen.insert(item.clone()) { fail aws.Error.InvalidResponse { detail: \"duplicate $name item\" } }\n")
+            src.code.push("        out.push(move item)\n    }\n    out\n}\n")
+        } else {
+            src.code.push("    for i in 0..items.len() { out.push($value) }\n    out\n}\n")
+        }
     }
     PublicType { ty, decoder }
 }
 
-// A required label can explicitly clear a numeric target's zero default.
-// Never infer a request value or silently drop the target's default.
+// Preserve a modeled default only when the member and target agree.
+// An explicit null on the member suppresses the target default.
 priv fn public_default(graph: ShapeGraph, m: Member, child: PublicType, output: bool) -> Option<str> fails { Invalid } {
     let .Some(target) = graph.nodes.get_view(m.target) else { fail Invalid { detail: "missing target ${m.target}" } }
     if !output && m.traits.get_view("smithy.api#httpQuery").is_some() { return get_query_default(target, m)? }
     let invalid = Invalid { detail: "unsupported default on ${m.name} targeting ${m.target}" }
+    let base = target.traits.get_view("smithy.api#default")
     let .Some(value) = m.traits.get_view("smithy.api#default") else {
-        if target.traits.get_view("smithy.api#default").is_some() { fail invalid }
+        if base.is_some() { fail invalid }
         return .None
     }
-    let .Some(bounds) = child.bounds else { fail invalid }
-    if child.ty != "u64" || bounds.min != 0 || field(target.traits, "smithy.api#default")?.as_u64() != .Some(0) {
-        fail invalid
+    let .Some(original) = base else { fail invalid }
+    if !output {
+        // The required layer version label clears its target's zero default.
+        if !m.required || !value.is_null() || child.ty != "u64" || original.as_u64() != .Some(0) { fail invalid }
+        let .Some(bounds) = child.bounds else { fail invalid }
+        if bounds.min != 0 { fail invalid }
+        return .None
     }
-    if !output && m.required && value.is_null() { return .None }
-    if !output || m.required || value.as_u64() != .Some(0) { fail invalid }
-    .Some("0")
+    if m.required { fail invalid }
+    let literal = match child.ty {
+        "bool" => {
+            let flag = original.as_bool() ?? fail invalid
+            if !value.is_null() && value.as_bool() != .Some(flag) { fail invalid }
+            "$flag"
+        },
+        "u64" => {
+            let .Some(bounds) = child.bounds else { fail invalid }
+            let n = original.as_u64() ?? fail invalid
+            if n < bounds.min || n > bounds.max || (!value.is_null() && value.as_u64() != .Some(n)) { fail invalid }
+            "$n"
+        },
+        "i64" => {
+            let (min, max) = signed_integer_bounds(target)? ?? fail invalid
+            let n = original.as_i64() ?? fail invalid
+            if n < min || n > max || (!value.is_null() && value.as_i64() != .Some(n)) { fail invalid }
+            signed_literal(n)
+        },
+        _ => fail invalid,
+    }
+    if value.is_null() { .None } else { .Some(literal) }
+}
+
+// A map may be shared with other members. Check this member's narrower
+// length before decoding its entries and leave the shared decoder intact.
+priv fn map_member_bounds(graph: ShapeGraph, m: Member) -> Option<JsonBounds> fails { Invalid } {
+    let .Some(length) = m.traits.get_view("smithy.api#length") else { return .None }
+    let invalid = Invalid { detail: "unsupported member length on ${m.name} targeting ${m.target}" }
+    let .Some(target) = graph.nodes.get_view(m.target) else { fail invalid }
+    let .Object { keys, .. } = length else { fail invalid }
+    if target.kind != .Map || keys.len() == 0 || keys.len() > 2 { fail invalid }
+    if keys.len() == 2 && keys.get(0) == keys.get(1) { fail invalid }
+    for i in 0..keys.len() {
+        if keys.get(i) != "min" && keys.get(i) != "max" { fail invalid }
+    }
+    let bounds = public_bounds(DataShape { kind: .Map, traits: m.traits.clone() })?
+    let outer = public_bounds(target)?
+    if bounds.min < outer.min || bounds.max > outer.max { fail invalid }
+    .Some(bounds)
 }
 
 priv fn public_record(graph: ShapeGraph, shape: DataShape, name: str, output: bool, mut src: PublicSource)
@@ -181,17 +249,21 @@ priv fn public_record(graph: ShapeGraph, shape: DataShape, name: str, output: bo
         if output {
             let label = json_key(m)?
             if !labels.insert(label.clone()) { fail Invalid { detail: "duplicate JSON label $name.$label" } }
+            let member_bounds = map_member_bounds(graph, m)?
             if m.required {
                 // Decode required non-null values in the constructor. The same
                 // strict child decoders handle null and other malformed values.
                 let local = "value_$key"
                 required.push("    let .Some($local) = doc.get_view(\"$label\") else { fail aws.Error.InvalidResponse { detail: \"missing $label\" } }\n")
+                if member_bounds is .Some(bounds) { required.push("    json_length($local.len()${bounds.arguments()})?\n") }
                 init.push("        $key: ${decode_expr(child, local)},\n")
                 continue
             }
             let expr = decode_expr(child, "v")
             let right = if defaulted { expr.clone() } else { ".Some($expr)" }
-            body.push("    if doc.get_view(\"$label\") is .Some(v) && !v.is_null() {\n        result.$key = $right\n    }\n")
+            body.push("    if doc.get_view(\"$label\") is .Some(v) && !v.is_null() {\n")
+            if member_bounds is .Some(bounds) { body.push("        json_length(v.len()${bounds.arguments()})?\n") }
+            body.push("        result.$key = $right\n    }\n")
         }
     }
     let derive = if copy_words.is_some() { "@derive(Copy, Eq)" } else { "@derive(Eq)" }
@@ -213,10 +285,11 @@ priv fn public_shape(graph: ShapeGraph, id: str, root: str, output: bool, mut sr
     if shape.traits.get_view("smithy.api#streaming").is_some() || shape.traits.get_view("smithy.api#sparse").is_some() {
         fail Invalid { detail: "unsupported sparse or streaming JSON shape $id" }
     }
-    // Bounds currently come from target shapes. A member override must
-    // never silently weaken the generated request or response validation.
+    // public_record validates output map member lengths. Other member
+    // overrides require separate request or decoder support.
     for m in shape.members {
         for trait_name in ["length", "range", "pattern", "clientOptional", "timestampFormat"] {
+            if output && shape.kind == .Structure && trait_name == "length" { continue }
             if m.traits.get_view("smithy.api#$trait_name").is_some() {
                 fail Invalid { detail: "unsupported member trait $trait_name on $id.${m.name}" }
             }

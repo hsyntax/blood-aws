@@ -1,0 +1,90 @@
+namespace codegen
+
+test "REST JSON output defaults preserve false, nonzero counts and signed sentinels" {
+    let source = r##"{
+        "a#In":{"type":"structure"},
+        "a#Out":{"type":"structure","members":{
+            "DryRun":{"target":"a#Flag","traits":{"smithy.api#default":false}},
+            "EventId":{"target":"a#Id","traits":{"smithy.api#default":1}},
+            "Attempts":{"target":"a#Attempts","traits":{"smithy.api#default":-1}}
+        }},
+        "a#Flag":{"type":"boolean","traits":{"smithy.api#default":false}},
+        "a#Id":{"type":"integer","traits":{"smithy.api#default":1,"smithy.api#range":{"min":1}}},
+        "a#Attempts":{"type":"long","traits":{"smithy.api#default":-1,"smithy.api#range":{"min":-1,"max":10}}}
+    }"##
+    let code = sample_public_source(source)?
+    assert code.contains("pub dry_run: bool = false")
+    assert code.contains("result.dry_run = json_bool(v)?")
+    assert code.contains("pub event_id: u64 = 1")
+    assert code.contains("result.event_id = json_uint(v, 1, 2147483647)?")
+    assert code.contains("pub attempts: i64 = -1")
+    assert code.contains("result.attempts = json_int(v, -1, 10)?")
+    assert sample_public_source(source.replace("false", "true"))?.contains("pub dry_run: bool = true")
+    for bad in [
+        source.replace("default\":1,", "default\":2,"),
+        source.replace("default\":1", "default\":0"),
+        source.replace("default\":1", "default\":2147483648"),
+        source.replace("default\":-1", "default\":-2"),
+        source.replace("default\":-1", "default\":11"),
+        source.replace("false", "0"),
+        source.replace("false", r#""false""#),
+        source.replace(r##""target":"a#Flag","traits":{"smithy.api#default":false"##, r##""target":"a#Flag","traits":{"smithy.api#default":true"##),
+        source.replace("default\":1}}", r##"default":1,"smithy.api#required":{}}}"##),
+    ] {
+        assert (try sample_public_source(bad)) is .Err(Invalid { .. })
+    }
+}
+
+test "REST JSON explicit null overrides restore optional output fields" {
+    let source = r##"{
+        "a#In":{"type":"structure"},
+        "a#Out":{"type":"structure","members":{
+            "DryRun":{"target":"a#Flag","traits":{"smithy.api#default":null}},
+            "EventId":{"target":"a#Id","traits":{"smithy.api#default":null}}
+        }},
+        "a#Flag":{"type":"boolean","traits":{"smithy.api#default":false}},
+        "a#Id":{"type":"integer","traits":{"smithy.api#default":1,"smithy.api#range":{"min":1}}}
+    }"##
+    let code = sample_public_source(source)?
+    assert code.contains("pub dry_run: Option<bool> = .None")
+    assert code.contains("result.dry_run = .Some(json_bool(v)?)")
+    assert code.contains("pub event_id: Option<u64> = .None")
+    assert code.contains("result.event_id = .Some(json_uint(v, 1, 2147483647)?)")
+    for bad in [
+        source.replace(r##""smithy.api#default":null"##, ""),
+        source.replace(r##""smithy.api#default":false"##, ""),
+        source.replace("default\":1", "default\":0"),
+    ] {
+        assert (try sample_public_source(bad)) is .Err(Invalid { .. })
+    }
+}
+
+test "REST JSON map lengths are scoped to the constrained response member" {
+    let source = r##"{
+        "a#In":{"type":"structure"},
+        "a#Out":{"type":"structure","members":{
+            "ExplicitTags":{"target":"a#Tags","traits":{"smithy.api#length":{"min":0,"max":40}}},
+            "RequiredTags":{"target":"a#Tags","traits":{"smithy.api#required":{},"smithy.api#length":{"min":1,"max":2}}},
+            "Tags":{"target":"a#Tags"}
+        }},
+        "a#Tags":{"type":"map","key":{"target":"smithy.api#String"},"value":{"target":"smithy.api#String"},
+            "traits":{"smithy.api#length":{"max":50}}}
+    }"##
+    let code = sample_public_source(source)?
+    assert code.contains("json_length(keys.len(), 0, 50)?")
+    assert code.split("json_length(v.len(), 0, 40)?").len() == 2
+    assert code.contains("json_length(value_required_tags.len(), 1, 2)?")
+    assert code.contains("result.tags = .Some(decode_tags(v)?)")
+    for bad in [
+        source.replace("40", "51"),
+        source.replace("40", "-1"),
+        source.replace(r#""min":0,"max":40"#, ""),
+        source.replace(r#""min":0"#, r#""minimum":0"#),
+        source.replace(r#""min":0"#, r#""max":10"#),
+        source.replace(r#""min":1"#, r#""min":3"#),
+        source.replace(r##""target":"a#Tags""##, r##""target":"smithy.api#String""##),
+        source.replace("a#In", "a#Temp").replace("a#Out", "a#In").replace("a#Temp", "a#Out"),
+    ] {
+        assert (try sample_public_source(bad)) is .Err(Invalid { .. })
+    }
+}

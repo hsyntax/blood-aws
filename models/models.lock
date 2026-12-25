@@ -41,7 +41,13 @@
       "operations": [
         "GetAccountSettings",
         "GetAlias",
+        "GetCapacityProvider",
         "GetCodeSigningConfig",
+        "GetDurableExecution",
+        "GetDurableExecutionHistory",
+        "GetDurableExecutionJob",
+        "GetDurableExecutionState",
+        "GetEventSourceMapping",
         "GetFunctionCodeSigningConfig",
         "GetFunctionConcurrency",
         "GetFunctionEventInvokeConfig",
@@ -57,7 +63,11 @@
         "GetRuntimeManagementConfig",
         "Invoke",
         "ListAliases",
+        "ListCapacityProviders",
         "ListCodeSigningConfigs",
+        "ListDurableExecutionJobs",
+        "ListDurableExecutionsByFunction",
+        "ListEventSourceMappings",
         "ListFunctionEventInvokeConfigs",
         "ListFunctionUrlConfigs",
         "ListFunctionVersionsByCapacityProvider",
@@ -66,7 +76,8 @@
         "ListLayerVersions",
         "ListLayers",
         "ListProvisionedConcurrencyConfigs",
-        "ListTags"
+        "ListTags",
+        "ListVersionsByFunction"
       ]
     },
     {

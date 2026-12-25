@@ -23,6 +23,75 @@ priv fn submit_operation(operation: str, deletion: Option<bool>)
         "TerminateInstances" => {
             let _ = ec2.Client.terminate_instances(ec2.TerminateInstancesInput { instance_ids: ["i-abc"] })?
         },
+        "GetDurableExecutionJob" => {
+            let _ = lambda.Client.get_durable_execution_job(lambda.GetDurableExecutionJobInput {
+                function_name: "sample", job_id: "job-42",
+            })?
+        },
+        "ListDurableExecutionJobs" => {
+            let _ = lambda.Client.list_durable_execution_jobs(lambda.ListDurableExecutionJobsInput {
+                function_name: "sample", qualifier: .Some("7"), dry_run: .Some(false),
+                job_statuses: .Some([.COMPLETED, .FAILED]), job_type: .Some(.STOP_DURABLE_EXECUTIONS_BY_FUNCTION),
+                marker: .Some("a+/="), max_items: 5,
+            })?
+        },
+        "GetCapacityProvider" => {
+            let _ = lambda.Client.get_capacity_provider(lambda.GetCapacityProviderInput {
+                capacity_provider_name: "workers",
+            })?
+        },
+        "GetDurableExecution" => {
+            let _ = lambda.Client.get_durable_execution(lambda.GetDurableExecutionInput {
+                durable_execution_arn: "arn:aws:lambda:us-east-2:123456789012:function:sample:7/durable-execution/checkout/run-42",
+                include_execution_data: false,
+            })?
+        },
+        "GetDurableExecutionHistory" => {
+            let _ = lambda.Client.get_durable_execution_history(lambda.GetDurableExecutionHistoryInput {
+                durable_execution_arn: "arn:aws:lambda:us-east-2:123456789012:function:sample:7/durable-execution/checkout/run-42",
+                include_execution_data: .Some(false), reverse_order: .Some(true),
+                marker: .Some("a+/="), max_items: 5,
+            })?
+        },
+        "GetDurableExecutionState" => {
+            let _ = lambda.Client.get_durable_execution_state(lambda.GetDurableExecutionStateInput {
+                durable_execution_arn: "arn:aws:lambda:us-east-2:123456789012:function:sample:7/durable-execution/checkout/run-42",
+                checkpoint_token: "YSsvPQ==",
+                marker: .Some("a+/="), max_items: 5,
+            })?
+        },
+        "GetEventSourceMapping" => {
+            let _ = lambda.Client.get_event_source_mapping(lambda.GetEventSourceMappingInput {
+                uuid: "00112233-4455-6677-8899-aabbccddeeff",
+            })?
+        },
+        "ListCapacityProviders" => {
+            let _ = lambda.Client.list_capacity_providers(lambda.ListCapacityProvidersInput {
+                state: .Some(.Active),
+                marker: .Some("a+/="), max_items: .Some(5),
+            })?
+        },
+        "ListDurableExecutionsByFunction" => {
+            let _ = lambda.Client.list_durable_executions_by_function(lambda.ListDurableExecutionsByFunctionInput {
+                function_name: "team.sample", qualifier: .Some("7"), durable_execution_name: .Some("checkout"),
+                statuses: .Some([.RUNNING, .SUCCEEDED]), reverse_order: .Some(false),
+                started_after: .Some(std.time.Timestamp { ns: 1700000000123000000 }),
+                marker: .Some("a+/="), max_items: 5,
+            })?
+        },
+        "ListEventSourceMappings" => {
+            let _ = lambda.Client.list_event_source_mappings(lambda.ListEventSourceMappingsInput {
+                function_name: .Some("team.sample"),
+                event_source_arn: .Some("arn:aws:kinesis:us-east-2:123456789012:stream/events"),
+                marker: .Some("a+/="), max_items: .Some(5),
+            })?
+        },
+        "ListVersionsByFunction" => {
+            let _ = lambda.Client.list_versions_by_function(lambda.ListVersionsByFunctionInput {
+                function_name: "team.sample",
+                marker: .Some("a+/="), max_items: .Some(5),
+            })?
+        },
         "GetCodeSigningConfig" => {
             let _ = lambda.Client.get_code_signing_config(lambda.GetCodeSigningConfigInput {
                 code_signing_config_arn: "arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0",
@@ -219,6 +288,14 @@ priv fn successful_reply(operation: str) -> aws.Response {
         "DescribeInstances" => "<DescribeInstancesResponse/>",
         "TerminateInstances" => "<TerminateInstancesResponse/>",
         "ListFunctions" => r#"{"Functions":[]}"#,
+        "GetDurableExecutionJob" => r#"{"JobId":"job-42","JobStatus":"COMPLETED","JobType":"StopDurableExecutionsByFunction","StartTimestamp":1700000000.125}"#,
+        "ListDurableExecutionJobs" => r#"{"Jobs":[]}"#,
+        "GetCapacityProvider" => r#"{"CapacityProvider":{"CapacityProviderArn":"arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers","State":"Active","VpcConfig":{"SubnetIds":["subnet-01234567"],"SecurityGroupIds":[]},"PermissionsConfig":{"CapacityProviderOperatorRoleArn":"arn:aws:iam::123456789012:role/operator"}}}"#,
+        "GetDurableExecution" => r#"{"DurableExecutionArn":"arn:aws:lambda:us-east-2:123456789012:function:sample:7/durable-execution/checkout/run-42","DurableExecutionName":"checkout","FunctionArn":"arn:aws:lambda:us-east-2:123456789012:function:sample:7","StartTimestamp":1700000000.125,"Status":"RUNNING"}"#,
+        "GetDurableExecutionHistory" => r#"{"Events":[]}"#,
+        "GetDurableExecutionState" => r#"{"Operations":[]}"#,
+        "ListCapacityProviders" => r#"{"CapacityProviders":[]}"#,
+        "GetEventSourceMapping" | "ListDurableExecutionsByFunction" | "ListEventSourceMappings" | "ListVersionsByFunction" => "{}",
         "GetCodeSigningConfig" => r#"{"CodeSigningConfig":{"CodeSigningConfigId":"csc-0123456789abcdef0","CodeSigningConfigArn":"arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0","AllowedPublishers":{"SigningProfileVersionArns":["arn:aws:signer:us-east-2:123456789012:/signing-profiles/signer/abc"]},"CodeSigningPolicies":{"UntrustedArtifactOnDeployment":"Enforce"},"LastModified":"2025-01-01T00:00:00Z"}}"#,
         "GetFunctionCodeSigningConfig" => r#"{"FunctionName":"sample","CodeSigningConfigArn":"arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0"}"#,
         "ListFunctionVersionsByCapacityProvider" => r#"{"CapacityProviderArn":"arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers","FunctionVersions":[]}"#,

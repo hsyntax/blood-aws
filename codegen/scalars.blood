@@ -2,7 +2,7 @@ namespace codegen
 
 // Only an explicitly negative range opts into signed values. Existing
 // nonnegative and unbounded counters keep their unsigned public contract.
-priv fn public_integer(shape: DataShape) -> PublicType fails { Invalid } {
+priv fn signed_integer_bounds(shape: DataShape) -> Option<(i64, i64)> fails { Invalid } {
     if shape.traits.get_view("smithy.api#range") is .Some(bounds) &&
         bounds.get_view("min") is .Some(lo) && lo.as_i64() is .Some(min) && min < 0 {
         let wire_min = if shape.kind == .Integer { -2147483648i64 } else { std.i64.MIN }
@@ -12,8 +12,18 @@ priv fn public_integer(shape: DataShape) -> PublicType fails { Invalid } {
             max = hi.as_i64() ?? fail Invalid { detail: "invalid signed maximum" }
         }
         if min < wire_min || max > wire_max || min > max { fail Invalid { detail: "invalid signed range" } }
-        let lower = if min == std.i64.MIN { "std.i64.MIN" } else { "$min" }
-        PublicType { ty: "i64", decoder: "json_int", decoder_args: ", $lower, $max", copy_words: .Some(1) }
+        return .Some((min, max))
+    }
+    .None
+}
+
+priv fn signed_literal(n: i64) -> str {
+    if n == std.i64.MIN { "std.i64.MIN" } else { "$n" }
+}
+
+priv fn public_integer(shape: DataShape) -> PublicType fails { Invalid } {
+    if signed_integer_bounds(shape)? is .Some((min, max)) {
+        PublicType { ty: "i64", decoder: "json_int", decoder_args: ", ${signed_literal(min)}, ${signed_literal(max)}", copy_words: .Some(1) }
     } else {
         PublicType { ty: "u64", decoder: "json_uint", copy_words: .Some(1), bounds: .Some(public_bounds(shape)?) }
     }

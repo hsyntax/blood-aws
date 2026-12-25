@@ -240,6 +240,16 @@ func buildComputeCases() (map[string]*ProtocolFixtureFile, error) {
 		return nil, err
 	}
 
+	if err := lambdaDurableCases(ctx, functions, mock, record); err != nil {
+		return nil, err
+	}
+	if err := lambdaJobCases(ctx, functions, mock, record); err != nil {
+		return nil, err
+	}
+	if err := lambdaMappingCases(ctx, functions, mock, record); err != nil {
+		return nil, err
+	}
+
 	invoke := &lambda.InvokeInput{FunctionName: aws.String("sample"), Qualifier: aws.String("v1"), InvocationType: lambdatypes.InvocationTypeRequestResponse, LogType: lambdatypes.LogTypeTail, Payload: []byte{0, 255, 1}}
 	mock.resp = makeMockResp(200, []HeaderPair{{"X-Amz-Function-Error", "Handled"}, {"X-Amz-Executed-Version", "7"}, {"X-Amz-Log-Result", "bG9n"}}, []byte{255, 0, 1})
 	called, err := functions.Invoke(ctx, invoke)

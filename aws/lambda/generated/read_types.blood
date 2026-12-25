@@ -138,6 +138,370 @@ priv fn decode_get_alias_output(doc: std.json.Value) -> GetAliasOutput fails { a
 }
 
 @derive(Eq)
+pub struct GetCapacityProviderInput {
+    pub capacity_provider_name: str
+}
+
+@derive(Eq, Hash)
+pub enum CapacityProviderScalingModeOutput {
+    Auto
+    Manual
+    Unknown(str)
+}
+
+priv fn decode_capacity_provider_scaling_mode_output(doc: std.json.Value) -> CapacityProviderScalingModeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected CapacityProviderScalingModeOutput string" }
+    match text {
+        "Auto" => .Auto,
+        "Manual" => .Manual,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq, Hash)
+pub enum CapacityProviderPredefinedMetricTypeOutput {
+    LambdaCapacityProviderAverageCPUUtilization
+    LambdaCapacityProviderAverageGPUUtilization
+    Unknown(str)
+}
+
+priv fn decode_capacity_provider_predefined_metric_type_output(doc: std.json.Value) -> CapacityProviderPredefinedMetricTypeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected CapacityProviderPredefinedMetricTypeOutput string" }
+    match text {
+        "LambdaCapacityProviderAverageCPUUtilization" => .LambdaCapacityProviderAverageCPUUtilization,
+        "LambdaCapacityProviderAverageGPUUtilization" => .LambdaCapacityProviderAverageGPUUtilization,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct TargetTrackingScalingPolicy {
+    pub predefined_metric_type: CapacityProviderPredefinedMetricTypeOutput
+    pub target_value: f64
+}
+
+priv fn decode_target_tracking_scaling_policy(doc: std.json.Value) -> TargetTrackingScalingPolicy fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_predefined_metric_type) = doc.get_view("PredefinedMetricType") else { fail aws.Error.InvalidResponse { detail: "missing PredefinedMetricType" } }
+    let .Some(value_target_value) = doc.get_view("TargetValue") else { fail aws.Error.InvalidResponse { detail: "missing TargetValue" } }
+    let result = TargetTrackingScalingPolicy {
+        predefined_metric_type: decode_capacity_provider_predefined_metric_type_output(value_predefined_metric_type)?,
+        target_value: json_double(value_target_value, 0.0, 100.0)?,
+    }
+    result
+}
+
+priv fn decode_capacity_provider_scaling_policies_list(doc: std.json.Value) -> Vec<TargetTrackingScalingPolicy> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected CapacityProviderScalingPoliciesList list" } }
+    json_length(items.len(), 1, 10)?
+    let out: Vec<TargetTrackingScalingPolicy> = []
+    for i in 0..items.len() { out.push(decode_target_tracking_scaling_policy(items.get(i))?) }
+    out
+}
+
+@derive(Eq)
+pub struct CapacityProviderScalingConfig {
+    pub max_v_cpu_count: Option<u64> = .None
+    pub scaling_mode: Option<CapacityProviderScalingModeOutput> = .None
+    pub scaling_policies: Option<Vec<TargetTrackingScalingPolicy>> = .None
+}
+
+priv fn decode_capacity_provider_scaling_config(doc: std.json.Value) -> CapacityProviderScalingConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = CapacityProviderScalingConfig {}
+    if doc.get_view("MaxVCpuCount") is .Some(v) && !v.is_null() {
+        result.max_v_cpu_count = .Some(json_uint(v, 2, 15000)?)
+    }
+    if doc.get_view("ScalingMode") is .Some(v) && !v.is_null() {
+        result.scaling_mode = .Some(decode_capacity_provider_scaling_mode_output(v)?)
+    }
+    if doc.get_view("ScalingPolicies") is .Some(v) && !v.is_null() {
+        result.scaling_policies = .Some(decode_capacity_provider_scaling_policies_list(v)?)
+    }
+    result
+}
+
+priv fn decode_instance_type_set(doc: std.json.Value) -> Vec<str> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected InstanceTypeSet list" } }
+    json_length(items.len(), 0, 400)?
+    let out: Vec<str> = []
+    for i in 0..items.len() { out.push(json_text(items.get(i), 1, 30)?) }
+    out
+}
+
+@derive(Eq, Hash)
+pub enum ArchitectureOutput {
+    Arm64
+    X86_64
+    Unknown(str)
+}
+
+priv fn decode_architecture_output(doc: std.json.Value) -> ArchitectureOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected ArchitectureOutput string" }
+    match text {
+        "arm64" => .Arm64,
+        "x86_64" => .X86_64,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+priv fn decode_architectures_list(doc: std.json.Value) -> Vec<ArchitectureOutput> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected ArchitecturesList list" } }
+    json_length(items.len(), 1, 1)?
+    let out: Vec<ArchitectureOutput> = []
+    for i in 0..items.len() { out.push(decode_architecture_output(items.get(i))?) }
+    out
+}
+
+@derive(Eq)
+pub struct InstanceRequirements {
+    pub allowed_instance_types: Option<Vec<str>> = .None
+    pub architectures: Option<Vec<ArchitectureOutput>> = .None
+    pub excluded_instance_types: Option<Vec<str>> = .None
+}
+
+priv fn decode_instance_requirements(doc: std.json.Value) -> InstanceRequirements fails { aws.Error } {
+    json_record(doc)?
+    let result = InstanceRequirements {}
+    if doc.get_view("AllowedInstanceTypes") is .Some(v) && !v.is_null() {
+        result.allowed_instance_types = .Some(decode_instance_type_set(v)?)
+    }
+    if doc.get_view("Architectures") is .Some(v) && !v.is_null() {
+        result.architectures = .Some(decode_architectures_list(v)?)
+    }
+    if doc.get_view("ExcludedInstanceTypes") is .Some(v) && !v.is_null() {
+        result.excluded_instance_types = .Some(decode_instance_type_set(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct CapacityProviderPermissionsConfig {
+    pub capacity_provider_operator_role_arn: str
+}
+
+priv fn decode_capacity_provider_permissions_config(doc: std.json.Value) -> CapacityProviderPermissionsConfig fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_capacity_provider_operator_role_arn) = doc.get_view("CapacityProviderOperatorRoleArn") else { fail aws.Error.InvalidResponse { detail: "missing CapacityProviderOperatorRoleArn" } }
+    let result = CapacityProviderPermissionsConfig {
+        capacity_provider_operator_role_arn: json_text(value_capacity_provider_operator_role_arn, 0, 10000)?,
+    }
+    result
+}
+
+priv fn decode_tags(doc: std.json.Value) -> Map<str, str> fails { aws.Error } {
+    let .Object { keys, values } = doc else { fail aws.Error.InvalidResponse { detail: "expected Tags map" } }
+    json_length(keys.len(), 0, std.u64.MAX)?
+    let out: Map<str, str> = Map.new()
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        json_text_length(key, 1, 128)?
+        if out.contains(key) { fail aws.Error.InvalidResponse { detail: "duplicate Tags key" } }
+        out.insert(key.clone(), json_text(values.get(i), 0, 256)?)
+    }
+    out
+}
+
+@derive(Eq, Hash)
+pub enum PropagateTagsModeOutput {
+    Explicit
+    None
+    Unknown(str)
+}
+
+priv fn decode_propagate_tags_mode_output(doc: std.json.Value) -> PropagateTagsModeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected PropagateTagsModeOutput string" }
+    match text {
+        "Explicit" => .Explicit,
+        "None" => .None,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct PropagateTags {
+    pub explicit_tags: Option<Map<str, str>> = .None
+    pub mode: Option<PropagateTagsModeOutput> = .None
+}
+
+priv fn decode_propagate_tags(doc: std.json.Value) -> PropagateTags fails { aws.Error } {
+    json_record(doc)?
+    let result = PropagateTags {}
+    if doc.get_view("ExplicitTags") is .Some(v) && !v.is_null() {
+        json_length(v.len(), 0, 40)?
+        result.explicit_tags = .Some(decode_tags(v)?)
+    }
+    if doc.get_view("Mode") is .Some(v) && !v.is_null() {
+        result.mode = .Some(decode_propagate_tags_mode_output(v)?)
+    }
+    result
+}
+
+@derive(Eq, Hash)
+pub enum CapacityProviderStateOutput {
+    Active
+    Deleting
+    Failed
+    Pending
+    Unknown(str)
+}
+
+priv fn decode_capacity_provider_state_output(doc: std.json.Value) -> CapacityProviderStateOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected CapacityProviderStateOutput string" }
+    match text {
+        "Active" => .Active,
+        "Deleting" => .Deleting,
+        "Failed" => .Failed,
+        "Pending" => .Pending,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq, Hash)
+pub enum SystemLogLevelOutput {
+    Debug
+    Info
+    Warn
+    Unknown(str)
+}
+
+priv fn decode_system_log_level_output(doc: std.json.Value) -> SystemLogLevelOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected SystemLogLevelOutput string" }
+    match text {
+        "DEBUG" => .Debug,
+        "INFO" => .Info,
+        "WARN" => .Warn,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct CapacityProviderLoggingConfig {
+    pub log_group: Option<str> = .None
+    pub system_log_level: Option<SystemLogLevelOutput> = .None
+}
+
+priv fn decode_capacity_provider_logging_config(doc: std.json.Value) -> CapacityProviderLoggingConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = CapacityProviderLoggingConfig {}
+    if doc.get_view("LogGroup") is .Some(v) && !v.is_null() {
+        result.log_group = .Some(json_text(v, 1, 512)?)
+    }
+    if doc.get_view("SystemLogLevel") is .Some(v) && !v.is_null() {
+        result.system_log_level = .Some(decode_system_log_level_output(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct CapacityProviderTelemetryConfig {
+    pub logging_config: Option<CapacityProviderLoggingConfig> = .None
+}
+
+priv fn decode_capacity_provider_telemetry_config(doc: std.json.Value) -> CapacityProviderTelemetryConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = CapacityProviderTelemetryConfig {}
+    if doc.get_view("LoggingConfig") is .Some(v) && !v.is_null() {
+        result.logging_config = .Some(decode_capacity_provider_logging_config(v)?)
+    }
+    result
+}
+
+priv fn decode_capacity_provider_security_group_ids(doc: std.json.Value) -> Vec<str> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected CapacityProviderSecurityGroupIds list" } }
+    json_length(items.len(), 0, 5)?
+    let out: Vec<str> = []
+    for i in 0..items.len() { out.push(json_text(items.get(i), 0, 1024)?) }
+    out
+}
+
+priv fn decode_capacity_provider_subnet_ids(doc: std.json.Value) -> Vec<str> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected CapacityProviderSubnetIds list" } }
+    json_length(items.len(), 1, 16)?
+    let out: Vec<str> = []
+    for i in 0..items.len() { out.push(json_text(items.get(i), 0, 1024)?) }
+    out
+}
+
+@derive(Eq)
+pub struct CapacityProviderVpcConfig {
+    pub security_group_ids: Vec<str>
+    pub subnet_ids: Vec<str>
+}
+
+priv fn decode_capacity_provider_vpc_config(doc: std.json.Value) -> CapacityProviderVpcConfig fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_security_group_ids) = doc.get_view("SecurityGroupIds") else { fail aws.Error.InvalidResponse { detail: "missing SecurityGroupIds" } }
+    let .Some(value_subnet_ids) = doc.get_view("SubnetIds") else { fail aws.Error.InvalidResponse { detail: "missing SubnetIds" } }
+    let result = CapacityProviderVpcConfig {
+        security_group_ids: decode_capacity_provider_security_group_ids(value_security_group_ids)?,
+        subnet_ids: decode_capacity_provider_subnet_ids(value_subnet_ids)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub struct CapacityProvider {
+    pub capacity_provider_arn: str
+    pub capacity_provider_scaling_config: Option<CapacityProviderScalingConfig> = .None
+    pub instance_requirements: Option<InstanceRequirements> = .None
+    pub kms_key_arn: Option<str> = .None
+    pub last_modified: Option<str> = .None
+    pub permissions_config: CapacityProviderPermissionsConfig
+    pub propagate_tags: Option<PropagateTags> = .None
+    pub state: CapacityProviderStateOutput
+    pub telemetry_config: Option<CapacityProviderTelemetryConfig> = .None
+    pub vpc_config: CapacityProviderVpcConfig
+}
+
+priv fn decode_capacity_provider(doc: std.json.Value) -> CapacityProvider fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_capacity_provider_arn) = doc.get_view("CapacityProviderArn") else { fail aws.Error.InvalidResponse { detail: "missing CapacityProviderArn" } }
+    let .Some(value_permissions_config) = doc.get_view("PermissionsConfig") else { fail aws.Error.InvalidResponse { detail: "missing PermissionsConfig" } }
+    let .Some(value_state) = doc.get_view("State") else { fail aws.Error.InvalidResponse { detail: "missing State" } }
+    let .Some(value_vpc_config) = doc.get_view("VpcConfig") else { fail aws.Error.InvalidResponse { detail: "missing VpcConfig" } }
+    let result = CapacityProvider {
+        capacity_provider_arn: json_text(value_capacity_provider_arn, 1, 140)?,
+        permissions_config: decode_capacity_provider_permissions_config(value_permissions_config)?,
+        state: decode_capacity_provider_state_output(value_state)?,
+        vpc_config: decode_capacity_provider_vpc_config(value_vpc_config)?,
+    }
+    if doc.get_view("CapacityProviderScalingConfig") is .Some(v) && !v.is_null() {
+        result.capacity_provider_scaling_config = .Some(decode_capacity_provider_scaling_config(v)?)
+    }
+    if doc.get_view("InstanceRequirements") is .Some(v) && !v.is_null() {
+        result.instance_requirements = .Some(decode_instance_requirements(v)?)
+    }
+    if doc.get_view("KmsKeyArn") is .Some(v) && !v.is_null() {
+        result.kms_key_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("LastModified") is .Some(v) && !v.is_null() {
+        result.last_modified = .Some(json_text(v, 0, 100)?)
+    }
+    if doc.get_view("PropagateTags") is .Some(v) && !v.is_null() {
+        result.propagate_tags = .Some(decode_propagate_tags(v)?)
+    }
+    if doc.get_view("TelemetryConfig") is .Some(v) && !v.is_null() {
+        result.telemetry_config = .Some(decode_capacity_provider_telemetry_config(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetCapacityProviderOutput {
+    pub capacity_provider: CapacityProvider
+}
+
+priv fn decode_get_capacity_provider_output(doc: std.json.Value) -> GetCapacityProviderOutput fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_capacity_provider) = doc.get_view("CapacityProvider") else { fail aws.Error.InvalidResponse { detail: "missing CapacityProvider" } }
+    let result = GetCapacityProviderOutput {
+        capacity_provider: decode_capacity_provider(value_capacity_provider)?,
+    }
+    result
+}
+
+@derive(Eq)
 pub struct GetCodeSigningConfigInput {
     pub code_signing_config_arn: str
 }
@@ -164,7 +528,7 @@ priv fn decode_allowed_publishers(doc: std.json.Value) -> AllowedPublishers fail
     result
 }
 
-@derive(Eq)
+@derive(Eq, Hash)
 pub enum CodeSigningPolicyOutput {
     Enforce
     Warn
@@ -239,50 +603,1514 @@ priv fn decode_get_code_signing_config_output(doc: std.json.Value) -> GetCodeSig
 }
 
 @derive(Eq)
-pub struct GetFunctionCodeSigningConfigInput {
-    pub function_name: str
+pub struct GetDurableExecutionInput {
+    pub durable_execution_arn: str
+    pub include_execution_data: bool = true
 }
 
 @derive(Eq)
-pub struct GetFunctionCodeSigningConfigOutput {
-    pub code_signing_config_arn: str
-    pub function_name: str
+pub struct DurableConfig {
+    pub execution_timeout: Option<u64> = .None
+    pub kms_key_arn: Option<str> = .None
+    pub retention_period_in_days: Option<u64> = .None
 }
 
-priv fn decode_get_function_code_signing_config_output(doc: std.json.Value) -> GetFunctionCodeSigningConfigOutput fails { aws.Error } {
+priv fn decode_durable_config(doc: std.json.Value) -> DurableConfig fails { aws.Error } {
     json_record(doc)?
-    let .Some(value_code_signing_config_arn) = doc.get_view("CodeSigningConfigArn") else { fail aws.Error.InvalidResponse { detail: "missing CodeSigningConfigArn" } }
-    let .Some(value_function_name) = doc.get_view("FunctionName") else { fail aws.Error.InvalidResponse { detail: "missing FunctionName" } }
-    let result = GetFunctionCodeSigningConfigOutput {
-        code_signing_config_arn: json_text(value_code_signing_config_arn, 0, 200)?,
-        function_name: json_text(value_function_name, 1, 140)?,
+    let result = DurableConfig {}
+    if doc.get_view("ExecutionTimeout") is .Some(v) && !v.is_null() {
+        result.execution_timeout = .Some(json_uint(v, 1, 31622400)?)
+    }
+    if doc.get_view("KMSKeyArn") is .Some(v) && !v.is_null() {
+        result.kms_key_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("RetentionPeriodInDays") is .Some(v) && !v.is_null() {
+        result.retention_period_in_days = .Some(json_uint(v, 1, 90)?)
+    }
+    result
+}
+
+priv fn decode_stack_trace_entries(doc: std.json.Value) -> Vec<str> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected StackTraceEntries list" } }
+    json_length(items.len(), 0, std.u64.MAX)?
+    let out: Vec<str> = []
+    for i in 0..items.len() { out.push(json_text(items.get(i), 0, std.u64.MAX)?) }
+    out
+}
+
+@derive(Eq)
+pub struct ErrorObject {
+    pub error_data: Option<str> = .None
+    pub error_message: Option<str> = .None
+    pub error_type: Option<str> = .None
+    pub stack_trace: Option<Vec<str>> = .None
+}
+
+priv fn decode_error_object(doc: std.json.Value) -> ErrorObject fails { aws.Error } {
+    json_record(doc)?
+    let result = ErrorObject {}
+    if doc.get_view("ErrorData") is .Some(v) && !v.is_null() {
+        result.error_data = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("ErrorMessage") is .Some(v) && !v.is_null() {
+        result.error_message = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("ErrorType") is .Some(v) && !v.is_null() {
+        result.error_type = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("StackTrace") is .Some(v) && !v.is_null() {
+        result.stack_trace = .Some(decode_stack_trace_entries(v)?)
     }
     result
 }
 
 @derive(Eq)
-pub struct GetFunctionConcurrencyInput {
+pub struct PauseDetails {
+    pub execution_timeout_paused: bool
+    pub pause_request_timestamp: std.time.Timestamp
+    pub reason: Option<str> = .None
+}
+
+priv fn decode_pause_details(doc: std.json.Value) -> PauseDetails fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_execution_timeout_paused) = doc.get_view("ExecutionTimeoutPaused") else { fail aws.Error.InvalidResponse { detail: "missing ExecutionTimeoutPaused" } }
+    let .Some(value_pause_request_timestamp) = doc.get_view("PauseRequestTimestamp") else { fail aws.Error.InvalidResponse { detail: "missing PauseRequestTimestamp" } }
+    let result = PauseDetails {
+        execution_timeout_paused: json_bool(value_execution_timeout_paused)?,
+        pause_request_timestamp: json_epoch(value_pause_request_timestamp)?,
+    }
+    if doc.get_view("Reason") is .Some(v) && !v.is_null() {
+        result.reason = .Some(json_text(v, 0, 1024)?)
+    }
+    result
+}
+
+@derive(Eq, Hash)
+pub enum ExecutionStatusOutput {
+    DELETING
+    FAILED
+    PAUSED
+    PAUSING
+    RUNNING
+    STOPPED
+    SUCCEEDED
+    TIMED_OUT
+    Unknown(str)
+}
+
+priv fn decode_execution_status_output(doc: std.json.Value) -> ExecutionStatusOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected ExecutionStatusOutput string" }
+    match text {
+        "DELETING" => .DELETING,
+        "FAILED" => .FAILED,
+        "PAUSED" => .PAUSED,
+        "PAUSING" => .PAUSING,
+        "RUNNING" => .RUNNING,
+        "STOPPED" => .STOPPED,
+        "SUCCEEDED" => .SUCCEEDED,
+        "TIMED_OUT" => .TIMED_OUT,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct TraceHeader {
+    pub x_amzn_trace_id: Option<str> = .None
+}
+
+priv fn decode_trace_header(doc: std.json.Value) -> TraceHeader fails { aws.Error } {
+    json_record(doc)?
+    let result = TraceHeader {}
+    if doc.get_view("XAmznTraceId") is .Some(v) && !v.is_null() {
+        result.x_amzn_trace_id = .Some(json_text(v, 0, 8192)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetDurableExecutionOutput {
+    pub durable_config: Option<DurableConfig> = .None
+    pub durable_execution_arn: str
+    pub durable_execution_name: str
+    pub end_timestamp: Option<std.time.Timestamp> = .None
+    pub error: Option<ErrorObject> = .None
+    pub execution_data_included: Option<bool> = .None
+    pub expected_execution_timeout_timestamp: Option<std.time.Timestamp> = .None
+    pub function_arn: str
+    pub input_payload: Option<str> = .None
+    pub pause_details: Option<PauseDetails> = .None
+    pub result: Option<str> = .None
+    pub start_timestamp: std.time.Timestamp
+    pub status: ExecutionStatusOutput
+    pub trace_header: Option<TraceHeader> = .None
+    pub version: Option<str> = .None
+}
+
+priv fn decode_get_durable_execution_output(doc: std.json.Value) -> GetDurableExecutionOutput fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_durable_execution_arn) = doc.get_view("DurableExecutionArn") else { fail aws.Error.InvalidResponse { detail: "missing DurableExecutionArn" } }
+    let .Some(value_durable_execution_name) = doc.get_view("DurableExecutionName") else { fail aws.Error.InvalidResponse { detail: "missing DurableExecutionName" } }
+    let .Some(value_function_arn) = doc.get_view("FunctionArn") else { fail aws.Error.InvalidResponse { detail: "missing FunctionArn" } }
+    let .Some(value_start_timestamp) = doc.get_view("StartTimestamp") else { fail aws.Error.InvalidResponse { detail: "missing StartTimestamp" } }
+    let .Some(value_status) = doc.get_view("Status") else { fail aws.Error.InvalidResponse { detail: "missing Status" } }
+    let result = GetDurableExecutionOutput {
+        durable_execution_arn: json_text(value_durable_execution_arn, 1, 1024)?,
+        durable_execution_name: json_text(value_durable_execution_name, 1, 64)?,
+        function_arn: json_text(value_function_arn, 0, 10000)?,
+        start_timestamp: json_epoch(value_start_timestamp)?,
+        status: decode_execution_status_output(value_status)?,
+    }
+    if doc.get_view("DurableConfig") is .Some(v) && !v.is_null() {
+        result.durable_config = .Some(decode_durable_config(v)?)
+    }
+    if doc.get_view("EndTimestamp") is .Some(v) && !v.is_null() {
+        result.end_timestamp = .Some(json_epoch(v)?)
+    }
+    if doc.get_view("Error") is .Some(v) && !v.is_null() {
+        result.error = .Some(decode_error_object(v)?)
+    }
+    if doc.get_view("ExecutionDataIncluded") is .Some(v) && !v.is_null() {
+        result.execution_data_included = .Some(json_bool(v)?)
+    }
+    if doc.get_view("ExpectedExecutionTimeoutTimestamp") is .Some(v) && !v.is_null() {
+        result.expected_execution_timeout_timestamp = .Some(json_epoch(v)?)
+    }
+    if doc.get_view("InputPayload") is .Some(v) && !v.is_null() {
+        result.input_payload = .Some(json_text(v, 0, 6291456)?)
+    }
+    if doc.get_view("PauseDetails") is .Some(v) && !v.is_null() {
+        result.pause_details = .Some(decode_pause_details(v)?)
+    }
+    if doc.get_view("Result") is .Some(v) && !v.is_null() {
+        result.result = .Some(json_text(v, 0, 6291456)?)
+    }
+    if doc.get_view("TraceHeader") is .Some(v) && !v.is_null() {
+        result.trace_header = .Some(decode_trace_header(v)?)
+    }
+    if doc.get_view("Version") is .Some(v) && !v.is_null() {
+        result.version = .Some(json_text(v, 1, 1024)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetDurableExecutionHistoryInput {
+    pub durable_execution_arn: str
+    pub include_execution_data: Option<bool> = .None
+    pub marker: Option<str> = .None
+    pub max_items: u64 = 0
+    pub reverse_order: Option<bool> = .None
+}
+
+@derive(Eq)
+pub struct EventError {
+    pub payload: Option<ErrorObject> = .None
+    pub truncated: Option<bool> = .None
+}
+
+priv fn decode_event_error(doc: std.json.Value) -> EventError fails { aws.Error } {
+    json_record(doc)?
+    let result = EventError {}
+    if doc.get_view("Payload") is .Some(v) && !v.is_null() {
+        result.payload = .Some(decode_error_object(v)?)
+    }
+    if doc.get_view("Truncated") is .Some(v) && !v.is_null() {
+        result.truncated = .Some(json_bool(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct CallbackFailedDetails {
+    pub error: EventError
+}
+
+priv fn decode_callback_failed_details(doc: std.json.Value) -> CallbackFailedDetails fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_error) = doc.get_view("Error") else { fail aws.Error.InvalidResponse { detail: "missing Error" } }
+    let result = CallbackFailedDetails {
+        error: decode_event_error(value_error)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub struct CallbackStartedDetails {
+    pub callback_id: str
+    pub heartbeat_timeout: Option<u64> = .None
+    pub timeout: Option<u64> = .None
+}
+
+priv fn decode_callback_started_details(doc: std.json.Value) -> CallbackStartedDetails fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_callback_id) = doc.get_view("CallbackId") else { fail aws.Error.InvalidResponse { detail: "missing CallbackId" } }
+    let result = CallbackStartedDetails {
+        callback_id: json_text(value_callback_id, 1, 1024)?,
+    }
+    if doc.get_view("HeartbeatTimeout") is .Some(v) && !v.is_null() {
+        result.heartbeat_timeout = .Some(json_uint(v, 0, 2147483647)?)
+    }
+    if doc.get_view("Timeout") is .Some(v) && !v.is_null() {
+        result.timeout = .Some(json_uint(v, 0, 2147483647)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct EventResult {
+    pub payload: Option<str> = .None
+    pub truncated: Option<bool> = .None
+}
+
+priv fn decode_event_result(doc: std.json.Value) -> EventResult fails { aws.Error } {
+    json_record(doc)?
+    let result = EventResult {}
+    if doc.get_view("Payload") is .Some(v) && !v.is_null() {
+        result.payload = .Some(json_text(v, 0, 6291456)?)
+    }
+    if doc.get_view("Truncated") is .Some(v) && !v.is_null() {
+        result.truncated = .Some(json_bool(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct CallbackSucceededDetails {
+    pub result: EventResult
+}
+
+priv fn decode_callback_succeeded_details(doc: std.json.Value) -> CallbackSucceededDetails fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_result) = doc.get_view("Result") else { fail aws.Error.InvalidResponse { detail: "missing Result" } }
+    let result = CallbackSucceededDetails {
+        result: decode_event_result(value_result)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub struct CallbackTimedOutDetails {
+    pub error: EventError
+}
+
+priv fn decode_callback_timed_out_details(doc: std.json.Value) -> CallbackTimedOutDetails fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_error) = doc.get_view("Error") else { fail aws.Error.InvalidResponse { detail: "missing Error" } }
+    let result = CallbackTimedOutDetails {
+        error: decode_event_error(value_error)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ChainedInvokeFailedDetails {
+    pub error: EventError
+}
+
+priv fn decode_chained_invoke_failed_details(doc: std.json.Value) -> ChainedInvokeFailedDetails fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_error) = doc.get_view("Error") else { fail aws.Error.InvalidResponse { detail: "missing Error" } }
+    let result = ChainedInvokeFailedDetails {
+        error: decode_event_error(value_error)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub struct EventInput {
+    pub payload: Option<str> = .None
+    pub truncated: Option<bool> = .None
+}
+
+priv fn decode_event_input(doc: std.json.Value) -> EventInput fails { aws.Error } {
+    json_record(doc)?
+    let result = EventInput {}
+    if doc.get_view("Payload") is .Some(v) && !v.is_null() {
+        result.payload = .Some(json_text(v, 0, 6291456)?)
+    }
+    if doc.get_view("Truncated") is .Some(v) && !v.is_null() {
+        result.truncated = .Some(json_bool(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ChainedInvokeStartedDetails {
+    pub durable_execution_arn: Option<str> = .None
+    pub executed_version: Option<str> = .None
     pub function_name: str
+    pub input: Option<EventInput> = .None
+    pub tenant_id: Option<str> = .None
+}
+
+priv fn decode_chained_invoke_started_details(doc: std.json.Value) -> ChainedInvokeStartedDetails fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_function_name) = doc.get_view("FunctionName") else { fail aws.Error.InvalidResponse { detail: "missing FunctionName" } }
+    let result = ChainedInvokeStartedDetails {
+        function_name: json_text(value_function_name, 1, 256)?,
+    }
+    if doc.get_view("DurableExecutionArn") is .Some(v) && !v.is_null() {
+        result.durable_execution_arn = .Some(json_text(v, 1, 1024)?)
+    }
+    if doc.get_view("ExecutedVersion") is .Some(v) && !v.is_null() {
+        result.executed_version = .Some(json_text(v, 1, 1024)?)
+    }
+    if doc.get_view("Input") is .Some(v) && !v.is_null() {
+        result.input = .Some(decode_event_input(v)?)
+    }
+    if doc.get_view("TenantId") is .Some(v) && !v.is_null() {
+        result.tenant_id = .Some(json_text(v, 1, 256)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ChainedInvokeStoppedDetails {
+    pub error: EventError
+}
+
+priv fn decode_chained_invoke_stopped_details(doc: std.json.Value) -> ChainedInvokeStoppedDetails fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_error) = doc.get_view("Error") else { fail aws.Error.InvalidResponse { detail: "missing Error" } }
+    let result = ChainedInvokeStoppedDetails {
+        error: decode_event_error(value_error)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ChainedInvokeSucceededDetails {
+    pub result: EventResult
+}
+
+priv fn decode_chained_invoke_succeeded_details(doc: std.json.Value) -> ChainedInvokeSucceededDetails fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_result) = doc.get_view("Result") else { fail aws.Error.InvalidResponse { detail: "missing Result" } }
+    let result = ChainedInvokeSucceededDetails {
+        result: decode_event_result(value_result)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ChainedInvokeTimedOutDetails {
+    pub error: EventError
+}
+
+priv fn decode_chained_invoke_timed_out_details(doc: std.json.Value) -> ChainedInvokeTimedOutDetails fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_error) = doc.get_view("Error") else { fail aws.Error.InvalidResponse { detail: "missing Error" } }
+    let result = ChainedInvokeTimedOutDetails {
+        error: decode_event_error(value_error)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ContextFailedDetails {
+    pub error: EventError
+}
+
+priv fn decode_context_failed_details(doc: std.json.Value) -> ContextFailedDetails fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_error) = doc.get_view("Error") else { fail aws.Error.InvalidResponse { detail: "missing Error" } }
+    let result = ContextFailedDetails {
+        error: decode_event_error(value_error)?,
+    }
+    result
 }
 
 @derive(Copy, Eq)
-pub struct GetFunctionConcurrencyOutput {
-    pub reserved_concurrent_executions: Option<u64> = .None
+pub struct ContextStartedDetails {}
+
+priv fn decode_context_started_details(doc: std.json.Value) -> ContextStartedDetails fails { aws.Error } {
+    json_record(doc)?
+    let result = ContextStartedDetails {}
+    result
 }
 
-priv fn decode_get_function_concurrency_output(doc: std.json.Value) -> GetFunctionConcurrencyOutput fails { aws.Error } {
+@derive(Eq)
+pub struct ContextSucceededDetails {
+    pub result: EventResult
+}
+
+priv fn decode_context_succeeded_details(doc: std.json.Value) -> ContextSucceededDetails fails { aws.Error } {
     json_record(doc)?
-    let result = GetFunctionConcurrencyOutput {}
-    if doc.get_view("ReservedConcurrentExecutions") is .Some(v) && !v.is_null() {
-        result.reserved_concurrent_executions = .Some(json_uint(v, 0, 2147483647)?)
+    let .Some(value_result) = doc.get_view("Result") else { fail aws.Error.InvalidResponse { detail: "missing Result" } }
+    let result = ContextSucceededDetails {
+        result: decode_event_result(value_result)?,
+    }
+    result
+}
+
+@derive(Eq, Hash)
+pub enum EventTypeOutput {
+    CallbackFailed
+    CallbackStarted
+    CallbackSucceeded
+    CallbackTimedOut
+    ChainedInvokeFailed
+    ChainedInvokeStarted
+    ChainedInvokeStopped
+    ChainedInvokeSucceeded
+    ChainedInvokeTimedOut
+    ContextFailed
+    ContextStarted
+    ContextSucceeded
+    ExecutionFailed
+    ExecutionPaused
+    ExecutionResumed
+    ExecutionStarted
+    ExecutionStopped
+    ExecutionSucceeded
+    ExecutionTimedOut
+    InvocationCompleted
+    StepFailed
+    StepStarted
+    StepSucceeded
+    WaitCancelled
+    WaitStarted
+    WaitSucceeded
+    Unknown(str)
+}
+
+priv fn decode_event_type_output(doc: std.json.Value) -> EventTypeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected EventTypeOutput string" }
+    match text {
+        "CallbackFailed" => .CallbackFailed,
+        "CallbackStarted" => .CallbackStarted,
+        "CallbackSucceeded" => .CallbackSucceeded,
+        "CallbackTimedOut" => .CallbackTimedOut,
+        "ChainedInvokeFailed" => .ChainedInvokeFailed,
+        "ChainedInvokeStarted" => .ChainedInvokeStarted,
+        "ChainedInvokeStopped" => .ChainedInvokeStopped,
+        "ChainedInvokeSucceeded" => .ChainedInvokeSucceeded,
+        "ChainedInvokeTimedOut" => .ChainedInvokeTimedOut,
+        "ContextFailed" => .ContextFailed,
+        "ContextStarted" => .ContextStarted,
+        "ContextSucceeded" => .ContextSucceeded,
+        "ExecutionFailed" => .ExecutionFailed,
+        "ExecutionPaused" => .ExecutionPaused,
+        "ExecutionResumed" => .ExecutionResumed,
+        "ExecutionStarted" => .ExecutionStarted,
+        "ExecutionStopped" => .ExecutionStopped,
+        "ExecutionSucceeded" => .ExecutionSucceeded,
+        "ExecutionTimedOut" => .ExecutionTimedOut,
+        "InvocationCompleted" => .InvocationCompleted,
+        "StepFailed" => .StepFailed,
+        "StepStarted" => .StepStarted,
+        "StepSucceeded" => .StepSucceeded,
+        "WaitCancelled" => .WaitCancelled,
+        "WaitStarted" => .WaitStarted,
+        "WaitSucceeded" => .WaitSucceeded,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct ExecutionFailedDetails {
+    pub error: EventError
+}
+
+priv fn decode_execution_failed_details(doc: std.json.Value) -> ExecutionFailedDetails fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_error) = doc.get_view("Error") else { fail aws.Error.InvalidResponse { detail: "missing Error" } }
+    let result = ExecutionFailedDetails {
+        error: decode_event_error(value_error)?,
     }
     result
 }
 
 @derive(Eq)
-pub struct GetFunctionEventInvokeConfigInput {
+pub struct EventPauseReason {
+    pub payload: Option<str> = .None
+    pub truncated: Option<bool> = .None
+}
+
+priv fn decode_event_pause_reason(doc: std.json.Value) -> EventPauseReason fails { aws.Error } {
+    json_record(doc)?
+    let result = EventPauseReason {}
+    if doc.get_view("Payload") is .Some(v) && !v.is_null() {
+        result.payload = .Some(json_text(v, 0, 1024)?)
+    }
+    if doc.get_view("Truncated") is .Some(v) && !v.is_null() {
+        result.truncated = .Some(json_bool(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ExecutionPausedDetails {
+    pub execution_timeout_paused: bool
+    pub pause_request_timestamp: std.time.Timestamp
+    pub reason: Option<EventPauseReason> = .None
+}
+
+priv fn decode_execution_paused_details(doc: std.json.Value) -> ExecutionPausedDetails fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_execution_timeout_paused) = doc.get_view("ExecutionTimeoutPaused") else { fail aws.Error.InvalidResponse { detail: "missing ExecutionTimeoutPaused" } }
+    let .Some(value_pause_request_timestamp) = doc.get_view("PauseRequestTimestamp") else { fail aws.Error.InvalidResponse { detail: "missing PauseRequestTimestamp" } }
+    let result = ExecutionPausedDetails {
+        execution_timeout_paused: json_bool(value_execution_timeout_paused)?,
+        pause_request_timestamp: json_epoch(value_pause_request_timestamp)?,
+    }
+    if doc.get_view("Reason") is .Some(v) && !v.is_null() {
+        result.reason = .Some(decode_event_pause_reason(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct EventResumeReason {
+    pub payload: Option<str> = .None
+    pub truncated: Option<bool> = .None
+}
+
+priv fn decode_event_resume_reason(doc: std.json.Value) -> EventResumeReason fails { aws.Error } {
+    json_record(doc)?
+    let result = EventResumeReason {}
+    if doc.get_view("Payload") is .Some(v) && !v.is_null() {
+        result.payload = .Some(json_text(v, 0, 1024)?)
+    }
+    if doc.get_view("Truncated") is .Some(v) && !v.is_null() {
+        result.truncated = .Some(json_bool(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ExecutionResumedDetails {
+    pub reason: Option<EventResumeReason> = .None
+    pub resume_request_timestamp: std.time.Timestamp
+}
+
+priv fn decode_execution_resumed_details(doc: std.json.Value) -> ExecutionResumedDetails fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_resume_request_timestamp) = doc.get_view("ResumeRequestTimestamp") else { fail aws.Error.InvalidResponse { detail: "missing ResumeRequestTimestamp" } }
+    let result = ExecutionResumedDetails {
+        resume_request_timestamp: json_epoch(value_resume_request_timestamp)?,
+    }
+    if doc.get_view("Reason") is .Some(v) && !v.is_null() {
+        result.reason = .Some(decode_event_resume_reason(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ExecutionStartedDetails {
+    pub execution_timeout: u64
+    pub input: EventInput
+}
+
+priv fn decode_execution_started_details(doc: std.json.Value) -> ExecutionStartedDetails fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_execution_timeout) = doc.get_view("ExecutionTimeout") else { fail aws.Error.InvalidResponse { detail: "missing ExecutionTimeout" } }
+    let .Some(value_input) = doc.get_view("Input") else { fail aws.Error.InvalidResponse { detail: "missing Input" } }
+    let result = ExecutionStartedDetails {
+        execution_timeout: json_uint(value_execution_timeout, 0, 2147483647)?,
+        input: decode_event_input(value_input)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ExecutionStoppedDetails {
+    pub error: EventError
+}
+
+priv fn decode_execution_stopped_details(doc: std.json.Value) -> ExecutionStoppedDetails fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_error) = doc.get_view("Error") else { fail aws.Error.InvalidResponse { detail: "missing Error" } }
+    let result = ExecutionStoppedDetails {
+        error: decode_event_error(value_error)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ExecutionSucceededDetails {
+    pub result: EventResult
+}
+
+priv fn decode_execution_succeeded_details(doc: std.json.Value) -> ExecutionSucceededDetails fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_result) = doc.get_view("Result") else { fail aws.Error.InvalidResponse { detail: "missing Result" } }
+    let result = ExecutionSucceededDetails {
+        result: decode_event_result(value_result)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ExecutionTimedOutDetails {
+    pub error: Option<EventError> = .None
+}
+
+priv fn decode_execution_timed_out_details(doc: std.json.Value) -> ExecutionTimedOutDetails fails { aws.Error } {
+    json_record(doc)?
+    let result = ExecutionTimedOutDetails {}
+    if doc.get_view("Error") is .Some(v) && !v.is_null() {
+        result.error = .Some(decode_event_error(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct InvocationCompletedDetails {
+    pub end_timestamp: std.time.Timestamp
+    pub error: Option<EventError> = .None
+    pub request_id: str
+    pub start_timestamp: std.time.Timestamp
+}
+
+priv fn decode_invocation_completed_details(doc: std.json.Value) -> InvocationCompletedDetails fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_end_timestamp) = doc.get_view("EndTimestamp") else { fail aws.Error.InvalidResponse { detail: "missing EndTimestamp" } }
+    let .Some(value_request_id) = doc.get_view("RequestId") else { fail aws.Error.InvalidResponse { detail: "missing RequestId" } }
+    let .Some(value_start_timestamp) = doc.get_view("StartTimestamp") else { fail aws.Error.InvalidResponse { detail: "missing StartTimestamp" } }
+    let result = InvocationCompletedDetails {
+        end_timestamp: json_epoch(value_end_timestamp)?,
+        request_id: json_text(value_request_id, 0, std.u64.MAX)?,
+        start_timestamp: json_epoch(value_start_timestamp)?,
+    }
+    if doc.get_view("Error") is .Some(v) && !v.is_null() {
+        result.error = .Some(decode_event_error(v)?)
+    }
+    result
+}
+
+@derive(Copy, Eq)
+pub struct RetryDetails {
+    pub current_attempt: u64 = 0
+    pub next_attempt_delay_seconds: Option<u64> = .None
+}
+
+priv fn decode_retry_details(doc: std.json.Value) -> RetryDetails fails { aws.Error } {
+    json_record(doc)?
+    let result = RetryDetails {}
+    if doc.get_view("CurrentAttempt") is .Some(v) && !v.is_null() {
+        result.current_attempt = json_uint(v, 0, 2147483647)?
+    }
+    if doc.get_view("NextAttemptDelaySeconds") is .Some(v) && !v.is_null() {
+        result.next_attempt_delay_seconds = .Some(json_uint(v, 0, 2147483647)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct StepFailedDetails {
+    pub error: EventError
+    pub retry_details: RetryDetails
+}
+
+priv fn decode_step_failed_details(doc: std.json.Value) -> StepFailedDetails fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_error) = doc.get_view("Error") else { fail aws.Error.InvalidResponse { detail: "missing Error" } }
+    let .Some(value_retry_details) = doc.get_view("RetryDetails") else { fail aws.Error.InvalidResponse { detail: "missing RetryDetails" } }
+    let result = StepFailedDetails {
+        error: decode_event_error(value_error)?,
+        retry_details: decode_retry_details(value_retry_details)?,
+    }
+    result
+}
+
+@derive(Copy, Eq)
+pub struct StepStartedDetails {}
+
+priv fn decode_step_started_details(doc: std.json.Value) -> StepStartedDetails fails { aws.Error } {
+    json_record(doc)?
+    let result = StepStartedDetails {}
+    result
+}
+
+@derive(Eq)
+pub struct StepSucceededDetails {
+    pub result: EventResult
+    pub retry_details: RetryDetails
+}
+
+priv fn decode_step_succeeded_details(doc: std.json.Value) -> StepSucceededDetails fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_result) = doc.get_view("Result") else { fail aws.Error.InvalidResponse { detail: "missing Result" } }
+    let .Some(value_retry_details) = doc.get_view("RetryDetails") else { fail aws.Error.InvalidResponse { detail: "missing RetryDetails" } }
+    let result = StepSucceededDetails {
+        result: decode_event_result(value_result)?,
+        retry_details: decode_retry_details(value_retry_details)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub struct WaitCancelledDetails {
+    pub error: Option<EventError> = .None
+}
+
+priv fn decode_wait_cancelled_details(doc: std.json.Value) -> WaitCancelledDetails fails { aws.Error } {
+    json_record(doc)?
+    let result = WaitCancelledDetails {}
+    if doc.get_view("Error") is .Some(v) && !v.is_null() {
+        result.error = .Some(decode_event_error(v)?)
+    }
+    result
+}
+
+@derive(Copy, Eq)
+pub struct WaitStartedDetails {
+    pub duration: u64
+    pub scheduled_end_timestamp: std.time.Timestamp
+}
+
+priv fn decode_wait_started_details(doc: std.json.Value) -> WaitStartedDetails fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_duration) = doc.get_view("Duration") else { fail aws.Error.InvalidResponse { detail: "missing Duration" } }
+    let .Some(value_scheduled_end_timestamp) = doc.get_view("ScheduledEndTimestamp") else { fail aws.Error.InvalidResponse { detail: "missing ScheduledEndTimestamp" } }
+    let result = WaitStartedDetails {
+        duration: json_uint(value_duration, 0, 2147483647)?,
+        scheduled_end_timestamp: json_epoch(value_scheduled_end_timestamp)?,
+    }
+    result
+}
+
+@derive(Copy, Eq)
+pub struct WaitSucceededDetails {
+    pub duration: Option<u64> = .None
+}
+
+priv fn decode_wait_succeeded_details(doc: std.json.Value) -> WaitSucceededDetails fails { aws.Error } {
+    json_record(doc)?
+    let result = WaitSucceededDetails {}
+    if doc.get_view("Duration") is .Some(v) && !v.is_null() {
+        result.duration = .Some(json_uint(v, 0, 2147483647)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct Event {
+    pub callback_failed_details: Option<CallbackFailedDetails> = .None
+    pub callback_started_details: Option<CallbackStartedDetails> = .None
+    pub callback_succeeded_details: Option<CallbackSucceededDetails> = .None
+    pub callback_timed_out_details: Option<CallbackTimedOutDetails> = .None
+    pub chained_invoke_failed_details: Option<ChainedInvokeFailedDetails> = .None
+    pub chained_invoke_started_details: Option<ChainedInvokeStartedDetails> = .None
+    pub chained_invoke_stopped_details: Option<ChainedInvokeStoppedDetails> = .None
+    pub chained_invoke_succeeded_details: Option<ChainedInvokeSucceededDetails> = .None
+    pub chained_invoke_timed_out_details: Option<ChainedInvokeTimedOutDetails> = .None
+    pub context_failed_details: Option<ContextFailedDetails> = .None
+    pub context_started_details: Option<ContextStartedDetails> = .None
+    pub context_succeeded_details: Option<ContextSucceededDetails> = .None
+    pub event_id: u64 = 1
+    pub event_timestamp: Option<std.time.Timestamp> = .None
+    pub event_type: Option<EventTypeOutput> = .None
+    pub execution_failed_details: Option<ExecutionFailedDetails> = .None
+    pub execution_paused_details: Option<ExecutionPausedDetails> = .None
+    pub execution_resumed_details: Option<ExecutionResumedDetails> = .None
+    pub execution_started_details: Option<ExecutionStartedDetails> = .None
+    pub execution_stopped_details: Option<ExecutionStoppedDetails> = .None
+    pub execution_succeeded_details: Option<ExecutionSucceededDetails> = .None
+    pub execution_timed_out_details: Option<ExecutionTimedOutDetails> = .None
+    pub id: Option<str> = .None
+    pub invocation_completed_details: Option<InvocationCompletedDetails> = .None
+    pub name: Option<str> = .None
+    pub parent_id: Option<str> = .None
+    pub step_failed_details: Option<StepFailedDetails> = .None
+    pub step_started_details: Option<StepStartedDetails> = .None
+    pub step_succeeded_details: Option<StepSucceededDetails> = .None
+    pub sub_type: Option<str> = .None
+    pub wait_cancelled_details: Option<WaitCancelledDetails> = .None
+    pub wait_started_details: Option<WaitStartedDetails> = .None
+    pub wait_succeeded_details: Option<WaitSucceededDetails> = .None
+}
+
+priv fn decode_event(doc: std.json.Value) -> Event fails { aws.Error } {
+    json_record(doc)?
+    let result = Event {}
+    if doc.get_view("CallbackFailedDetails") is .Some(v) && !v.is_null() {
+        result.callback_failed_details = .Some(decode_callback_failed_details(v)?)
+    }
+    if doc.get_view("CallbackStartedDetails") is .Some(v) && !v.is_null() {
+        result.callback_started_details = .Some(decode_callback_started_details(v)?)
+    }
+    if doc.get_view("CallbackSucceededDetails") is .Some(v) && !v.is_null() {
+        result.callback_succeeded_details = .Some(decode_callback_succeeded_details(v)?)
+    }
+    if doc.get_view("CallbackTimedOutDetails") is .Some(v) && !v.is_null() {
+        result.callback_timed_out_details = .Some(decode_callback_timed_out_details(v)?)
+    }
+    if doc.get_view("ChainedInvokeFailedDetails") is .Some(v) && !v.is_null() {
+        result.chained_invoke_failed_details = .Some(decode_chained_invoke_failed_details(v)?)
+    }
+    if doc.get_view("ChainedInvokeStartedDetails") is .Some(v) && !v.is_null() {
+        result.chained_invoke_started_details = .Some(decode_chained_invoke_started_details(v)?)
+    }
+    if doc.get_view("ChainedInvokeStoppedDetails") is .Some(v) && !v.is_null() {
+        result.chained_invoke_stopped_details = .Some(decode_chained_invoke_stopped_details(v)?)
+    }
+    if doc.get_view("ChainedInvokeSucceededDetails") is .Some(v) && !v.is_null() {
+        result.chained_invoke_succeeded_details = .Some(decode_chained_invoke_succeeded_details(v)?)
+    }
+    if doc.get_view("ChainedInvokeTimedOutDetails") is .Some(v) && !v.is_null() {
+        result.chained_invoke_timed_out_details = .Some(decode_chained_invoke_timed_out_details(v)?)
+    }
+    if doc.get_view("ContextFailedDetails") is .Some(v) && !v.is_null() {
+        result.context_failed_details = .Some(decode_context_failed_details(v)?)
+    }
+    if doc.get_view("ContextStartedDetails") is .Some(v) && !v.is_null() {
+        result.context_started_details = .Some(decode_context_started_details(v)?)
+    }
+    if doc.get_view("ContextSucceededDetails") is .Some(v) && !v.is_null() {
+        result.context_succeeded_details = .Some(decode_context_succeeded_details(v)?)
+    }
+    if doc.get_view("EventId") is .Some(v) && !v.is_null() {
+        result.event_id = json_uint(v, 1, 2147483647)?
+    }
+    if doc.get_view("EventTimestamp") is .Some(v) && !v.is_null() {
+        result.event_timestamp = .Some(json_epoch(v)?)
+    }
+    if doc.get_view("EventType") is .Some(v) && !v.is_null() {
+        result.event_type = .Some(decode_event_type_output(v)?)
+    }
+    if doc.get_view("ExecutionFailedDetails") is .Some(v) && !v.is_null() {
+        result.execution_failed_details = .Some(decode_execution_failed_details(v)?)
+    }
+    if doc.get_view("ExecutionPausedDetails") is .Some(v) && !v.is_null() {
+        result.execution_paused_details = .Some(decode_execution_paused_details(v)?)
+    }
+    if doc.get_view("ExecutionResumedDetails") is .Some(v) && !v.is_null() {
+        result.execution_resumed_details = .Some(decode_execution_resumed_details(v)?)
+    }
+    if doc.get_view("ExecutionStartedDetails") is .Some(v) && !v.is_null() {
+        result.execution_started_details = .Some(decode_execution_started_details(v)?)
+    }
+    if doc.get_view("ExecutionStoppedDetails") is .Some(v) && !v.is_null() {
+        result.execution_stopped_details = .Some(decode_execution_stopped_details(v)?)
+    }
+    if doc.get_view("ExecutionSucceededDetails") is .Some(v) && !v.is_null() {
+        result.execution_succeeded_details = .Some(decode_execution_succeeded_details(v)?)
+    }
+    if doc.get_view("ExecutionTimedOutDetails") is .Some(v) && !v.is_null() {
+        result.execution_timed_out_details = .Some(decode_execution_timed_out_details(v)?)
+    }
+    if doc.get_view("Id") is .Some(v) && !v.is_null() {
+        result.id = .Some(json_text(v, 1, 64)?)
+    }
+    if doc.get_view("InvocationCompletedDetails") is .Some(v) && !v.is_null() {
+        result.invocation_completed_details = .Some(decode_invocation_completed_details(v)?)
+    }
+    if doc.get_view("Name") is .Some(v) && !v.is_null() {
+        result.name = .Some(json_text(v, 1, 256)?)
+    }
+    if doc.get_view("ParentId") is .Some(v) && !v.is_null() {
+        result.parent_id = .Some(json_text(v, 1, 64)?)
+    }
+    if doc.get_view("StepFailedDetails") is .Some(v) && !v.is_null() {
+        result.step_failed_details = .Some(decode_step_failed_details(v)?)
+    }
+    if doc.get_view("StepStartedDetails") is .Some(v) && !v.is_null() {
+        result.step_started_details = .Some(decode_step_started_details(v)?)
+    }
+    if doc.get_view("StepSucceededDetails") is .Some(v) && !v.is_null() {
+        result.step_succeeded_details = .Some(decode_step_succeeded_details(v)?)
+    }
+    if doc.get_view("SubType") is .Some(v) && !v.is_null() {
+        result.sub_type = .Some(json_text(v, 1, 32)?)
+    }
+    if doc.get_view("WaitCancelledDetails") is .Some(v) && !v.is_null() {
+        result.wait_cancelled_details = .Some(decode_wait_cancelled_details(v)?)
+    }
+    if doc.get_view("WaitStartedDetails") is .Some(v) && !v.is_null() {
+        result.wait_started_details = .Some(decode_wait_started_details(v)?)
+    }
+    if doc.get_view("WaitSucceededDetails") is .Some(v) && !v.is_null() {
+        result.wait_succeeded_details = .Some(decode_wait_succeeded_details(v)?)
+    }
+    result
+}
+
+priv fn decode_events(doc: std.json.Value) -> Vec<Event> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected Events list" } }
+    json_length(items.len(), 0, std.u64.MAX)?
+    let out: Vec<Event> = []
+    for i in 0..items.len() { out.push(decode_event(items.get(i))?) }
+    out
+}
+
+@derive(Eq)
+pub struct GetDurableExecutionHistoryOutput {
+    pub events: Vec<Event>
+    pub next_marker: Option<str> = .None
+}
+
+priv fn decode_get_durable_execution_history_output(doc: std.json.Value) -> GetDurableExecutionHistoryOutput fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_events) = doc.get_view("Events") else { fail aws.Error.InvalidResponse { detail: "missing Events" } }
+    let result = GetDurableExecutionHistoryOutput {
+        events: decode_events(value_events)?,
+    }
+    if doc.get_view("NextMarker") is .Some(v) && !v.is_null() {
+        result.next_marker = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetDurableExecutionJobInput {
     pub function_name: str
+    pub job_id: str
+}
+
+@derive(Eq, Hash)
+pub enum DurableExecutionJobStatusOutput {
+    CANCELLED
+    CANCELLING
+    COMPLETED
+    FAILED
+    IN_PROGRESS
+    TIMED_OUT
+    Unknown(str)
+}
+
+priv fn decode_durable_execution_job_status_output(doc: std.json.Value) -> DurableExecutionJobStatusOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected DurableExecutionJobStatusOutput string" }
+    match text {
+        "CANCELLED" => .CANCELLED,
+        "CANCELLING" => .CANCELLING,
+        "COMPLETED" => .COMPLETED,
+        "FAILED" => .FAILED,
+        "IN_PROGRESS" => .IN_PROGRESS,
+        "TIMED_OUT" => .TIMED_OUT,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq, Hash)
+pub enum DurableExecutionJobTypeOutput {
+    STOP_DURABLE_EXECUTIONS_BY_FUNCTION
+    Unknown(str)
+}
+
+priv fn decode_durable_execution_job_type_output(doc: std.json.Value) -> DurableExecutionJobTypeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected DurableExecutionJobTypeOutput string" }
+    match text {
+        "StopDurableExecutionsByFunction" => .STOP_DURABLE_EXECUTIONS_BY_FUNCTION,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq, Hash)
+pub enum StopDurableExecutionsByFunctionStatusFilterOutput {
+    PAUSED
+    RUNNING
+    Unknown(str)
+}
+
+priv fn decode_stop_durable_executions_by_function_status_filter_output(doc: std.json.Value) -> StopDurableExecutionsByFunctionStatusFilterOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected StopDurableExecutionsByFunctionStatusFilterOutput string" }
+    match text {
+        "PAUSED" => .PAUSED,
+        "RUNNING" => .RUNNING,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+priv fn decode_stop_durable_executions_by_function_status_filter_list(doc: std.json.Value) -> Vec<StopDurableExecutionsByFunctionStatusFilterOutput> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected StopDurableExecutionsByFunctionStatusFilterList list" } }
+    json_length(items.len(), 1, 2)?
+    let out: Vec<StopDurableExecutionsByFunctionStatusFilterOutput> = []
+    let seen = Set.new<StopDurableExecutionsByFunctionStatusFilterOutput>()
+    for i in 0..items.len() {
+        let item = decode_stop_durable_executions_by_function_status_filter_output(items.get(i))?
+        if !seen.insert(item.clone()) { fail aws.Error.InvalidResponse { detail: "duplicate StopDurableExecutionsByFunctionStatusFilterList item" } }
+        out.push(move item)
+    }
+    out
+}
+
+@derive(Eq)
+pub struct StopDurableExecutionsByFunctionDetails {
+    pub approximate_executions_to_stop_count: u64 = 0
+    pub dry_run: bool = false
+    pub execution_statuses: Option<Vec<StopDurableExecutionsByFunctionStatusFilterOutput>> = .None
     pub qualifier: Option<str> = .None
+    pub started_before: Option<std.time.Timestamp> = .None
+    pub stop_reason: Option<str> = .None
+    pub stopped_execution_count: u64 = 0
+}
+
+priv fn decode_stop_durable_executions_by_function_details(doc: std.json.Value) -> StopDurableExecutionsByFunctionDetails fails { aws.Error } {
+    json_record(doc)?
+    let result = StopDurableExecutionsByFunctionDetails {}
+    if doc.get_view("ApproximateExecutionsToStopCount") is .Some(v) && !v.is_null() {
+        result.approximate_executions_to_stop_count = json_uint(v, 0, 9223372036854775807)?
+    }
+    if doc.get_view("DryRun") is .Some(v) && !v.is_null() {
+        result.dry_run = json_bool(v)?
+    }
+    if doc.get_view("ExecutionStatuses") is .Some(v) && !v.is_null() {
+        result.execution_statuses = .Some(decode_stop_durable_executions_by_function_status_filter_list(v)?)
+    }
+    if doc.get_view("Qualifier") is .Some(v) && !v.is_null() {
+        result.qualifier = .Some(json_text(v, 1, 128)?)
+    }
+    if doc.get_view("StartedBefore") is .Some(v) && !v.is_null() {
+        result.started_before = .Some(json_epoch(v)?)
+    }
+    if doc.get_view("StopReason") is .Some(v) && !v.is_null() {
+        result.stop_reason = .Some(json_text(v, 0, 1024)?)
+    }
+    if doc.get_view("StoppedExecutionCount") is .Some(v) && !v.is_null() {
+        result.stopped_execution_count = json_uint(v, 0, 9223372036854775807)?
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetDurableExecutionJobOutput {
+    pub end_timestamp: Option<std.time.Timestamp> = .None
+    pub failure_reason: Option<str> = .None
+    pub job_id: str
+    pub job_status: DurableExecutionJobStatusOutput
+    pub job_type: DurableExecutionJobTypeOutput
+    pub start_timestamp: std.time.Timestamp
+    pub stop_durable_executions_by_function_details: Option<StopDurableExecutionsByFunctionDetails> = .None
+}
+
+priv fn decode_get_durable_execution_job_output(doc: std.json.Value) -> GetDurableExecutionJobOutput fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_job_id) = doc.get_view("JobId") else { fail aws.Error.InvalidResponse { detail: "missing JobId" } }
+    let .Some(value_job_status) = doc.get_view("JobStatus") else { fail aws.Error.InvalidResponse { detail: "missing JobStatus" } }
+    let .Some(value_job_type) = doc.get_view("JobType") else { fail aws.Error.InvalidResponse { detail: "missing JobType" } }
+    let .Some(value_start_timestamp) = doc.get_view("StartTimestamp") else { fail aws.Error.InvalidResponse { detail: "missing StartTimestamp" } }
+    let result = GetDurableExecutionJobOutput {
+        job_id: json_text(value_job_id, 1, 64)?,
+        job_status: decode_durable_execution_job_status_output(value_job_status)?,
+        job_type: decode_durable_execution_job_type_output(value_job_type)?,
+        start_timestamp: json_epoch(value_start_timestamp)?,
+    }
+    if doc.get_view("EndTimestamp") is .Some(v) && !v.is_null() {
+        result.end_timestamp = .Some(json_epoch(v)?)
+    }
+    if doc.get_view("FailureReason") is .Some(v) && !v.is_null() {
+        result.failure_reason = .Some(json_text(v, 0, 1024)?)
+    }
+    if doc.get_view("StopDurableExecutionsByFunctionDetails") is .Some(v) && !v.is_null() {
+        result.stop_durable_executions_by_function_details = .Some(decode_stop_durable_executions_by_function_details(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetDurableExecutionStateInput {
+    pub checkpoint_token: str
+    pub durable_execution_arn: str
+    pub marker: Option<str> = .None
+    pub max_items: u64 = 0
+}
+
+@derive(Eq)
+pub struct CallbackDetails {
+    pub callback_id: Option<str> = .None
+    pub error: Option<ErrorObject> = .None
+    pub result: Option<str> = .None
+}
+
+priv fn decode_callback_details(doc: std.json.Value) -> CallbackDetails fails { aws.Error } {
+    json_record(doc)?
+    let result = CallbackDetails {}
+    if doc.get_view("CallbackId") is .Some(v) && !v.is_null() {
+        result.callback_id = .Some(json_text(v, 1, 1024)?)
+    }
+    if doc.get_view("Error") is .Some(v) && !v.is_null() {
+        result.error = .Some(decode_error_object(v)?)
+    }
+    if doc.get_view("Result") is .Some(v) && !v.is_null() {
+        result.result = .Some(json_text(v, 0, 6291456)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ChainedInvokeDetails {
+    pub error: Option<ErrorObject> = .None
+    pub result: Option<str> = .None
+}
+
+priv fn decode_chained_invoke_details(doc: std.json.Value) -> ChainedInvokeDetails fails { aws.Error } {
+    json_record(doc)?
+    let result = ChainedInvokeDetails {}
+    if doc.get_view("Error") is .Some(v) && !v.is_null() {
+        result.error = .Some(decode_error_object(v)?)
+    }
+    if doc.get_view("Result") is .Some(v) && !v.is_null() {
+        result.result = .Some(json_text(v, 0, 6291456)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ContextDetails {
+    pub error: Option<ErrorObject> = .None
+    pub replay_children: Option<bool> = .None
+    pub result: Option<str> = .None
+}
+
+priv fn decode_context_details(doc: std.json.Value) -> ContextDetails fails { aws.Error } {
+    json_record(doc)?
+    let result = ContextDetails {}
+    if doc.get_view("Error") is .Some(v) && !v.is_null() {
+        result.error = .Some(decode_error_object(v)?)
+    }
+    if doc.get_view("ReplayChildren") is .Some(v) && !v.is_null() {
+        result.replay_children = .Some(json_bool(v)?)
+    }
+    if doc.get_view("Result") is .Some(v) && !v.is_null() {
+        result.result = .Some(json_text(v, 0, 6291456)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ExecutionDetails {
+    pub input_payload: Option<str> = .None
+}
+
+priv fn decode_execution_details(doc: std.json.Value) -> ExecutionDetails fails { aws.Error } {
+    json_record(doc)?
+    let result = ExecutionDetails {}
+    if doc.get_view("InputPayload") is .Some(v) && !v.is_null() {
+        result.input_payload = .Some(json_text(v, 0, 6291456)?)
+    }
+    result
+}
+
+@derive(Eq, Hash)
+pub enum OperationStatusOutput {
+    CANCELLED
+    FAILED
+    PENDING
+    READY
+    STARTED
+    STOPPED
+    SUCCEEDED
+    TIMED_OUT
+    Unknown(str)
+}
+
+priv fn decode_operation_status_output(doc: std.json.Value) -> OperationStatusOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected OperationStatusOutput string" }
+    match text {
+        "CANCELLED" => .CANCELLED,
+        "FAILED" => .FAILED,
+        "PENDING" => .PENDING,
+        "READY" => .READY,
+        "STARTED" => .STARTED,
+        "STOPPED" => .STOPPED,
+        "SUCCEEDED" => .SUCCEEDED,
+        "TIMED_OUT" => .TIMED_OUT,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct StepDetails {
+    pub attempt: u64 = 0
+    pub error: Option<ErrorObject> = .None
+    pub next_attempt_timestamp: Option<std.time.Timestamp> = .None
+    pub result: Option<str> = .None
+}
+
+priv fn decode_step_details(doc: std.json.Value) -> StepDetails fails { aws.Error } {
+    json_record(doc)?
+    let result = StepDetails {}
+    if doc.get_view("Attempt") is .Some(v) && !v.is_null() {
+        result.attempt = json_uint(v, 0, 2147483647)?
+    }
+    if doc.get_view("Error") is .Some(v) && !v.is_null() {
+        result.error = .Some(decode_error_object(v)?)
+    }
+    if doc.get_view("NextAttemptTimestamp") is .Some(v) && !v.is_null() {
+        result.next_attempt_timestamp = .Some(json_epoch(v)?)
+    }
+    if doc.get_view("Result") is .Some(v) && !v.is_null() {
+        result.result = .Some(json_text(v, 0, 6291456)?)
+    }
+    result
+}
+
+@derive(Eq, Hash)
+pub enum OperationTypeOutput {
+    CALLBACK
+    CHAINED_INVOKE
+    CONTEXT
+    EXECUTION
+    STEP
+    WAIT
+    Unknown(str)
+}
+
+priv fn decode_operation_type_output(doc: std.json.Value) -> OperationTypeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected OperationTypeOutput string" }
+    match text {
+        "CALLBACK" => .CALLBACK,
+        "CHAINED_INVOKE" => .CHAINED_INVOKE,
+        "CONTEXT" => .CONTEXT,
+        "EXECUTION" => .EXECUTION,
+        "STEP" => .STEP,
+        "WAIT" => .WAIT,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Copy, Eq)
+pub struct WaitDetails {
+    pub scheduled_end_timestamp: Option<std.time.Timestamp> = .None
+}
+
+priv fn decode_wait_details(doc: std.json.Value) -> WaitDetails fails { aws.Error } {
+    json_record(doc)?
+    let result = WaitDetails {}
+    if doc.get_view("ScheduledEndTimestamp") is .Some(v) && !v.is_null() {
+        result.scheduled_end_timestamp = .Some(json_epoch(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct Operation {
+    pub callback_details: Option<CallbackDetails> = .None
+    pub chained_invoke_details: Option<ChainedInvokeDetails> = .None
+    pub context_details: Option<ContextDetails> = .None
+    pub end_timestamp: Option<std.time.Timestamp> = .None
+    pub execution_details: Option<ExecutionDetails> = .None
+    pub id: str
+    pub name: Option<str> = .None
+    pub parent_id: Option<str> = .None
+    pub start_timestamp: std.time.Timestamp
+    pub status: OperationStatusOutput
+    pub step_details: Option<StepDetails> = .None
+    pub sub_type: Option<str> = .None
+    pub type: OperationTypeOutput
+    pub wait_details: Option<WaitDetails> = .None
+}
+
+priv fn decode_operation(doc: std.json.Value) -> Operation fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_id) = doc.get_view("Id") else { fail aws.Error.InvalidResponse { detail: "missing Id" } }
+    let .Some(value_start_timestamp) = doc.get_view("StartTimestamp") else { fail aws.Error.InvalidResponse { detail: "missing StartTimestamp" } }
+    let .Some(value_status) = doc.get_view("Status") else { fail aws.Error.InvalidResponse { detail: "missing Status" } }
+    let .Some(value_type) = doc.get_view("Type") else { fail aws.Error.InvalidResponse { detail: "missing Type" } }
+    let result = Operation {
+        id: json_text(value_id, 1, 64)?,
+        start_timestamp: json_epoch(value_start_timestamp)?,
+        status: decode_operation_status_output(value_status)?,
+        type: decode_operation_type_output(value_type)?,
+    }
+    if doc.get_view("CallbackDetails") is .Some(v) && !v.is_null() {
+        result.callback_details = .Some(decode_callback_details(v)?)
+    }
+    if doc.get_view("ChainedInvokeDetails") is .Some(v) && !v.is_null() {
+        result.chained_invoke_details = .Some(decode_chained_invoke_details(v)?)
+    }
+    if doc.get_view("ContextDetails") is .Some(v) && !v.is_null() {
+        result.context_details = .Some(decode_context_details(v)?)
+    }
+    if doc.get_view("EndTimestamp") is .Some(v) && !v.is_null() {
+        result.end_timestamp = .Some(json_epoch(v)?)
+    }
+    if doc.get_view("ExecutionDetails") is .Some(v) && !v.is_null() {
+        result.execution_details = .Some(decode_execution_details(v)?)
+    }
+    if doc.get_view("Name") is .Some(v) && !v.is_null() {
+        result.name = .Some(json_text(v, 1, 256)?)
+    }
+    if doc.get_view("ParentId") is .Some(v) && !v.is_null() {
+        result.parent_id = .Some(json_text(v, 1, 64)?)
+    }
+    if doc.get_view("StepDetails") is .Some(v) && !v.is_null() {
+        result.step_details = .Some(decode_step_details(v)?)
+    }
+    if doc.get_view("SubType") is .Some(v) && !v.is_null() {
+        result.sub_type = .Some(json_text(v, 1, 32)?)
+    }
+    if doc.get_view("WaitDetails") is .Some(v) && !v.is_null() {
+        result.wait_details = .Some(decode_wait_details(v)?)
+    }
+    result
+}
+
+priv fn decode_operations(doc: std.json.Value) -> Vec<Operation> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected Operations list" } }
+    json_length(items.len(), 0, std.u64.MAX)?
+    let out: Vec<Operation> = []
+    for i in 0..items.len() { out.push(decode_operation(items.get(i))?) }
+    out
+}
+
+@derive(Eq)
+pub struct GetDurableExecutionStateOutput {
+    pub next_marker: Option<str> = .None
+    pub operations: Vec<Operation>
+}
+
+priv fn decode_get_durable_execution_state_output(doc: std.json.Value) -> GetDurableExecutionStateOutput fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_operations) = doc.get_view("Operations") else { fail aws.Error.InvalidResponse { detail: "missing Operations" } }
+    let result = GetDurableExecutionStateOutput {
+        operations: decode_operations(value_operations)?,
+    }
+    if doc.get_view("NextMarker") is .Some(v) && !v.is_null() {
+        result.next_marker = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetEventSourceMappingInput {
+    pub uuid: str
+}
+
+@derive(Eq, Hash)
+pub enum KafkaSchemaRegistryAuthTypeOutput {
+    BASIC_AUTH
+    CLIENT_CERTIFICATE_TLS_AUTH
+    OAUTHBEARER_AUTH
+    SERVER_ROOT_CA_CERTIFICATE
+    Unknown(str)
+}
+
+priv fn decode_kafka_schema_registry_auth_type_output(doc: std.json.Value) -> KafkaSchemaRegistryAuthTypeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected KafkaSchemaRegistryAuthTypeOutput string" }
+    match text {
+        "BASIC_AUTH" => .BASIC_AUTH,
+        "CLIENT_CERTIFICATE_TLS_AUTH" => .CLIENT_CERTIFICATE_TLS_AUTH,
+        "OAUTHBEARER_AUTH" => .OAUTHBEARER_AUTH,
+        "SERVER_ROOT_CA_CERTIFICATE" => .SERVER_ROOT_CA_CERTIFICATE,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct KafkaSchemaRegistryAccessConfig {
+    pub type: Option<KafkaSchemaRegistryAuthTypeOutput> = .None
+    pub uri: Option<str> = .None
+}
+
+priv fn decode_kafka_schema_registry_access_config(doc: std.json.Value) -> KafkaSchemaRegistryAccessConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = KafkaSchemaRegistryAccessConfig {}
+    if doc.get_view("Type") is .Some(v) && !v.is_null() {
+        result.type = .Some(decode_kafka_schema_registry_auth_type_output(v)?)
+    }
+    if doc.get_view("URI") is .Some(v) && !v.is_null() {
+        result.uri = .Some(json_text(v, 0, 10000)?)
+    }
+    result
+}
+
+priv fn decode_kafka_schema_registry_access_config_list(doc: std.json.Value) -> Vec<KafkaSchemaRegistryAccessConfig> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected KafkaSchemaRegistryAccessConfigList list" } }
+    json_length(items.len(), 0, std.u64.MAX)?
+    let out: Vec<KafkaSchemaRegistryAccessConfig> = []
+    for i in 0..items.len() { out.push(decode_kafka_schema_registry_access_config(items.get(i))?) }
+    out
+}
+
+@derive(Eq, Hash)
+pub enum SchemaRegistryEventRecordFormatOutput {
+    JSON
+    SOURCE
+    Unknown(str)
+}
+
+priv fn decode_schema_registry_event_record_format_output(doc: std.json.Value) -> SchemaRegistryEventRecordFormatOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected SchemaRegistryEventRecordFormatOutput string" }
+    match text {
+        "JSON" => .JSON,
+        "SOURCE" => .SOURCE,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq, Hash)
+pub enum KafkaSchemaValidationAttributeOutput {
+    KEY
+    VALUE
+    Unknown(str)
+}
+
+priv fn decode_kafka_schema_validation_attribute_output(doc: std.json.Value) -> KafkaSchemaValidationAttributeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected KafkaSchemaValidationAttributeOutput string" }
+    match text {
+        "KEY" => .KEY,
+        "VALUE" => .VALUE,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct KafkaSchemaValidationConfig {
+    pub attribute: Option<KafkaSchemaValidationAttributeOutput> = .None
+}
+
+priv fn decode_kafka_schema_validation_config(doc: std.json.Value) -> KafkaSchemaValidationConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = KafkaSchemaValidationConfig {}
+    if doc.get_view("Attribute") is .Some(v) && !v.is_null() {
+        result.attribute = .Some(decode_kafka_schema_validation_attribute_output(v)?)
+    }
+    result
+}
+
+priv fn decode_kafka_schema_validation_config_list(doc: std.json.Value) -> Vec<KafkaSchemaValidationConfig> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected KafkaSchemaValidationConfigList list" } }
+    json_length(items.len(), 0, std.u64.MAX)?
+    let out: Vec<KafkaSchemaValidationConfig> = []
+    for i in 0..items.len() { out.push(decode_kafka_schema_validation_config(items.get(i))?) }
+    out
+}
+
+@derive(Eq)
+pub struct KafkaSchemaRegistryConfig {
+    pub access_configs: Option<Vec<KafkaSchemaRegistryAccessConfig>> = .None
+    pub event_record_format: Option<SchemaRegistryEventRecordFormatOutput> = .None
+    pub schema_registry_uri: Option<str> = .None
+    pub schema_validation_configs: Option<Vec<KafkaSchemaValidationConfig>> = .None
+}
+
+priv fn decode_kafka_schema_registry_config(doc: std.json.Value) -> KafkaSchemaRegistryConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = KafkaSchemaRegistryConfig {}
+    if doc.get_view("AccessConfigs") is .Some(v) && !v.is_null() {
+        result.access_configs = .Some(decode_kafka_schema_registry_access_config_list(v)?)
+    }
+    if doc.get_view("EventRecordFormat") is .Some(v) && !v.is_null() {
+        result.event_record_format = .Some(decode_schema_registry_event_record_format_output(v)?)
+    }
+    if doc.get_view("SchemaRegistryURI") is .Some(v) && !v.is_null() {
+        result.schema_registry_uri = .Some(json_text(v, 1, 10000)?)
+    }
+    if doc.get_view("SchemaValidationConfigs") is .Some(v) && !v.is_null() {
+        result.schema_validation_configs = .Some(decode_kafka_schema_validation_config_list(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct AmazonManagedKafkaEventSourceConfig {
+    pub consumer_group_id: Option<str> = .None
+    pub schema_registry_config: Option<KafkaSchemaRegistryConfig> = .None
+}
+
+priv fn decode_amazon_managed_kafka_event_source_config(doc: std.json.Value) -> AmazonManagedKafkaEventSourceConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = AmazonManagedKafkaEventSourceConfig {}
+    if doc.get_view("ConsumerGroupId") is .Some(v) && !v.is_null() {
+        result.consumer_group_id = .Some(json_text(v, 1, 200)?)
+    }
+    if doc.get_view("SchemaRegistryConfig") is .Some(v) && !v.is_null() {
+        result.schema_registry_config = .Some(decode_kafka_schema_registry_config(v)?)
+    }
+    result
 }
 
 @derive(Eq)
@@ -331,6 +2159,607 @@ priv fn decode_destination_config(doc: std.json.Value) -> DestinationConfig fail
     result
 }
 
+@derive(Eq, Hash)
+pub enum FullDocumentOutput {
+    Default
+    UpdateLookup
+    Unknown(str)
+}
+
+priv fn decode_full_document_output(doc: std.json.Value) -> FullDocumentOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected FullDocumentOutput string" }
+    match text {
+        "Default" => .Default,
+        "UpdateLookup" => .UpdateLookup,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct DocumentDBEventSourceConfig {
+    pub collection_name: Option<str> = .None
+    pub database_name: Option<str> = .None
+    pub full_document: Option<FullDocumentOutput> = .None
+}
+
+priv fn decode_document_db_event_source_config(doc: std.json.Value) -> DocumentDBEventSourceConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = DocumentDBEventSourceConfig {}
+    if doc.get_view("CollectionName") is .Some(v) && !v.is_null() {
+        result.collection_name = .Some(json_text(v, 1, 57)?)
+    }
+    if doc.get_view("DatabaseName") is .Some(v) && !v.is_null() {
+        result.database_name = .Some(json_text(v, 1, 63)?)
+    }
+    if doc.get_view("FullDocument") is .Some(v) && !v.is_null() {
+        result.full_document = .Some(decode_full_document_output(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct Filter {
+    pub pattern: Option<str> = .None
+}
+
+priv fn decode_filter(doc: std.json.Value) -> Filter fails { aws.Error } {
+    json_record(doc)?
+    let result = Filter {}
+    if doc.get_view("Pattern") is .Some(v) && !v.is_null() {
+        result.pattern = .Some(json_text(v, 0, 4096)?)
+    }
+    result
+}
+
+priv fn decode_filter_list(doc: std.json.Value) -> Vec<Filter> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected FilterList list" } }
+    json_length(items.len(), 0, std.u64.MAX)?
+    let out: Vec<Filter> = []
+    for i in 0..items.len() { out.push(decode_filter(items.get(i))?) }
+    out
+}
+
+@derive(Eq)
+pub struct FilterCriteria {
+    pub filters: Option<Vec<Filter>> = .None
+}
+
+priv fn decode_filter_criteria(doc: std.json.Value) -> FilterCriteria fails { aws.Error } {
+    json_record(doc)?
+    let result = FilterCriteria {}
+    if doc.get_view("Filters") is .Some(v) && !v.is_null() {
+        result.filters = .Some(decode_filter_list(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct FilterCriteriaError {
+    pub error_code: Option<str> = .None
+    pub message: Option<str> = .None
+}
+
+priv fn decode_filter_criteria_error(doc: std.json.Value) -> FilterCriteriaError fails { aws.Error } {
+    json_record(doc)?
+    let result = FilterCriteriaError {}
+    if doc.get_view("ErrorCode") is .Some(v) && !v.is_null() {
+        result.error_code = .Some(json_text(v, 10, 50)?)
+    }
+    if doc.get_view("Message") is .Some(v) && !v.is_null() {
+        result.message = .Some(json_text(v, 10, 2048)?)
+    }
+    result
+}
+
+@derive(Eq, Hash)
+pub enum FunctionResponseTypeOutput {
+    ReportBatchItemFailures
+    Unknown(str)
+}
+
+priv fn decode_function_response_type_output(doc: std.json.Value) -> FunctionResponseTypeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected FunctionResponseTypeOutput string" }
+    match text {
+        "ReportBatchItemFailures" => .ReportBatchItemFailures,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+priv fn decode_function_response_type_list(doc: std.json.Value) -> Vec<FunctionResponseTypeOutput> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected FunctionResponseTypeList list" } }
+    json_length(items.len(), 0, 1)?
+    let out: Vec<FunctionResponseTypeOutput> = []
+    for i in 0..items.len() { out.push(decode_function_response_type_output(items.get(i))?) }
+    out
+}
+
+@derive(Eq, Hash)
+pub enum EventSourceMappingSystemLogLevelOutput {
+    Debug
+    Info
+    Warn
+    Unknown(str)
+}
+
+priv fn decode_event_source_mapping_system_log_level_output(doc: std.json.Value) -> EventSourceMappingSystemLogLevelOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected EventSourceMappingSystemLogLevelOutput string" }
+    match text {
+        "DEBUG" => .Debug,
+        "INFO" => .Info,
+        "WARN" => .Warn,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct EventSourceMappingLoggingConfig {
+    pub system_log_level: Option<EventSourceMappingSystemLogLevelOutput> = .None
+}
+
+priv fn decode_event_source_mapping_logging_config(doc: std.json.Value) -> EventSourceMappingLoggingConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = EventSourceMappingLoggingConfig {}
+    if doc.get_view("SystemLogLevel") is .Some(v) && !v.is_null() {
+        result.system_log_level = .Some(decode_event_source_mapping_system_log_level_output(v)?)
+    }
+    result
+}
+
+@derive(Eq, Hash)
+pub enum EventSourceMappingMetricOutput {
+    ErrorCount
+    EventCount
+    KafkaMetrics
+    Unknown(str)
+}
+
+priv fn decode_event_source_mapping_metric_output(doc: std.json.Value) -> EventSourceMappingMetricOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected EventSourceMappingMetricOutput string" }
+    match text {
+        "ErrorCount" => .ErrorCount,
+        "EventCount" => .EventCount,
+        "KafkaMetrics" => .KafkaMetrics,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+priv fn decode_event_source_mapping_metric_list(doc: std.json.Value) -> Vec<EventSourceMappingMetricOutput> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected EventSourceMappingMetricList list" } }
+    json_length(items.len(), 0, 3)?
+    let out: Vec<EventSourceMappingMetricOutput> = []
+    for i in 0..items.len() { out.push(decode_event_source_mapping_metric_output(items.get(i))?) }
+    out
+}
+
+@derive(Eq)
+pub struct EventSourceMappingMetricsConfig {
+    pub metrics: Option<Vec<EventSourceMappingMetricOutput>> = .None
+}
+
+priv fn decode_event_source_mapping_metrics_config(doc: std.json.Value) -> EventSourceMappingMetricsConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = EventSourceMappingMetricsConfig {}
+    if doc.get_view("Metrics") is .Some(v) && !v.is_null() {
+        result.metrics = .Some(decode_event_source_mapping_metric_list(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ProvisionedPollerConfig {
+    pub maximum_pollers: Option<u64> = .None
+    pub minimum_pollers: Option<u64> = .None
+    pub poller_group_name: Option<str> = .None
+}
+
+priv fn decode_provisioned_poller_config(doc: std.json.Value) -> ProvisionedPollerConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = ProvisionedPollerConfig {}
+    if doc.get_view("MaximumPollers") is .Some(v) && !v.is_null() {
+        result.maximum_pollers = .Some(json_uint(v, 1, 10000)?)
+    }
+    if doc.get_view("MinimumPollers") is .Some(v) && !v.is_null() {
+        result.minimum_pollers = .Some(json_uint(v, 1, 200)?)
+    }
+    if doc.get_view("PollerGroupName") is .Some(v) && !v.is_null() {
+        result.poller_group_name = .Some(json_text(v, 0, 128)?)
+    }
+    result
+}
+
+priv fn decode_queues(doc: std.json.Value) -> Vec<str> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected Queues list" } }
+    json_length(items.len(), 1, 1)?
+    let out: Vec<str> = []
+    for i in 0..items.len() { out.push(json_text(items.get(i), 1, 1000)?) }
+    out
+}
+
+@derive(Copy, Eq)
+pub struct ScalingConfig {
+    pub maximum_concurrency: Option<u64> = .None
+}
+
+priv fn decode_scaling_config(doc: std.json.Value) -> ScalingConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = ScalingConfig {}
+    if doc.get_view("MaximumConcurrency") is .Some(v) && !v.is_null() {
+        result.maximum_concurrency = .Some(json_uint(v, 2, 1000)?)
+    }
+    result
+}
+
+priv fn decode_endpoint_lists(doc: std.json.Value) -> Vec<str> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected EndpointLists list" } }
+    json_length(items.len(), 1, 10)?
+    let out: Vec<str> = []
+    for i in 0..items.len() { out.push(json_text(items.get(i), 1, 300)?) }
+    out
+}
+
+@derive(Eq, Hash)
+pub enum EndPointTypeOutput {
+    KAFKA_BOOTSTRAP_SERVERS
+    Unknown(str)
+}
+
+priv fn decode_end_point_type_output(doc: std.json.Value) -> EndPointTypeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected EndPointTypeOutput string" }
+    match text {
+        "KAFKA_BOOTSTRAP_SERVERS" => .KAFKA_BOOTSTRAP_SERVERS,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+priv fn decode_endpoints(doc: std.json.Value) -> Map<EndPointTypeOutput, Vec<str>> fails { aws.Error } {
+    let .Object { keys, values } = doc else { fail aws.Error.InvalidResponse { detail: "expected Endpoints map" } }
+    json_length(keys.len(), 1, 2)?
+    let out: Map<EndPointTypeOutput, Vec<str>> = Map.new()
+    for i in 0..keys.len() {
+        let raw = keys.get(i)
+        json_text_length(raw, 0, std.u64.MAX)?
+        let key = decode_end_point_type_output(std.json.Value.Str { value: raw.clone() })?
+        if out.contains(key) { fail aws.Error.InvalidResponse { detail: "duplicate Endpoints key" } }
+        out.insert(move key, decode_endpoint_lists(values.get(i))?)
+    }
+    out
+}
+
+@derive(Eq)
+pub struct SelfManagedEventSource {
+    pub endpoints: Option<Map<EndPointTypeOutput, Vec<str>>> = .None
+}
+
+priv fn decode_self_managed_event_source(doc: std.json.Value) -> SelfManagedEventSource fails { aws.Error } {
+    json_record(doc)?
+    let result = SelfManagedEventSource {}
+    if doc.get_view("Endpoints") is .Some(v) && !v.is_null() {
+        result.endpoints = .Some(decode_endpoints(v)?)
+    }
+    result
+}
+
+@derive(Eq, Hash)
+pub enum KafkaEventSourceMappingConsumptionModeOutput {
+    Queue
+    Stream
+    Unknown(str)
+}
+
+priv fn decode_kafka_event_source_mapping_consumption_mode_output(doc: std.json.Value) -> KafkaEventSourceMappingConsumptionModeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected KafkaEventSourceMappingConsumptionModeOutput string" }
+    match text {
+        "Queue" => .Queue,
+        "Stream" => .Stream,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct SelfManagedKafkaEventSourceConfig {
+    pub consumer_group_id: Option<str> = .None
+    pub consumption_mode: Option<KafkaEventSourceMappingConsumptionModeOutput> = .None
+    pub schema_registry_config: Option<KafkaSchemaRegistryConfig> = .None
+}
+
+priv fn decode_self_managed_kafka_event_source_config(doc: std.json.Value) -> SelfManagedKafkaEventSourceConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = SelfManagedKafkaEventSourceConfig {}
+    if doc.get_view("ConsumerGroupId") is .Some(v) && !v.is_null() {
+        result.consumer_group_id = .Some(json_text(v, 1, 200)?)
+    }
+    if doc.get_view("ConsumptionMode") is .Some(v) && !v.is_null() {
+        result.consumption_mode = .Some(decode_kafka_event_source_mapping_consumption_mode_output(v)?)
+    }
+    if doc.get_view("SchemaRegistryConfig") is .Some(v) && !v.is_null() {
+        result.schema_registry_config = .Some(decode_kafka_schema_registry_config(v)?)
+    }
+    result
+}
+
+@derive(Eq, Hash)
+pub enum SourceAccessTypeOutput {
+    BASIC_AUTH
+    CLIENT_CERTIFICATE_TLS_AUTH
+    IAM_AUTH
+    IAM_OAUTHBEARER_AUTH
+    OAUTHBEARER_AUDIENCE
+    OAUTHBEARER_AUTH
+    OAUTHBEARER_IDENTITY_POOL
+    OAUTHBEARER_LOGICAL_CLUSTER
+    OAUTHBEARER_SCOPE
+    SASL_SCRAM_256_AUTH
+    SASL_SCRAM_512_AUTH
+    SERVER_ROOT_CA_CERTIFICATE
+    VIRTUAL_HOST
+    VPC_SECURITY_GROUP
+    VPC_SUBNET
+    Unknown(str)
+}
+
+priv fn decode_source_access_type_output(doc: std.json.Value) -> SourceAccessTypeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected SourceAccessTypeOutput string" }
+    match text {
+        "BASIC_AUTH" => .BASIC_AUTH,
+        "CLIENT_CERTIFICATE_TLS_AUTH" => .CLIENT_CERTIFICATE_TLS_AUTH,
+        "IAM_AUTH" => .IAM_AUTH,
+        "IAM_OAUTHBEARER_AUTH" => .IAM_OAUTHBEARER_AUTH,
+        "OAUTHBEARER_AUDIENCE" => .OAUTHBEARER_AUDIENCE,
+        "OAUTHBEARER_AUTH" => .OAUTHBEARER_AUTH,
+        "OAUTHBEARER_IDENTITY_POOL" => .OAUTHBEARER_IDENTITY_POOL,
+        "OAUTHBEARER_LOGICAL_CLUSTER" => .OAUTHBEARER_LOGICAL_CLUSTER,
+        "OAUTHBEARER_SCOPE" => .OAUTHBEARER_SCOPE,
+        "SASL_SCRAM_256_AUTH" => .SASL_SCRAM_256_AUTH,
+        "SASL_SCRAM_512_AUTH" => .SASL_SCRAM_512_AUTH,
+        "SERVER_ROOT_CA_CERTIFICATE" => .SERVER_ROOT_CA_CERTIFICATE,
+        "VIRTUAL_HOST" => .VIRTUAL_HOST,
+        "VPC_SECURITY_GROUP" => .VPC_SECURITY_GROUP,
+        "VPC_SUBNET" => .VPC_SUBNET,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct SourceAccessConfiguration {
+    pub type: Option<SourceAccessTypeOutput> = .None
+    pub uri: Option<str> = .None
+}
+
+priv fn decode_source_access_configuration(doc: std.json.Value) -> SourceAccessConfiguration fails { aws.Error } {
+    json_record(doc)?
+    let result = SourceAccessConfiguration {}
+    if doc.get_view("Type") is .Some(v) && !v.is_null() {
+        result.type = .Some(decode_source_access_type_output(v)?)
+    }
+    if doc.get_view("URI") is .Some(v) && !v.is_null() {
+        result.uri = .Some(json_text(v, 1, 200)?)
+    }
+    result
+}
+
+priv fn decode_source_access_configurations(doc: std.json.Value) -> Vec<SourceAccessConfiguration> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected SourceAccessConfigurations list" } }
+    json_length(items.len(), 0, 23)?
+    let out: Vec<SourceAccessConfiguration> = []
+    for i in 0..items.len() { out.push(decode_source_access_configuration(items.get(i))?) }
+    out
+}
+
+@derive(Eq, Hash)
+pub enum EventSourcePositionOutput {
+    AT_TIMESTAMP
+    LATEST
+    TRIM_HORIZON
+    Unknown(str)
+}
+
+priv fn decode_event_source_position_output(doc: std.json.Value) -> EventSourcePositionOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected EventSourcePositionOutput string" }
+    match text {
+        "AT_TIMESTAMP" => .AT_TIMESTAMP,
+        "LATEST" => .LATEST,
+        "TRIM_HORIZON" => .TRIM_HORIZON,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+priv fn decode_topics(doc: std.json.Value) -> Vec<str> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected Topics list" } }
+    json_length(items.len(), 1, 1)?
+    let out: Vec<str> = []
+    for i in 0..items.len() { out.push(json_text(items.get(i), 1, 249)?) }
+    out
+}
+
+@derive(Eq)
+pub struct GetEventSourceMappingOutput {
+    pub amazon_managed_kafka_event_source_config: Option<AmazonManagedKafkaEventSourceConfig> = .None
+    pub batch_size: Option<u64> = .None
+    pub bisect_batch_on_function_error: Option<bool> = .None
+    pub destination_config: Option<DestinationConfig> = .None
+    pub document_db_event_source_config: Option<DocumentDBEventSourceConfig> = .None
+    pub event_source_arn: Option<str> = .None
+    pub event_source_mapping_arn: Option<str> = .None
+    pub filter_criteria: Option<FilterCriteria> = .None
+    pub filter_criteria_error: Option<FilterCriteriaError> = .None
+    pub function_arn: Option<str> = .None
+    pub function_response_types: Option<Vec<FunctionResponseTypeOutput>> = .None
+    pub kms_key_arn: Option<str> = .None
+    pub last_modified: Option<std.time.Timestamp> = .None
+    pub last_processing_result: Option<str> = .None
+    pub logging_config: Option<EventSourceMappingLoggingConfig> = .None
+    pub maximum_batching_window_in_seconds: Option<u64> = .None
+    pub maximum_record_age_in_seconds: Option<i64> = .None
+    pub maximum_retry_attempts: Option<i64> = .None
+    pub metrics_config: Option<EventSourceMappingMetricsConfig> = .None
+    pub parallelization_factor: Option<u64> = .None
+    pub provisioned_poller_config: Option<ProvisionedPollerConfig> = .None
+    pub queues: Option<Vec<str>> = .None
+    pub scaling_config: Option<ScalingConfig> = .None
+    pub self_managed_event_source: Option<SelfManagedEventSource> = .None
+    pub self_managed_kafka_event_source_config: Option<SelfManagedKafkaEventSourceConfig> = .None
+    pub source_access_configurations: Option<Vec<SourceAccessConfiguration>> = .None
+    pub starting_position: Option<EventSourcePositionOutput> = .None
+    pub starting_position_timestamp: Option<std.time.Timestamp> = .None
+    pub state: Option<str> = .None
+    pub state_transition_reason: Option<str> = .None
+    pub topics: Option<Vec<str>> = .None
+    pub tumbling_window_in_seconds: Option<u64> = .None
+    pub uuid: Option<str> = .None
+}
+
+priv fn decode_get_event_source_mapping_output(doc: std.json.Value) -> GetEventSourceMappingOutput fails { aws.Error } {
+    json_record(doc)?
+    let result = GetEventSourceMappingOutput {}
+    if doc.get_view("AmazonManagedKafkaEventSourceConfig") is .Some(v) && !v.is_null() {
+        result.amazon_managed_kafka_event_source_config = .Some(decode_amazon_managed_kafka_event_source_config(v)?)
+    }
+    if doc.get_view("BatchSize") is .Some(v) && !v.is_null() {
+        result.batch_size = .Some(json_uint(v, 1, 10000)?)
+    }
+    if doc.get_view("BisectBatchOnFunctionError") is .Some(v) && !v.is_null() {
+        result.bisect_batch_on_function_error = .Some(json_bool(v)?)
+    }
+    if doc.get_view("DestinationConfig") is .Some(v) && !v.is_null() {
+        result.destination_config = .Some(decode_destination_config(v)?)
+    }
+    if doc.get_view("DocumentDBEventSourceConfig") is .Some(v) && !v.is_null() {
+        result.document_db_event_source_config = .Some(decode_document_db_event_source_config(v)?)
+    }
+    if doc.get_view("EventSourceArn") is .Some(v) && !v.is_null() {
+        result.event_source_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("EventSourceMappingArn") is .Some(v) && !v.is_null() {
+        result.event_source_mapping_arn = .Some(json_text(v, 85, 120)?)
+    }
+    if doc.get_view("FilterCriteria") is .Some(v) && !v.is_null() {
+        result.filter_criteria = .Some(decode_filter_criteria(v)?)
+    }
+    if doc.get_view("FilterCriteriaError") is .Some(v) && !v.is_null() {
+        result.filter_criteria_error = .Some(decode_filter_criteria_error(v)?)
+    }
+    if doc.get_view("FunctionArn") is .Some(v) && !v.is_null() {
+        result.function_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("FunctionResponseTypes") is .Some(v) && !v.is_null() {
+        result.function_response_types = .Some(decode_function_response_type_list(v)?)
+    }
+    if doc.get_view("KMSKeyArn") is .Some(v) && !v.is_null() {
+        result.kms_key_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("LastModified") is .Some(v) && !v.is_null() {
+        result.last_modified = .Some(json_epoch(v)?)
+    }
+    if doc.get_view("LastProcessingResult") is .Some(v) && !v.is_null() {
+        result.last_processing_result = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("LoggingConfig") is .Some(v) && !v.is_null() {
+        result.logging_config = .Some(decode_event_source_mapping_logging_config(v)?)
+    }
+    if doc.get_view("MaximumBatchingWindowInSeconds") is .Some(v) && !v.is_null() {
+        result.maximum_batching_window_in_seconds = .Some(json_uint(v, 0, 300)?)
+    }
+    if doc.get_view("MaximumRecordAgeInSeconds") is .Some(v) && !v.is_null() {
+        result.maximum_record_age_in_seconds = .Some(json_int(v, -1, 604800)?)
+    }
+    if doc.get_view("MaximumRetryAttempts") is .Some(v) && !v.is_null() {
+        result.maximum_retry_attempts = .Some(json_int(v, -1, 10000)?)
+    }
+    if doc.get_view("MetricsConfig") is .Some(v) && !v.is_null() {
+        result.metrics_config = .Some(decode_event_source_mapping_metrics_config(v)?)
+    }
+    if doc.get_view("ParallelizationFactor") is .Some(v) && !v.is_null() {
+        result.parallelization_factor = .Some(json_uint(v, 1, 10)?)
+    }
+    if doc.get_view("ProvisionedPollerConfig") is .Some(v) && !v.is_null() {
+        result.provisioned_poller_config = .Some(decode_provisioned_poller_config(v)?)
+    }
+    if doc.get_view("Queues") is .Some(v) && !v.is_null() {
+        result.queues = .Some(decode_queues(v)?)
+    }
+    if doc.get_view("ScalingConfig") is .Some(v) && !v.is_null() {
+        result.scaling_config = .Some(decode_scaling_config(v)?)
+    }
+    if doc.get_view("SelfManagedEventSource") is .Some(v) && !v.is_null() {
+        result.self_managed_event_source = .Some(decode_self_managed_event_source(v)?)
+    }
+    if doc.get_view("SelfManagedKafkaEventSourceConfig") is .Some(v) && !v.is_null() {
+        result.self_managed_kafka_event_source_config = .Some(decode_self_managed_kafka_event_source_config(v)?)
+    }
+    if doc.get_view("SourceAccessConfigurations") is .Some(v) && !v.is_null() {
+        result.source_access_configurations = .Some(decode_source_access_configurations(v)?)
+    }
+    if doc.get_view("StartingPosition") is .Some(v) && !v.is_null() {
+        result.starting_position = .Some(decode_event_source_position_output(v)?)
+    }
+    if doc.get_view("StartingPositionTimestamp") is .Some(v) && !v.is_null() {
+        result.starting_position_timestamp = .Some(json_epoch(v)?)
+    }
+    if doc.get_view("State") is .Some(v) && !v.is_null() {
+        result.state = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("StateTransitionReason") is .Some(v) && !v.is_null() {
+        result.state_transition_reason = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("Topics") is .Some(v) && !v.is_null() {
+        result.topics = .Some(decode_topics(v)?)
+    }
+    if doc.get_view("TumblingWindowInSeconds") is .Some(v) && !v.is_null() {
+        result.tumbling_window_in_seconds = .Some(json_uint(v, 0, 900)?)
+    }
+    if doc.get_view("UUID") is .Some(v) && !v.is_null() {
+        result.uuid = .Some(json_text(v, 36, 36)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetFunctionCodeSigningConfigInput {
+    pub function_name: str
+}
+
+@derive(Eq)
+pub struct GetFunctionCodeSigningConfigOutput {
+    pub code_signing_config_arn: str
+    pub function_name: str
+}
+
+priv fn decode_get_function_code_signing_config_output(doc: std.json.Value) -> GetFunctionCodeSigningConfigOutput fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_code_signing_config_arn) = doc.get_view("CodeSigningConfigArn") else { fail aws.Error.InvalidResponse { detail: "missing CodeSigningConfigArn" } }
+    let .Some(value_function_name) = doc.get_view("FunctionName") else { fail aws.Error.InvalidResponse { detail: "missing FunctionName" } }
+    let result = GetFunctionCodeSigningConfigOutput {
+        code_signing_config_arn: json_text(value_code_signing_config_arn, 0, 200)?,
+        function_name: json_text(value_function_name, 1, 140)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetFunctionConcurrencyInput {
+    pub function_name: str
+}
+
+@derive(Copy, Eq)
+pub struct GetFunctionConcurrencyOutput {
+    pub reserved_concurrent_executions: Option<u64> = .None
+}
+
+priv fn decode_get_function_concurrency_output(doc: std.json.Value) -> GetFunctionConcurrencyOutput fails { aws.Error } {
+    json_record(doc)?
+    let result = GetFunctionConcurrencyOutput {}
+    if doc.get_view("ReservedConcurrentExecutions") is .Some(v) && !v.is_null() {
+        result.reserved_concurrent_executions = .Some(json_uint(v, 0, 2147483647)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetFunctionEventInvokeConfigInput {
+    pub function_name: str
+    pub qualifier: Option<str> = .None
+}
+
 @derive(Eq)
 pub struct GetFunctionEventInvokeConfigOutput {
     pub destination_config: Option<DestinationConfig> = .None
@@ -366,7 +2795,7 @@ pub struct GetFunctionRecursionConfigInput {
     pub function_name: str
 }
 
-@derive(Eq)
+@derive(Eq, Hash)
 pub enum RecursiveLoopOutput {
     Allow
     Terminate
@@ -448,7 +2877,7 @@ pub struct GetFunctionUrlConfigInput {
     pub qualifier: Option<str> = .None
 }
 
-@derive(Eq)
+@derive(Eq, Hash)
 pub enum FunctionUrlAuthTypeOutput {
     AWS_IAM
     NONE
@@ -522,7 +2951,7 @@ priv fn decode_cors(doc: std.json.Value) -> Cors fails { aws.Error } {
     result
 }
 
-@derive(Eq)
+@derive(Eq, Hash)
 pub enum InvokeModeOutput {
     BUFFERED
     RESPONSE_STREAM
@@ -578,22 +3007,6 @@ pub struct GetLayerVersionInput {
     pub version_number: u64
 }
 
-@derive(Eq)
-pub enum ArchitectureOutput {
-    Arm64
-    X86_64
-    Unknown(str)
-}
-
-priv fn decode_architecture_output(doc: std.json.Value) -> ArchitectureOutput fails { aws.Error } {
-    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected ArchitectureOutput string" }
-    match text {
-        "arm64" => .Arm64,
-        "x86_64" => .X86_64,
-        _ => .Unknown(text.clone()),
-    }
-}
-
 priv fn decode_compatible_architectures(doc: std.json.Value) -> Vec<ArchitectureOutput> fails { aws.Error } {
     let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected CompatibleArchitectures list" } }
     json_length(items.len(), 0, 2)?
@@ -602,7 +3015,7 @@ priv fn decode_compatible_architectures(doc: std.json.Value) -> Vec<Architecture
     out
 }
 
-@derive(Eq)
+@derive(Eq, Hash)
 pub enum RuntimeOutput {
     Custom
     Dotnet10
@@ -933,7 +3346,7 @@ pub struct GetProvisionedConcurrencyConfigInput {
     pub qualifier: str
 }
 
-@derive(Eq)
+@derive(Eq, Hash)
 pub enum ProvisionedConcurrencyStatusEnumOutput {
     FAILED
     IN_PROGRESS
@@ -1014,7 +3427,7 @@ pub struct GetRuntimeManagementConfigInput {
     pub qualifier: Option<str> = .None
 }
 
-@derive(Eq)
+@derive(Eq, Hash)
 pub enum UpdateRuntimeOnOutput {
     Auto
     FunctionUpdate
@@ -1122,6 +3535,56 @@ priv fn decode_list_aliases_output(doc: std.json.Value) -> ListAliasesOutput fai
     result
 }
 
+@derive(Copy, Eq)
+pub enum CapacityProviderState {
+    Active
+    Deleting
+    Failed
+    Pending
+}
+
+priv fn capacity_provider_state_wire(value: CapacityProviderState) -> str {
+    match value {
+        .Active => "Active",
+        .Deleting => "Deleting",
+        .Failed => "Failed",
+        .Pending => "Pending",
+    }
+}
+
+@derive(Eq)
+pub struct ListCapacityProvidersInput {
+    pub marker: Option<str> = .None
+    pub max_items: Option<u64> = .None
+    pub state: Option<CapacityProviderState> = .None
+}
+
+priv fn decode_capacity_providers_list(doc: std.json.Value) -> Vec<CapacityProvider> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected CapacityProvidersList list" } }
+    json_length(items.len(), 0, 50)?
+    let out: Vec<CapacityProvider> = []
+    for i in 0..items.len() { out.push(decode_capacity_provider(items.get(i))?) }
+    out
+}
+
+@derive(Eq)
+pub struct ListCapacityProvidersOutput {
+    pub capacity_providers: Vec<CapacityProvider>
+    pub next_marker: Option<str> = .None
+}
+
+priv fn decode_list_capacity_providers_output(doc: std.json.Value) -> ListCapacityProvidersOutput fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_capacity_providers) = doc.get_view("CapacityProviders") else { fail aws.Error.InvalidResponse { detail: "missing CapacityProviders" } }
+    let result = ListCapacityProvidersOutput {
+        capacity_providers: decode_capacity_providers_list(value_capacity_providers)?,
+    }
+    if doc.get_view("NextMarker") is .Some(v) && !v.is_null() {
+        result.next_marker = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
 @derive(Eq)
 pub struct ListCodeSigningConfigsInput {
     pub marker: Option<str> = .None
@@ -1147,6 +3610,384 @@ priv fn decode_list_code_signing_configs_output(doc: std.json.Value) -> ListCode
     let result = ListCodeSigningConfigsOutput {}
     if doc.get_view("CodeSigningConfigs") is .Some(v) && !v.is_null() {
         result.code_signing_configs = .Some(decode_code_signing_config_list(v)?)
+    }
+    if doc.get_view("NextMarker") is .Some(v) && !v.is_null() {
+        result.next_marker = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+@derive(Copy, Eq)
+pub enum DurableExecutionJobStatus {
+    CANCELLED
+    CANCELLING
+    COMPLETED
+    FAILED
+    IN_PROGRESS
+    TIMED_OUT
+}
+
+priv fn durable_execution_job_status_wire(value: DurableExecutionJobStatus) -> str {
+    match value {
+        .CANCELLED => "CANCELLED",
+        .CANCELLING => "CANCELLING",
+        .COMPLETED => "COMPLETED",
+        .FAILED => "FAILED",
+        .IN_PROGRESS => "IN_PROGRESS",
+        .TIMED_OUT => "TIMED_OUT",
+    }
+}
+
+@derive(Copy, Eq)
+pub enum DurableExecutionJobType {
+    STOP_DURABLE_EXECUTIONS_BY_FUNCTION
+}
+
+priv fn durable_execution_job_type_wire(value: DurableExecutionJobType) -> str {
+    match value {
+        .STOP_DURABLE_EXECUTIONS_BY_FUNCTION => "StopDurableExecutionsByFunction",
+    }
+}
+
+@derive(Eq)
+pub struct ListDurableExecutionJobsInput {
+    pub dry_run: Option<bool> = .None
+    pub function_name: str
+    pub job_statuses: Option<Vec<DurableExecutionJobStatus>> = .None
+    pub job_type: Option<DurableExecutionJobType> = .None
+    pub marker: Option<str> = .None
+    pub max_items: u64 = 100
+    pub qualifier: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct DurableExecutionJob {
+    pub dry_run: bool = false
+    pub end_timestamp: Option<std.time.Timestamp> = .None
+    pub job_id: str
+    pub job_status: DurableExecutionJobStatusOutput
+    pub job_type: DurableExecutionJobTypeOutput
+    pub qualifier: Option<str> = .None
+    pub start_timestamp: std.time.Timestamp
+}
+
+priv fn decode_durable_execution_job(doc: std.json.Value) -> DurableExecutionJob fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_job_id) = doc.get_view("JobId") else { fail aws.Error.InvalidResponse { detail: "missing JobId" } }
+    let .Some(value_job_status) = doc.get_view("JobStatus") else { fail aws.Error.InvalidResponse { detail: "missing JobStatus" } }
+    let .Some(value_job_type) = doc.get_view("JobType") else { fail aws.Error.InvalidResponse { detail: "missing JobType" } }
+    let .Some(value_start_timestamp) = doc.get_view("StartTimestamp") else { fail aws.Error.InvalidResponse { detail: "missing StartTimestamp" } }
+    let result = DurableExecutionJob {
+        job_id: json_text(value_job_id, 1, 64)?,
+        job_status: decode_durable_execution_job_status_output(value_job_status)?,
+        job_type: decode_durable_execution_job_type_output(value_job_type)?,
+        start_timestamp: json_epoch(value_start_timestamp)?,
+    }
+    if doc.get_view("DryRun") is .Some(v) && !v.is_null() {
+        result.dry_run = json_bool(v)?
+    }
+    if doc.get_view("EndTimestamp") is .Some(v) && !v.is_null() {
+        result.end_timestamp = .Some(json_epoch(v)?)
+    }
+    if doc.get_view("Qualifier") is .Some(v) && !v.is_null() {
+        result.qualifier = .Some(json_text(v, 1, 128)?)
+    }
+    result
+}
+
+priv fn decode_durable_execution_job_list(doc: std.json.Value) -> Vec<DurableExecutionJob> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected DurableExecutionJobList list" } }
+    json_length(items.len(), 0, std.u64.MAX)?
+    let out: Vec<DurableExecutionJob> = []
+    for i in 0..items.len() { out.push(decode_durable_execution_job(items.get(i))?) }
+    out
+}
+
+@derive(Eq)
+pub struct ListDurableExecutionJobsOutput {
+    pub jobs: Vec<DurableExecutionJob>
+    pub next_marker: Option<str> = .None
+}
+
+priv fn decode_list_durable_execution_jobs_output(doc: std.json.Value) -> ListDurableExecutionJobsOutput fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_jobs) = doc.get_view("Jobs") else { fail aws.Error.InvalidResponse { detail: "missing Jobs" } }
+    let result = ListDurableExecutionJobsOutput {
+        jobs: decode_durable_execution_job_list(value_jobs)?,
+    }
+    if doc.get_view("NextMarker") is .Some(v) && !v.is_null() {
+        result.next_marker = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+@derive(Copy, Eq)
+pub enum ExecutionStatus {
+    DELETING
+    FAILED
+    PAUSED
+    PAUSING
+    RUNNING
+    STOPPED
+    SUCCEEDED
+    TIMED_OUT
+}
+
+priv fn execution_status_wire(value: ExecutionStatus) -> str {
+    match value {
+        .DELETING => "DELETING",
+        .FAILED => "FAILED",
+        .PAUSED => "PAUSED",
+        .PAUSING => "PAUSING",
+        .RUNNING => "RUNNING",
+        .STOPPED => "STOPPED",
+        .SUCCEEDED => "SUCCEEDED",
+        .TIMED_OUT => "TIMED_OUT",
+    }
+}
+
+@derive(Eq)
+pub struct ListDurableExecutionsByFunctionInput {
+    pub durable_execution_name: Option<str> = .None
+    pub function_name: str
+    pub marker: Option<str> = .None
+    pub max_items: u64 = 0
+    pub qualifier: Option<str> = .None
+    pub reverse_order: Option<bool> = .None
+    pub started_after: Option<std.time.Timestamp> = .None
+    pub started_before: Option<std.time.Timestamp> = .None
+    pub statuses: Option<Vec<ExecutionStatus>> = .None
+}
+
+@derive(Eq)
+pub struct Execution {
+    pub durable_execution_arn: str
+    pub durable_execution_name: str
+    pub end_timestamp: Option<std.time.Timestamp> = .None
+    pub function_arn: str
+    pub kms_key_arn: Option<str> = .None
+    pub start_timestamp: std.time.Timestamp
+    pub status: ExecutionStatusOutput
+}
+
+priv fn decode_execution(doc: std.json.Value) -> Execution fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_durable_execution_arn) = doc.get_view("DurableExecutionArn") else { fail aws.Error.InvalidResponse { detail: "missing DurableExecutionArn" } }
+    let .Some(value_durable_execution_name) = doc.get_view("DurableExecutionName") else { fail aws.Error.InvalidResponse { detail: "missing DurableExecutionName" } }
+    let .Some(value_function_arn) = doc.get_view("FunctionArn") else { fail aws.Error.InvalidResponse { detail: "missing FunctionArn" } }
+    let .Some(value_start_timestamp) = doc.get_view("StartTimestamp") else { fail aws.Error.InvalidResponse { detail: "missing StartTimestamp" } }
+    let .Some(value_status) = doc.get_view("Status") else { fail aws.Error.InvalidResponse { detail: "missing Status" } }
+    let result = Execution {
+        durable_execution_arn: json_text(value_durable_execution_arn, 1, 1024)?,
+        durable_execution_name: json_text(value_durable_execution_name, 1, 64)?,
+        function_arn: json_text(value_function_arn, 0, 10000)?,
+        start_timestamp: json_epoch(value_start_timestamp)?,
+        status: decode_execution_status_output(value_status)?,
+    }
+    if doc.get_view("EndTimestamp") is .Some(v) && !v.is_null() {
+        result.end_timestamp = .Some(json_epoch(v)?)
+    }
+    if doc.get_view("KMSKeyArn") is .Some(v) && !v.is_null() {
+        result.kms_key_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    result
+}
+
+priv fn decode_durable_executions(doc: std.json.Value) -> Vec<Execution> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected DurableExecutions list" } }
+    json_length(items.len(), 0, std.u64.MAX)?
+    let out: Vec<Execution> = []
+    for i in 0..items.len() { out.push(decode_execution(items.get(i))?) }
+    out
+}
+
+@derive(Eq)
+pub struct ListDurableExecutionsByFunctionOutput {
+    pub durable_executions: Option<Vec<Execution>> = .None
+    pub next_marker: Option<str> = .None
+}
+
+priv fn decode_list_durable_executions_by_function_output(doc: std.json.Value) -> ListDurableExecutionsByFunctionOutput fails { aws.Error } {
+    json_record(doc)?
+    let result = ListDurableExecutionsByFunctionOutput {}
+    if doc.get_view("DurableExecutions") is .Some(v) && !v.is_null() {
+        result.durable_executions = .Some(decode_durable_executions(v)?)
+    }
+    if doc.get_view("NextMarker") is .Some(v) && !v.is_null() {
+        result.next_marker = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ListEventSourceMappingsInput {
+    pub event_source_arn: Option<str> = .None
+    pub function_name: Option<str> = .None
+    pub marker: Option<str> = .None
+    pub max_items: Option<u64> = .None
+}
+
+@derive(Eq)
+pub struct EventSourceMappingConfiguration {
+    pub amazon_managed_kafka_event_source_config: Option<AmazonManagedKafkaEventSourceConfig> = .None
+    pub batch_size: Option<u64> = .None
+    pub bisect_batch_on_function_error: Option<bool> = .None
+    pub destination_config: Option<DestinationConfig> = .None
+    pub document_db_event_source_config: Option<DocumentDBEventSourceConfig> = .None
+    pub event_source_arn: Option<str> = .None
+    pub event_source_mapping_arn: Option<str> = .None
+    pub filter_criteria: Option<FilterCriteria> = .None
+    pub filter_criteria_error: Option<FilterCriteriaError> = .None
+    pub function_arn: Option<str> = .None
+    pub function_response_types: Option<Vec<FunctionResponseTypeOutput>> = .None
+    pub kms_key_arn: Option<str> = .None
+    pub last_modified: Option<std.time.Timestamp> = .None
+    pub last_processing_result: Option<str> = .None
+    pub logging_config: Option<EventSourceMappingLoggingConfig> = .None
+    pub maximum_batching_window_in_seconds: Option<u64> = .None
+    pub maximum_record_age_in_seconds: Option<i64> = .None
+    pub maximum_retry_attempts: Option<i64> = .None
+    pub metrics_config: Option<EventSourceMappingMetricsConfig> = .None
+    pub parallelization_factor: Option<u64> = .None
+    pub provisioned_poller_config: Option<ProvisionedPollerConfig> = .None
+    pub queues: Option<Vec<str>> = .None
+    pub scaling_config: Option<ScalingConfig> = .None
+    pub self_managed_event_source: Option<SelfManagedEventSource> = .None
+    pub self_managed_kafka_event_source_config: Option<SelfManagedKafkaEventSourceConfig> = .None
+    pub source_access_configurations: Option<Vec<SourceAccessConfiguration>> = .None
+    pub starting_position: Option<EventSourcePositionOutput> = .None
+    pub starting_position_timestamp: Option<std.time.Timestamp> = .None
+    pub state: Option<str> = .None
+    pub state_transition_reason: Option<str> = .None
+    pub topics: Option<Vec<str>> = .None
+    pub tumbling_window_in_seconds: Option<u64> = .None
+    pub uuid: Option<str> = .None
+}
+
+priv fn decode_event_source_mapping_configuration(doc: std.json.Value) -> EventSourceMappingConfiguration fails { aws.Error } {
+    json_record(doc)?
+    let result = EventSourceMappingConfiguration {}
+    if doc.get_view("AmazonManagedKafkaEventSourceConfig") is .Some(v) && !v.is_null() {
+        result.amazon_managed_kafka_event_source_config = .Some(decode_amazon_managed_kafka_event_source_config(v)?)
+    }
+    if doc.get_view("BatchSize") is .Some(v) && !v.is_null() {
+        result.batch_size = .Some(json_uint(v, 1, 10000)?)
+    }
+    if doc.get_view("BisectBatchOnFunctionError") is .Some(v) && !v.is_null() {
+        result.bisect_batch_on_function_error = .Some(json_bool(v)?)
+    }
+    if doc.get_view("DestinationConfig") is .Some(v) && !v.is_null() {
+        result.destination_config = .Some(decode_destination_config(v)?)
+    }
+    if doc.get_view("DocumentDBEventSourceConfig") is .Some(v) && !v.is_null() {
+        result.document_db_event_source_config = .Some(decode_document_db_event_source_config(v)?)
+    }
+    if doc.get_view("EventSourceArn") is .Some(v) && !v.is_null() {
+        result.event_source_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("EventSourceMappingArn") is .Some(v) && !v.is_null() {
+        result.event_source_mapping_arn = .Some(json_text(v, 85, 120)?)
+    }
+    if doc.get_view("FilterCriteria") is .Some(v) && !v.is_null() {
+        result.filter_criteria = .Some(decode_filter_criteria(v)?)
+    }
+    if doc.get_view("FilterCriteriaError") is .Some(v) && !v.is_null() {
+        result.filter_criteria_error = .Some(decode_filter_criteria_error(v)?)
+    }
+    if doc.get_view("FunctionArn") is .Some(v) && !v.is_null() {
+        result.function_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("FunctionResponseTypes") is .Some(v) && !v.is_null() {
+        result.function_response_types = .Some(decode_function_response_type_list(v)?)
+    }
+    if doc.get_view("KMSKeyArn") is .Some(v) && !v.is_null() {
+        result.kms_key_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("LastModified") is .Some(v) && !v.is_null() {
+        result.last_modified = .Some(json_epoch(v)?)
+    }
+    if doc.get_view("LastProcessingResult") is .Some(v) && !v.is_null() {
+        result.last_processing_result = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("LoggingConfig") is .Some(v) && !v.is_null() {
+        result.logging_config = .Some(decode_event_source_mapping_logging_config(v)?)
+    }
+    if doc.get_view("MaximumBatchingWindowInSeconds") is .Some(v) && !v.is_null() {
+        result.maximum_batching_window_in_seconds = .Some(json_uint(v, 0, 300)?)
+    }
+    if doc.get_view("MaximumRecordAgeInSeconds") is .Some(v) && !v.is_null() {
+        result.maximum_record_age_in_seconds = .Some(json_int(v, -1, 604800)?)
+    }
+    if doc.get_view("MaximumRetryAttempts") is .Some(v) && !v.is_null() {
+        result.maximum_retry_attempts = .Some(json_int(v, -1, 10000)?)
+    }
+    if doc.get_view("MetricsConfig") is .Some(v) && !v.is_null() {
+        result.metrics_config = .Some(decode_event_source_mapping_metrics_config(v)?)
+    }
+    if doc.get_view("ParallelizationFactor") is .Some(v) && !v.is_null() {
+        result.parallelization_factor = .Some(json_uint(v, 1, 10)?)
+    }
+    if doc.get_view("ProvisionedPollerConfig") is .Some(v) && !v.is_null() {
+        result.provisioned_poller_config = .Some(decode_provisioned_poller_config(v)?)
+    }
+    if doc.get_view("Queues") is .Some(v) && !v.is_null() {
+        result.queues = .Some(decode_queues(v)?)
+    }
+    if doc.get_view("ScalingConfig") is .Some(v) && !v.is_null() {
+        result.scaling_config = .Some(decode_scaling_config(v)?)
+    }
+    if doc.get_view("SelfManagedEventSource") is .Some(v) && !v.is_null() {
+        result.self_managed_event_source = .Some(decode_self_managed_event_source(v)?)
+    }
+    if doc.get_view("SelfManagedKafkaEventSourceConfig") is .Some(v) && !v.is_null() {
+        result.self_managed_kafka_event_source_config = .Some(decode_self_managed_kafka_event_source_config(v)?)
+    }
+    if doc.get_view("SourceAccessConfigurations") is .Some(v) && !v.is_null() {
+        result.source_access_configurations = .Some(decode_source_access_configurations(v)?)
+    }
+    if doc.get_view("StartingPosition") is .Some(v) && !v.is_null() {
+        result.starting_position = .Some(decode_event_source_position_output(v)?)
+    }
+    if doc.get_view("StartingPositionTimestamp") is .Some(v) && !v.is_null() {
+        result.starting_position_timestamp = .Some(json_epoch(v)?)
+    }
+    if doc.get_view("State") is .Some(v) && !v.is_null() {
+        result.state = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("StateTransitionReason") is .Some(v) && !v.is_null() {
+        result.state_transition_reason = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("Topics") is .Some(v) && !v.is_null() {
+        result.topics = .Some(decode_topics(v)?)
+    }
+    if doc.get_view("TumblingWindowInSeconds") is .Some(v) && !v.is_null() {
+        result.tumbling_window_in_seconds = .Some(json_uint(v, 0, 900)?)
+    }
+    if doc.get_view("UUID") is .Some(v) && !v.is_null() {
+        result.uuid = .Some(json_text(v, 36, 36)?)
+    }
+    result
+}
+
+priv fn decode_event_source_mappings_list(doc: std.json.Value) -> Vec<EventSourceMappingConfiguration> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected EventSourceMappingsList list" } }
+    json_length(items.len(), 0, std.u64.MAX)?
+    let out: Vec<EventSourceMappingConfiguration> = []
+    for i in 0..items.len() { out.push(decode_event_source_mapping_configuration(items.get(i))?) }
+    out
+}
+
+@derive(Eq)
+pub struct ListEventSourceMappingsOutput {
+    pub event_source_mappings: Option<Vec<EventSourceMappingConfiguration>> = .None
+    pub next_marker: Option<str> = .None
+}
+
+priv fn decode_list_event_source_mappings_output(doc: std.json.Value) -> ListEventSourceMappingsOutput fails { aws.Error } {
+    json_record(doc)?
+    let result = ListEventSourceMappingsOutput {}
+    if doc.get_view("EventSourceMappings") is .Some(v) && !v.is_null() {
+        result.event_source_mappings = .Some(decode_event_source_mappings_list(v)?)
     }
     if doc.get_view("NextMarker") is .Some(v) && !v.is_null() {
         result.next_marker = .Some(json_text(v, 0, std.u64.MAX)?)
@@ -1291,7 +4132,7 @@ pub struct ListFunctionVersionsByCapacityProviderInput {
     pub max_items: Option<u64> = .None
 }
 
-@derive(Eq)
+@derive(Eq, Hash)
 pub enum StateOutput {
     Active
     ActiveNonInvocable
@@ -1625,7 +4466,7 @@ pub struct ListLayersInput {
     pub states: Option<Vec<LayerStateFilter>> = .None
 }
 
-@derive(Eq)
+@derive(Eq, Hash)
 pub enum LayerStateOutput {
     Active
     Deleting
@@ -1777,19 +4618,6 @@ pub struct ListTagsInput {
     pub resource: str
 }
 
-priv fn decode_tags(doc: std.json.Value) -> Map<str, str> fails { aws.Error } {
-    let .Object { keys, values } = doc else { fail aws.Error.InvalidResponse { detail: "expected Tags map" } }
-    json_length(keys.len(), 0, std.u64.MAX)?
-    let out: Map<str, str> = Map.new()
-    for i in 0..keys.len() {
-        let key = keys.get(i)
-        json_text_length(key, 1, 128)?
-        if out.contains(key) { fail aws.Error.InvalidResponse { detail: "duplicate Tags key" } }
-        out.insert(key.clone(), json_text(values.get(i), 0, 256)?)
-    }
-    out
-}
-
 @derive(Eq)
 pub struct ListTagsOutput {
     pub tags: Option<Map<str, str>> = .None
@@ -1800,6 +4628,1010 @@ priv fn decode_list_tags_output(doc: std.json.Value) -> ListTagsOutput fails { a
     let result = ListTagsOutput {}
     if doc.get_view("Tags") is .Some(v) && !v.is_null() {
         result.tags = .Some(decode_tags(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ListVersionsByFunctionInput {
+    pub function_name: str
+    pub marker: Option<str> = .None
+    pub max_items: Option<u64> = .None
+}
+
+@derive(Copy, Eq)
+pub enum AcceleratorMemoryGBOutput {
+    MEMORY_12
+    MEMORY_16
+    MEMORY_24
+    MEMORY_3
+    MEMORY_48
+    MEMORY_6
+    Unknown(i64)
+}
+
+priv fn decode_accelerator_memory_gb_output(doc: std.json.Value) -> AcceleratorMemoryGBOutput fails { aws.Error } {
+    let number = json_int(doc, -2147483648, 2147483647)?
+    if number == 12 { return .MEMORY_12 }
+    if number == 16 { return .MEMORY_16 }
+    if number == 24 { return .MEMORY_24 }
+    if number == 3 { return .MEMORY_3 }
+    if number == 48 { return .MEMORY_48 }
+    if number == 6 { return .MEMORY_6 }
+    .Unknown(number)
+}
+
+@derive(Copy, Eq)
+pub struct AcceleratorConfig {
+    pub accelerator_memory_size: AcceleratorMemoryGBOutput
+}
+
+priv fn decode_accelerator_config(doc: std.json.Value) -> AcceleratorConfig fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_accelerator_memory_size) = doc.get_view("AcceleratorMemorySize") else { fail aws.Error.InvalidResponse { detail: "missing AcceleratorMemorySize" } }
+    let result = AcceleratorConfig {
+        accelerator_memory_size: decode_accelerator_memory_gb_output(value_accelerator_memory_size)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub struct LambdaManagedInstancesCapacityProviderConfig {
+    pub capacity_provider_arn: str
+    pub execution_environment_memory_gi_b_per_v_cpu: Option<f64> = .None
+    pub per_execution_environment_max_concurrency: Option<u64> = .None
+}
+
+priv fn decode_lambda_managed_instances_capacity_provider_config(doc: std.json.Value) -> LambdaManagedInstancesCapacityProviderConfig fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_capacity_provider_arn) = doc.get_view("CapacityProviderArn") else { fail aws.Error.InvalidResponse { detail: "missing CapacityProviderArn" } }
+    let result = LambdaManagedInstancesCapacityProviderConfig {
+        capacity_provider_arn: json_text(value_capacity_provider_arn, 1, 140)?,
+    }
+    if doc.get_view("ExecutionEnvironmentMemoryGiBPerVCpu") is .Some(v) && !v.is_null() {
+        result.execution_environment_memory_gi_b_per_v_cpu = .Some(json_double(v, 2.0, 8.0)?)
+    }
+    if doc.get_view("PerExecutionEnvironmentMaxConcurrency") is .Some(v) && !v.is_null() {
+        result.per_execution_environment_max_concurrency = .Some(json_uint(v, 1, 1600)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct CapacityProviderConfig {
+    pub lambda_managed_instances_capacity_provider_config: LambdaManagedInstancesCapacityProviderConfig
+}
+
+priv fn decode_capacity_provider_config(doc: std.json.Value) -> CapacityProviderConfig fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_lambda_managed_instances_capacity_provider_config) = doc.get_view("LambdaManagedInstancesCapacityProviderConfig") else { fail aws.Error.InvalidResponse { detail: "missing LambdaManagedInstancesCapacityProviderConfig" } }
+    let result = CapacityProviderConfig {
+        lambda_managed_instances_capacity_provider_config: decode_lambda_managed_instances_capacity_provider_config(value_lambda_managed_instances_capacity_provider_config)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub struct DeadLetterConfig {
+    pub target_arn: Option<str> = .None
+}
+
+priv fn decode_dead_letter_config(doc: std.json.Value) -> DeadLetterConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = DeadLetterConfig {}
+    if doc.get_view("TargetArn") is .Some(v) && !v.is_null() {
+        result.target_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct EnvironmentError {
+    pub error_code: Option<str> = .None
+    pub message: Option<str> = .None
+}
+
+priv fn decode_environment_error(doc: std.json.Value) -> EnvironmentError fails { aws.Error } {
+    json_record(doc)?
+    let result = EnvironmentError {}
+    if doc.get_view("ErrorCode") is .Some(v) && !v.is_null() {
+        result.error_code = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("Message") is .Some(v) && !v.is_null() {
+        result.message = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+priv fn decode_environment_variables(doc: std.json.Value) -> Map<str, str> fails { aws.Error } {
+    let .Object { keys, values } = doc else { fail aws.Error.InvalidResponse { detail: "expected EnvironmentVariables map" } }
+    json_length(keys.len(), 0, std.u64.MAX)?
+    let out: Map<str, str> = Map.new()
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        json_text_length(key, 0, std.u64.MAX)?
+        if out.contains(key) { fail aws.Error.InvalidResponse { detail: "duplicate EnvironmentVariables key" } }
+        out.insert(key.clone(), json_text(values.get(i), 0, std.u64.MAX)?)
+    }
+    out
+}
+
+@derive(Eq)
+pub struct EnvironmentResponse {
+    pub error: Option<EnvironmentError> = .None
+    pub variables: Option<Map<str, str>> = .None
+}
+
+priv fn decode_environment_response(doc: std.json.Value) -> EnvironmentResponse fails { aws.Error } {
+    json_record(doc)?
+    let result = EnvironmentResponse {}
+    if doc.get_view("Error") is .Some(v) && !v.is_null() {
+        result.error = .Some(decode_environment_error(v)?)
+    }
+    if doc.get_view("Variables") is .Some(v) && !v.is_null() {
+        result.variables = .Some(decode_environment_variables(v)?)
+    }
+    result
+}
+
+@derive(Copy, Eq)
+pub struct EphemeralStorage {
+    pub size: u64
+}
+
+priv fn decode_ephemeral_storage(doc: std.json.Value) -> EphemeralStorage fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_size) = doc.get_view("Size") else { fail aws.Error.InvalidResponse { detail: "missing Size" } }
+    let result = EphemeralStorage {
+        size: json_uint(value_size, 512, 32768)?,
+    }
+    result
+}
+
+@derive(Eq, Hash)
+pub enum DirectS3ReadOutput {
+    AUTO
+    DISABLED
+    ENABLED
+    Unknown(str)
+}
+
+priv fn decode_direct_s3_read_output(doc: std.json.Value) -> DirectS3ReadOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected DirectS3ReadOutput string" }
+    match text {
+        "AUTO" => .AUTO,
+        "DISABLED" => .DISABLED,
+        "ENABLED" => .ENABLED,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct S3FilesConfig {
+    pub direct_s3_read: Option<DirectS3ReadOutput> = .None
+}
+
+priv fn decode_s3_files_config(doc: std.json.Value) -> S3FilesConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = S3FilesConfig {}
+    if doc.get_view("DirectS3Read") is .Some(v) && !v.is_null() {
+        result.direct_s3_read = .Some(decode_direct_s3_read_output(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct FileSystemConfig {
+    pub arn: str
+    pub local_mount_path: str
+    pub s3_files_config: Option<S3FilesConfig> = .None
+}
+
+priv fn decode_file_system_config(doc: std.json.Value) -> FileSystemConfig fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_arn) = doc.get_view("Arn") else { fail aws.Error.InvalidResponse { detail: "missing Arn" } }
+    let .Some(value_local_mount_path) = doc.get_view("LocalMountPath") else { fail aws.Error.InvalidResponse { detail: "missing LocalMountPath" } }
+    let result = FileSystemConfig {
+        arn: json_text(value_arn, 0, 256)?,
+        local_mount_path: json_text(value_local_mount_path, 0, 160)?,
+    }
+    if doc.get_view("S3FilesConfig") is .Some(v) && !v.is_null() {
+        result.s3_files_config = .Some(decode_s3_files_config(v)?)
+    }
+    result
+}
+
+priv fn decode_file_system_config_list(doc: std.json.Value) -> Vec<FileSystemConfig> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected FileSystemConfigList list" } }
+    json_length(items.len(), 0, 1)?
+    let out: Vec<FileSystemConfig> = []
+    for i in 0..items.len() { out.push(decode_file_system_config(items.get(i))?) }
+    out
+}
+
+@derive(Eq)
+pub struct ImageConfigError {
+    pub error_code: Option<str> = .None
+    pub message: Option<str> = .None
+}
+
+priv fn decode_image_config_error(doc: std.json.Value) -> ImageConfigError fails { aws.Error } {
+    json_record(doc)?
+    let result = ImageConfigError {}
+    if doc.get_view("ErrorCode") is .Some(v) && !v.is_null() {
+        result.error_code = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("Message") is .Some(v) && !v.is_null() {
+        result.message = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+priv fn decode_string_list(doc: std.json.Value) -> Vec<str> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected StringList list" } }
+    json_length(items.len(), 0, 1500)?
+    let out: Vec<str> = []
+    for i in 0..items.len() { out.push(json_text(items.get(i), 0, std.u64.MAX)?) }
+    out
+}
+
+@derive(Eq)
+pub struct ImageConfig {
+    pub command: Option<Vec<str>> = .None
+    pub entry_point: Option<Vec<str>> = .None
+    pub working_directory: Option<str> = .None
+}
+
+priv fn decode_image_config(doc: std.json.Value) -> ImageConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = ImageConfig {}
+    if doc.get_view("Command") is .Some(v) && !v.is_null() {
+        result.command = .Some(decode_string_list(v)?)
+    }
+    if doc.get_view("EntryPoint") is .Some(v) && !v.is_null() {
+        result.entry_point = .Some(decode_string_list(v)?)
+    }
+    if doc.get_view("WorkingDirectory") is .Some(v) && !v.is_null() {
+        result.working_directory = .Some(json_text(v, 0, 1000)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ImageConfigResponse {
+    pub error: Option<ImageConfigError> = .None
+    pub image_config: Option<ImageConfig> = .None
+}
+
+priv fn decode_image_config_response(doc: std.json.Value) -> ImageConfigResponse fails { aws.Error } {
+    json_record(doc)?
+    let result = ImageConfigResponse {}
+    if doc.get_view("Error") is .Some(v) && !v.is_null() {
+        result.error = .Some(decode_image_config_error(v)?)
+    }
+    if doc.get_view("ImageConfig") is .Some(v) && !v.is_null() {
+        result.image_config = .Some(decode_image_config(v)?)
+    }
+    result
+}
+
+@derive(Eq, Hash)
+pub enum LastUpdateStatusOutput {
+    Failed
+    InProgress
+    Successful
+    Unknown(str)
+}
+
+priv fn decode_last_update_status_output(doc: std.json.Value) -> LastUpdateStatusOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected LastUpdateStatusOutput string" }
+    match text {
+        "Failed" => .Failed,
+        "InProgress" => .InProgress,
+        "Successful" => .Successful,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq, Hash)
+pub enum LastUpdateStatusReasonCodeOutput {
+    CapacityProviderScalingLimitExceeded
+    DependencyError
+    DisabledKMSKey
+    DisallowedByVpcEncryptionControl
+    EC2RequestLimitExceeded
+    EFSIOError
+    EFSMountConnectivityError
+    EFSMountFailure
+    EFSMountTimeout
+    EniLimitExceeded
+    FunctionError
+    FunctionErrorExtensionInitError
+    FunctionErrorInitResourceExhausted
+    FunctionErrorInitTimeout
+    FunctionErrorInvalidEntryPoint
+    FunctionErrorInvalidWorkingDirectory
+    FunctionErrorPermissionDenied
+    FunctionErrorRuntimeInitError
+    FunctionErrorTooManyExtensions
+    ImageAccessDenied
+    ImageDeleted
+    IncompatibleAcceleratorInstanceTypes
+    InsufficientCapacity
+    InsufficientRolePermissions
+    InternalError
+    InvalidConfiguration
+    InvalidImage
+    InvalidRuntime
+    InvalidSecurityGroup
+    InvalidStateKMSKey
+    InvalidSubnet
+    InvalidZipFileException
+    KMSKeyAccessDenied
+    KMSKeyNotFound
+    ServiceQuotaExceededException
+    SubnetOutOfIPAddresses
+    VcpuLimitExceeded
+    Unknown(str)
+}
+
+priv fn decode_last_update_status_reason_code_output(doc: std.json.Value) -> LastUpdateStatusReasonCodeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected LastUpdateStatusReasonCodeOutput string" }
+    match text {
+        "CapacityProviderScalingLimitExceeded" => .CapacityProviderScalingLimitExceeded,
+        "DependencyError" => .DependencyError,
+        "DisabledKMSKey" => .DisabledKMSKey,
+        "DisallowedByVpcEncryptionControl" => .DisallowedByVpcEncryptionControl,
+        "EC2RequestLimitExceeded" => .EC2RequestLimitExceeded,
+        "EFSIOError" => .EFSIOError,
+        "EFSMountConnectivityError" => .EFSMountConnectivityError,
+        "EFSMountFailure" => .EFSMountFailure,
+        "EFSMountTimeout" => .EFSMountTimeout,
+        "EniLimitExceeded" => .EniLimitExceeded,
+        "FunctionError" => .FunctionError,
+        "FunctionError.ExtensionInitError" => .FunctionErrorExtensionInitError,
+        "FunctionError.InitResourceExhausted" => .FunctionErrorInitResourceExhausted,
+        "FunctionError.InitTimeout" => .FunctionErrorInitTimeout,
+        "FunctionError.InvalidEntryPoint" => .FunctionErrorInvalidEntryPoint,
+        "FunctionError.InvalidWorkingDirectory" => .FunctionErrorInvalidWorkingDirectory,
+        "FunctionError.PermissionDenied" => .FunctionErrorPermissionDenied,
+        "FunctionError.RuntimeInitError" => .FunctionErrorRuntimeInitError,
+        "FunctionError.TooManyExtensions" => .FunctionErrorTooManyExtensions,
+        "ImageAccessDenied" => .ImageAccessDenied,
+        "ImageDeleted" => .ImageDeleted,
+        "IncompatibleAcceleratorInstanceTypes" => .IncompatibleAcceleratorInstanceTypes,
+        "InsufficientCapacity" => .InsufficientCapacity,
+        "InsufficientRolePermissions" => .InsufficientRolePermissions,
+        "InternalError" => .InternalError,
+        "InvalidConfiguration" => .InvalidConfiguration,
+        "InvalidImage" => .InvalidImage,
+        "InvalidRuntime" => .InvalidRuntime,
+        "InvalidSecurityGroup" => .InvalidSecurityGroup,
+        "InvalidStateKMSKey" => .InvalidStateKMSKey,
+        "InvalidSubnet" => .InvalidSubnet,
+        "InvalidZipFileException" => .InvalidZipFileException,
+        "KMSKeyAccessDenied" => .KMSKeyAccessDenied,
+        "KMSKeyNotFound" => .KMSKeyNotFound,
+        "ServiceQuotaExceededException" => .ServiceQuotaExceededException,
+        "SubnetOutOfIPAddresses" => .SubnetOutOfIPAddresses,
+        "VcpuLimitExceeded" => .VcpuLimitExceeded,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct Layer {
+    pub arn: Option<str> = .None
+    pub code_size: u64 = 0
+    pub signing_job_arn: Option<str> = .None
+    pub signing_profile_version_arn: Option<str> = .None
+}
+
+priv fn decode_layer(doc: std.json.Value) -> Layer fails { aws.Error } {
+    json_record(doc)?
+    let result = Layer {}
+    if doc.get_view("Arn") is .Some(v) && !v.is_null() {
+        result.arn = .Some(json_text(v, 1, 2048)?)
+    }
+    if doc.get_view("CodeSize") is .Some(v) && !v.is_null() {
+        result.code_size = json_uint(v, 0, 9223372036854775807)?
+    }
+    if doc.get_view("SigningJobArn") is .Some(v) && !v.is_null() {
+        result.signing_job_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("SigningProfileVersionArn") is .Some(v) && !v.is_null() {
+        result.signing_profile_version_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    result
+}
+
+priv fn decode_layers_reference_list(doc: std.json.Value) -> Vec<Layer> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected LayersReferenceList list" } }
+    json_length(items.len(), 0, std.u64.MAX)?
+    let out: Vec<Layer> = []
+    for i in 0..items.len() { out.push(decode_layer(items.get(i))?) }
+    out
+}
+
+@derive(Eq, Hash)
+pub enum ApplicationLogLevelOutput {
+    Debug
+    Error
+    Fatal
+    Info
+    Trace
+    Warn
+    Unknown(str)
+}
+
+priv fn decode_application_log_level_output(doc: std.json.Value) -> ApplicationLogLevelOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected ApplicationLogLevelOutput string" }
+    match text {
+        "DEBUG" => .Debug,
+        "ERROR" => .Error,
+        "FATAL" => .Fatal,
+        "INFO" => .Info,
+        "TRACE" => .Trace,
+        "WARN" => .Warn,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq, Hash)
+pub enum LogFormatOutput {
+    Json
+    Text
+    Unknown(str)
+}
+
+priv fn decode_log_format_output(doc: std.json.Value) -> LogFormatOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected LogFormatOutput string" }
+    match text {
+        "JSON" => .Json,
+        "Text" => .Text,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct LoggingConfig {
+    pub application_log_level: Option<ApplicationLogLevelOutput> = .None
+    pub log_format: Option<LogFormatOutput> = .None
+    pub log_group: Option<str> = .None
+    pub system_log_level: Option<SystemLogLevelOutput> = .None
+}
+
+priv fn decode_logging_config(doc: std.json.Value) -> LoggingConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = LoggingConfig {}
+    if doc.get_view("ApplicationLogLevel") is .Some(v) && !v.is_null() {
+        result.application_log_level = .Some(decode_application_log_level_output(v)?)
+    }
+    if doc.get_view("LogFormat") is .Some(v) && !v.is_null() {
+        result.log_format = .Some(decode_log_format_output(v)?)
+    }
+    if doc.get_view("LogGroup") is .Some(v) && !v.is_null() {
+        result.log_group = .Some(json_text(v, 1, 512)?)
+    }
+    if doc.get_view("SystemLogLevel") is .Some(v) && !v.is_null() {
+        result.system_log_level = .Some(decode_system_log_level_output(v)?)
+    }
+    result
+}
+
+@derive(Eq, Hash)
+pub enum PackageTypeOutput {
+    Image
+    Zip
+    Unknown(str)
+}
+
+priv fn decode_package_type_output(doc: std.json.Value) -> PackageTypeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected PackageTypeOutput string" }
+    match text {
+        "Image" => .Image,
+        "Zip" => .Zip,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct FunctionRuntimeConfig {
+    pub runtime_alias: str
+    pub runtime_arn: str
+}
+
+priv fn decode_function_runtime_config(doc: std.json.Value) -> FunctionRuntimeConfig fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_runtime_alias) = doc.get_view("RuntimeAlias") else { fail aws.Error.InvalidResponse { detail: "missing RuntimeAlias" } }
+    let .Some(value_runtime_arn) = doc.get_view("RuntimeArn") else { fail aws.Error.InvalidResponse { detail: "missing RuntimeArn" } }
+    let result = FunctionRuntimeConfig {
+        runtime_alias: json_text(value_runtime_alias, 1, 128)?,
+        runtime_arn: json_text(value_runtime_arn, 48, 2048)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub struct RuntimeVersionError {
+    pub error_code: Option<str> = .None
+    pub message: Option<str> = .None
+}
+
+priv fn decode_runtime_version_error(doc: std.json.Value) -> RuntimeVersionError fails { aws.Error } {
+    json_record(doc)?
+    let result = RuntimeVersionError {}
+    if doc.get_view("ErrorCode") is .Some(v) && !v.is_null() {
+        result.error_code = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("Message") is .Some(v) && !v.is_null() {
+        result.message = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct RuntimeVersionConfig {
+    pub error: Option<RuntimeVersionError> = .None
+    pub runtime_version_arn: Option<str> = .None
+}
+
+priv fn decode_runtime_version_config(doc: std.json.Value) -> RuntimeVersionConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = RuntimeVersionConfig {}
+    if doc.get_view("Error") is .Some(v) && !v.is_null() {
+        result.error = .Some(decode_runtime_version_error(v)?)
+    }
+    if doc.get_view("RuntimeVersionArn") is .Some(v) && !v.is_null() {
+        result.runtime_version_arn = .Some(json_text(v, 26, 2048)?)
+    }
+    result
+}
+
+@derive(Eq, Hash)
+pub enum SnapStartApplyOnOutput {
+    None
+    PublishedVersions
+    Unknown(str)
+}
+
+priv fn decode_snap_start_apply_on_output(doc: std.json.Value) -> SnapStartApplyOnOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected SnapStartApplyOnOutput string" }
+    match text {
+        "None" => .None,
+        "PublishedVersions" => .PublishedVersions,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq, Hash)
+pub enum SnapStartOptimizationStatusOutput {
+    Off
+    On
+    Unknown(str)
+}
+
+priv fn decode_snap_start_optimization_status_output(doc: std.json.Value) -> SnapStartOptimizationStatusOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected SnapStartOptimizationStatusOutput string" }
+    match text {
+        "Off" => .Off,
+        "On" => .On,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct SnapStartResponse {
+    pub apply_on: Option<SnapStartApplyOnOutput> = .None
+    pub optimization_status: Option<SnapStartOptimizationStatusOutput> = .None
+}
+
+priv fn decode_snap_start_response(doc: std.json.Value) -> SnapStartResponse fails { aws.Error } {
+    json_record(doc)?
+    let result = SnapStartResponse {}
+    if doc.get_view("ApplyOn") is .Some(v) && !v.is_null() {
+        result.apply_on = .Some(decode_snap_start_apply_on_output(v)?)
+    }
+    if doc.get_view("OptimizationStatus") is .Some(v) && !v.is_null() {
+        result.optimization_status = .Some(decode_snap_start_optimization_status_output(v)?)
+    }
+    result
+}
+
+@derive(Eq, Hash)
+pub enum StateReasonCodeOutput {
+    CapacityProviderScalingLimitExceeded
+    Creating
+    DependencyError
+    DisabledKMSKey
+    DisallowedByVpcEncryptionControl
+    DrainingDurableExecutions
+    EC2RequestLimitExceeded
+    EFSIOError
+    EFSMountConnectivityError
+    EFSMountFailure
+    EFSMountTimeout
+    EniLimitExceeded
+    FunctionError
+    FunctionErrorExtensionInitError
+    FunctionErrorInitResourceExhausted
+    FunctionErrorInitTimeout
+    FunctionErrorInvalidEntryPoint
+    FunctionErrorInvalidWorkingDirectory
+    FunctionErrorPermissionDenied
+    FunctionErrorRuntimeInitError
+    FunctionErrorTooManyExtensions
+    Idle
+    ImageAccessDenied
+    ImageDeleted
+    IncompatibleAcceleratorInstanceTypes
+    InsufficientCapacity
+    InsufficientRolePermissions
+    InternalError
+    InvalidConfiguration
+    InvalidImage
+    InvalidRuntime
+    InvalidSecurityGroup
+    InvalidStateKMSKey
+    InvalidSubnet
+    InvalidZipFileException
+    KMSKeyAccessDenied
+    KMSKeyNotFound
+    Restoring
+    ServiceQuotaExceededException
+    SubnetOutOfIPAddresses
+    VcpuLimitExceeded
+    Unknown(str)
+}
+
+priv fn decode_state_reason_code_output(doc: std.json.Value) -> StateReasonCodeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected StateReasonCodeOutput string" }
+    match text {
+        "CapacityProviderScalingLimitExceeded" => .CapacityProviderScalingLimitExceeded,
+        "Creating" => .Creating,
+        "DependencyError" => .DependencyError,
+        "DisabledKMSKey" => .DisabledKMSKey,
+        "DisallowedByVpcEncryptionControl" => .DisallowedByVpcEncryptionControl,
+        "DrainingDurableExecutions" => .DrainingDurableExecutions,
+        "EC2RequestLimitExceeded" => .EC2RequestLimitExceeded,
+        "EFSIOError" => .EFSIOError,
+        "EFSMountConnectivityError" => .EFSMountConnectivityError,
+        "EFSMountFailure" => .EFSMountFailure,
+        "EFSMountTimeout" => .EFSMountTimeout,
+        "EniLimitExceeded" => .EniLimitExceeded,
+        "FunctionError" => .FunctionError,
+        "FunctionError.ExtensionInitError" => .FunctionErrorExtensionInitError,
+        "FunctionError.InitResourceExhausted" => .FunctionErrorInitResourceExhausted,
+        "FunctionError.InitTimeout" => .FunctionErrorInitTimeout,
+        "FunctionError.InvalidEntryPoint" => .FunctionErrorInvalidEntryPoint,
+        "FunctionError.InvalidWorkingDirectory" => .FunctionErrorInvalidWorkingDirectory,
+        "FunctionError.PermissionDenied" => .FunctionErrorPermissionDenied,
+        "FunctionError.RuntimeInitError" => .FunctionErrorRuntimeInitError,
+        "FunctionError.TooManyExtensions" => .FunctionErrorTooManyExtensions,
+        "Idle" => .Idle,
+        "ImageAccessDenied" => .ImageAccessDenied,
+        "ImageDeleted" => .ImageDeleted,
+        "IncompatibleAcceleratorInstanceTypes" => .IncompatibleAcceleratorInstanceTypes,
+        "InsufficientCapacity" => .InsufficientCapacity,
+        "InsufficientRolePermissions" => .InsufficientRolePermissions,
+        "InternalError" => .InternalError,
+        "InvalidConfiguration" => .InvalidConfiguration,
+        "InvalidImage" => .InvalidImage,
+        "InvalidRuntime" => .InvalidRuntime,
+        "InvalidSecurityGroup" => .InvalidSecurityGroup,
+        "InvalidStateKMSKey" => .InvalidStateKMSKey,
+        "InvalidSubnet" => .InvalidSubnet,
+        "InvalidZipFileException" => .InvalidZipFileException,
+        "KMSKeyAccessDenied" => .KMSKeyAccessDenied,
+        "KMSKeyNotFound" => .KMSKeyNotFound,
+        "Restoring" => .Restoring,
+        "ServiceQuotaExceededException" => .ServiceQuotaExceededException,
+        "SubnetOutOfIPAddresses" => .SubnetOutOfIPAddresses,
+        "VcpuLimitExceeded" => .VcpuLimitExceeded,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq, Hash)
+pub enum TenantIsolationModeOutput {
+    PER_TENANT
+    Unknown(str)
+}
+
+priv fn decode_tenant_isolation_mode_output(doc: std.json.Value) -> TenantIsolationModeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected TenantIsolationModeOutput string" }
+    match text {
+        "PER_TENANT" => .PER_TENANT,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct TenancyConfig {
+    pub tenant_isolation_mode: TenantIsolationModeOutput
+}
+
+priv fn decode_tenancy_config(doc: std.json.Value) -> TenancyConfig fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_tenant_isolation_mode) = doc.get_view("TenantIsolationMode") else { fail aws.Error.InvalidResponse { detail: "missing TenantIsolationMode" } }
+    let result = TenancyConfig {
+        tenant_isolation_mode: decode_tenant_isolation_mode_output(value_tenant_isolation_mode)?,
+    }
+    result
+}
+
+@derive(Eq, Hash)
+pub enum TracingModeOutput {
+    Active
+    PassThrough
+    Unknown(str)
+}
+
+priv fn decode_tracing_mode_output(doc: std.json.Value) -> TracingModeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected TracingModeOutput string" }
+    match text {
+        "Active" => .Active,
+        "PassThrough" => .PassThrough,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct TracingConfigResponse {
+    pub mode: Option<TracingModeOutput> = .None
+}
+
+priv fn decode_tracing_config_response(doc: std.json.Value) -> TracingConfigResponse fails { aws.Error } {
+    json_record(doc)?
+    let result = TracingConfigResponse {}
+    if doc.get_view("Mode") is .Some(v) && !v.is_null() {
+        result.mode = .Some(decode_tracing_mode_output(v)?)
+    }
+    result
+}
+
+priv fn decode_security_group_ids(doc: std.json.Value) -> Vec<str> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected SecurityGroupIds list" } }
+    json_length(items.len(), 0, 5)?
+    let out: Vec<str> = []
+    for i in 0..items.len() { out.push(json_text(items.get(i), 0, 1024)?) }
+    out
+}
+
+priv fn decode_subnet_ids(doc: std.json.Value) -> Vec<str> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected SubnetIds list" } }
+    json_length(items.len(), 0, 16)?
+    let out: Vec<str> = []
+    for i in 0..items.len() { out.push(json_text(items.get(i), 0, 1024)?) }
+    out
+}
+
+@derive(Eq)
+pub struct VpcConfigResponse {
+    pub ipv6_allowed_for_dual_stack: Option<bool> = .None
+    pub security_group_ids: Option<Vec<str>> = .None
+    pub subnet_ids: Option<Vec<str>> = .None
+    pub vpc_id: Option<str> = .None
+}
+
+priv fn decode_vpc_config_response(doc: std.json.Value) -> VpcConfigResponse fails { aws.Error } {
+    json_record(doc)?
+    let result = VpcConfigResponse {}
+    if doc.get_view("Ipv6AllowedForDualStack") is .Some(v) && !v.is_null() {
+        result.ipv6_allowed_for_dual_stack = .Some(json_bool(v)?)
+    }
+    if doc.get_view("SecurityGroupIds") is .Some(v) && !v.is_null() {
+        result.security_group_ids = .Some(decode_security_group_ids(v)?)
+    }
+    if doc.get_view("SubnetIds") is .Some(v) && !v.is_null() {
+        result.subnet_ids = .Some(decode_subnet_ids(v)?)
+    }
+    if doc.get_view("VpcId") is .Some(v) && !v.is_null() {
+        result.vpc_id = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct FunctionConfiguration {
+    pub accelerator_config: Option<AcceleratorConfig> = .None
+    pub architectures: Option<Vec<ArchitectureOutput>> = .None
+    pub capacity_provider_config: Option<CapacityProviderConfig> = .None
+    pub code_sha256: Option<str> = .None
+    pub code_size: u64 = 0
+    pub config_sha256: Option<str> = .None
+    pub dead_letter_config: Option<DeadLetterConfig> = .None
+    pub description: Option<str> = .None
+    pub durable_config: Option<DurableConfig> = .None
+    pub environment: Option<EnvironmentResponse> = .None
+    pub ephemeral_storage: Option<EphemeralStorage> = .None
+    pub file_system_configs: Option<Vec<FileSystemConfig>> = .None
+    pub function_arn: Option<str> = .None
+    pub function_name: Option<str> = .None
+    pub handler: Option<str> = .None
+    pub image_config_response: Option<ImageConfigResponse> = .None
+    pub kms_key_arn: Option<str> = .None
+    pub last_modified: Option<str> = .None
+    pub last_update_status: Option<LastUpdateStatusOutput> = .None
+    pub last_update_status_reason: Option<str> = .None
+    pub last_update_status_reason_code: Option<LastUpdateStatusReasonCodeOutput> = .None
+    pub layers: Option<Vec<Layer>> = .None
+    pub logging_config: Option<LoggingConfig> = .None
+    pub master_arn: Option<str> = .None
+    pub memory_size: Option<u64> = .None
+    pub package_type: Option<PackageTypeOutput> = .None
+    pub revision_id: Option<str> = .None
+    pub role: Option<str> = .None
+    pub runtime: Option<RuntimeOutput> = .None
+    pub runtime_config: Option<FunctionRuntimeConfig> = .None
+    pub runtime_version_config: Option<RuntimeVersionConfig> = .None
+    pub signing_job_arn: Option<str> = .None
+    pub signing_profile_version_arn: Option<str> = .None
+    pub snap_start: Option<SnapStartResponse> = .None
+    pub state: Option<StateOutput> = .None
+    pub state_reason: Option<str> = .None
+    pub state_reason_code: Option<StateReasonCodeOutput> = .None
+    pub tenancy_config: Option<TenancyConfig> = .None
+    pub timeout: Option<u64> = .None
+    pub tracing_config: Option<TracingConfigResponse> = .None
+    pub version: Option<str> = .None
+    pub vpc_config: Option<VpcConfigResponse> = .None
+}
+
+priv fn decode_function_configuration(doc: std.json.Value) -> FunctionConfiguration fails { aws.Error } {
+    json_record(doc)?
+    let result = FunctionConfiguration {}
+    if doc.get_view("AcceleratorConfig") is .Some(v) && !v.is_null() {
+        result.accelerator_config = .Some(decode_accelerator_config(v)?)
+    }
+    if doc.get_view("Architectures") is .Some(v) && !v.is_null() {
+        result.architectures = .Some(decode_architectures_list(v)?)
+    }
+    if doc.get_view("CapacityProviderConfig") is .Some(v) && !v.is_null() {
+        result.capacity_provider_config = .Some(decode_capacity_provider_config(v)?)
+    }
+    if doc.get_view("CodeSha256") is .Some(v) && !v.is_null() {
+        result.code_sha256 = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("CodeSize") is .Some(v) && !v.is_null() {
+        result.code_size = json_uint(v, 0, 9223372036854775807)?
+    }
+    if doc.get_view("ConfigSha256") is .Some(v) && !v.is_null() {
+        result.config_sha256 = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("DeadLetterConfig") is .Some(v) && !v.is_null() {
+        result.dead_letter_config = .Some(decode_dead_letter_config(v)?)
+    }
+    if doc.get_view("Description") is .Some(v) && !v.is_null() {
+        result.description = .Some(json_text(v, 0, 256)?)
+    }
+    if doc.get_view("DurableConfig") is .Some(v) && !v.is_null() {
+        result.durable_config = .Some(decode_durable_config(v)?)
+    }
+    if doc.get_view("Environment") is .Some(v) && !v.is_null() {
+        result.environment = .Some(decode_environment_response(v)?)
+    }
+    if doc.get_view("EphemeralStorage") is .Some(v) && !v.is_null() {
+        result.ephemeral_storage = .Some(decode_ephemeral_storage(v)?)
+    }
+    if doc.get_view("FileSystemConfigs") is .Some(v) && !v.is_null() {
+        result.file_system_configs = .Some(decode_file_system_config_list(v)?)
+    }
+    if doc.get_view("FunctionArn") is .Some(v) && !v.is_null() {
+        result.function_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("FunctionName") is .Some(v) && !v.is_null() {
+        result.function_name = .Some(json_text(v, 1, 256)?)
+    }
+    if doc.get_view("Handler") is .Some(v) && !v.is_null() {
+        result.handler = .Some(json_text(v, 0, 128)?)
+    }
+    if doc.get_view("ImageConfigResponse") is .Some(v) && !v.is_null() {
+        result.image_config_response = .Some(decode_image_config_response(v)?)
+    }
+    if doc.get_view("KMSKeyArn") is .Some(v) && !v.is_null() {
+        result.kms_key_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("LastModified") is .Some(v) && !v.is_null() {
+        result.last_modified = .Some(json_text(v, 0, 100)?)
+    }
+    if doc.get_view("LastUpdateStatus") is .Some(v) && !v.is_null() {
+        result.last_update_status = .Some(decode_last_update_status_output(v)?)
+    }
+    if doc.get_view("LastUpdateStatusReason") is .Some(v) && !v.is_null() {
+        result.last_update_status_reason = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("LastUpdateStatusReasonCode") is .Some(v) && !v.is_null() {
+        result.last_update_status_reason_code = .Some(decode_last_update_status_reason_code_output(v)?)
+    }
+    if doc.get_view("Layers") is .Some(v) && !v.is_null() {
+        result.layers = .Some(decode_layers_reference_list(v)?)
+    }
+    if doc.get_view("LoggingConfig") is .Some(v) && !v.is_null() {
+        result.logging_config = .Some(decode_logging_config(v)?)
+    }
+    if doc.get_view("MasterArn") is .Some(v) && !v.is_null() {
+        result.master_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("MemorySize") is .Some(v) && !v.is_null() {
+        result.memory_size = .Some(json_uint(v, 128, 32768)?)
+    }
+    if doc.get_view("PackageType") is .Some(v) && !v.is_null() {
+        result.package_type = .Some(decode_package_type_output(v)?)
+    }
+    if doc.get_view("RevisionId") is .Some(v) && !v.is_null() {
+        result.revision_id = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("Role") is .Some(v) && !v.is_null() {
+        result.role = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("Runtime") is .Some(v) && !v.is_null() {
+        result.runtime = .Some(decode_runtime_output(v)?)
+    }
+    if doc.get_view("RuntimeConfig") is .Some(v) && !v.is_null() {
+        result.runtime_config = .Some(decode_function_runtime_config(v)?)
+    }
+    if doc.get_view("RuntimeVersionConfig") is .Some(v) && !v.is_null() {
+        result.runtime_version_config = .Some(decode_runtime_version_config(v)?)
+    }
+    if doc.get_view("SigningJobArn") is .Some(v) && !v.is_null() {
+        result.signing_job_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("SigningProfileVersionArn") is .Some(v) && !v.is_null() {
+        result.signing_profile_version_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("SnapStart") is .Some(v) && !v.is_null() {
+        result.snap_start = .Some(decode_snap_start_response(v)?)
+    }
+    if doc.get_view("State") is .Some(v) && !v.is_null() {
+        result.state = .Some(decode_state_output(v)?)
+    }
+    if doc.get_view("StateReason") is .Some(v) && !v.is_null() {
+        result.state_reason = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("StateReasonCode") is .Some(v) && !v.is_null() {
+        result.state_reason_code = .Some(decode_state_reason_code_output(v)?)
+    }
+    if doc.get_view("TenancyConfig") is .Some(v) && !v.is_null() {
+        result.tenancy_config = .Some(decode_tenancy_config(v)?)
+    }
+    if doc.get_view("Timeout") is .Some(v) && !v.is_null() {
+        result.timeout = .Some(json_uint(v, 1, 5400)?)
+    }
+    if doc.get_view("TracingConfig") is .Some(v) && !v.is_null() {
+        result.tracing_config = .Some(decode_tracing_config_response(v)?)
+    }
+    if doc.get_view("Version") is .Some(v) && !v.is_null() {
+        result.version = .Some(json_text(v, 1, 1024)?)
+    }
+    if doc.get_view("VpcConfig") is .Some(v) && !v.is_null() {
+        result.vpc_config = .Some(decode_vpc_config_response(v)?)
+    }
+    result
+}
+
+priv fn decode_function_list(doc: std.json.Value) -> Vec<FunctionConfiguration> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected FunctionList list" } }
+    json_length(items.len(), 0, std.u64.MAX)?
+    let out: Vec<FunctionConfiguration> = []
+    for i in 0..items.len() { out.push(decode_function_configuration(items.get(i))?) }
+    out
+}
+
+@derive(Eq)
+pub struct ListVersionsByFunctionOutput {
+    pub next_marker: Option<str> = .None
+    pub versions: Option<Vec<FunctionConfiguration>> = .None
+}
+
+priv fn decode_list_versions_by_function_output(doc: std.json.Value) -> ListVersionsByFunctionOutput fails { aws.Error } {
+    json_record(doc)?
+    let result = ListVersionsByFunctionOutput {}
+    if doc.get_view("NextMarker") is .Some(v) && !v.is_null() {
+        result.next_marker = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("Versions") is .Some(v) && !v.is_null() {
+        result.versions = .Some(decode_function_list(v)?)
     }
     result
 }

@@ -64,6 +64,9 @@ CASES = [
      "lambda", 200, b'{"Policy":"{}"}', {}),
     ("GET", "/2015-03-31/functions/arn%3Aaws%3Alambda%3Aus-east-1%3A123456789012%3Afunction%3Ahandler/policy?Qualifier=%24LATEST",
      "lambda", 200, b'{"RevisionId":"rev"}', {}),
+    ("GET", "/2025-12-01/durable-executions/arn%3Aaws%3Alambda%3Aus-east-1%3A123456789012%3Afunction%3Ahandler%3A7"
+     "%2Fdurable-execution%2Fcheckout%2Frun-42/state?CheckpointToken=a%2B%2F%3D&Marker=more%2B%2F%3D&MaxItems=5",
+     "lambda", 200, b'{"Operations":[],"NextMarker":"next"}', {}),
     ("POST", "/2015-03-31/functions/handler/invocations", "lambda",
      503, b'{"__type":"ServiceException"}', {}),
     ("GET", "/redirect", "s3", 307, b"", {"Location": "/must-not-follow"}),

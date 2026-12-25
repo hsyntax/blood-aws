@@ -1,0 +1,58 @@
+namespace lambda
+
+test "property: event source endpoints retain distinct modeled and future enum keys" (seed: u64) {
+    let tape = std.tape.fresh(seed)
+    let n = tape.pick(10000)
+    let future = "FUTURE_$n"
+    let raw = "{\"KAFKA_BOOTSTRAP_SERVERS\":[\"a.test:1\",\"b.test:2\"],\"$future\":[\"c.test:3\"]}"
+    let endpoints = decode_endpoints(std.json.Value.parse(raw)?)?
+    assert endpoints.len() == 2
+    assert endpoints.get(.KAFKA_BOOTSTRAP_SERVERS)? == ["a.test:1", "b.test:2"]
+    assert endpoints.get(.Unknown(future.clone()))? == ["c.test:3"]
+    assert !endpoints.contains(.Unknown("KAFKA_BOOTSTRAP_SERVERS"))
+    let duplicate = "{\"$future\":[\"a.test:1\"],\"$future\":[\"b.test:2\"]}"
+    let doc = std.json.Value.parse(duplicate)?
+    assert (try decode_endpoints(doc)) is .Err(aws.Error.InvalidResponse { .. })
+}
+
+test "event source endpoints reject duplicate wire keys, invalid cardinalities and malformed values" {
+    for bad in ["{}", "[]", r#"{"A":["a:1"],"B":["b:2"],"C":["c:3"]}"#,
+        r#"{"KAFKA_BOOTSTRAP_SERVERS":["a:1"],"KAFKA_BOOTSTRAP_SERVERS":["b:2"]}"#,
+        r#"{"A":["a:1"],"\u0041":["b:2"]}"#, r#"{"A":[]}"#, r#"{"A":[""]}"#,
+        r#"{"A":[null]}"#, r#"{"A":"a:1"}"#, r#"{"A":null}"#] {
+        let doc = std.json.Value.parse(bad)?
+        assert (try decode_endpoints(doc)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+}
+
+test "event source mappings enforce signed retry and record age bounds" {
+    let good = std.json.Value.parse(r#"{"MaximumRetryAttempts":-1,"MaximumRecordAgeInSeconds":604800}"#)?
+    let mapping = decode_get_event_source_mapping_output(good)?
+    assert mapping.maximum_retry_attempts == .Some(-1) && mapping.maximum_record_age_in_seconds == .Some(604800)
+    for bad in [r#"{"MaximumRetryAttempts":-2}"#, r#"{"MaximumRetryAttempts":10001}"#,
+        r#"{"MaximumRecordAgeInSeconds":-2}"#, r#"{"MaximumRecordAgeInSeconds":604801}"#] {
+        let doc = std.json.Value.parse(bad)?
+        assert (try decode_get_event_source_mapping_output(doc)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+}
+
+test "event source UUIDs require five hexadecimal groups before dispatch" {
+    provide { aws.mock.Backend([aws.mock.text(200, "{}")]), Live() } {
+        for uuid in ["", "00112233-4455-6677-8899-aabbccddeefg", "00112233_4455-6677-8899-aabbccddeeff",
+            "00112233-4455-6677-8899-aabbccddeef/", "00112233445566778899aabbccddeeff"] {
+            assert (try Client.get_event_source_mapping(GetEventSourceMappingInput { uuid: uuid.clone() })) is .Err(aws.Error.Config { .. })
+        }
+        let _ = Client.get_event_source_mapping(GetEventSourceMappingInput { uuid: "00112233-4455-6677-8899-AABBCCDDEEFF" })?
+        assert aws.mock.Recorder.requests().len() == 1
+    }
+}
+
+test "function versions preserve future integer enums and reject malformed accelerators" {
+    let doc = std.json.Value.parse(r#"{"AcceleratorMemorySize":32}"#)?
+    assert decode_accelerator_config(doc)?.accelerator_memory_size == .Unknown(32)
+    for bad in ["{}", r#"{"AcceleratorMemorySize":12.5}"#, r#"{"AcceleratorMemorySize":"12"}"#,
+        r#"{"AcceleratorMemorySize":2147483648}"#] {
+        let config = std.json.Value.parse(bad)?
+        assert (try decode_accelerator_config(config)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+}

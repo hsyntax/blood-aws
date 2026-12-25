@@ -72,10 +72,10 @@ for service in coverage["services"]:
         assert scoped["services"] == [service] and scoped["summary"] == service["summary"]
 summary = coverage["summary"]
 assert summary["total"] == len(rows) == 1160
-assert summary["selected"] == sum(o["selected"] for o in rows) == 59
+assert summary["selected"] == sum(o["selected"] for o in rows) == 70
 assert summary["unreviewed"] == sum(o["replay"] == "Unreviewed" for o in rows)
-assert summary["candidates"] == sum(o["status"] == "candidate" for o in rows) == 4
-assert summary["blocked"] == sum(o["status"] == "blocked" for o in rows) == 1097
+assert summary["candidates"] == sum(o["status"] == "candidate" for o in rows) == 0
+assert summary["blocked"] == sum(o["status"] == "blocked" for o in rows) == 1090
 assert all((o["status"] == "selected") == o["selected"] for o in rows)
 assert all((o["status"] == "blocked") == bool(o["blockers"]) for o in rows)
 assert {o["id"] for o in rows if any(b["code"] == "event_stream" for b in o["blockers"])} == streams
@@ -83,13 +83,14 @@ counts = Counter(code for o in rows for code in {b["code"] for b in o["blockers"
 assert {b["code"]: b["count"] for b in summary["blockers"]} == counts
 
 # Technical eligibility must never grant a replay policy.
-candidate = next(o for o in rows if o["status"] == "candidate")
-assert candidate["replay"] == "Unreviewed"
+# Rename a supported operation in a temporary pin to give it a fresh ID.
 probe = Path("candidate/models")
 probe.mkdir(parents=True)
-(probe / "lambda.json").write_bytes(Path("models/lambda.json").read_bytes())
 pin = next(p for p in lock["models"] if p["service"] == "lambda")
-pin["operations"].append(candidate["id"].split("#")[1])
+data = Path("models/lambda.json").read_bytes().replace(b"com.amazonaws.lambda#GetAlias", b"com.amazonaws.lambda#ProbeGetAlias")
+(probe / "lambda.json").write_bytes(data)
+pin["sha256"] = hashlib.sha256(data).hexdigest()
+pin["operations"].remove("GetAlias")
 (probe / "models.lock").write_text(json.dumps(lock))
 
 # Adding a model for inventory must not enable a new service in the SDK.
@@ -119,6 +120,19 @@ CHECK
 
 (
     cd candidate
+    "$generator" --coverage lambda >report.json
+    python3 - <<'CANDIDATE'
+import json
+from pathlib import Path
+
+ops = json.loads(Path("report.json").read_text())["services"][0]["operations"]
+op = next(o for o in ops if o["id"] == "com.amazonaws.lambda#ProbeGetAlias")
+assert op["status"] == "candidate" and op["replay"] == "Unreviewed"
+path = Path("models/models.lock")
+lock = json.loads(path.read_text())
+next(p for p in lock["models"] if p["service"] == "lambda")["operations"].append("ProbeGetAlias")
+path.write_text(json.dumps(lock))
+CANDIDATE
     expect_failure lambda
     grep -q 'unreviewed replay policy' report
     test ! -e aws

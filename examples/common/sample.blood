@@ -43,6 +43,11 @@ pub fn conformance() needs { aws.Transport } fails { aws.Error } {
             function_name: "arn:aws:lambda:us-east-1:123456789012:function:handler", qualifier: .Some(r"$LATEST"),
         })?
         assert function_policy.revision_id == .Some("rev")
+        let state = lambda.Client.get_durable_execution_state(lambda.GetDurableExecutionStateInput {
+            durable_execution_arn: "arn:aws:lambda:us-east-1:123456789012:function:handler:7/durable-execution/checkout/run-42",
+            checkpoint_token: "a+/=", marker: .Some("more+/="), max_items: 5,
+        })?
+        assert state.operations.is_empty() && state.next_marker == .Some("next")
         let call = try lambda.Client.invoke(lambda.InvokeInput { function_name: "handler", payload: [123, 125] })
         assert call is .Err(aws.Error.Service { status: 503, code: "ServiceException", .. })
         let redirect = aws.Transport.send(aws.Request { service_name: "s3", method: "GET", path: "/redirect" })?

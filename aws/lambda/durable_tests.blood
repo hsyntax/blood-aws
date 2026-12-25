@@ -1,0 +1,109 @@
+namespace lambda
+
+priv const EXECUTION_ARN: str = "arn:aws:lambda:us-east-2:123456789012:function:sample:7/durable-execution/checkout/run-42"
+
+test "property: durable execution ARNs stay one path segment and checkpoint tokens round trip" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let n = t.pick(10000)
+    let size = 1 + t.pick(1000)
+    let prefix = "arn:aws:lambda:us-east-2:123456789012:function:sample"
+    let arn = "$prefix:$n/durable-execution/checkout/run-$n"
+    let escaped = "arn%3Aaws%3Alambda%3Aus-east-2%3A123456789012%3Afunction%3Asample%3A$n%2Fdurable-execution%2Fcheckout%2Frun-$n"
+    let path = "/2025-12-01/durable-executions/$escaped"
+    let state = aws.mock.text(200, r#"{"Operations":[],"NextMarker":"more+/="}"#)
+    let history = aws.mock.text(200, r#"{"Events":[]}"#)
+    provide { aws.mock.Backend([state, history]), Live() } {
+        let input = GetDurableExecutionStateInput {
+            durable_execution_arn: arn.clone(), checkpoint_token: "a+/$n==", max_items: size,
+        }
+        let page = Client.get_durable_execution_state(input)?
+        let .Some(next) = input.next_page(page)? else { std.test.fail_msg("missing continuation"); return }
+        assert next.checkpoint_token == input.checkpoint_token && next.marker == .Some("more+/=")
+        let _ = Client.get_durable_execution_history(GetDurableExecutionHistoryInput {
+            durable_execution_arn: arn.clone(), include_execution_data: .Some(false),
+        })?
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 2
+        assert aws.request_target(sent[0]) == "$path/state?CheckpointToken=a%2B%2F$n%3D%3D&MaxItems=$size"
+        assert aws.request_target(sent[1]) == "$path/history?IncludeExecutionData=false"
+    }
+}
+
+test "durable reads validate ARNs, filters and checkpoint tokens before transport" {
+    provide { aws.mock.Backend([]), Live() } {
+        for arn in ["", "function:demo", "$EXECUTION_ARN/extra", EXECUTION_ARN.replace("checkout", ".."),
+            EXECUTION_ARN.replace("run-42", "run?42"), EXECUTION_ARN.replace(":7/", ":live/")] {
+            assert (try Client.get_durable_execution(GetDurableExecutionInput { durable_execution_arn: arn.clone() })) is .Err(aws.Error.Config { .. })
+        }
+        for token in ["", "a===", "a/b?x", "a&Marker=x", "a=b"] {
+            assert (try Client.get_durable_execution_state(GetDurableExecutionStateInput {
+                durable_execution_arn: EXECUTION_ARN, checkpoint_token: token.clone(),
+            })) is .Err(aws.Error.Config { .. })
+        }
+        assert (try Client.get_durable_execution_history(GetDurableExecutionHistoryInput {
+            durable_execution_arn: EXECUTION_ARN, max_items: 1001,
+        })) is .Err(aws.Error.Config { .. })
+        assert (try Client.list_durable_executions_by_function(ListDurableExecutionsByFunctionInput {
+            function_name: "demo", started_after: .Some(std.time.Timestamp { ns: 1700000000000000001 }),
+        })) is .Err(aws.Error.Config { .. })
+        assert (try Client.list_durable_executions_by_function(ListDurableExecutionsByFunctionInput {
+            function_name: "demo", statuses: .Some([]),
+        })) is .Err(aws.Error.Config { .. })
+        for job in ["", "a/b", "x&JobId=y"] {
+            assert (try Client.get_durable_execution_job(GetDurableExecutionJobInput {
+                function_name: "demo", job_id: job.clone(),
+            })) is .Err(aws.Error.Config { .. })
+        }
+        assert aws.mock.Recorder.requests().is_empty()
+    }
+}
+
+test "durable job filters distinguish absence from false, omit modeled defaults and reject duplicates" {
+    let empty = aws.mock.text(200, r#"{"Jobs":[]}"#)
+    provide { aws.mock.Backend([empty.clone(), empty]), Live() } {
+        let input = ListDurableExecutionJobsInput { function_name: "sample" }
+        assert input.max_items == 100 && input.dry_run.is_none()
+        for n in [0u64, 1001] {
+            input.max_items = n
+            assert (try Client.list_durable_execution_jobs(input)) is .Err(aws.Error.Config { .. })
+        }
+        input.max_items = 100
+        input.job_statuses = .Some([.FAILED, .FAILED])
+        assert (try Client.list_durable_execution_jobs(input)) is .Err(aws.Error.Config { .. })
+        input.job_statuses = .None
+        let _ = Client.list_durable_execution_jobs(input)?
+        input.dry_run = .Some(false)
+        input.max_items = 1000
+        let _ = Client.list_durable_execution_jobs(input)?
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 2 && sent[0].query.is_empty()
+        assert aws.request_target(sent[1]).ends_with("?DryRun=false&MaxItems=1000")
+    }
+}
+
+test "durable jobs check unique response statuses including unknown variants" {
+    let good = std.json.Value.parse(r#"{"ExecutionStatuses":["PAUSED","FUTURE"]}"#)?
+    let details = decode_stop_durable_executions_by_function_details(good)?
+    assert details.execution_statuses == .Some([.PAUSED, .Unknown("FUTURE")])
+    for bad in [r#"["RUNNING","RUNNING"]"#, r#"["FUTURE","FUTURE"]"#, "[]", r#"["A","B","C"]"#] {
+        let doc = std.json.Value.parse("{\"ExecutionStatuses\":$bad}")?
+        assert (try decode_stop_durable_executions_by_function_details(doc)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+}
+
+test "durable reads preserve future statuses and reject incomplete state and history" {
+    let body = r#"{"DurableExecutionArn":"arn:aws:lambda:us-east-2:123456789012:function:sample:7/durable-execution/checkout/run-42","DurableExecutionName":"checkout","FunctionArn":"arn:aws:lambda:us-east-2:123456789012:function:sample:7","StartTimestamp":1700000000.000000001,"Status":"NEW_STATUS"}"#
+    provide { aws.mock.Backend([aws.mock.text(200, body)]), Live() } {
+        let out = Client.get_durable_execution(GetDurableExecutionInput { durable_execution_arn: EXECUTION_ARN })?
+        assert out.status == .Unknown("NEW_STATUS") && out.start_timestamp.ns == 1700000000000000001
+        assert aws.mock.Recorder.requests()[0].query.is_empty()
+    }
+    for bad in ["{}", r#"{"Operations":null}"#, r#"{"Operations":[{"Id":"1","Status":"SUCCEEDED"}]}"#] {
+        let doc = std.json.Value.parse(bad)?
+        assert (try decode_get_durable_execution_state_output(doc)) is .Err(aws.Error.InvalidResponse { .. })
+        assert (try decode_get_durable_execution_history_output(doc)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+    let err = aws.Error.Service { code: "KMSAccessDeniedException", status: 403, message: "denied" }
+    assert GetDurableExecutionError.classify(err) == .Some(.KMSAccessDeniedException)
+    assert GetDurableExecutionJobError.classify(err) == .Some(.Other("KMSAccessDeniedException"))
+}

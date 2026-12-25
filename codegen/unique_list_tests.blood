@@ -1,0 +1,15 @@
+namespace codegen
+
+test "REST JSON unique enum lists check decoded values and reject unsupported element kinds" {
+    let source = r##"{
+        "a#In":{"type":"structure"},
+        "a#Out":{"type":"structure","members":{"States":{"target":"a#States"}}},
+        "a#States":{"type":"list","member":{"target":"a#State"},"traits":{"smithy.api#uniqueItems":{}}},
+        "a#State":{"type":"enum","members":{"Ready":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"ready"}}}}
+    }"##
+    let code = sample_public_source(source)?
+    assert code.contains("Set.new<StateOutput>()")
+    assert code.contains("duplicate States item")
+    assert (try sample_public_source(source.replace("{}", "true"))) is .Err(Invalid { .. })
+    assert (try sample_public_source(source.replace(r##""target":"a#State""##, r##""target":"smithy.api#String""##))) is .Err(Invalid { .. })
+}

@@ -26,14 +26,22 @@ priv fn validate_read_binding(graph: ShapeGraph, op: Operation, shape: std.json.
     }
     if traits.get_view("smithy.api#paginated").is_none() {
         match op.id {
+            "com.amazonaws.lambda#GetDurableExecutionHistory" |
+            "com.amazonaws.lambda#GetDurableExecutionState" |
             "com.amazonaws.lambda#ListAliases" |
+            "com.amazonaws.lambda#ListCapacityProviders" |
             "com.amazonaws.lambda#ListCodeSigningConfigs" |
+            "com.amazonaws.lambda#ListDurableExecutionJobs" |
+            "com.amazonaws.lambda#ListDurableExecutionsByFunction" |
+            "com.amazonaws.lambda#ListEventSourceMappings" |
             "com.amazonaws.lambda#ListFunctionEventInvokeConfigs" |
+            "com.amazonaws.lambda#ListFunctionUrlConfigs" |
             "com.amazonaws.lambda#ListFunctionVersionsByCapacityProvider" |
             "com.amazonaws.lambda#ListFunctionsByCodeSigningConfig" |
+            "com.amazonaws.lambda#ListLayerVersions" |
+            "com.amazonaws.lambda#ListLayers" |
             "com.amazonaws.lambda#ListProvisionedConcurrencyConfigs" |
-            "com.amazonaws.lambda#ListLayers" | "com.amazonaws.lambda#ListLayerVersions" |
-            "com.amazonaws.lambda#ListFunctionUrlConfigs" => fail Invalid { detail: "missing ${op.name} pagination" },
+            "com.amazonaws.lambda#ListVersionsByFunction" => fail Invalid { detail: "missing ${op.name} pagination" },
             _ => {},
         }
         return

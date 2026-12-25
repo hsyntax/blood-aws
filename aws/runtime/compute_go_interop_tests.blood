@@ -113,15 +113,147 @@ test "EC2 Query matches AWS Go SDK v2 filters, launch tokens, state changes and 
     }
 }
 
+priv fn check_mapping_fixture(name: str, want: Map<str, str>) needs { lambda.Client, std.test.Asserts } fails { aws.Error, NotFound } {
+    if name == "GetEventSourceMapping" {
+        let out = lambda.Client.get_event_source_mapping(lambda.GetEventSourceMappingInput {
+            uuid: "00112233-4455-6677-8899-aabbccddeeff",
+        })?
+        assert out.uuid == want.lookup("uuid")
+        let .Some(source) = out.self_managed_event_source else { std.test.fail_msg("missing event source"); return }
+        let .Some(endpoints) = source.endpoints else { std.test.fail_msg("missing endpoints"); return }
+        assert endpoints.get(.KAFKA_BOOTSTRAP_SERVERS)? == [want.get("kafka")?]
+        assert endpoints.get(.Unknown("FUTURE"))? == [want.get("future")?]
+    } else {
+        let page = lambda.Client.list_event_source_mappings(lambda.ListEventSourceMappingsInput {
+            function_name: .Some("team.sample"), event_source_arn: .Some("arn:aws:kinesis:us-east-2:123456789012:stream/events"),
+            marker: .Some("a+/="), max_items: .Some(5),
+        })?
+        assert page.next_marker == want.lookup("next")
+        let .Some(rows) = page.event_source_mappings else { std.test.fail_msg("missing mappings"); return }
+        assert rows.len() == 1 && rows[0].event_source_arn == want.lookup("arn")
+        assert rows[0].maximum_retry_attempts == .Some(-1) && want.get("retries")? == "-1"
+        assert rows[0].maximum_record_age_in_seconds == .Some(-1) && want.get("age")? == "-1"
+    }
+}
+
+priv fn check_durable_fixture(name: str, want: Map<str, str>) needs { lambda.Client, std.test.Asserts } fails { aws.Error, NotFound } {
+    let function = "arn:aws:lambda:us-east-2:123456789012:function:sample"
+    let durable = "${function}:7/durable-execution/checkout/run-42"
+    match name {
+        "GetDurableExecutionJob" => {
+            let out = lambda.Client.get_durable_execution_job(lambda.GetDurableExecutionJobInput {
+                function_name: "sample", job_id: "job-42",
+            })?
+            assert out.job_id == want.get("id")? && "${out.start_timestamp.ns}" == want.get("ns")?
+            assert out.job_type == .STOP_DURABLE_EXECUTIONS_BY_FUNCTION && want.get("type")? == "StopDurableExecutionsByFunction"
+            let .Some(stop) = out.stop_durable_executions_by_function_details else { std.test.fail_msg("missing job details"); return }
+            assert stop.dry_run && want.get("dry")? == "true"
+            assert "${stop.approximate_executions_to_stop_count}" == want.get("count")?
+            assert stop.execution_statuses == .Some([.RUNNING, .PAUSED]) && want.get("second")? == "PAUSED"
+        },
+        "ListDurableExecutionJobs" => {
+            let page = lambda.Client.list_durable_execution_jobs(lambda.ListDurableExecutionJobsInput {
+                function_name: "sample", qualifier: .Some("7"), dry_run: .Some(false),
+                job_statuses: .Some([.COMPLETED, .FAILED]), job_type: .Some(.STOP_DURABLE_EXECUTIONS_BY_FUNCTION),
+                marker: .Some("a+/="), max_items: 5,
+            })?
+            assert page.next_marker == want.lookup("next") && page.jobs.len() == 1
+            let row = page.jobs[0]
+            assert row.job_id == want.get("id")? && row.job_status == .COMPLETED && want.get("status")? == "COMPLETED"
+            assert !row.dry_run && want.get("dry")? == "false"
+        },
+        "GetDurableExecution" => {
+            let out = lambda.Client.get_durable_execution(lambda.GetDurableExecutionInput {
+                durable_execution_arn: durable.clone(), include_execution_data: false,
+            })?
+            assert out.durable_execution_arn == want.get("arn")? && "${out.start_timestamp.ns}" == want.get("ns")?
+            assert out.status == .RUNNING && want.get("status")? == "RUNNING"
+            assert out.execution_data_included == .Some(false) && want.get("data")? == "false"
+        },
+        "GetDurableExecutionState" => {
+            let out = lambda.Client.get_durable_execution_state(lambda.GetDurableExecutionStateInput {
+                durable_execution_arn: durable.clone(), checkpoint_token: "YSsvPQ==", marker: .Some("a+/="), max_items: 5,
+            })?
+            assert out.operations.len() == 1 && out.next_marker == want.lookup("next")
+            let step = out.operations[0]
+            assert step.id == want.get("id")? && step.status == .SUCCEEDED && want.get("status")? == "SUCCEEDED"
+            let .Some(details) = step.step_details else { std.test.fail_msg("missing step details"); return }
+            assert "${details.attempt}" == want.get("attempt")? && details.result == want.lookup("result")
+        },
+        "ListDurableExecutionsByFunction" => {
+            let out = lambda.Client.list_durable_executions_by_function(lambda.ListDurableExecutionsByFunctionInput {
+                function_name: "sample", qualifier: .Some("7"), durable_execution_name: .Some("checkout"),
+                statuses: .Some([.RUNNING, .SUCCEEDED]), reverse_order: .Some(false),
+                started_after: .Some(std.time.Timestamp { ns: 1699999900125000000 }),
+                started_before: .Some(std.time.Timestamp { ns: 1700000100000000000 }),
+                marker: .Some("a+/="), max_items: 5,
+            })?
+            let .Some(items) = out.durable_executions else { std.test.fail_msg("missing executions"); return }
+            assert items.len() == 1 && out.next_marker == want.lookup("next")
+            assert items[0].durable_execution_name == want.get("name")? && items[0].function_arn == want.get("function")?
+        },
+        "GetDurableExecutionHistory" => {
+            let out = lambda.Client.get_durable_execution_history(lambda.GetDurableExecutionHistoryInput {
+                durable_execution_arn: durable.clone(), include_execution_data: .Some(true), reverse_order: .Some(true),
+                marker: .Some("a+/="), max_items: 5,
+            })?
+            assert out.events.len() == 1 && out.next_marker == want.lookup("next")
+            let event = out.events[0]
+            assert "${event.event_id}" == want.get("id")?
+            assert event.event_type == .Some(.ExecutionStarted) && want.get("type")? == "ExecutionStarted"
+            let .Some(start) = event.execution_started_details else { std.test.fail_msg("missing execution start"); return }
+            assert start.input.payload == want.lookup("payload") && start.input.truncated == .Some(false)
+        },
+        "ListVersionsByFunction" => {
+            let out = lambda.Client.list_versions_by_function(lambda.ListVersionsByFunctionInput {
+                function_name: function.clone(), marker: .Some("a+/="), max_items: .Some(5),
+            })?
+            let .Some(rows) = out.versions else { std.test.fail_msg("missing versions"); return }
+            assert rows.len() == 1 && out.next_marker == want.lookup("next")
+            let version = rows[0]
+            assert version.version == want.lookup("version") && "${version.code_size}" == want.get("size")?
+            let .Some(config) = version.accelerator_config else { std.test.fail_msg("missing accelerator"); return }
+            assert config.accelerator_memory_size == .MEMORY_12 && want.get("memory")? == "12"
+        },
+        "GetCapacityProvider" => {
+            let out = lambda.Client.get_capacity_provider(lambda.GetCapacityProviderInput {
+                capacity_provider_name: "arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers",
+            })?
+            let provider = out.capacity_provider
+            assert provider.capacity_provider_arn == want.get("arn")?
+            assert provider.vpc_config.subnet_ids == [want.get("subnet")?] && provider.vpc_config.security_group_ids.is_empty()
+            let .Some(config) = provider.propagate_tags else { std.test.fail_msg("missing tag configuration"); return }
+            let .Some(tags) = config.explicit_tags else { std.test.fail_msg("missing explicit tags"); return }
+            assert tags.get("team")? == want.get("team")?
+        },
+        "ListCapacityProviders" => {
+            let out = lambda.Client.list_capacity_providers(lambda.ListCapacityProvidersInput {
+                state: .Some(.Active), marker: .Some("a+/="), max_items: .Some(5),
+            })?
+            assert out.capacity_providers.len() == 1 && out.next_marker == want.lookup("next")
+            let provider = out.capacity_providers[0]
+            assert provider.state == .Active && want.get("state")? == "Active"
+            assert provider.permissions_config.capacity_provider_operator_role_arn == want.get("role")?
+        },
+        _ => std.test.fail_msg("unexpected fixture $name"),
+    }
+}
+
 test "Lambda REST JSON matches AWS Go SDK v2 markers, binary payloads and service errors" {
     let fixtures = provide { std.sys.Host } { compute_fixtures("lambda")? }
+    let durable: Vec<str> = [
+        "GetDurableExecution", "GetDurableExecutionState", "ListDurableExecutionsByFunction", "GetDurableExecutionHistory",
+        "ListVersionsByFunction", "GetCapacityProvider", "ListCapacityProviders", "GetDurableExecutionJob", "ListDurableExecutionJobs",
+    ]
     let expected: Vec<str> = ["list", "concurrency", "tags", "layers", "account", "version",
         "version_arn", "version_policy", "versions", "url", "urls", "invoke", "invoke_error",
         "GetCodeSigningConfig", "GetFunctionCodeSigningConfig", "GetFunctionRecursionConfig",
         "GetFunctionScalingConfig", "GetPolicy", "GetProvisionedConcurrencyConfig", "GetResourcePolicy",
         "GetRuntimeManagementConfig", "ListCodeSigningConfigs", "ListFunctionVersionsByCapacityProvider",
         "ListFunctionsByCodeSigningConfig", "ListProvisionedConcurrencyConfigs",
-        "GetFunctionEventInvokeConfig", "ListFunctionEventInvokeConfigs", "GetAlias", "ListAliases"]
+        "GetFunctionEventInvokeConfig", "ListFunctionEventInvokeConfigs", "GetAlias", "ListAliases",
+        "GetEventSourceMapping", "ListEventSourceMappings"]
+    for name in durable { expected.push(name.clone()) }
     assert fixtures.cases.len() == expected.len()
     let seen = Set.new<str>()
     for c in fixtures.cases {
@@ -130,7 +262,11 @@ test "Lambda REST JSON matches AWS Go SDK v2 markers, binary payloads and servic
         let want = c.decoded
         provide { aws.mock.Backend([compute_reply(c)?]), lambda.Live() } {
             let arn = "arn:aws:lambda:us-east-2:123456789012:function:sample"
-            if name == "GetCodeSigningConfig" {
+            if name == "GetEventSourceMapping" || name == "ListEventSourceMappings" {
+                check_mapping_fixture(name, want)?
+            } else if durable.contains(name) {
+                check_durable_fixture(name, want)?
+            } else if name == "GetCodeSigningConfig" {
                 let out = lambda.Client.get_code_signing_config(lambda.GetCodeSigningConfigInput {
                     code_signing_config_arn: "arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0",
                 })?

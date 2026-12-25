@@ -10,19 +10,24 @@ priv fn replay_policy(id: str) -> ReplayRule fails { Invalid } {
         "com.amazonaws.ec2#RunInstances" => .WithClientToken,
         "com.amazonaws.lambda#Invoke" => .DryRunOnly,
         "com.amazonaws.lambda#GetAccountSettings" | "com.amazonaws.lambda#GetAlias" |
-        "com.amazonaws.lambda#GetCodeSigningConfig" | "com.amazonaws.lambda#GetFunctionCodeSigningConfig" |
+        "com.amazonaws.lambda#GetCapacityProvider" | "com.amazonaws.lambda#GetCodeSigningConfig" |
+        "com.amazonaws.lambda#GetDurableExecution" | "com.amazonaws.lambda#GetDurableExecutionHistory" |
+        "com.amazonaws.lambda#GetDurableExecutionJob" | "com.amazonaws.lambda#GetDurableExecutionState" |
+        "com.amazonaws.lambda#GetEventSourceMapping" | "com.amazonaws.lambda#GetFunctionCodeSigningConfig" |
         "com.amazonaws.lambda#GetFunctionConcurrency" | "com.amazonaws.lambda#GetFunctionEventInvokeConfig" |
         "com.amazonaws.lambda#GetFunctionRecursionConfig" | "com.amazonaws.lambda#GetFunctionScalingConfig" |
         "com.amazonaws.lambda#GetFunctionUrlConfig" | "com.amazonaws.lambda#GetLayerVersion" |
         "com.amazonaws.lambda#GetLayerVersionByArn" | "com.amazonaws.lambda#GetLayerVersionPolicy" |
         "com.amazonaws.lambda#GetPolicy" | "com.amazonaws.lambda#GetProvisionedConcurrencyConfig" |
         "com.amazonaws.lambda#GetResourcePolicy" | "com.amazonaws.lambda#GetRuntimeManagementConfig" |
-        "com.amazonaws.lambda#ListAliases" | "com.amazonaws.lambda#ListCodeSigningConfigs" |
+        "com.amazonaws.lambda#ListAliases" | "com.amazonaws.lambda#ListCapacityProviders" |
+        "com.amazonaws.lambda#ListCodeSigningConfigs" | "com.amazonaws.lambda#ListDurableExecutionJobs" |
+        "com.amazonaws.lambda#ListDurableExecutionsByFunction" | "com.amazonaws.lambda#ListEventSourceMappings" |
         "com.amazonaws.lambda#ListFunctionEventInvokeConfigs" | "com.amazonaws.lambda#ListFunctionUrlConfigs" |
         "com.amazonaws.lambda#ListFunctionVersionsByCapacityProvider" | "com.amazonaws.lambda#ListFunctions" |
         "com.amazonaws.lambda#ListFunctionsByCodeSigningConfig" | "com.amazonaws.lambda#ListLayerVersions" |
         "com.amazonaws.lambda#ListLayers" | "com.amazonaws.lambda#ListProvisionedConcurrencyConfigs" |
-        "com.amazonaws.lambda#ListTags" |
+        "com.amazonaws.lambda#ListTags" | "com.amazonaws.lambda#ListVersionsByFunction" |
         "com.amazonaws.ec2#DescribeInstances" |
         "com.amazonaws.sts#GetCallerIdentity" | "com.amazonaws.dynamodb#GetItem" | "com.amazonaws.dynamodb#BatchGetItem" |
         "com.amazonaws.dynamodb#Query" | "com.amazonaws.dynamodb#Scan" | "com.amazonaws.dynamodb#TransactGetItems" |

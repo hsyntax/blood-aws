@@ -243,3 +243,18 @@ test "GET treats slashes in reviewed Lambda ARN labels as data and pins regex tr
     assert (try get_pattern(alias, "^[0-9]+$")) is .Err(Invalid { .. })
     assert (try emit_rest_json_get(get_graph(source.replace("PolicyResourceArn", "DurableExecutionArn"))?, op)) is .Err(Invalid { .. })
 }
+
+test "Lambda UUID path refinement requires the reviewed wire width" {
+    let source = r##"{
+        "In":{"type":"structure","members":{
+            "Id":{"target":"com.amazonaws.lambda#UUIDString","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}}
+        }},
+        "com.amazonaws.lambda#UUIDString":{"type":"string","traits":{"smithy.api#length":{"min":36,"max":36}}},
+        "Out":{"type":"structure"}
+    }"##
+    assert emit_rest_json_get(get_graph(source)?, get_example())?.contains("[0-9a-fA-F]{8}-")
+    for changed in [source.replace("36", "35"), source.replace(r#""min":36,"#, ""),
+        source.replace("smithy.api#length", "smithy.api#pattern")] {
+        assert (try emit_rest_json_get(get_graph(changed)?, get_example())) is .Err(Invalid { .. })
+    }
+}

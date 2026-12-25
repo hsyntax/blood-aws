@@ -3,7 +3,7 @@
 # Lambda
 
 Provide `lambda.Live()` over `aws.Transport`. The v0.2.0 release supports
-`list_functions` and `invoke`. The checkout provides 26 additional reads and
+`list_functions` and `invoke`. The checkout provides 37 additional reads and
 [partition-aware Lambda endpoints](../configuration.md#lambda-routing-checkout).
 
 ## List functions
@@ -75,7 +75,51 @@ document as an optional string along with its optional revision ID.
 Pass that ARN to `get_code_signing_config` to read the allowed publishers
 and the policy for untrusted artifacts.
 
-## Configuration pages (checkout)
+## Durable executions and jobs (checkout)
+
+Pass the raw execution ARN to `get_durable_execution`. Set
+`include_execution_data: false` to exclude application payloads. The modeled
+default is true. For `get_durable_execution_history`, the same setting is
+optional. Use `.Some(false)` to explicitly exclude data.
+
+```blood
+priv fn state_page(arn: str, checkpoint: str) -> lambda.GetDurableExecutionStateOutput
+    needs { lambda.Client } fails { aws.Error } {
+    lambda.Client.get_durable_execution_state(lambda.GetDurableExecutionStateInput {
+        durable_execution_arn: arn.clone(), checkpoint_token: checkpoint.clone(),
+        max_items: 50,
+    })?
+}
+```
+
+A checkpoint identifies the state to inspect. Pagination advances the marker
+within that state and retains the checkpoint. Treat checkpoint tokens,
+execution payloads and signed targets as sensitive.
+
+`list_durable_executions_by_function` accepts typed status filters such as
+`.Some([.RUNNING, .SUCCEEDED])`. The start-time filters accept timestamps
+aligned to milliseconds. Timestamps in responses preserve nanoseconds.
+
+`get_durable_execution_job` requires a function name and job ID.
+`list_durable_execution_jobs` accepts distinct job statuses. Omit `dry_run`
+to leave the filter unset or pass `.Some(false)` for non-dry-run jobs.
+Both operations only read job information.
+
+## Capacity, versions and event sources (checkout)
+
+Use `get_capacity_provider` with a name or ARN. Its required VPC and
+permissions records include subnet IDs and the operator role ARN. Explicit
+propagation tags are limited to 40 entries. Use `list_capacity_providers`
+with an optional state such as `.Some(.Active)`.
+
+`list_versions_by_function` returns function configurations. An unrecognized
+accelerator memory size survives as `.Unknown(i64)`. For
+`get_event_source_mapping`, pass a UUID in the 8-4-4-4-12 hexadecimal format.
+The response preserves signed values such as `.Some(-1)` for retry limits.
+Self-managed endpoints use `EndPointTypeOutput` keys, including
+`.KAFKA_BOOTSTRAP_SERVERS` and `.Unknown(str)`.
+
+## Configuration and execution pages (checkout)
 
 Call `input.next_page(page)?` to preserve the function, version, filters
 and page size. The marker is opaque.
@@ -88,6 +132,13 @@ and page size. The marker is opaque.
 | `list_function_event_invoke_configs` | Function name | 1–50 |
 | `list_function_versions_by_capacity_provider` | Capacity provider name or ARN | 1–50 |
 | `list_provisioned_concurrency_configs` | Function name | 1–50 |
+| `get_durable_execution_history` | Execution ARN | 1–1,000 or 0 to omit |
+| `get_durable_execution_state` | Execution ARN and checkpoint | 1–1,000 or 0 to omit |
+| `list_durable_executions_by_function` | Function name | 1–1,000 or 0 to omit |
+| `list_durable_execution_jobs` | Function name | 1–1,000, default 100 |
+| `list_capacity_providers` | None | 1–50 |
+| `list_event_source_mappings` | None | 1–10,000 |
+| `list_versions_by_function` | Function name | 1–10,000 |
 
 ## Account usage and function URLs (checkout)
 

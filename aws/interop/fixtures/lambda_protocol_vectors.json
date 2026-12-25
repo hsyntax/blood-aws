@@ -1282,6 +1282,544 @@
       }
     },
     {
+      "name": "GetDurableExecution",
+      "operation": "GetDurableExecution",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "GET",
+        "host": "lambda.us-east-2.amazonaws.com",
+        "escaped_path": "/2025-12-01/durable-executions/arn%3Aaws%3Alambda%3Aus-east-2%3A123456789012%3Afunction%3Asample%3A7%2Fdurable-execution%2Fcheckout%2Frun-42",
+        "raw_query": "IncludeExecutionData=false",
+        "target": "/2025-12-01/durable-executions/arn%3Aaws%3Alambda%3Aus-east-2%3A123456789012%3Afunction%3Asample%3A7%2Fdurable-execution%2Fcheckout%2Frun-42?IncludeExecutionData=false",
+        "headers": [
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=8913b09950166488c85b5f6cb562504057dd04be9bcd0668cb6ab2a3f54dad30"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=8913b09950166488c85b5f6cb562504057dd04be9bcd0668cb6ab2a3f54dad30",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body_hex": "7b2244757261626c65457865637574696f6e41726e223a2261726e3a6177733a6c616d6264613a75732d656173742d323a3132333435363738393031323a66756e6374696f6e3a73616d706c653a372f64757261626c652d657865637574696f6e2f636865636b6f75742f72756e2d3432222c2244757261626c65457865637574696f6e4e616d65223a22636865636b6f7574222c2246756e6374696f6e41726e223a2261726e3a6177733a6c616d6264613a75732d656173742d323a3132333435363738393031323a66756e6374696f6e3a73616d706c653a37222c22537461727454696d657374616d70223a313730303030303030302e3132352c22537461747573223a2252554e4e494e47222c22457865637574696f6e44617461496e636c75646564223a66616c73657d",
+        "body_text": "{\"DurableExecutionArn\":\"arn:aws:lambda:us-east-2:123456789012:function:sample:7/durable-execution/checkout/run-42\",\"DurableExecutionName\":\"checkout\",\"FunctionArn\":\"arn:aws:lambda:us-east-2:123456789012:function:sample:7\",\"StartTimestamp\":1700000000.125,\"Status\":\"RUNNING\",\"ExecutionDataIncluded\":false}"
+      },
+      "decoded": {
+        "arn": "arn:aws:lambda:us-east-2:123456789012:function:sample:7/durable-execution/checkout/run-42",
+        "data": "false",
+        "ns": "1700000000125000000",
+        "status": "RUNNING"
+      }
+    },
+    {
+      "name": "GetDurableExecutionState",
+      "operation": "GetDurableExecutionState",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "GET",
+        "host": "lambda.us-east-2.amazonaws.com",
+        "escaped_path": "/2025-12-01/durable-executions/arn%3Aaws%3Alambda%3Aus-east-2%3A123456789012%3Afunction%3Asample%3A7%2Fdurable-execution%2Fcheckout%2Frun-42/state",
+        "raw_query": "CheckpointToken=YSsvPQ%3D%3D&Marker=a%2B%2F%3D&MaxItems=5",
+        "target": "/2025-12-01/durable-executions/arn%3Aaws%3Alambda%3Aus-east-2%3A123456789012%3Afunction%3Asample%3A7%2Fdurable-execution%2Fcheckout%2Frun-42/state?CheckpointToken=YSsvPQ%3D%3D&Marker=a%2B%2F%3D&MaxItems=5",
+        "headers": [
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=2fa7a134ccea3707d5ec0ca6addac33a639c81dd476e5ffe57db608155b74887"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=2fa7a134ccea3707d5ec0ca6addac33a639c81dd476e5ffe57db608155b74887",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body_hex": "7b224f7065726174696f6e73223a5b7b224964223a22737465702d31222c2254797065223a2253544550222c22537461747573223a22535543434545444544222c22537461727454696d657374616d70223a313730303030303030302e32352c225374657044657461696c73223a7b22417474656d7074223a322c22526573756c74223a2270616964227d7d5d2c224e6578744d61726b6572223a226d6f72652b2f3d227d",
+        "body_text": "{\"Operations\":[{\"Id\":\"step-1\",\"Type\":\"STEP\",\"Status\":\"SUCCEEDED\",\"StartTimestamp\":1700000000.25,\"StepDetails\":{\"Attempt\":2,\"Result\":\"paid\"}}],\"NextMarker\":\"more+/=\"}"
+      },
+      "decoded": {
+        "attempt": "2",
+        "id": "step-1",
+        "next": "more+/=",
+        "result": "paid",
+        "status": "SUCCEEDED"
+      }
+    },
+    {
+      "name": "ListDurableExecutionsByFunction",
+      "operation": "ListDurableExecutionsByFunction",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "GET",
+        "host": "lambda.us-east-2.amazonaws.com",
+        "escaped_path": "/2025-12-01/functions/sample/durable-executions",
+        "raw_query": "DurableExecutionName=checkout&Marker=a%2B%2F%3D&MaxItems=5&Qualifier=7&ReverseOrder=false&StartedAfter=2023-11-14T22%3A11%3A40.125Z&StartedBefore=2023-11-14T22%3A15%3A00Z&Statuses=RUNNING&Statuses=SUCCEEDED",
+        "target": "/2025-12-01/functions/sample/durable-executions?DurableExecutionName=checkout&Marker=a%2B%2F%3D&MaxItems=5&Qualifier=7&ReverseOrder=false&StartedAfter=2023-11-14T22%3A11%3A40.125Z&StartedBefore=2023-11-14T22%3A15%3A00Z&Statuses=RUNNING&Statuses=SUCCEEDED",
+        "headers": [
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=36dd8b41ebddff5d59061f3c9523f46d5d519849d9c8c9e4c31da02c73e6b253"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=36dd8b41ebddff5d59061f3c9523f46d5d519849d9c8c9e4c31da02c73e6b253",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body_hex": "7b2244757261626c65457865637574696f6e73223a5b7b2244757261626c65457865637574696f6e41726e223a2261726e3a6177733a6c616d6264613a75732d656173742d323a3132333435363738393031323a66756e6374696f6e3a73616d706c653a372f64757261626c652d657865637574696f6e2f636865636b6f75742f72756e2d3432222c2244757261626c65457865637574696f6e4e616d65223a22636865636b6f7574222c2246756e6374696f6e41726e223a2261726e3a6177733a6c616d6264613a75732d656173742d323a3132333435363738393031323a66756e6374696f6e3a73616d706c653a37222c22537461727454696d657374616d70223a313730303030303030302e3132352c22537461747573223a2252554e4e494e47227d5d2c224e6578744d61726b6572223a226d6f72652b2f3d227d",
+        "body_text": "{\"DurableExecutions\":[{\"DurableExecutionArn\":\"arn:aws:lambda:us-east-2:123456789012:function:sample:7/durable-execution/checkout/run-42\",\"DurableExecutionName\":\"checkout\",\"FunctionArn\":\"arn:aws:lambda:us-east-2:123456789012:function:sample:7\",\"StartTimestamp\":1700000000.125,\"Status\":\"RUNNING\"}],\"NextMarker\":\"more+/=\"}"
+      },
+      "decoded": {
+        "function": "arn:aws:lambda:us-east-2:123456789012:function:sample:7",
+        "name": "checkout",
+        "next": "more+/="
+      }
+    },
+    {
+      "name": "GetDurableExecutionHistory",
+      "operation": "GetDurableExecutionHistory",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "GET",
+        "host": "lambda.us-east-2.amazonaws.com",
+        "escaped_path": "/2025-12-01/durable-executions/arn%3Aaws%3Alambda%3Aus-east-2%3A123456789012%3Afunction%3Asample%3A7%2Fdurable-execution%2Fcheckout%2Frun-42/history",
+        "raw_query": "IncludeExecutionData=true&Marker=a%2B%2F%3D&MaxItems=5&ReverseOrder=true",
+        "target": "/2025-12-01/durable-executions/arn%3Aaws%3Alambda%3Aus-east-2%3A123456789012%3Afunction%3Asample%3A7%2Fdurable-execution%2Fcheckout%2Frun-42/history?IncludeExecutionData=true&Marker=a%2B%2F%3D&MaxItems=5&ReverseOrder=true",
+        "headers": [
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=64be51d44dccd381940b302436676fff2a3a05ae578e9795ae8e00a33d6e5a6d"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=64be51d44dccd381940b302436676fff2a3a05ae578e9795ae8e00a33d6e5a6d",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body_hex": "7b224576656e7473223a5b7b224576656e7454797065223a22457865637574696f6e53746172746564222c224576656e744964223a312c224576656e7454696d657374616d70223a313730303030303030302e3132352c22457865637574696f6e5374617274656444657461696c73223a7b22457865637574696f6e54696d656f7574223a3930302c22496e707574223a7b225061796c6f6164223a226f72646572222c225472756e6361746564223a66616c73657d7d7d5d2c224e6578744d61726b6572223a226d6f72652b2f3d227d",
+        "body_text": "{\"Events\":[{\"EventType\":\"ExecutionStarted\",\"EventId\":1,\"EventTimestamp\":1700000000.125,\"ExecutionStartedDetails\":{\"ExecutionTimeout\":900,\"Input\":{\"Payload\":\"order\",\"Truncated\":false}}}],\"NextMarker\":\"more+/=\"}"
+      },
+      "decoded": {
+        "id": "1",
+        "next": "more+/=",
+        "payload": "order",
+        "type": "ExecutionStarted"
+      }
+    },
+    {
+      "name": "ListVersionsByFunction",
+      "operation": "ListVersionsByFunction",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "GET",
+        "host": "lambda.us-east-2.amazonaws.com",
+        "escaped_path": "/2015-03-31/functions/arn%3Aaws%3Alambda%3Aus-east-2%3A123456789012%3Afunction%3Asample/versions",
+        "raw_query": "Marker=a%2B%2F%3D&MaxItems=5",
+        "target": "/2015-03-31/functions/arn%3Aaws%3Alambda%3Aus-east-2%3A123456789012%3Afunction%3Asample/versions?Marker=a%2B%2F%3D&MaxItems=5",
+        "headers": [
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=3c2f3c96334e419eb4f69c8e0a005719cc156e0161f1913d17cd1e3c57bc482d"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=3c2f3c96334e419eb4f69c8e0a005719cc156e0161f1913d17cd1e3c57bc482d",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body_hex": "7b2256657273696f6e73223a5b7b2246756e6374696f6e4e616d65223a2273616d706c65222c2256657273696f6e223a2237222c22436f646553697a65223a343239343936373239362c22416363656c657261746f72436f6e666967223a7b22416363656c657261746f724d656d6f727953697a65223a31327d7d5d2c224e6578744d61726b6572223a226d6f72652b2f3d227d",
+        "body_text": "{\"Versions\":[{\"FunctionName\":\"sample\",\"Version\":\"7\",\"CodeSize\":4294967296,\"AcceleratorConfig\":{\"AcceleratorMemorySize\":12}}],\"NextMarker\":\"more+/=\"}"
+      },
+      "decoded": {
+        "memory": "12",
+        "next": "more+/=",
+        "size": "4294967296",
+        "version": "7"
+      }
+    },
+    {
+      "name": "GetCapacityProvider",
+      "operation": "GetCapacityProvider",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "GET",
+        "host": "lambda.us-east-2.amazonaws.com",
+        "escaped_path": "/2025-11-30/capacity-providers/arn%3Aaws%3Alambda%3Aus-east-2%3A123456789012%3Acapacity-provider%3Aworkers",
+        "raw_query": "",
+        "target": "/2025-11-30/capacity-providers/arn%3Aaws%3Alambda%3Aus-east-2%3A123456789012%3Acapacity-provider%3Aworkers",
+        "headers": [
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=080fcb13ab6fb876b6f2945b41ae5f5375bcf404cb1da7d089eca2451d8ebccb"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=080fcb13ab6fb876b6f2945b41ae5f5375bcf404cb1da7d089eca2451d8ebccb",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body_hex": "7b22436170616369747950726f7669646572223a7b22436170616369747950726f766964657241726e223a2261726e3a6177733a6c616d6264613a75732d656173742d323a3132333435363738393031323a63617061636974792d70726f76696465723a776f726b657273222c225374617465223a22416374697665222c22567063436f6e666967223a7b225375626e6574496473223a5b227375626e65742d3132333461626364225d2c22536563757269747947726f7570496473223a5b5d7d2c225065726d697373696f6e73436f6e666967223a7b22436170616369747950726f76696465724f70657261746f72526f6c6541726e223a2261726e3a6177733a69616d3a3a3132333435363738393031323a726f6c652f776f726b657273227d2c2250726f70616761746554616773223a7b224d6f6465223a224578706c69636974222c224578706c6963697454616773223a7b227465616d223a226f7073227d7d7d7d",
+        "body_text": "{\"CapacityProvider\":{\"CapacityProviderArn\":\"arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers\",\"State\":\"Active\",\"VpcConfig\":{\"SubnetIds\":[\"subnet-1234abcd\"],\"SecurityGroupIds\":[]},\"PermissionsConfig\":{\"CapacityProviderOperatorRoleArn\":\"arn:aws:iam::123456789012:role/workers\"},\"PropagateTags\":{\"Mode\":\"Explicit\",\"ExplicitTags\":{\"team\":\"ops\"}}}}"
+      },
+      "decoded": {
+        "arn": "arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers",
+        "subnet": "subnet-1234abcd",
+        "team": "ops"
+      }
+    },
+    {
+      "name": "ListCapacityProviders",
+      "operation": "ListCapacityProviders",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "GET",
+        "host": "lambda.us-east-2.amazonaws.com",
+        "escaped_path": "/2025-11-30/capacity-providers",
+        "raw_query": "Marker=a%2B%2F%3D&MaxItems=5&State=Active",
+        "target": "/2025-11-30/capacity-providers?Marker=a%2B%2F%3D&MaxItems=5&State=Active",
+        "headers": [
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=943afe223c87fdb32d3e8452d3071dc2e04651d593a43bcb4612d7c8c477efe1"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=943afe223c87fdb32d3e8452d3071dc2e04651d593a43bcb4612d7c8c477efe1",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body_hex": "7b22436170616369747950726f766964657273223a5b7b22436170616369747950726f766964657241726e223a2261726e3a6177733a6c616d6264613a75732d656173742d323a3132333435363738393031323a63617061636974792d70726f76696465723a776f726b657273222c225374617465223a22416374697665222c22567063436f6e666967223a7b225375626e6574496473223a5b227375626e65742d3132333461626364225d2c22536563757269747947726f7570496473223a5b5d7d2c225065726d697373696f6e73436f6e666967223a7b22436170616369747950726f76696465724f70657261746f72526f6c6541726e223a2261726e3a6177733a69616d3a3a3132333435363738393031323a726f6c652f776f726b657273227d2c2250726f70616761746554616773223a7b224d6f6465223a224578706c69636974222c224578706c6963697454616773223a7b227465616d223a226f7073227d7d7d5d2c224e6578744d61726b6572223a226d6f72652b2f3d227d",
+        "body_text": "{\"CapacityProviders\":[{\"CapacityProviderArn\":\"arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers\",\"State\":\"Active\",\"VpcConfig\":{\"SubnetIds\":[\"subnet-1234abcd\"],\"SecurityGroupIds\":[]},\"PermissionsConfig\":{\"CapacityProviderOperatorRoleArn\":\"arn:aws:iam::123456789012:role/workers\"},\"PropagateTags\":{\"Mode\":\"Explicit\",\"ExplicitTags\":{\"team\":\"ops\"}}}],\"NextMarker\":\"more+/=\"}"
+      },
+      "decoded": {
+        "next": "more+/=",
+        "role": "arn:aws:iam::123456789012:role/workers",
+        "state": "Active"
+      }
+    },
+    {
+      "name": "GetDurableExecutionJob",
+      "operation": "GetDurableExecutionJob",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "GET",
+        "host": "lambda.us-east-2.amazonaws.com",
+        "escaped_path": "/2025-12-01/functions/sample/durable-execution-jobs/job",
+        "raw_query": "JobId=job-42",
+        "target": "/2025-12-01/functions/sample/durable-execution-jobs/job?JobId=job-42",
+        "headers": [
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=77879c0f6d41a87e10372965d4eb6d11f5ea82a34114fa97a2bc93b7755ed754"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=77879c0f6d41a87e10372965d4eb6d11f5ea82a34114fa97a2bc93b7755ed754",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body_hex": "7b224a6f624964223a226a6f622d3432222c224a6f6254797065223a2253746f7044757261626c65457865637574696f6e73427946756e6374696f6e222c224a6f62537461747573223a22434f4d504c45544544222c22537461727454696d657374616d70223a313730303030303030302e3132352c2253746f7044757261626c65457865637574696f6e73427946756e6374696f6e44657461696c73223a7b22457865637574696f6e5374617475736573223a5b2252554e4e494e47222c22504155534544225d2c2244727952756e223a747275652c22417070726f78696d617465457865637574696f6e73546f53746f70436f756e74223a397d7d",
+        "body_text": "{\"JobId\":\"job-42\",\"JobType\":\"StopDurableExecutionsByFunction\",\"JobStatus\":\"COMPLETED\",\"StartTimestamp\":1700000000.125,\"StopDurableExecutionsByFunctionDetails\":{\"ExecutionStatuses\":[\"RUNNING\",\"PAUSED\"],\"DryRun\":true,\"ApproximateExecutionsToStopCount\":9}}"
+      },
+      "decoded": {
+        "count": "9",
+        "dry": "true",
+        "id": "job-42",
+        "ns": "1700000000125000000",
+        "second": "PAUSED",
+        "type": "StopDurableExecutionsByFunction"
+      }
+    },
+    {
+      "name": "ListDurableExecutionJobs",
+      "operation": "ListDurableExecutionJobs",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "GET",
+        "host": "lambda.us-east-2.amazonaws.com",
+        "escaped_path": "/2025-12-01/functions/sample/durable-execution-jobs",
+        "raw_query": "DryRun=false&JobStatuses=COMPLETED&JobStatuses=FAILED&JobType=StopDurableExecutionsByFunction&Marker=a%2B%2F%3D&MaxItems=5&Qualifier=7",
+        "target": "/2025-12-01/functions/sample/durable-execution-jobs?DryRun=false&JobStatuses=COMPLETED&JobStatuses=FAILED&JobType=StopDurableExecutionsByFunction&Marker=a%2B%2F%3D&MaxItems=5&Qualifier=7",
+        "headers": [
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=e6de3bb3a193e756a955854a3d5f4e831c818ef1908a7a30e542cb5134e98555"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=e6de3bb3a193e756a955854a3d5f4e831c818ef1908a7a30e542cb5134e98555",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body_hex": "7b224a6f6273223a5b7b224a6f624964223a226a6f622d3432222c224a6f6254797065223a2253746f7044757261626c65457865637574696f6e73427946756e6374696f6e222c224a6f62537461747573223a22434f4d504c45544544222c22537461727454696d657374616d70223a313730303030303030302e3132352c2244727952756e223a66616c73657d5d2c224e6578744d61726b6572223a226d6f72652b2f3d227d",
+        "body_text": "{\"Jobs\":[{\"JobId\":\"job-42\",\"JobType\":\"StopDurableExecutionsByFunction\",\"JobStatus\":\"COMPLETED\",\"StartTimestamp\":1700000000.125,\"DryRun\":false}],\"NextMarker\":\"more+/=\"}"
+      },
+      "decoded": {
+        "dry": "false",
+        "id": "job-42",
+        "next": "more+/=",
+        "status": "COMPLETED"
+      }
+    },
+    {
+      "name": "GetEventSourceMapping",
+      "operation": "GetEventSourceMapping",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "GET",
+        "host": "lambda.us-east-2.amazonaws.com",
+        "escaped_path": "/2015-03-31/event-source-mappings/00112233-4455-6677-8899-aabbccddeeff",
+        "raw_query": "",
+        "target": "/2015-03-31/event-source-mappings/00112233-4455-6677-8899-aabbccddeeff",
+        "headers": [
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=394e33bfbbff328cf864e4eaf17abe3d722b883d800c055b09a9dd7f96702eb3"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=394e33bfbbff328cf864e4eaf17abe3d722b883d800c055b09a9dd7f96702eb3",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body_hex": "7b2255554944223a2230303131323233332d343435352d363637372d383839392d616162626363646465656666222c2253656c664d616e616765644576656e74536f75726365223a7b22456e64706f696e7473223a7b224b41464b415f424f4f5453545241505f53455256455253223a5b2262726f6b65722e746573743a39303932225d2c22465554555245223a5b226675747572652e746573743a31323334225d7d7d7d",
+        "body_text": "{\"UUID\":\"00112233-4455-6677-8899-aabbccddeeff\",\"SelfManagedEventSource\":{\"Endpoints\":{\"KAFKA_BOOTSTRAP_SERVERS\":[\"broker.test:9092\"],\"FUTURE\":[\"future.test:1234\"]}}}"
+      },
+      "decoded": {
+        "future": "future.test:1234",
+        "kafka": "broker.test:9092",
+        "uuid": "00112233-4455-6677-8899-aabbccddeeff"
+      }
+    },
+    {
+      "name": "ListEventSourceMappings",
+      "operation": "ListEventSourceMappings",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "",
+      "request": {
+        "method": "GET",
+        "host": "lambda.us-east-2.amazonaws.com",
+        "escaped_path": "/2015-03-31/event-source-mappings",
+        "raw_query": "EventSourceArn=arn%3Aaws%3Akinesis%3Aus-east-2%3A123456789012%3Astream%2Fevents&FunctionName=team.sample&Marker=a%2B%2F%3D&MaxItems=5",
+        "target": "/2015-03-31/event-source-mappings?EventSourceArn=arn%3Aaws%3Akinesis%3Aus-east-2%3A123456789012%3Astream%2Fevents&FunctionName=team.sample&Marker=a%2B%2F%3D&MaxItems=5",
+        "headers": [
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=cd115fca15cf7b7c3a72583742e608beccf8dc3aa8dc3c27c7815abe127cc9cd"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/lambda/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;host;x-amz-date, Signature=cd115fca15cf7b7c3a72583742e608beccf8dc3aa8dc3c27c7815abe127cc9cd",
+        "amz_date": "20231114T221320Z"
+      },
+      "response": {
+        "status": 200,
+        "headers": [],
+        "body_hex": "7b224576656e74536f757263654d617070696e6773223a5b7b224576656e74536f7572636541726e223a2261726e3a6177733a6b696e657369733a75732d656173742d323a3132333435363738393031323a73747265616d2f6576656e7473222c224d6178696d756d5265747279417474656d707473223a2d312c224d6178696d756d5265636f7264416765496e5365636f6e6473223a2d317d5d2c224e6578744d61726b6572223a226d6f72652b2f3d227d",
+        "body_text": "{\"EventSourceMappings\":[{\"EventSourceArn\":\"arn:aws:kinesis:us-east-2:123456789012:stream/events\",\"MaximumRetryAttempts\":-1,\"MaximumRecordAgeInSeconds\":-1}],\"NextMarker\":\"more+/=\"}"
+      },
+      "decoded": {
+        "age": "-1",
+        "arn": "arn:aws:kinesis:us-east-2:123456789012:stream/events",
+        "next": "more+/=",
+        "retries": "-1"
+      }
+    },
+    {
       "name": "invoke",
       "operation": "Invoke",
       "region": "us-east-2",
