@@ -7,7 +7,7 @@ on:
   merge_group:
   push:
     branches: [main]
-    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_call:
 
 permissions:
   contents: read
@@ -17,40 +17,62 @@ env:
   BLOOD_THREADS: '2'
 
 jobs:
-  models:
-    name: Blood model verification
+  verify:
+    name: ${{ matrix.suite }}
     if: github.event_name != 'schedule'
-    # Public PRs run on an isolated machine without AWS or Blood Boiler access.
+    # Keep public PRs on isolated runners without AWS or Boiler credentials.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [sdk, generator-and-loopback, conformance, install]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-blood
+      # The full SDK and generator suites include the parity and model tests.
+      - name: Run offline SDK tests, type checks and lint
+        if: matrix.suite == 'sdk'
+        run: |
+          python3 tests/test_verified_revision.py
+          make test check
       - name: Verify generated clients and replay cases
+        if: matrix.suite == 'generator-and-loopback'
         run: make check-generated
-      - name: Compare protocol bindings with handwritten and AWS SDK fixtures
-        run: make parity
-      - name: Explore finite models
-        run: make models
-      - name: Run the full offline SDK suite
-        run: make test
+      - name: Verify curl and native signatures and role exchanges on loopback
+        if: matrix.suite == 'generator-and-loopback'
+        run: make loopback
+      - name: Set up Go and cache modules and build outputs
+        if: matrix.suite == 'conformance'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: aws/interop/go.mod
+          cache: true
+          cache-dependency-path: |
+            aws/interop/go.mod
+            aws/interop/go.sum
       - name: Compile live probes and test the reference client offline
+        if: matrix.suite == 'conformance'
         run: |
           make conformance-build
           cd aws/interop && go test -mod=readonly ./cmd/live
-      - name: Check types and lint
-        run: make check
-      - name: Verify curl and native signatures and role exchanges on loopback
-        run: make loopback
       - name: Install fresh consumers from the checkout
+        if: matrix.suite == 'install'
         run: make install-test
-      - name: Install fresh consumers from the release tag
-        if: github.ref_type == 'tag'
-        run: |
-          grep -F "version: \"${GITHUB_REF_NAME#v}\"" aws/core/package.blood
-          make install-release-test
+
+  # Branch protection requires this exact check. A skipped or cancelled matrix
+  # must not turn into a successful required check.
+  models:
+    name: Blood model verification
+    needs: verify
+    if: always() && github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require all suites to pass
+        run: test "${{ needs.verify.result }}" = success
 
   properties:
     name: Nightly Blood properties

@@ -6,8 +6,8 @@ Use [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23)
 with the sealed standard library from the same archive. Check `blood --version`,
 then run `blood pkg fetch` from the SDK checkout and again in `codegen/`.
 The SDK and generator lockfiles pin the same test-only `verify` package.
-The SDK also pins `http`, `regex` and `xml` to v0.0.23. Both CI jobs verify the
-Linux x86-64 release archive against a pinned SHA-256 digest before extraction.
+The SDK also pins `http`, `regex` and `xml` to v0.0.23. CI verifies the Linux x86-64
+release archive against a pinned SHA-256 digest before extraction.
 
 | Command | Coverage |
 | --- | --- |
@@ -74,6 +74,23 @@ before `x-amz-copy-source`. AWS rejected the request with
 Use a newer build that passes this check, such as the tested 8.21.0.
 Keep the precondition to protect against copying a changed object.
 
+## Continuous integration
+
+On pull requests, merge groups and pushes to `main`, the [SDK workflow](../.github/workflows/models.yml)
+runs four jobs in parallel on isolated GitHub-hosted runners. All four must pass
+for the required **Blood model verification** check to succeed.
+
+| Job | Checks |
+| --- | --- |
+| SDK | Release verification logic, `make test` and `make check` |
+| Generator and loopback | `make check-generated` and `make loopback` |
+| Conformance | `make conformance-build` and the Go reference client tests. Go modules and build outputs are cached using the toolchain and module files. |
+| Install | `make install-test` from a fresh local Git repository |
+
+The full SDK suite includes the protocol parity and runtime model tests.
+The generator suite includes the Smithy models. Use `make parity` and
+`make models` for focused runs locally.
+
 ## Consumer installation
 
 All installation targets build separate mock, curl and native consumers on
@@ -89,9 +106,14 @@ An [additional consumer](../tests/roles_consumer_tests.blood) exercises signed
 AssumeRole and file-based web identity through a scripted attempt layer,
 without installing a network backend.
 
-The release test runs the same consumer checks as the checkout against
-the public tag matching the SDK version. CI runs it on release tag pushes.
-To run it locally, check out the release tag and run `make install-release-test`.
+The [release workflow](../.github/workflows/release.yml) always installs fresh
+consumers from the public tag. After installation it looks for a successful
+SDK workflow on the exact tagged commit. A PR run qualifies only if the
+tagged commit already contained the tested base, so the merge introduced no
+additional changes. Without a matching result, including when the lookup
+fails or verification is still pending, it runs all four jobs.
+To reproduce the installation locally, check out the release tag and run
+`make install-release-test`.
 
 ## Property tests
 
@@ -114,8 +136,8 @@ The endpoint and signing tests retain their original fixed corpora at seed zero.
 The [nightly job](../.github/workflows/models.yml) runs
 `make properties SEED=0 TRIALS=512` at 04:23 UTC on the default branch.
 It shares the [pinned compiler setup](../.github/actions/setup-blood/action.yml)
-with the regular verification job. Both jobs use GitHub-hosted runners and
-synthetic inputs without AWS credentials or access to Blood Boiler.
+with the regular verification jobs. CI uses synthetic inputs without AWS
+credentials or access to Blood Boiler.
 Pull requests still run the ordinary SDK and generator suites, including
 their default property cases.
 
@@ -160,12 +182,8 @@ the asserting verifier API, so hitting an exploration limit fails the test.
 Reachability assertions check that the scenarios of interest actually occur.
 The models use synthetic data and require no AWS access.
 
-The [Blood model verification job](../.github/workflows/models.yml) runs
-`make check-generated`, `make parity`, `make models`, `make test`, `make check`,
-`make loopback` and `make install-test` on pull requests, merge groups and pushes to
-main. It uses an isolated GitHub-hosted Linux runner,
-a checksum-pinned compiler and read-only repository permissions. It receives
-no AWS credentials. Run `make models` as usual with Blood Boiler.
+The [CI suites](#continuous-integration) run the models as part of the full
+test suites. Run `make models` as usual with Blood Boiler.
 To require a remote worker for this check, use `BOILER_REMOTE=always make models`.
 
 ### Generator and control plane
