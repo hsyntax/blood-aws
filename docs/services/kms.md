@@ -1,6 +1,6 @@
 [All services](../../README.md#services) · [Installation](../installation.md)
 
-# KMS (checkout)
+# KMS
 
 Provide `kms.Live()` over `aws.Transport`. `GenerateMac` accepts a key ID
 or alias, a byte message and a typed MAC algorithm.

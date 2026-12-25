@@ -7,6 +7,25 @@ The [registry](../tests/conformance.json) assigns every operation selected in
 there is a probe. Only a live report records which calls worked with a given
 backend, region and set of fixtures.
 
+## Beta 1 coverage
+
+During preparation of v0.3.0-beta.1, curl passed live checks for 10 of
+79 operations in `us-west-1` with a restricted role. We verified cleanup of
+the disposable bucket and table. These checks exercised specific requests
+and responses. They do not cover every input or AWS region.
+
+| Service | Operations verified against AWS |
+| --- | --- |
+| STS | GetCallerIdentity |
+| Lambda | ListFunctions |
+| EC2 | DescribeInstances |
+| S3 | PutObject, GetObject, ListObjectsV2 |
+| DynamoDB | PutItem, GetItem, DeleteItem, Scan |
+
+The other 69 operations have no live result from this run. They include all
+Secrets Manager, KMS and SES operations, role exchanges, EC2 writes and
+multipart uploads. The native backend remains experimental.
+
 ## Offline checks
 
 ```sh

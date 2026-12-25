@@ -1,6 +1,6 @@
 [All services](../../README.md#services) · [Installation](../installation.md)
 
-# Secrets Manager (checkout)
+# Secrets Manager
 
 Provide `secretsmanager.Live()` over `aws.Transport` and `std.sys.Random`.
 Grant the `secretsmanager` dependency `caps: [.Random]`. Use

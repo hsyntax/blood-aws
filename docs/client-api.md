@@ -2,8 +2,7 @@
 
 # Using the unified clients
 
-Version v0.2.0 combines the split clients and changes several fields from
-v0.1.0. [Install all SDK packages](installation.md) at the same version.
+[Install all SDK packages](installation.md) at the same version.
 
 Provide one `Live()` layer per AWS service over the transport of your choice.
 The [shared example](../examples/common/sample.blood) runs the same operations
@@ -17,6 +16,25 @@ priv fn read_metadata() -> s3.HeadObjectOutput needs { aws.Transport } fails { a
     }
 }
 ```
+
+## Upgrading from v0.2.0
+
+Pin every SDK package to `v0.3.0-beta.1`, run `blood pkg lock` and rebuild.
+Review these changes if you implement service layers or handle errors directly.
+
+- Custom implementations of `lambda.Client`, `ec2.Client`, `sts.Client` and
+  `dynamodb.Transactions` must provide the new methods. To simulate AWS
+  responses without implementing each method, use `aws.mock.Backend` under
+  the service's `Live()` layer.
+- Update exhaustive matches on `lambda.InvokeError`. It recognizes 45
+  modeled errors, up from nine in v0.2.0.
+- Custom transports must honor `Request.path_segments` for Lambda and
+  `Request.auth` for STS web identity. See the
+  [request contract](../aws/core/types.blood).
+- Blank DynamoDB index names and expressions now fail validation before
+  dispatch. Omit optional values you do not use.
+
+If upgrading from v0.1.0, also apply the changes below.
 
 ## Migrating from the split clients
 
@@ -47,8 +65,7 @@ application-provided.
 
 ## Response metadata
 
-This API is available in the checkout after v0.2.0. Pin all SDK packages to
-the same revision. The [metadata types](../aws/core/metadata.blood) and
+The [metadata types](../aws/core/metadata.blood) and
 [diagnostic layers](../aws/core/diagnostics.blood) ship in `aws` and work
 with mock, curl, native and custom transports.
 
@@ -147,7 +164,7 @@ untrusted correlation values. The SDK logs nothing by default.
 
 Call `input.next_page(page)?` on ListObjectsV2, ListObjectVersions,
 ListMultipartUploads, ListParts, Query, Scan, DescribeInstances or ListFunctions.
-The checkout also supports DescribeSecurityGroups, ListLayers, ListLayerVersions, ListFunctionUrlConfigs,
+The beta also supports DescribeSecurityGroups, ListLayers, ListLayerVersions, ListFunctionUrlConfigs,
 ListAliases, ListCodeSigningConfigs, ListFunctionsByCodeSigningConfig,
 ListFunctionEventInvokeConfigs, ListFunctionVersionsByCapacityProvider,
 ListProvisionedConcurrencyConfigs, GetDurableExecutionHistory,

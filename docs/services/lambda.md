@@ -3,8 +3,8 @@
 # Lambda
 
 Provide `lambda.Live()` over `aws.Transport`. The v0.2.0 release supports
-`list_functions` and `invoke`. The checkout provides 37 additional reads and
-[partition-aware Lambda endpoints](../configuration.md#lambda-routing-checkout).
+`list_functions` and `invoke`. The beta adds 37 reads and
+[partition-aware Lambda endpoints](../configuration.md#lambda-routing).
 
 ## List functions
 
@@ -24,7 +24,7 @@ priv fn count_functions() -> u64 needs { lambda.Client } fails { aws.Error } {
 }
 ```
 
-## Read function settings and tags (checkout)
+## Read function settings and tags
 
 Pass a function name or ARN to `get_function_concurrency`. Its
 `reserved_concurrent_executions` field distinguishes an absent setting
@@ -38,7 +38,7 @@ priv fn read_tags(arn: str) -> Option<Map<str, str>> needs { lambda.Client } fai
 }
 ```
 
-## Aliases, scaling and event settings (checkout)
+## Aliases, scaling and event settings
 
 Alias names must contain a non-digit. An alias can route a fraction of
 invocations to a second version. The SDK checks the weight is in `[0, 1]`.
@@ -64,7 +64,7 @@ expose the function’s recursion and runtime update policies.
 `get_provisioned_concurrency_config` requires a qualifier and preserves a
 reported count of zero.
 
-## Policies and code signing (checkout)
+## Policies and code signing
 
 Use `get_policy` for a function and `get_resource_policy` for a resource
 ARN. Pass the raw ARN, including slashes in a runtime name. The signer
@@ -75,7 +75,7 @@ document as an optional string along with its optional revision ID.
 Pass that ARN to `get_code_signing_config` to read the allowed publishers
 and the policy for untrusted artifacts.
 
-## Durable executions and jobs (checkout)
+## Durable executions and jobs
 
 Pass the raw execution ARN to `get_durable_execution`. Set
 `include_execution_data: false` to exclude application payloads. The modeled
@@ -105,7 +105,7 @@ aligned to milliseconds. Timestamps in responses preserve nanoseconds.
 to leave the filter unset or pass `.Some(false)` for non-dry-run jobs.
 Both operations only read job information.
 
-## Capacity, versions and event sources (checkout)
+## Capacity, versions and event sources
 
 Use `get_capacity_provider` with a name or ARN. Its required VPC and
 permissions records include subnet IDs and the operator role ARN. Explicit
@@ -119,7 +119,7 @@ The response preserves signed values such as `.Some(-1)` for retry limits.
 Self-managed endpoints use `EndPointTypeOutput` keys, including
 `.KAFKA_BOOTSTRAP_SERVERS` and `.Unknown(str)`.
 
-## Configuration and execution pages (checkout)
+## Configuration and execution pages
 
 Call `input.next_page(page)?` to preserve the function, version, filters
 and page size. The marker is opaque.
@@ -140,7 +140,7 @@ and page size. The marker is opaque.
 | `list_event_source_mappings` | None | 1–10,000 |
 | `list_versions_by_function` | Function name | 1–10,000 |
 
-## Account usage and function URLs (checkout)
+## Account usage and function URLs
 
 `get_account_settings(lambda.GetAccountSettingsInput {})` returns optional
 `account_limit` and `account_usage` records. Counts with a modeled default
@@ -162,7 +162,7 @@ An absent CORS credential flag is distinct from `.Some(false)`.
 Use `list_function_url_configs` with a function name and an optional page
 size of 1–50. Its `function_url_configs` list is required, even on empty pages.
 
-## List layers (checkout)
+## List layers
 
 ```blood
 priv fn layers() -> lambda.ListLayersOutput needs { lambda.Client } fails { aws.Error } {
@@ -179,7 +179,7 @@ The optional `page.layers` distinguishes an omitted list from an empty one.
 Unknown state, runtime and architecture values are preserved as `.Unknown(str)`.
 An omitted version number in a matching version record defaults to zero.
 
-## Layer versions (checkout)
+## Layer versions
 
 ```blood
 priv fn layer() -> lambda.GetLayerVersionOutput needs { lambda.Client } fails { aws.Error } {

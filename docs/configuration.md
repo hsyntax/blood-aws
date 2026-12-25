@@ -7,7 +7,7 @@
 `aws.runtime.from_env()` reads `AWS_REGION` first and then
 `AWS_DEFAULT_REGION`. For explicit configuration, use
 `aws.Config.default_for_region("us-west-2")?`. Both use regional HTTPS
-origins. The checkout resolves Lambda, KMS, Secrets Manager and SES v1 using
+origins. The SDK resolves Lambda, KMS, Secrets Manager and SES v1 using
 the region’s partition. Other services retain their standard AWS partition defaults.
 Pass raw keys and query values so the signer encodes them exactly once.
 
@@ -29,7 +29,7 @@ and the restricted metadata origins. The native default reactor blocks HTTP
 and private IPs. The [native loopback example](../examples/native/main.blood)
 uses an explicit reactor configuration and synthetic keys.
 
-### Lambda routing (checkout)
+### Lambda routing
 
 `lambda_endpoint` now holds only an explicit override. Its default is empty.
 Call `aws.resolve_endpoint(cfg, "lambda")?` to inspect the effective origin.

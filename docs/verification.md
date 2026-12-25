@@ -23,6 +23,7 @@ Linux x86-64 release archive against a pinned SHA-256 digest before extraction.
 | `make loopback` | Check mock behavior and verify live transport signatures, bytes, retries, redirects, limits and socket reuse on loopback |
 | `make interop` | Regenerate the [AWS SDK for Go v2 fixtures](../aws/interop) in a temporary directory and compare byte-for-byte |
 | `make install-test` | Install the checkout by Git revision and exercise the new consumer APIs |
+| `make install-beta-test` | Install the beta tag matching the SDK package version in fresh consumers |
 | `make install-release-test` | Install the published v0.2.0 tag from GitHub in fresh consumers |
 | `make bench` | Alternate five rounds of 500 signed, sequential ListFunctions calls per backend after ten warmups per round |
 | `make verify` | Run the offline suites with ordinary test defaults, plus generation, lint, fixture, loopback and install checks |
@@ -69,11 +70,13 @@ Keep the precondition to protect against copying a changed object.
 
 ## Consumer installation
 
-Both installation targets build separate mock, curl and native consumers on
+All installation targets build separate mock, curl and native consumers on
 Linux. They run the mock executable, check that only curl links libcurl and
 inspect each lockfile for unwanted backends and test dependencies. The
-checkout test packages the current sources in a temporary Git repository
-and runs [two external consumer tests](../tests/consumer_tests.blood) against
+checkout test uses a temporary Git repository with a local file URL.
+Its consumers build locally because a remote Boiler worker cannot fetch that
+repository. The tag tests can build remotely. The checkout test runs
+[two external consumer tests](../tests/consumer_tests.blood) against
 the mock backend. They check the DynamoDB clock sample and the EC2 primary
 interface deletion flag without launching instances or contacting AWS.
 An [additional consumer](../tests/roles_consumer_tests.blood) exercises signed
@@ -81,7 +84,9 @@ AssumeRole and file-based web identity through a scripted attempt layer,
 without installing a network backend.
 
 The release test fetches the public tag independently and covers the API
-available in that release. Run it separately from `make verify`. CI runs both.
+available in that release. The beta test runs the same consumer checks as
+the checkout against the published beta tag. Run the tag tests separately
+from `make verify`. CI adds the beta test on beta tag pushes.
 
 ## Property tests
 

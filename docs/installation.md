@@ -7,23 +7,17 @@ Run these commands from the directory containing your application's
 repository. Use the same release for every package.
 
 Use [Blood 0.0.21](verification.md) with its matching standard library.
-If upgrading from v0.1.0, follow the
-[client migration guide](client-api.md#migrating-from-the-split-clients)
-before rebuilding your application.
-
-The commands below install the published v0.2.0 tag. The checkout also
-includes [STS role providers](credentials.md#refreshing-sts-roles),
-DynamoDB's `Transactions.server_time_ms`, EC2 security groups, KMS, SES v1
-and Secrets Manager. To try them before
-the next release, pin every SDK dependency to the same Git revision with
-`rev` in place of `tag`.
+These instructions install **v0.3.0-beta.1**. Review the
+[migration guide](client-api.md#upgrading-from-v020) if upgrading from
+v0.2.0. For the stable release, use the
+[v0.2.0 installation guide](https://github.com/hsyntax/blood-aws/blob/v0.2.0/docs/installation.md).
 
 ## 1. Add the core and your service clients
 
 Start with the shared types and transport interface.
 
 ```sh
-sdk=github:hsyntax/blood-aws@v0.2.0
+sdk=github:hsyntax/blood-aws@v0.3.0-beta.1
 blood pkg add "$sdk" --name aws --path aws/core
 ```
 
@@ -41,25 +35,24 @@ blood pkg add "$sdk" --path aws/sts
 For `dynamodb.TransactionsLive()` and the batch retry helpers, append `--caps Clock,Random` to the
 DynamoDB command. S3, EC2 and STS pull in the XML parser automatically.
 
-For the checkout-only clients, use the same revision as the rest of the
-SDK. Include the services your application needs. Secrets Manager uses
+For Secrets Manager, KMS and SES, add the dependencies you need to
+`package.blood`. Secrets Manager uses
 randomness to generate a version token when creating a secret.
 
 ```blood
-Dep { name: "secretsmanager", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", rev: "<commit>", path: "aws/secretsmanager" }, caps: [.Random] }
-Dep { name: "kms", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", rev: "<commit>", path: "aws/kms" } }
-Dep { name: "ses", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", rev: "<commit>", path: "aws/ses" } }
+Dep { name: "secretsmanager", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0-beta.1", path: "aws/secretsmanager" }, caps: [.Random] }
+Dep { name: "kms", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0-beta.1", path: "aws/kms" } }
+Dep { name: "ses", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0-beta.1", path: "aws/ses" } }
 ```
 
 For refreshing role credentials, include `sts` and `aws.runtime` and add
-this optional dependency. Replace `<commit>` with the same checkout revision
-used for every other SDK dependency. Direct STS calls only need the STS client
+this optional dependency. Direct STS calls only need the STS client
 and your transport.
 
 ```blood
 Dep {
     name: "aws.roles"
-    source: .Git { url: "https://github.com/hsyntax/blood-aws.git", rev: "<commit>", path: "aws/roles" }
+    source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0-beta.1", path: "aws/roles" }
     caps: [.Env, .Fs, .Clock, .Random, .Scheduler]
 }
 ```
@@ -98,9 +91,9 @@ Use `aws.runtime` and `aws.native` together. Add the following entries to
 `deps` in `package.blood` in place of the curl installation commands.
 
 ```blood
-Dep { name: "aws.runtime", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.2.0", path: "aws/runtime" },
+Dep { name: "aws.runtime", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0-beta.1", path: "aws/runtime" },
     caps: [.Env, .Clock, .Random, .Scheduler] }
-Dep { name: "aws.native", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.2.0", path: "aws/native" },
+Dep { name: "aws.native", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0-beta.1", path: "aws/native" },
     caps: [.Env, .Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
 ```
 

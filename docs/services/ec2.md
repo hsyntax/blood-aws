@@ -32,7 +32,7 @@ An element that EC2 sends empty decodes to `.Some("")`.
 A response can hold up to 8 MiB and 524,288 XML elements. Lower
 `max_results` if a page of heavily tagged instances exceeds the byte limit.
 
-## Verify a worker and inspect ingress (checkout)
+## Verify a worker and inspect ingress
 
 `describe_instances` returns the instance's optional `public_ip_address`,
 `tags` (key and value) and `security_groups` (group ID). Tags preserve
@@ -62,7 +62,7 @@ in ascending order or equal, within 0–65535. For ICMP and ICMPv6, the
 fields are a type and a code. A type of `-1` requires a code of `-1`.
 All-protocol and ICMPv6 rules can omit both fields.
 
-## Change ingress (checkout)
+## Change ingress
 
 Use a single-address CIDR and an explicit description for a worker SSH
 grant. The application owns expiry and cleanup.

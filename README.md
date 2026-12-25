@@ -15,17 +15,19 @@
   <a href="docs/architecture.md">Architecture</a>
 </p>
 
-**v0.2.0** supports 31 operations across five services. The checkout adds
-[STS role operations](docs/services/sts.md#temporary-credentials-checkout),
-[37 Lambda reads](docs/services/lambda.md#read-function-settings-and-tags-checkout),
+**v0.3.0-beta.1** supports 79 operations across eight services. It adds
+[STS role operations](docs/services/sts.md#temporary-credentials),
+[37 Lambda reads](docs/services/lambda.md#read-function-settings-and-tags),
 [EC2 security groups](docs/services/ec2.md), [Secrets Manager](docs/services/secretsmanager.md),
 [KMS](docs/services/kms.md) and [SES v1](docs/services/ses.md).
 Use the same typed calls with libcurl, pure Blood or a scripted mock. Install only the
 service clients and backend your application needs.
 
-**Upgrading from v0.1.0?** The split clients have been combined and several
-fields have changed. Follow the [migration guide](docs/client-api.md#migrating-from-the-split-clients)
-and pin all SDK packages to the same tag.
+**This is a prerelease.** Use curl for live requests. We verified 10 operations
+against AWS in `us-west-1`. See the [live results and limits](docs/conformance.md#beta-1-coverage)
+and [migration guide](docs/client-api.md#upgrading-from-v020) before upgrading.
+The [stable release](https://github.com/hsyntax/blood-aws/releases/tag/v0.2.0)
+remains v0.2.0.
 
 ## Quickstart
 
@@ -74,7 +76,7 @@ Install libcurl development headers with AWS SigV4 support on the build machine.
 Run these commands beside your application's `package.blood`.
 
 ```sh
-sdk=github:hsyntax/blood-aws@v0.2.0
+sdk=github:hsyntax/blood-aws@v0.3.0-beta.1
 blood pkg add "$sdk" --name aws --path aws/core
 blood pkg add "$sdk" --path aws/lambda
 blood pkg add "$sdk" --name aws.runtime --path aws/runtime --caps Env,Clock,Random,Scheduler
@@ -103,7 +105,7 @@ typed errors, pagination and replay policies.
 | [Lambda](docs/services/lambda.md) | 39 | Invoke and list functions, inspect durable executions, jobs, event sources, capacity, policies, aliases, URLs, layers and versions |
 | [STS](docs/services/sts.md) | 3 | GetCallerIdentity, AssumeRole and AssumeRoleWithWebIdentity |
 
-The [Blood Smithy generator](docs/codegen.md) produces all 79 checkout operation
+The [Blood Smithy generator](docs/codegen.md) produces all 79 operation
 bindings across eight services. Generated Blood sources
 ship with the SDK, so applications can build without running the generator.
 
@@ -119,7 +121,7 @@ ship with the SDK, so applications can build without running the generator.
   [typed error classifier and replay policy](docs/client-api.md#errors-and-retries).
   The [retry policy](docs/configuration.md#timeouts-and-retries) limits eligible
   requests to three attempts by default.
-- **Response metadata (checkout).** Use [`aws.Capture` or a diagnostic hook](docs/client-api.md#response-metadata)
+- **Response metadata.** Use [`aws.Capture` or a diagnostic hook](docs/client-api.md#response-metadata)
   to read HTTP status, AWS request IDs, S3 extended IDs and server time
   on successful calls and service errors across all eight clients.
 - **Pagination.** All 25 paginated operations offer
@@ -145,7 +147,8 @@ original wire contract and AWS SDK for Go fixtures.
 Use the [AWS conformance scenarios](docs/conformance.md) to check selected
 operations against real AWS and compare inventory with the Go SDK.
 Run `make install-test` to exercise fresh consumers of the checkout or
-`make install-release-test` to check the published Git tag.
+`make install-release-test` to check the stable Git tag. Use
+`make install-beta-test` to check the published beta tag.
 
 [Verification and live tests](docs/verification.md) · [Benchmark chart and methodology](docs/benchmarks.md)
 
