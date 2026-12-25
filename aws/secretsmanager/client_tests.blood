@@ -79,16 +79,45 @@ test "malformed successes and reflected diagnostics never reveal a secret" {
     }
 }
 
+test "CreateSecret checks the shared name bound before dispatch" {
+    let name = ""
+    for _ in 0..256 { name.push("x") }
+    let reply = CREATED.replace("boiler", name)
+    provide { NoEntropy(), aws.mock.Backend([aws.mock.text(200, reply)]), Live() } {
+        let input = CreateSecretInput { name: name.clone(), secret_string: "value", client_request_token: .Some(VERSION) }
+        assert Client.create_secret(input)?.name == name
+        input.name.push("x")
+        assert (try Client.create_secret(input)) is .Err(.Config { .. })
+        assert aws.mock.Recorder.requests().len() == 1
+    }
+}
+
+test "CreateSecret requires the requested name and version even for well-formed successes" {
+    let wrong_name = CREATED.replace("boiler", "different")
+    let wrong_version = CREATED.replace(VERSION, "22345678-1234-4321-8321-123456789012")
+    for reply in [wrong_name, wrong_version] {
+        provide { NoEntropy(), aws.mock.Backend([aws.mock.text(200, reply)]), Live() } {
+            let input = CreateSecretInput { name: "boiler", secret_string: "value", client_request_token: .Some(VERSION) }
+            assert (try Client.create_secret(input)) is .Err(.InvalidResponse { .. })
+            assert aws.mock.Recorder.requests().len() == 1
+        }
+    }
+}
+
 test "property: text secrets round trip Unicode and JSON escapes across valid name lengths" (seed: u64) {
     let t = std.tape.fresh(seed)
     let name = ""
-    for _ in 0..(1 + t.pick(512)) { name.push("x") }
+    for _ in 0..(1 + t.pick(256)) { name.push("x") }
     let secret = "secret-$seed\n\"\\\t\u{03c0}"
-    provide { std.sys.Random.Fixed, aws.mock.Backend([aws.mock.text(200, CREATED)]), Live() } {
-        let _ = Client.create_secret(CreateSecretInput { name: name.clone(), secret_string: secret.clone() })?
+    let token = provide { std.sys.Random.Fixed } { new_version_token()? }
+    let reply = CREATED.replace("boiler", name).replace(VERSION, token)
+    provide { std.sys.Random.Fixed, aws.mock.Backend([aws.mock.text(200, reply)]), Live() } {
+        let created = Client.create_secret(CreateSecretInput { name: name.clone(), secret_string: secret.clone() })?
+        assert created.name == name && created.version_id == token
         let sent = aws.mock.Recorder.requests()
         let doc = std.json.Value.parse_bytes(sent[0].body.view_of())?
-        assert aws.jsonrpc.text(doc, "Name", 1, 512)? == name && aws.jsonrpc.text(doc, "SecretString", 1, 65536)? == secret
+        assert aws.jsonrpc.text(doc, "ClientRequestToken", 36, 36)? == created.version_id
+        assert aws.jsonrpc.text(doc, "Name", 1, 256)? == name && aws.jsonrpc.text(doc, "SecretString", 1, 65536)? == secret
     }
 }
 

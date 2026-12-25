@@ -115,6 +115,20 @@ test "SES classifies AWS Query wire errors without returning message text or ver
     }
 }
 
+test "SES suppresses reflected message fragments while preserving modeled error codes" {
+    let input = example_mail()
+    input.message.body.text.data = "Your code is 123456.\n"
+    input.message.subject.data = "MessageRejected & reference A_1-b.c"
+    for (code, expected) in [("123456", "Unknown"), ("A_1-b.c", "Unknown"),
+        ("MessageRejected", "MessageRejected"), ("FutureError", "FutureError")] {
+        let xml = "<ErrorResponse><Error><Code>$code</Code></Error></ErrorResponse>"
+        provide { aws.mock.Backend([aws.mock.text(400, xml)]), Live() } {
+            let result = try Client.send_email(input)
+            assert result is .Err(.Service { code: actual, message: "SES SendEmail failed", .. }) && actual == expected
+        }
+    }
+}
+
 test "SES SendEmail never replays an ambiguous transport failure or server error" {
     let input = example_mail()
     assert input.replay_policy() == .Never

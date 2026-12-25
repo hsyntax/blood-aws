@@ -1,0 +1,23 @@
+namespace secretsmanager
+
+test "secret identifiers matching service codes preserve typed error classification" {
+    let missing = aws.mock.text(400, r#"{"__type":"com.amazonaws.secretsmanager#ResourceNotFoundException"}"#)
+    let collision = aws.Response {
+        status: 400, headers: [aws.Header { name: "X-Amzn-ErrorType", value: "ResourceExistsException:extra" }],
+        body: [],
+    }
+    provide { std.sys.Random.Fixed, aws.mock.Backend([missing, .Ok(collision)]), Live() } {
+        let read = try Client.get_secret_value(GetSecretValueInput { secret_id: "ResourceNotFoundException" })
+        assert read is .Err(e) && GetSecretValueError.classify(e) == .Some(.ResourceNotFoundException)
+        let create = try Client.create_secret(CreateSecretInput { name: "ResourceExistsException", secret_string: "private" })
+        assert create is .Err(e) && CreateSecretError.classify(e) == .Some(.ResourceExistsException)
+    }
+}
+
+test "error codes reflected from a structured secret are suppressed after normalization" {
+    let reflected = aws.mock.text(400, r#"{"__type":"aws#sensitive:extra"}"#)
+    provide { std.sys.Random.Fixed, aws.mock.Backend([reflected]), Live() } {
+        let input = CreateSecretInput { name: "boiler", secret_string: r#"{"token":"sensitive"}"# }
+        assert (try Client.create_secret(input)) is .Err(.Service { code: "Unknown", .. })
+    }
+}

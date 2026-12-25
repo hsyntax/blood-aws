@@ -24,8 +24,14 @@ priv fn retrieve(id: str) -> str needs { secretsmanager.Client } fails { aws.Err
 }
 ```
 
-Creation returns `arn`, `name` and `version_id`. The client generates a UUID
-for the version token before dispatch. For an intentional retry of the same
+Creation returns `arn`, `name` and `version_id`. The client accepts names of
+1–256 characters, the range shared by the request and response models.
+It rejects longer names before sending the request.
+
+The client generates a UUID for the version token before dispatch. It checks
+that the returned name matches the requested name and that `version_id`
+matches the token. A mismatch returns `InvalidResponse` even though the
+write may have succeeded. For an intentional retry of the same
 logical create, supply the same `client_request_token: .Some(token)` and
 identical secret contents on both calls. The token must contain 32–64
 characters. Reads require `arn`, `version_id` and `secret_string`. Binary
@@ -45,5 +51,6 @@ Set it to `false` for the service's default recovery window.
 Setting it to `true` requests irreversible deletion.
 
 Only reads permit automatic replay. The SDK redacts service messages and
-omits `Show` on secret inputs and outputs. Treat recorded mock requests and
+omits `Show` on secret inputs and outputs. A service error code that appears
+in the submitted secret text becomes `Unknown`. Treat recorded mock requests and
 any application logs containing request bodies as sensitive.

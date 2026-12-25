@@ -23,5 +23,6 @@ length is 32 bytes. The pinned model also supports `.HMAC_SHA_224`,
 The transport never automatically replays `GenerateMac`. Use
 `kms.GenerateMacError.classify(err)` to handle modeled service errors such
 as `.Some(.DisabledException)`. The SDK suppresses service messages that
-could echo the submitted message. Keep request and response bodies out of
-application logs.
+could echo the submitted message. A service error code that occurs in the
+base64-encoded message becomes `Unknown`. Keep request and response bodies
+out of application logs.

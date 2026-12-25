@@ -52,16 +52,15 @@ priv fn content(mut body: str, key: str, value: Content, multiline: bool) fails 
     param(mut body, "$key.Data", value.data)
 }
 
-// Preserve unknown error codes but do not expose server prose, addresses or
-// a verification code echoed from a form field.
-priv fn safe_code(code: str, body: str) -> str {
-    if code.is_empty() || code.len() > 128 { return "Unknown" }
+priv fn safe_unknown_code(code: str, body: str) -> bool {
+    if code.is_empty() || code.len() > 128 { return false }
     for c in code.chars() {
         if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { continue }
-        if c != '_' && c != '-' && c != '.' { return "Unknown" }
+        if c != '_' && c != '-' && c != '.' { return false }
     }
-    if body.contains("=$code&") { return "Unknown" }
-    code.clone()
+    // All accepted characters survive form encoding unchanged. A verification
+    // code can appear anywhere inside the subject or message text.
+    !body.contains(code)
 }
 
 priv fn send_query(body: str, replay: aws.ReplayPolicy) -> aws.xmlcodec.Document needs { aws.Transport } fails { aws.Error } {
@@ -76,7 +75,11 @@ priv fn send_query(body: str, replay: aws.ReplayPolicy) -> aws.xmlcodec.Document
     let limits = aws.xmlcodec.Limits { max_bytes: RESPONSE_LIMIT }
     if response.status != 200 {
         let (code, _) = aws.xmlcodec.query_error(response.body.view_of(), limits, XML_NAMESPACE) ?? ("Unknown", .None)
-        fail aws.Error.Service { status: response.status, code: safe_code(code, body), message: "SES SendEmail failed" }
+        let err = aws.Error.Service { status: response.status, code, message: "SES SendEmail failed" }
+        if SendEmailError.classify(err) is .Some(.Other(unknown)) && !safe_unknown_code(unknown, body) {
+            fail aws.Error.Service { status: response.status, code: "Unknown", message: "SES SendEmail failed" }
+        }
+        fail err
     }
     aws.xmlcodec.parse(response.body.view_of(), limits)?
 }

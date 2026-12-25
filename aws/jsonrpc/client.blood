@@ -35,7 +35,7 @@ priv fn parse_record(body: [u8]) -> std.json.Value fails { aws.Error } {
 
 // AWS JSON error messages can echo secret material. Keep only the status
 // and a bounded operation code, stripping namespaces and suffixes.
-priv fn error_code(response: aws.Response, payload: [u8]) -> str {
+priv fn error_code(response: aws.Response, protected: str) -> str {
     let value = aws.header_value(response.headers.view_of(), "x-amzn-errortype") ?? ""
     if value.is_empty() {
         let doc = parse_record(response.body.view_of()) ?? return "Unknown"
@@ -54,14 +54,15 @@ priv fn error_code(response: aws.Response, payload: [u8]) -> str {
         if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { continue }
         if c != '_' && c != '-' && c != '.' { return "Unknown" }
     }
-    let request = std.text.from_utf8_slice(payload) ?? return "Unknown"
-    defer std.text.zeroize(mut request)
-    if request.contains(":\"$value\"") { return "Unknown" }
+    // Codes can match ordinary identifiers. Check only the sensitive input,
+    // including fragments echoed from structured secrets.
+    if protected.contains(value) { return "Unknown" }
     value
 }
 
 /// Send one AWS JSON 1.1 operation with the caller's reviewed replay policy.
-pub fn send(service: str, target: str, move writer: std.json.Writer, replay: aws.ReplayPolicy)
+/// Pass the sensitive input string (base64 for blobs), or "" when absent.
+pub fn send(service: str, target: str, move writer: std.json.Writer, replay: aws.ReplayPolicy, protected: str)
     -> std.json.Value needs { aws.Transport } fails { aws.Error } {
     let req = aws.Request {
         service_name: service.clone(), method: "POST", retryable: replay.allows_retry(),
@@ -77,7 +78,7 @@ pub fn send(service: str, target: str, move writer: std.json.Writer, replay: aws
     defer response.body.zeroize()
     if response.status != 200 {
         fail aws.Error.Service {
-            status: response.status, code: error_code(response, req.body.view_of()), message: "AWS JSON request failed",
+            status: response.status, code: error_code(response, protected), message: "AWS JSON request failed",
         }
     }
     parse_record(response.body.view_of())?

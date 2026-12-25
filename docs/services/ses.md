@@ -36,5 +36,7 @@ duplicate.
 Use `ses.SendEmailError.classify(err)` to distinguish known errors such as
 `.MessageRejected` from `.Other(code)`. The client retains the HTTP status
 and suppresses the service's message text, which may include private data.
+An unrecognized error code that appears anywhere in the submitted form,
+including inside a verification email, becomes `.Other("Unknown")`.
 The mock recorder retains the request body. Use synthetic recipients and
 codes in fixtures.

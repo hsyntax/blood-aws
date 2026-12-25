@@ -41,9 +41,11 @@ priv fn op_generate_mac(input: GenerateMacInput) -> GenerateMacOutput needs { aw
     w.begin_object()
     w.field_str("KeyId", input.key_id)
     w.field_str("MacAlgorithm", algorithm)
-    w.field_str("Message", std.enc.base64_str(input.message.view_of(), std.enc.Base64.Standard))
+    let encoded = std.enc.base64_str(input.message.view_of(), std.enc.Base64.Standard)
+    defer std.text.zeroize(mut encoded)
+    w.field_str("Message", encoded)
     w.end_object()
-    let doc = aws.jsonrpc.send("kms", "TrentService.GenerateMac", move w, input.replay_policy())?
+    let doc = aws.jsonrpc.send("kms", "TrentService.GenerateMac", move w, input.replay_policy(), encoded)?
     if aws.jsonrpc.text(doc, "MacAlgorithm", 1, 128)? != algorithm { fail aws.Error.InvalidResponse { detail: "unexpected MAC algorithm" } }
     GenerateMacOutput {
         key_id: aws.jsonrpc.text(doc, "KeyId", 1, 2048)?,

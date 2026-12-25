@@ -88,9 +88,24 @@ priv fn rpc_scalar(shapes: std.json.Value, m: Member, input: bool) -> DataShape 
     shape
 }
 
-priv fn rpc_limits(shape: DataShape) -> str fails { Invalid } {
+// CreateSecret echoes the name and uses the request token as VersionId.
+// Only send values representable by both sides of this non-replayable write.
+priv fn rpc_input_bounds(shapes: std.json.Value, op: Operation, name: str, shape: DataShape) -> JsonBounds fails { Invalid } {
     let b = public_bounds(shape)?
-    ", ${b.min}, ${b.max}"
+    if op.name != "CreateSecret" { return b }
+    let echo = match name {
+        "Name" => "Name",
+        "ClientRequestToken" => "VersionId",
+        _ => return b,
+    }
+    let member = data_member(field(field(shapes, op.output)?, "members")?, op.output, echo)?
+    let out = public_bounds(rpc_scalar(shapes, member, false)?)?
+    b.min = std.num.max(b.min, out.min)
+    b.max = std.num.min(b.max, out.max)
+    if b.min > b.max || (echo == "VersionId" && (b.min > 36 || b.max < 36)) {
+        fail Invalid { detail: "incompatible CreateSecret bounds for $name and $echo" }
+    }
+    b
 }
 
 priv fn rpc_type(name: str, kind: ShapeKind) -> str {
@@ -121,6 +136,7 @@ priv fn emit_aws_json(shapes: std.json.Value, op: Operation) -> str fails { Inva
     let fields = ""
     let checks = ""
     let writer = ""
+    let sensitive: Option<str> = .None
     let reader = ""
     let result = ""
     for m in projected_members(shapes, op.input, inputs)? {
@@ -142,12 +158,20 @@ priv fn emit_aws_json(shapes: std.json.Value, op: Operation) -> str fails { Inva
             .Blob => {
                 let b = public_bounds(shape)?
                 checks.push("    if $value.len() < ${b.min} || $value.len() > ${b.max} { fail aws.Error.Config { detail: \"invalid ${m.name} length\" } }\n")
-                writer.push("    w.field_str(\"${m.name}\", std.enc.base64_str($value.view_of(), std.enc.Base64.Standard))\n")
-            },
-            _ => {
-                checks.push("    aws.jsonrpc.check_text($value${rpc_limits(shape)?})?\n")
+                writer.push("    let encoded = std.enc.base64_str($value.view_of(), std.enc.Base64.Standard)\n")
+                writer.push("    defer std.text.zeroize(mut encoded)\n")
+                value = "encoded"
                 writer.push("    w.field_str(\"${m.name}\", $value)\n")
             },
+            _ => {
+                let bounds = rpc_input_bounds(shapes, op, m.name, shape)?
+                checks.push("    aws.jsonrpc.check_text($value, ${bounds.min}, ${bounds.max})?\n")
+                writer.push("    w.field_str(\"${m.name}\", $value)\n")
+            },
+        }
+        if shape.traits.get_view("smithy.api#sensitive").is_some() {
+            if sensitive.is_some() { fail Invalid { detail: "multiple sensitive AWS JSON inputs" } }
+            sensitive = .Some(value.clone())
         }
     }
     let derive = if outputs.is_empty() { "@derive(Copy, Eq)" } else { "@derive(Eq)" }
@@ -171,7 +195,10 @@ priv fn emit_aws_json(shapes: std.json.Value, op: Operation) -> str fails { Inva
                     if b.min > 28 || b.max < 64 { fail Invalid { detail: "MAC shape excludes supported sizes" } }
                     result.push("        mac: decode_mac(doc, size)?,\n")
                 },
-                _ => result.push("        $key: aws.jsonrpc.text(doc, \"${m.name}\"${rpc_limits(shape)?})?,\n"),
+                _ => {
+                    let b = public_bounds(shape)?
+                    result.push("        $key: aws.jsonrpc.text(doc, \"${m.name}\", ${b.min}, ${b.max})?,\n")
+                },
             }
         }
     }
@@ -182,7 +209,15 @@ priv fn emit_aws_json(shapes: std.json.Value, op: Operation) -> str fails { Inva
     types.push("}\n\npriv fn op_${snake(op.name)}(input: ${op.name}Input) -> ${op.name}Output needs { aws.Transport$random } fails { aws.Error } {\n")
     types.push("${checks}    let w = std.json.Writer.new()\n    w.begin_object()\n${writer}    w.end_object()\n")
     let bind = if outputs.is_empty() { "_" } else { "doc" }
-    types.push("    let $bind = aws.jsonrpc.send(\"${op.service}\", \"$prefix.${op.name}\", move w, input.replay_policy())?\n")
-    types.push("${reader}    ${op.name}Output {\n${result}    }\n}\n")
+    let protected = sensitive ?? "\"\""
+    types.push("    let $bind = aws.jsonrpc.send(\"${op.service}\", \"$prefix.${op.name}\", move w, input.replay_policy(), $protected)?\n")
+    let output = "${op.name}Output {\n${result}    }"
+    if op.name == "CreateSecret" {
+        types.push("${reader}    let created = $output\n")
+        types.push("    if created.name != input.name || created.version_id != token {\n")
+        types.push("        fail aws.Error.InvalidResponse { detail: \"unexpected secret name or version\" }\n    }\n    created\n}\n")
+    } else {
+        types.push("${reader}    $output\n}\n")
+    }
     types
 }
