@@ -1,0 +1,351 @@
+namespace aws.runtime
+
+// Seed a 900-second role and a 600-second access token. Probe immediately
+// before renewal, at renewal, or at hard expiry. A third lookup at 901s
+// must use a newer role even when the second lookup returned a fallback.
+@derive(Copy, Eq, Hash, Show)
+priv enum LoginChange { Unchanged, Logout, ExpireRegistration, Rotate }
+
+@derive(Copy, Eq, Hash, Show)
+priv enum ExchangeReply { Success, Denied, Unavailable, ExpiredRole, InvalidGrant, SlowDown }
+
+@derive(Copy, Eq, Hash, Show)
+priv enum LifecycleAction {
+    Prepare { second: i64, change: LoginChange }
+    Lookup(ExchangeReply)
+    Recover { login: bool }
+    Delay
+}
+
+@derive(Eq, Hash)
+priv struct LifecycleLogin {
+    access: str = "original"
+    expires: i64 = 600
+    registration: i64 = 1800
+    refresh: str = "first"
+}
+
+@derive(Eq, Hash)
+priv struct LifecycleState {
+    history: Vec<LifecycleAction> = []
+    now: i64 = 0
+    lookups: u64 = 0
+    login: Option<LifecycleLogin> = .Some(LifecycleLogin {})
+    sent: Vec<str> = []
+    // The synthetic role's session token identifies its expiration.
+    role_until: i64 = 0
+    error: str = ""
+    reply: ExchangeReply = .Success
+}
+
+@derive(Copy)
+priv struct LifecycleModel {}
+
+impl verify.Named<LifecycleAction> for LifecycleModel {
+    fn action_name(_m: Self, a: LifecycleAction) -> str { std.text.show(a) }
+}
+
+priv fn fresh_login() -> LifecycleLogin {
+    LifecycleLogin { access: "fresh", expires: 1800, registration: 3600, refresh: "fresh-refresh" }
+}
+
+// Model the two exchanges separately. A successful OIDC rotation survives
+// a subsequent portal failure and must be reused on the next lookup.
+priv fn expected_exchange(mut s: LifecycleState) -> str {
+    let .Some(login) = s.login else { return "login" }
+    let token = login.access.clone()
+    if s.now >= login.expires {
+        if s.now >= login.registration { return "login" }
+        s.sent.push("oidc-${login.refresh}")
+        if s.reply == .InvalidGrant { return "login" }
+        if s.reply == .SlowDown { return "throttled" }
+        token = "renewed"
+        s.login = .Some(LifecycleLogin {
+            access: token.clone(), expires: s.now + 600, registration: login.registration, refresh: "rotated",
+        })
+    }
+    s.sent.push("portal-$token")
+    match s.reply {
+        .Denied => "login",
+        .Unavailable | .ExpiredRole => "failed",
+        _ => "",
+    }
+}
+
+impl verify.Model<LifecycleState, LifecycleAction> for LifecycleModel {
+    fn init(_m: Self, mut out: Vec<LifecycleState>) { out.push(LifecycleState {}) }
+
+    fn actions(_m: Self, s: LifecycleState, mut out: Vec<LifecycleAction>) {
+        if s.lookups == 0 || (s.lookups == 2 && s.now == 901) {
+            out.push(.Lookup(.Success))
+        } else if s.lookups == 1 && s.now == 0 {
+            for second in [599i64, 600, 900] {
+                for change in [LoginChange.Unchanged, .Logout, .ExpireRegistration, .Rotate] {
+                    out.push(.Prepare { second, change })
+                }
+            }
+        } else if s.lookups == 1 {
+            out.push(.Lookup(.Success))
+            if s.now < 600 { return }
+            let .Some(login) = s.login else { return }
+            if login.expires <= s.now {
+                if login.registration <= s.now { return }
+                out.push(.Lookup(.InvalidGrant))
+                out.push(.Lookup(.SlowDown))
+            }
+            for reply in [ExchangeReply.Denied, .Unavailable, .ExpiredRole] { out.push(.Lookup(reply)) }
+        } else {
+            out.push(.Delay)
+            if s.lookups == 2 {
+                out.push(.Recover { login: true })
+                if s.login is .Some(login) && login.registration > 901 &&
+                    s.reply != .InvalidGrant && s.reply != .Denied {
+                    out.push(.Recover { login: false })
+                }
+            }
+        }
+    }
+
+    fn step(_m: Self, s: LifecycleState, a: LifecycleAction) -> Option<LifecycleState> {
+        let t = s.clone()
+        if a != .Delay { t.history.push(a) }
+        match a {
+            .Prepare { second, change } => {
+                t.now = second
+                t.login = match change {
+                    .Unchanged => s.login.clone(),
+                    .Logout => .None,
+                    .ExpireRegistration => .Some(LifecycleLogin { registration: 600 }),
+                    .Rotate => .Some(fresh_login()),
+                }
+            },
+            .Lookup(reply) => {
+                t.lookups += 1
+                t.reply = reply
+                if s.role_until == 0 || s.now >= s.role_until - 300 {
+                    let error = expected_exchange(mut t)
+                    if error.is_empty() {
+                        t.role_until = s.now + 900
+                        t.error = ""
+                    } else if s.now >= s.role_until {
+                        t.role_until = 0
+                        t.error = error
+                    }
+                }
+            },
+            .Recover { login } => {
+                t.now = 901
+                if login { t.login = .Some(fresh_login()) }
+            },
+            .Delay => (),
+        }
+        .Some(move t)
+    }
+
+    fn check(_m: Self, s: LifecycleState, mut broken: Vec<verify.FailureId>) {
+        if s.lookups == 2 && s.now <= 900 && s.error.is_empty() && s.role_until <= s.now {
+            broken.push(verify.FailureId.invariant("SSO lookup", .Custom("expired role returned")))
+        }
+        if s.lookups == 2 && s.now < 900 && !s.error.is_empty() {
+            broken.push(verify.FailureId.invariant("SSO lookup", .Custom("discarded valid role")))
+        }
+    }
+}
+
+// After a probe, assume the caller eventually retries with a usable login
+// (signing in again if necessary), and both AWS endpoints have recovered.
+impl verify.Temporal<LifecycleState, LifecycleAction, bool, bool> for LifecycleModel {
+    fn holds(_m: Self, recovered: bool, s: LifecycleState) -> bool {
+        if recovered { s.lookups == 3 && s.role_until > s.now && s.error.is_empty() }
+        else { s.lookups == 2 }
+    }
+    fn law(_m: Self, a: LifecycleAction) -> Option<bool> {
+        if a is .Recover { .. } { .Some(true) } else { .None }
+    }
+    fn properties(_m: Self, mut props: Vec<verify.Property<bool>>, mut fair: Vec<verify.Fairness<bool>>) {
+        props.push(.LeadsTo { trigger: false, response: true })
+        fair.push(.Weak { law: true })
+    }
+}
+
+priv struct LifecycleScript {
+    reply: ExchangeReply = .Success
+    sent: Vec<str> = []
+}
+
+priv shareable service LifecycleControl {
+    fn respond(reply: ExchangeReply)
+    fn requests() -> Vec<str>
+}
+
+priv fn lifecycle_script() -> Mutex<LifecycleScript> { Mutex.new(LifecycleScript {}) }
+priv fn drop_script(move script: Mutex<LifecycleScript>) { let _ = Mutex.into_inner(move script) }
+
+priv layer LifecycleAttempt: Attempt, LifecycleControl needs { std.sys.Clock } {
+    let script: Mutex<LifecycleScript> = lifecycle_script()
+    defer drop_script(move script)
+
+    fn respond(reply: ExchangeReply) { Mutex.with(script) { mut s => s.reply = reply } }
+    fn requests() -> Vec<str> { Mutex.with(script) { mut s => s.sent.clone() } }
+    fn execute(cfg: aws.Config, ep: aws.Endpoint, req: aws.Request, creds: aws.Credentials,
+        _deadline_ns: u64) -> AttemptOutcome {
+        assert cfg.bootstrap && creds.access_key.is_empty() && creds.session_token.is_empty()
+        if req.auth == .SsoOidc {
+            assert ep.host == "oidc.us-east-1.amazonaws.com"
+            let raw = std.text.from_utf8(req.body) ?? ""
+            assert raw.contains(r#""refreshToken":"first""#)
+            let reply = Mutex.with(script) { mut s =>
+                s.sent.push("oidc-first")
+                s.reply
+            }
+            let body = match reply {
+                .SlowDown => r#"{"error":"slow_down"}"#,
+                .InvalidGrant => r#"{"error":"invalid_grant"}"#,
+                _ => r#"{"accessToken":"renewed","refreshToken":"rotated","expiresIn":600}"#,
+            }
+            let status: u16 = if reply == .SlowDown || reply == .InvalidGrant { 400 } else { 200 }
+            return .Done { response: aws.Response { status, body: std.bytes.of_str(body) } }
+        }
+        assert req.auth == .SsoBearer && ep.host == "portal.sso.us-east-1.amazonaws.com"
+        assert aws.request_target(req) == "/federation/credentials?account_id=012345678901&role_name=Developer"
+        let token = aws.header_value(req.headers, "x-amz-sso_bearer_token") ?? ""
+        let reply = Mutex.with(script) { mut s =>
+            s.sent.push("portal-$token")
+            s.reply
+        }
+        if reply == .Denied { return .Done { response: aws.Response { status: 401 } } }
+        if reply == .Unavailable { return .Done { response: aws.Response { status: 503 } } }
+        let now = std.sys.Clock.wall().ns / 1_000_000_000
+        let expiry = if reply == .ExpiredRole { now } else { now + 900 }
+        let body = r#"{"roleCredentials":{"accessKeyId":"KEY","secretAccessKey":"secret","sessionToken":""#
+        body.push("$expiry\",\"expiration\":${expiry * 1000}}}")
+        .Done { response: aws.Response { status: 200, body: std.bytes.of_str(body) } }
+    }
+}
+
+priv fn write_lifecycle_login(login: LifecycleLogin) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+    writer.field_str("clientId", "id")
+    writer.field_str("clientSecret", "synthetic")
+    writer.field_str("accessToken", login.access)
+    writer.field_str("refreshToken", login.refresh)
+    writer.field_str("expiresAt", std.time.format_rfc3339(std.time.Timestamp { ns: login.expires * 1_000_000_000 }))
+    writer.field_str("registrationExpiresAt", std.time.format_rfc3339(std.time.Timestamp { ns: login.registration * 1_000_000_000 }))
+    writer.end_object()
+    std.sys.Fs.write(DEV_LOGIN, std.bytes.Bytes.into_vec(move std.json.Writer.finish_bytes(move writer)))?
+}
+
+priv fn observe_lifecycle_login() -> Option<LifecycleLogin> needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, aws.Error } {
+    if !std.sys.Fs.exists(DEV_LOGIN)? { return .None }
+    let doc = std.json.Value.parse(std.sys.Fs.read_text(DEV_LOGIN)?)?
+    .Some(LifecycleLogin {
+        access: login_field(doc, "accessToken")?,
+        refresh: login_field(doc, "refreshToken")?,
+        expires: std.time.parse_rfc3339(login_field(doc, "expiresAt")?)?.ns / 1_000_000_000,
+        registration: std.time.parse_rfc3339(login_field(doc, "registrationExpiresAt")?)?.ns / 1_000_000_000,
+    })
+}
+
+priv fn replay_lifecycle(actions: Vec<LifecycleAction>) -> LifecycleState
+    needs { std.sys.Fs, std.sys.Clock, TestClockCtrl, aws.CredentialProvider, LifecycleControl }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, aws.Error, std.Overflow } {
+    std.sys.Fs.make_dir_all("/test/.aws/sso/cache")?
+    std.sys.write_text("/test/.aws/config", "[default]\n${SSO_TEST_PROFILE}$SSO_TEST_SESSION")?
+    write_lifecycle_login(LifecycleLogin {})?
+    let state = LifecycleState { history: actions.clone() }
+    for action in actions {
+        match action {
+            .Prepare { second, change } => {
+                TestClockCtrl.set_wall_ns(second * 1_000_000_000)
+                match change {
+                    .Unchanged => (),
+                    .Logout => std.sys.Fs.remove(DEV_LOGIN)?,
+                    .ExpireRegistration => write_lifecycle_login(LifecycleLogin { registration: 600 })?,
+                    .Rotate => write_lifecycle_login(fresh_login())?,
+                }
+            },
+            .Lookup(reply) => {
+                LifecycleControl.respond(reply)
+                state.lookups += 1
+                state.reply = reply
+                match try aws.CredentialProvider.resolve() {
+                    .Ok(c) => {
+                        state.role_until = std.num.parse_i64(c.session_token)?
+                        state.error = ""
+                    },
+                    .Err(.Credentials { detail }) => {
+                        state.role_until = 0
+                        state.error = if detail.contains("aws sso login") { "login" }
+                            else if detail.contains("throttled") { "throttled" } else { "failed" }
+                    },
+                    .Err(err) => fail err,
+                }
+            },
+            .Recover { login } => {
+                TestClockCtrl.set_wall_ns(901_000_000_000)
+                if login { write_lifecycle_login(fresh_login())? }
+            },
+            .Delay => (),
+        }
+    }
+    state.now = std.sys.Clock.wall().ns / 1_000_000_000
+    state.sent = LifecycleControl.requests()
+    state.login = observe_lifecycle_login()?
+    state
+}
+
+// The effect-free Sut interface cannot install filesystem and network layers.
+// Record each distinct prefix in a fresh test scope and compare its observed
+// result, disk and wire state at every edge. Delay leaves the fixture untouched.
+priv struct LifecycleReplay {
+    actions: Vec<LifecycleAction> = []
+    observations: Map<Vec<LifecycleAction>, LifecycleState>
+}
+
+impl verify.Sut<LifecycleState, LifecycleAction> for LifecycleReplay {
+    fn reset(mut sut: Self) { sut.actions.clear() }
+    fn apply(mut sut: Self, action: LifecycleAction) fails { verify.Refused } {
+        if action != .Delay { sut.actions.push(action) }
+        if !sut.observations.contains(sut.actions) { fail verify.Refused {} }
+    }
+    fn observe(sut: Self) -> LifecycleState {
+        sut.observations.get(sut.actions) ?? LifecycleState { error: "missing observation" }
+    }
+}
+
+test "model: SSO role, login and registration expiration, refresh failures and recovery" {
+    let spec = verify.spec<LifecycleModel, LifecycleState, LifecycleAction>(LifecycleModel {})
+    let graph = spec.explore(.{ name: "SSO lifecycle", deadlock: true })
+    spec.liveness(graph, .{ name: "SSO recovery" })
+    let sut = LifecycleReplay { observations: Map.new() }
+    let env = env_map_of([("HOME", "/test"), ("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/credentials/test-id")])
+    let throttled = false
+    let fallback = false
+    let expired = false
+    let reused = false
+    for i in 0..graph.states_len() {
+        let s = graph.get_cloned(i) ?? continue
+        let observed = provide {
+            std.sys.MemFs, std.sys.Random.Fixed, TestWallClock(0), LifecycleAttempt,
+            CredentialEnv.Fixed(env), DefaultCredentials,
+        } {
+            replay_lifecycle(s.history)?
+        }
+        sut.observations.insert(s.history.clone(), move observed)
+        if s.now == 900 && s.error == "throttled" { throttled = true }
+        if s.now == 600 && s.role_until == 900 && s.reply == .InvalidGrant { fallback = true }
+        if s.now == 900 && s.error == "login" && s.login is .Some(login) && login.registration == 600 {
+            expired = true
+        }
+        if s.lookups == 3 && s.sent == ["portal-original", "oidc-first", "portal-renewed", "portal-renewed"] {
+            reused = true
+        }
+    }
+    assert throttled && fallback && expired && reused
+    // 28 probe outcomes and 44 complete histories, including both retry paths.
+    assert graph.states_len() == 130 && graph.generated_edges() == 201
+    assert sut.observations.len() == graph.states_len()
+    spec.conform(graph, mut sut, .{ name: "SSO provider" })
+}

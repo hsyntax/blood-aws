@@ -11,6 +11,16 @@ These instructions install **v0.3.0**. Review the
 [migration guide](client-api.md#upgrading-from-v020) if upgrading from
 v0.2.0.
 
+## Using this checkout
+
+The SSO provider is available in this checkout. The release commands below
+target v0.3.0. For an application using the new code, pin all packages to
+the same Git revision containing the changes. Include `Fs` in both
+`aws.runtime` and `aws.curl` grants (`Env,Clock,Fs,Random,Scheduler`).
+The native grant already includes `Fs`. Both live backends bring in
+`sso` and `ssooidc` through the runtime. Add them directly only when calling
+their generated clients. The application wiring stays the same.
+
 ## 1. Add the core and your service clients
 
 Start with the shared types and transport interface.

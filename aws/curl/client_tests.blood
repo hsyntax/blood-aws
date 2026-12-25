@@ -8,13 +8,42 @@ test "interim headers are discarded and duplicates in the final response stay or
     assert (try parse_headers("HTTP/1.1 200 OK\r\nbad\r\n")) is .Err(aws.Error.InvalidResponse { .. })
 }
 
-test "IMDS rejects invalid tokens, role paths and TTL before any I/O" {
-    provide { Raw, std.sys.Clock.Fixed, Metadata } {
-        assert (try aws.runtime.MetadataTransport.put_token(0)) is .Err(aws.Error.Credentials { .. })
-        assert (try aws.runtime.MetadataTransport.get_metadata("/v2/credentials/task", "imds-token", 1024)) is .Err(aws.Error.Credentials { .. })
-        assert (try aws.runtime.MetadataTransport.get_metadata("/v2/credentials/../task", "", 1024)) is .Err(aws.Error.Credentials { .. })
-        assert (try aws.runtime.MetadataTransport.get_metadata("/latest/user-data", "test", 1024)) is .Err(aws.Error.Credentials { .. })
-        assert (try aws.runtime.MetadataTransport.get_metadata(aws.runtime.IMDS_SECURITY_CREDENTIALS_PREFIX, "bad\nvalue", 1024)) is .Err(aws.Error.Credentials { .. })
+test "curl only enables SigV4 for requests requiring signing" {
+    let cfg = aws.Config { r#region: "us-west-2" }
+    for (name, auth) in [("sso", aws.RequestAuth.SsoBearer), ("ssooidc", .SsoOidc), ("sts", .StsWebIdentity), ("sts", .SigV4)] {
+        let endpoint = aws.resolve_endpoint(cfg, name)?
+        let req = aws.Request { service_name: name.clone(), method: "POST", auth }
+        let (_, scope) = target_and_scope(cfg, endpoint, req)?
+        if auth == .SigV4 { assert scope == "aws:amz:us-west-2:sts" }
+        else { assert scope.is_empty() }
+    }
+}
+
+test "curl rejects metadata endpoint, path, token and TTL overrides before I/O" {
+    let cfg = aws.Config { r#region: "" }
+    let endpoint = aws.Endpoint {
+        scheme: .Http, host: "169.254.169.254", port: 80,
+        origin: aws.runtime.IMDS_BASE_URL, host_header: "169.254.169.254", loopback: false,
+    }
+    let req = aws.Request {
+        service_name: "metadata", auth: .Metadata, destination: .ImdsToken { ttl_seconds: 60 },
+        method: "PUT", path: aws.runtime.IMDS_TOKEN_PATH,
+        headers: [aws.Header { name: "x-aws-ec2-metadata-token-ttl-seconds", value: "60" }],
+        max_response_bytes: aws.runtime.IMDS_MAX_TOKEN_BYTES,
+    }
+    let (target, scope) = target_and_scope(cfg, endpoint, req)?
+    assert target == "/latest/api/token" && scope.is_empty()
+    let other = aws.parse_endpoint("http://127.0.0.1")?
+    assert (try target_and_scope(cfg, other, req)).is_err()
+    for field in ["path", "ttl", "header", "query"] {
+        let changed = req.clone()
+        match field {
+            "path" => changed.path = "/latest/user-data",
+            "ttl" => changed.destination = .ImdsToken { ttl_seconds: 0 },
+            "header" => changed.headers.push(aws.Header { name: "x-aws-ec2-metadata-token", value: "unexpected" }),
+            _ => changed.query.push(aws.Header { name: "dummy", value: "test" }),
+        }
+        assert (try target_and_scope(cfg, endpoint, changed)).is_err()
     }
 }
 

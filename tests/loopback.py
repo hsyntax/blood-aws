@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import statistics
 import subprocess
+import tempfile
 import threading
 from urllib.parse import parse_qs, quote
 
@@ -240,6 +241,32 @@ def run(backend, iterations, roles=False, conditional_copy=False):
         print(f"{backend} passed all {server.calls} {mode} exchanges on one connection")
 
 
+def check_sso_login_errors(backend):
+    # Exercise the ordinary backend bundle without access to the developer's
+    # AWS files, environment credentials, CLI or instance metadata.
+    with tempfile.TemporaryDirectory() as home:
+        root = Path(home) / ".aws"
+        cache = root / "sso" / "cache"
+        cache.mkdir(parents=True)
+        (root / "config").write_text(
+            "[profile dev]\nsso_session = example\nsso_account_id = 123456789012\nsso_role_name = Developer\n"
+            "[sso-session example]\nsso_region = us-east-1\nsso_start_url = https://example.awsapps.com/start\n"
+        )
+        env = dict(HOME=home, PATH=home, AWS_PROFILE="dev", AWS_REGION="us-west-2", AWS_EC2_METADATA_DISABLED="true")
+        if "LD_LIBRARY_PATH" in os.environ:
+            env["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
+        for expired in (False, True):
+            if expired:
+                key = hashlib.sha1(b"example", usedforsecurity=False).hexdigest()
+                (cache / f"{key}.json").write_text(json.dumps(
+                    dict(accessToken="synthetic-redact", expiresAt="2020-01-01T00:00:00Z")
+                ))
+            result = subprocess.run([ROOT / "target" / backend], env=env, capture_output=True, text=True, timeout=10)
+            assert result.returncode != 0 and "aws sso login" in result.stderr
+            assert "synthetic-redact" not in result.stdout + result.stderr
+        print(f"{backend} rejected missing and expired SSO logins")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--conditional-copy", action="store_true",
@@ -251,6 +278,7 @@ def main():
         parser.error("expected nonnegative call count and positive rounds")
     samples = {"curl": [], "native": []}
     for backend in samples:
+        check_sso_login_errors(backend)
         run(backend, 0)
         run(backend, 0, roles=True)
         if args.conditional_copy:

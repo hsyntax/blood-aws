@@ -23,8 +23,7 @@ Linux x86-64 release archive against a pinned SHA-256 digest before extraction.
 | `make loopback` | Check mock behavior and verify live transport signatures, bytes, retries, redirects, limits and socket reuse on loopback |
 | `make interop` | Regenerate the [AWS SDK for Go v2 fixtures](../aws/interop) in a temporary directory and compare byte-for-byte |
 | `make install-test` | Install the checkout by Git revision and exercise the new consumer APIs |
-| `make install-release-test` | Install the release tag matching the SDK package version in fresh consumers |
-| `make install-v0.2.0-test` | Install the published v0.2.0 tag from GitHub in fresh consumers |
+| `make install-release-test` | Install the current release tag from GitHub in fresh consumers |
 | `make bench` | Alternate five rounds of 500 signed, sequential ListFunctions calls per backend after ten warmups per round |
 | `make verify` | Run the offline suites with ordinary test defaults, plus generation, lint, fixture, loopback and install checks |
 
@@ -36,6 +35,13 @@ The [loopback peer](../tests/loopback.py) checks ingress reads and changes,
 text secret creation, retrieval and deletion, a binary KMS request and an
 SES v1 submission. A simulated SES 503 must result in a single send. All
 keys, messages, recipients and credentials are synthetic.
+
+The harness runs each live backend with a synthetic SSO profile in a temporary
+home directory and no AWS CLI in its search path. It checks that missing and
+expired logins produce actionable errors without exposing tokens. The
+[credential integration tests](../aws/runtime/bootstrap_tests.blood) use a
+scripted HTTP attempt to check successful login reuse, OIDC renewal and Lambda
+signing across distinct application and SSO regions.
 
 The peer also exercises both STS providers
 on each backend. It verifies the source signature, checks that web identity
@@ -75,7 +81,7 @@ Linux. They run the mock executable, check that only curl links libcurl and
 inspect each lockfile for unwanted backends and test dependencies. The
 checkout test uses a temporary Git repository with a local file URL.
 Its consumers build locally because a remote Boiler worker cannot fetch that
-repository. The tag tests can build remotely. The checkout test runs
+repository. The release test can build remotely. The checkout test runs
 [two external consumer tests](../tests/consumer_tests.blood) against
 the mock backend. They check the DynamoDB clock sample and the EC2 primary
 interface deletion flag without launching instances or contacting AWS.
@@ -85,8 +91,7 @@ without installing a network backend.
 
 The release test runs the same consumer checks as the checkout against
 the public tag matching the SDK version. CI runs it on release tag pushes.
-The separate v0.2.0 test covers the API available in that release and runs
-on every verification build. Run both tag tests separately from `make verify`.
+To run it locally, check out the release tag and run `make install-release-test`.
 
 ## Property tests
 
@@ -157,17 +162,18 @@ The models use synthetic data and require no AWS access.
 
 The [Blood model verification job](../.github/workflows/models.yml) runs
 `make check-generated`, `make parity`, `make models`, `make test`, `make check`,
-`make loopback` and both installation targets on pull requests, merge groups and pushes to
+`make loopback` and `make install-test` on pull requests, merge groups and pushes to
 main. It uses an isolated GitHub-hosted Linux runner,
 a checksum-pinned compiler and read-only repository permissions. It receives
 no AWS credentials. Run `make models` as usual with Blood Boiler.
-To require a remote worker for this check, use `BLOOD_REMOTE=always make models`.
+To require a remote worker for this check, use `BOILER_REMOTE=always make models`.
 
 ### Generator and control plane
 
 | Model | Scope and checks |
 | --- | --- |
 | [Smithy projections](../codegen/projection_model_tests.blood) | 432 CreateSecret and 648 GenerateMac variants combine member order, extra fields, authentication, operation selection, sensitivity, bounds and token or enum changes. Four variants per operation must emit identical code. All others must fail generation. |
+| [Identity Center projections](../codegen/sso_projection_model_tests.blood) | Exercise 432 variants each for GetRoleCredentials and CreateToken. Four preserve identical output. Reject changes to required inputs, authentication, routes, sensitive bindings and expiration types. |
 | [Secret creation](../aws/secretsmanager/create_model_tests.blood) | Cross name and Unicode value length boundaries with token lengths and entropy availability. Check 172 preflight refusals without dispatch and 80 responses with matching or mismatched names and versions. |
 | [Concurrent first use](../aws/secretsmanager/first_use_model_tests.blood) | Replay 180 histories of two callers over 2–5 logical calls. Successful callers must agree on the stored secret and version. Include conflicting creates, stale reads, denials and lost replies before or after commit. |
 | [Ingress reads](../aws/ec2/ingress_model_tests.blood) | Cross 65 ordered subsets of four source families with 21 protocol and port cases. Damage the first source in six ways per nonempty ordering. Verify that valid siblings cannot hide a malformed source. |
@@ -187,12 +193,16 @@ fragments in service errors. The KMS cases check wire decoding only.
 | Model | Scope and checks |
 | --- | --- |
 | [Disposable S3 cleanup](../examples/mock/disposable_tests.blood) | Replay eleven histories through the real cleanup probe. Refuse foreign, versioned and unpinned objects, check conditional deletion and require confirmation after success. |
-| [Credential selection](../aws/runtime/credentials_selection_model_tests.blood) | Two lookups in each of 182 traces across 130 combinations of environment credentials, ECS settings and IMDS availability. Check the web identity metadata guard, temporary tokens, provider precedence, failures, recovery and cache hits. |
-| [STS, ECS and IMDSv2 cache](../aws/runtime/credentials_model_tests.blood) | Two callers and two refresh generations. Compare the real cache and wait flags with the model across refresh, expiry, failure, cancellation and delayed wakeups. Progress assumes source calls finish and signalled waiters run. |
+| [Credential selection](../aws/runtime/credentials_selection_model_tests.blood) | Two lookups in each of 4,602 histories across 1,950 combinations of environment credentials, profile, config path, ECS settings and IMDS availability. Check precedence, login failures, recovery and cache hits. A selected SSO profile must never fall through to metadata. |
+| [STS, SSO, ECS and IMDSv2 cache](../aws/runtime/credentials_model_tests.blood) | Two callers and two refresh generations. Compare the real cache and wait flags with the model across role changes, refresh, expiry, failure, cancellation and delayed wakeups. Progress assumes source calls finish and signalled waiters run. |
+| [SSO lifecycle](../aws/runtime/sso_lifecycle_model_tests.blood) | Compare the provider, generated calls and token file against 130 states and 201 transitions. Probe before refresh, at refresh and at hard expiry. Recovery assumes another lookup with a usable login and working endpoints. |
+| [SSO renewal](../aws/runtime/sso_renewal_model_tests.blood) | Replay 72 schedules with two file handles, a controlled clock and an in-memory filesystem. Vary the first writer's outcome, lock release, timing and CLI changes before publication. Check bounded waiting, reuse, lock release and stale write rejection. |
+| [OIDC errors](../aws/runtime/sso_errors_model_tests.blood) | Check 70 combinations of error and wire location through both the generated client and credential provider. Distinguish throttling from login failures, redact reflected input and preserve the token file. |
+| [Credential dispatch](../aws/runtime/credential_isolation_model_tests.blood) | Cross nine operations, five destinations, two transport scopes and request mutations. Of 960 cases, two require signing, ten skip it and 948 must fail before lookup or dispatch. |
 | [STS XML credential scope](../aws/sts/xml_model_tests.blood) | For each role operation, explore all 64 three-element sequences of direct tokens, foreign namespace tokens, nested extensions and empty elements that rebind a prefix. Accept exactly one direct token in the root namespace. |
 | [Web identity rotation](../aws/roles/rotation_model_tests.blood) | Twelve histories at cache hit, refresh and expiration. Exercise rotated and missing files, STS denial, an expired response and recovery with a fresh token. |
 | [Request lifecycle](../aws/runtime/retry_model_tests.blood) | One to three attempts. Replay terminal histories through the retry loop with a scripted clock, rotating credentials, cancellation and transport faults. Check the shared deadline, backoff and dispatch counts. |
-| [Replay safety](../aws/runtime/idempotency_model_tests.blood) | Explore up to three attempts per operation, including all three invocation modes. Check lost replies, 503s, denials, send counts and identical retry bytes. Both role exchanges send at most once. Web identity must skip AWS credential lookup. RunInstances varies omitted, false and true DeleteOnTermination, checks primary DeviceIndex and only replays with a token. |
+| [Replay safety](../aws/runtime/idempotency_model_tests.blood) | Explore up to three attempts per operation, including all three invocation modes. Check lost replies, 503s, denials, send counts and identical retry bytes. The STS and Identity Center credential exchanges send at most once. Web identity, SSO and OIDC must skip AWS credential lookup. RunInstances varies omitted, false and true DeleteOnTermination, checks primary DeviceIndex and only replays with a token. |
 | [DynamoDB clock](../aws/runtime/clock_model_tests.blood) | Replay every pair of probes through the runtime. Accept 60 seconds and reject one nanosecond over, including both attempts and backoff. Missing or invalid dates, service errors and transport failures must never return a previous sample. |
 | [DynamoDB transactions](../aws/dynamodb/transaction_model_tests.blood) | Explore up to seven attempts with generated and supplied tokens. Check cancellation reason order, retry limits and ambiguous outcomes. |
 | [Batch processing](../aws/dynamodb/batch_model_tests.blood) | Explore partial reads and writes over three attempts, checking that retries include only outstanding work. |

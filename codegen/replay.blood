@@ -13,6 +13,7 @@ priv fn replay_policy(id: str) -> ReplayRule fails { Invalid } {
         "com.amazonaws.ec2#UpdateSecurityGroupRuleDescriptionsIngress" | "com.amazonaws.ses#SendEmail" |
         "com.amazonaws.secretsmanager#CreateSecret" | "com.amazonaws.secretsmanager#DeleteSecret" |
         "com.amazonaws.kms#GenerateMac" => .Never,
+        "com.amazonaws.sso#GetRoleCredentials" | "com.amazonaws.ssooidc#CreateToken" => .Never,
         "com.amazonaws.ec2#RunInstances" => .WithClientToken,
         "com.amazonaws.lambda#Invoke" => .DryRunOnly,
         "com.amazonaws.lambda#GetAccountSettings" | "com.amazonaws.lambda#GetAlias" |

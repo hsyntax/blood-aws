@@ -141,6 +141,26 @@
       ]
     },
     {
+      "service": "sso",
+      "shape": "com.amazonaws.sso#SWBPortalService",
+      "version": "2019-06-10",
+      "protocol": "restJson1",
+      "sha256": "e6bf5b609650ff03d1dc8a2de0fb9f3f6141a0c90883683a13f2588db25b30e8",
+      "operations": [
+        "GetRoleCredentials"
+      ]
+    },
+    {
+      "service": "ssooidc",
+      "shape": "com.amazonaws.ssooidc#AWSSSOOIDCService",
+      "version": "2019-06-10",
+      "protocol": "restJson1",
+      "sha256": "52b7f6fcdbef58141a491edebcc83e296e0a2a6ba6ecb09b78ec8bd3d7efc1fc",
+      "operations": [
+        "CreateToken"
+      ]
+    },
+    {
       "service": "sts",
       "shape": "com.amazonaws.sts#AWSSecurityTokenServiceV20110615",
       "version": "2011-06-15",

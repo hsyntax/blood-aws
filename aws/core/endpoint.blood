@@ -295,6 +295,11 @@ pub fn default_endpoint(service_name: str, r#region: str) -> str fails { Error }
     if !is_valid_region(r#region) { fail Error.Config { detail: "invalid AWS region" } }
     match service_name {
         "lambda" => lambda_regional_origin(r#region, false, false)?,
+        "sso" | "ssooidc" => {
+            let (suffix, _) = regional_suffixes(r#region)?
+            let prefix = if service_name == "sso" { "portal.sso" } else { "oidc" }
+            "https://$prefix.${r#region}.$suffix"
+        },
         "ses" | "kms" | "secretsmanager" => {
             let prefix = if service_name == "ses" { "email" } else { service_name.clone() }
             let (suffix, _) = regional_suffixes(r#region)?
@@ -313,6 +318,7 @@ pub fn resolve_endpoint(cfg: Config, service_name: str) -> Endpoint fails { Erro
     }
     if !is_valid_region(cfg.r#region) { fail Error.Config { detail: "invalid AWS region" } }
     let custom = match service_name {
+        "sso" | "ssooidc" => "",
         "s3" => cfg.s3_endpoint.clone(),
         "dynamodb" => cfg.dynamodb_endpoint.clone(),
         "ec2" => cfg.ec2_endpoint.clone(),

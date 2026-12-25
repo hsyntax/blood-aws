@@ -4,7 +4,7 @@ Package {
     deps: [
         Dep { name: "sample" }
         Dep { name: "aws" }
-        Dep { name: "aws.runtime", caps: [.Env, .Clock, .Random, .Scheduler] }
+        Dep { name: "aws.runtime", caps: [.Env, .Clock, .Fs, .Random, .Scheduler] }
         Dep { name: "aws.native", caps: [.Env, .Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]

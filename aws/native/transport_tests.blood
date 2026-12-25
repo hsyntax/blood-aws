@@ -1011,3 +1011,36 @@ test "property: Live streaming respects max_response_bytes across arbitrary chun
         }
     }
 }
+
+test "native Identity Center calls use the regional endpoints and never add SigV4 headers" {
+    let stub = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Any, 200, "{}"))
+        .with_route(http.StubRoute.text(.Post, .Any, 200, "{}"))
+    let cfg = aws.Config { r#region: "us-east-1" }
+    let payload = r#"{"grantType":"refresh_token","clientId":"test","clientSecret":"test","refreshToken":"synthetic"}"#
+    provide {
+        std.sys.Clock.Fixed, std.sys.Random.Fixed, http.Client.Stub(move stub),
+        Signed, aws.runtime.NoCredentials, aws.runtime.Live(cfg),
+    } {
+        let _ = aws.Transport.send(aws.Request {
+            service_name: "ssooidc", auth: .SsoOidc, method: "POST", path: "/token",
+            body: std.bytes.of_str(payload), max_response_bytes: 65_536,
+            headers: [aws.Header { name: "content-type", value: "application/json" }],
+        })?
+        let _ = aws.Transport.send(aws.Request {
+            service_name: "sso", auth: .SsoBearer, method: "GET", path: "/federation/credentials",
+            query: [aws.Header { name: "account_id", value: "123456789012" }, aws.Header { name: "role_name", value: "A+B" }],
+            headers: [aws.Header { name: "x-amz-sso_bearer_token", value: "synthetic" }],
+            max_response_bytes: 65_536,
+        })?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2
+        assert sent[0].url == "https://oidc.us-east-1.amazonaws.com/token"
+        assert sent[0].body is .Bytes { data } && data == std.bytes.of_str(payload)
+        assert sent[1].url == "https://portal.sso.us-east-1.amazonaws.com/federation/credentials?account_id=123456789012&role_name=A%2BB"
+        assert sent[1].headers.get("x-amz-sso_bearer_token") == .Some("synthetic")
+        for req in sent {
+            assert !req.headers.contains("authorization") && !req.headers.contains("x-amz-security-token")
+        }
+    }
+}

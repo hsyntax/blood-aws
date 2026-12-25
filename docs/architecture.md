@@ -25,7 +25,12 @@ flowchart TD
     T --> Mock["aws.mock.Backend<br/>script and recorder"]
     T --> Runtime["aws.runtime<br/>endpoints, deadline, retry policy"]
     Runtime -->|SigV4| Credentials["aws.CredentialProvider"]
-    Credentials --> Default["Environment, ECS or IMDSv2"]
+    Credentials --> Default["Environment, SSO, ECS or IMDSv2"]
+    Default --> SSO["Generated SSO and OIDC clients"]
+    Default --> Metadata["ECS and IMDSv2 clients"]
+    SSO --> Bootstrap["Live with NoCredentials"]
+    Metadata --> Bootstrap
+    Bootstrap --> Attempt
     Credentials --> Cache["aws.runtime.CachedCredentials"]
     Cache --> Roles["aws.roles<br/>AssumeRole or web identity"]
     Roles --> STS["sts.Live on the base transport"]
@@ -48,9 +53,18 @@ links system libc on Linux.
 The optional [role sources](credentials.md#refreshing-sts-roles) share the
 runtime cache with the same refresh rules as ECS and EC2. Each layer owns a
 separate session. The base transport signs AssumeRole using its own provider.
-Only the validated AssumeRoleWithWebIdentity form can bypass SigV4. It uses
-the same endpoint, deadline, connection pool and redirect restrictions.
-The default runtime has no dependency on the STS client or token file reader.
+The validated AssumeRoleWithWebIdentity form can use a bootstrap binding
+without source credentials. The [role example](../examples/roles/main.blood)
+shows both flows.
+
+The default provider binds `Live` with `NoCredentials` for credential exchanges.
+Both bindings share the same `Attempt` backend. The bootstrap binding rejects
+SigV4, and the application binding rejects metadata. Generated SSO and OIDC
+clients use their regional HTTPS endpoints and authenticate with the cached
+login. The two metadata clients use typed destinations, fixed link-local
+addresses, a three-second timeout and no regional routing. The native backend
+enables HTTP and literal IP lookup only within the restricted metadata call.
+See [credential selection and refresh](credentials.md).
 
 ## Code generation
 

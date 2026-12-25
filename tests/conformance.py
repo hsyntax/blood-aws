@@ -24,6 +24,8 @@ FIXTURES = {
     "kms": ["KMS_KEY_ARN"], "ses": ["SES_SOURCE"],
 }
 SCENARIOS = set(FIXTURES) | {"lambda"}
+# Never send the test operator's login or OIDC registration to a live fixture.
+SYNTHETIC = {"com.amazonaws.sso#GetRoleCredentials", "com.amazonaws.ssooidc#CreateToken"}
 WRITES = {"storage", "storage-extended", "secretsmanager", "ses", "instances", "ingress"}
 
 
@@ -62,6 +64,10 @@ def registry():
     for shape, row in rows.items():
         service, op = shape.split("#")
         service = service.split(".")[-1]
+        if shape in SYNTHETIC:
+            if row != ["synthetic"]:
+                raise Failed(f"credential exchange requires a synthetic fixture for {shape}")
+            continue
         scenario = scenario_for(service, op)
         method = re.sub(r"(?<!^)(?=[A-Z])", "_", op).lower()
         source = "\n".join(sources[name] for name in groups.get(scenario, ["control_probes"]))
@@ -78,7 +84,7 @@ def registry():
             raise Failed(f"invalid scenario or fixtures for {shape}")
         if f"{service}.Client.{method}(" not in source:
             raise Failed(f"missing Blood call for {shape}")
-    if {row[0] for row in rows.values()} != SCENARIOS:
+    if {row[0] for row in rows.values()} != SCENARIOS | {"synthetic"}:
         raise Failed("unregistered scenario")
     return rows
 
@@ -611,7 +617,7 @@ def main(argv):
     args = configure(argv)
     rows = registry()
     if not args.live:
-        print(f"Registered {len(rows)} operations in {len(SCENARIOS)} live scenarios. No AWS calls.")
+        print(f"Registered {len(rows) - len(SYNTHETIC)} live operations and {len(SYNTHETIC)} synthetic credential exchanges. No AWS calls.")
         return 0
     backend = "experimental-native" if args.experimental_native else "curl"
     (ROOT / "target").mkdir(exist_ok=True)

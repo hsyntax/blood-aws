@@ -1,0 +1,188 @@
+/// IAM Identity Center credentials from an existing AWS CLI login. A new
+/// session is read from disk on every role refresh, including after re-login.
+namespace aws.runtime
+
+priv const SSO_LOGIN_LIMIT: u64 = 65_536
+
+priv fn login_error() -> aws.Error {
+    aws.Error.Credentials { detail: "missing, invalid or expired AWS SSO session, run aws sso login for the selected profile" }
+}
+
+priv fn login_time(raw: str) -> std.time.Timestamp fails { aws.Error } {
+    // Some versions of the AWS CLI spell the UTC suffix as UTC instead of Z.
+    if raw.ends_with("UTC") {
+        return std.time.parse_rfc3339("${raw[0..(raw.len() - 3)]}Z") ?? fail login_error()
+    }
+    std.time.parse_rfc3339(raw) ?? fail login_error()
+}
+
+priv fn read_login(profile: SsoProfile) -> std.json.Value needs { std.sys.Fs } fails { aws.Error } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(profile.cache_path, SSO_LOGIN_LIMIT) ?? fail login_error()
+    defer bytes.zeroize()
+    let doc = std.json.Value.parse_bytes(bytes.view_of()) ?? fail login_error()
+    let .Object { keys, .. } = doc else { fail login_error() }
+    let seen = Set.new<str>()
+    for i in 0..keys.len() {
+        if !seen.insert(keys.get(i).clone()) { fail login_error() }
+    }
+    // Reject tokens for a different portal if a session name has been reused.
+    if doc.get_view("startUrl") is .Some(url) && (url.as_str() ?? "") != profile.start_url { fail login_error() }
+    if doc.get_view("region") is .Some(r) && (r.as_str() ?? "") != profile.sso_region { fail login_error() }
+    doc
+}
+
+priv fn login_field(doc: std.json.Value, key: str) -> str fails { aws.Error } {
+    let node = doc.get_view(key) ?? fail login_error()
+    let value = node.as_str() ?? fail login_error()
+    if value.trim().is_empty() || !is_valid_secret_header_value(value) { fail login_error() }
+    value
+}
+
+// Preserve CLI registration details and unknown fields, including the old
+// refresh token when the service omits a replacement.
+priv fn updated_login(doc: std.json.Value, renewed: ssooidc.CreateTokenOutput, expiration: std.time.Timestamp)
+    -> str fails { aws.Error } {
+    let .Object { keys, values } = doc else { fail login_error() }
+    let updated = std.json.object()
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if key == "accessToken" || key == "expiresAt" { continue }
+        if key == "refreshToken" && renewed.refresh_token.is_some() { continue }
+        updated.push(key, values.get(i))
+    }
+    updated.push("accessToken", .Str { value: renewed.access_token.clone() })
+    updated.push("expiresAt", .Str { value: std.time.format_rfc3339(expiration) })
+    if renewed.refresh_token is .Some(token) {
+        if token.trim().is_empty() || !is_valid_secret_header_value(token) { fail login_error() }
+        updated.push("refreshToken", .Str { value: token.clone() })
+    }
+    std.json.encode(updated.finish())
+}
+
+priv fn save_login(profile: SsoProfile, previous: std.json.Value, text: str)
+    needs { std.sys.Fs } fails { aws.Error } {
+    let invalid = aws.Error.Credentials { detail: "cannot save the renewed AWS SSO session" }
+    if text.len() > SSO_LOGIN_LIMIT { fail invalid }
+    let file = std.sys.AtomicFile.create(profile.cache_path, 0o600) ?? fail invalid
+    if (try file.write_all(text)) is .Err(_) {
+        std.sys.AtomicFile.abort(move file)
+        fail invalid
+    }
+    // The CLI does not share our lock. Do not overwrite a detected logout or
+    // a new login that occurred while the OIDC exchange was in flight.
+    let current = try read_login(profile)
+    if !(current is .Ok(value) && value == previous) {
+        std.sys.AtomicFile.abort(move file)
+        fail aws.Error.Credentials { detail: "AWS SSO login changed during renewal, retry the request" }
+    }
+    std.sys.AtomicFile.commit(move file) ?? fail invalid
+}
+
+// Only a rejected grant or registration calls for another interactive login.
+// SlowDown is also an HTTP 400. Never expose a remote message or unknown code.
+priv fn renewal_error(err: aws.Error) -> aws.Error {
+    let throttled = aws.Error.Credentials { detail: "AWS SSO token renewal throttled, retry later" }
+    if err is .Service { status: 429, .. } { return throttled }
+    match ssooidc.CreateTokenError.classify(err) {
+        .Some(.SlowDownException) => throttled,
+        .Some(.InvalidGrantException) | .Some(.ExpiredTokenException) | .Some(.InvalidClientException) => login_error(),
+        _ => aws.Error.Credentials { detail: "AWS SSO token renewal failed" },
+    }
+}
+
+// A second build may see the same expired token. Only wait on contention,
+// and cap both elapsed time and polls (including with a frozen test clock).
+priv fn lock_login(lock: std.os.Fd) -> bool needs { std.sys.Fs, std.sys.Clock } fails { aws.Error } {
+    let deadline = std.sys.Clock.now().saturating_add(1_000_000_000)
+    for poll in 0..=20 {
+        if std.tasks.scope_cancelled() {
+            fail aws.Error.Credentials { detail: "AWS SSO token renewal cancelled" }
+        }
+        let acquired = try {
+            std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+            true
+        } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => false,
+            std.sys.IoError { .. } => fail aws.Error.Credentials { detail: "cannot lock AWS SSO cache for renewal" },
+        }
+        if acquired { return true }
+        let left = deadline.saturating_sub(std.sys.Clock.now())
+        if poll == 20 || left == 0 { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(left, 50_000_000).to_i64() })
+    }
+    false
+}
+
+priv fn refresh_login(profile: SsoProfile) -> str
+    needs { std.sys.Fs, std.sys.Clock, ssooidc.Client } fails { aws.Error } {
+    // A stable sibling lock coordinates SDK instances even across atomic renames.
+    let busy = aws.Error.Credentials { detail: "cannot lock AWS SSO cache for renewal, retry the request" }
+    let lock = std.sys.Fs.open("${profile.cache_path}.lock", .ReadWriteCreateNoFollow) ?? fail busy
+    defer { std.sys.Fs.close(move lock) ?? () }
+    let acquired = lock_login(lock)?
+    // A peer may have published its token just before the wait ran out.
+    let doc = read_login(profile)?
+    let now = std.sys.Clock.wall()
+    if login_time(login_field(doc, "expiresAt")?)?.ns > now.ns { return login_field(doc, "accessToken")? }
+    if !acquired { fail busy }
+    if login_time(login_field(doc, "registrationExpiresAt")?)?.ns <= now.ns { fail login_error() }
+    let input = ssooidc.CreateTokenInput {
+        client_id: login_field(doc, "clientId")?,
+        client_secret: login_field(doc, "clientSecret")?,
+        refresh_token: login_field(doc, "refreshToken")?,
+        grant_type: "refresh_token",
+    }
+    defer {
+        std.text.zeroize(mut input.client_secret)
+        std.text.zeroize(mut input.refresh_token)
+    }
+    let renewed = ssooidc.Client.create_token(input) catch {
+        err => fail renewal_error(err),
+    }
+    if renewed.expires_in == 0 || renewed.expires_in > std.i64.MAX.to_u64() / 1_000_000_000 ||
+        renewed.access_token.trim().is_empty() || !is_valid_secret_header_value(renewed.access_token) {
+        fail login_error()
+    }
+    let expiration = std.time.add(now, std.time.seconds(renewed.expires_in.to_i64())) ?? fail login_error()
+    if expiration.ns <= std.sys.Clock.wall().ns { fail login_error() }
+    let text = updated_login(doc, renewed, expiration)?
+    defer std.text.zeroize(mut text)
+    save_login(profile, doc, text)?
+    move renewed.access_token
+}
+
+priv fn access_token(profile: SsoProfile) -> str needs { std.sys.Fs, std.sys.Clock, ssooidc.Client } fails { aws.Error } {
+    let doc = read_login(profile)?
+    let expires = login_time(login_field(doc, "expiresAt")?)?
+    if expires.ns > std.sys.Clock.wall().ns { return login_field(doc, "accessToken")? }
+    refresh_login(profile)?
+}
+
+priv layer SsoSource(profile: SsoProfile): CredentialSource
+    needs { sso.Client, ssooidc.Client, std.sys.Fs, std.sys.Clock } {
+    fn load() -> ExpiringCredentials fails { aws.Error } {
+        let input = sso.GetRoleCredentialsInput {
+            account_id: profile.account_id.clone(), role_name: profile.role_name.clone(),
+            access_token: access_token(profile)?,
+        }
+        defer std.text.zeroize(mut input.access_token)
+        let result = sso.Client.get_role_credentials(input) catch {
+            aws.Error.Service { status: 401, .. } => fail login_error(),
+            _ => fail aws.Error.Credentials { detail: "AWS SSO role credential exchange failed" },
+        }
+        let role = move result.role_credentials
+        if role.expiration > std.i64.MAX.to_u64() / 1_000_000 || role.session_token.trim().is_empty() {
+            fail aws.Error.Credentials { detail: "invalid AWS SSO role credentials" }
+        }
+        let expiration = std.time.Timestamp { ns: role.expiration.to_i64() * 1_000_000 }
+        if expiration.ns <= std.sys.Clock.wall().ns {
+            fail aws.Error.Credentials { detail: "AWS SSO returned expired role credentials" }
+        }
+        let creds = validate_credentials(move aws.Credentials {
+            access_key: move role.access_key_id,
+            secret_key: move role.secret_access_key,
+            session_token: move role.session_token,
+        })?
+        ExpiringCredentials { creds, expiration }
+    }
+}

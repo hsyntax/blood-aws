@@ -1,50 +1,85 @@
 namespace aws.native
 
-test "HttpMetadata pins requests to 169.254.169.254 and rejects disallowed paths" {
-    let stub_cfg: http.ClientStubConfig = http.ClientStubConfig.empty()
+priv const ROLE_JSON: str = r#"{"Code":"Success","AccessKeyId":"ROLE","SecretAccessKey":"secret","Token":"session","Expiration":"2030-01-01T00:00:00Z"}"#
+
+test "native IMDSv2 sends the token only to pinned IAM paths through the shared attempt" {
+    let stub = http.ClientStubConfig.empty()
         .with_route(http.StubRoute.text(
             http.Method.Put,
             http.StubMatch.Url { url: "http://169.254.169.254/latest/api/token" },
-            200u16,
-            "AQAA-stub-imds-v2-token",
+            200, "example-token",
         ))
         .with_route(http.StubRoute.text(
             http.Method.Get,
             http.StubMatch.Url { url: "http://169.254.169.254/latest/meta-data/iam/security-credentials/" },
-            200u16,
-            "example-instance-role\n",
+            200, "example+role\n",
         ))
         .with_route(http.StubRoute.text(
             http.Method.Get,
-            http.StubMatch.Url { url: "http://169.254.169.254/latest/meta-data/iam/security-credentials/example-instance-role" },
-            200u16,
-            "{}",
+            http.StubMatch.Url { url: "http://169.254.169.254/latest/meta-data/iam/security-credentials/example+role" },
+            200, ROLE_JSON,
         ))
-
     provide {
-        http.Client.Stub(move stub_cfg),
-        HttpMetadata,
+        std.sys.Clock.Fixed, std.sys.Random.Fixed, std.sys.MemFs, http.Client.Stub(move stub), Signed,
+        aws.runtime.CredentialEnv.Empty, aws.runtime.DefaultCredentials,
     } {
-        let token = aws.runtime.MetadataTransport.put_token(60)?
-        assert aws.runtime.MetadataTransport.get_metadata("/latest/meta-data/iam/security-credentials/", token, 4096)? == "example-instance-role\n"
-        // Disallowed IMDS paths (traversal / non-IAM paths) must fail closed before HTTP send.
-        let bad_path_res = try aws.runtime.MetadataTransport.get_metadata("/latest/user-data", "AQAA-stub-imds-v2-token", 4096)
-        assert bad_path_res is .Err(aws.Error.Credentials { .. })
-
-        let trav_res = try aws.runtime.MetadataTransport.get_metadata("/latest/meta-data/iam/security-credentials/../hostname", "AQAA-stub-imds-v2-token", 4096)
-        assert trav_res is .Err(aws.Error.Credentials { .. })
+        assert aws.CredentialProvider.resolve()?.session_token == "session"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 3
+        assert sent[0].headers.get("x-aws-ec2-metadata-token-ttl-seconds") == .Some("21600")
+        assert !sent[0].headers.contains("x-aws-ec2-metadata-token")
+        assert sent[1].headers.get("x-aws-ec2-metadata-token") == .Some("example-token")
+        assert sent[2].headers.get("x-aws-ec2-metadata-token") == .Some("example-token")
+        assert sent[0].max_response_bytes == aws.runtime.IMDS_MAX_TOKEN_BYTES
+        assert sent[1].max_response_bytes == aws.runtime.IMDS_MAX_ROLE_BYTES
+        assert sent[2].max_response_bytes == aws.runtime.IMDS_MAX_CRED_BYTES
+        for req in sent {
+            assert req.timeout == metadata_timeout(3_000)
+            assert !req.headers.contains("authorization")
+        }
+        assert http.ClientStubCtrl.open_body_count() == 0
     }
 }
 
-test "ECS credentials use only the pinned task role endpoint" {
+test "native ECS uses only the pinned task endpoint without an IMDS token" {
     let stub = http.ClientStubConfig.empty().with_route(http.StubRoute.text(
         http.Method.Get,
         http.StubMatch.Url { url: "http://169.254.170.2/v2/credentials/test-id" },
-        200, "example",
+        200, ROLE_JSON,
     ))
-    provide { http.Client.Stub(move stub), HttpMetadata } {
-        assert aws.runtime.MetadataTransport.get_metadata("/v2/credentials/test-id", "", 1024)? == "example"
-        assert (try aws.runtime.MetadataTransport.get_metadata("/v2/credentials/test-id", "secret", 1024)) is .Err(aws.Error.Credentials { .. })
-        assert (try aws.runtime.MetadataTransport.get_metadata(aws.runtime.IMDS_SECURITY_CREDENTIALS_PREFIX, "", 1024)) is .Err(aws.Error.Credentials { .. })
+    let env = std.sys.EnvMap.empty().set("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/credentials/test-id")?
+    provide {
+        std.sys.Clock.Fixed, std.sys.Random.Fixed, std.sys.MemFs, http.Client.Stub(move stub), Signed,
+        aws.runtime.CredentialEnv.Fixed(env), aws.runtime.DefaultCredentials,
+    } {
+        assert aws.CredentialProvider.resolve()?.access_key == "ROLE"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1
+        assert sent[0].headers.is_empty()
+    }
+}
+
+test "native metadata rejects non-IAM paths, traversal and unexpected endpoints before HTTP" {
+    let cfg = aws.Config { r#region: "" }
+    let endpoint = aws.Endpoint {
+        scheme: .Http, host: "169.254.169.254", port: 80,
+        origin: aws.runtime.IMDS_BASE_URL, host_header: "169.254.169.254", loopback: false,
+    }
+    let req = aws.Request {
+        service_name: "metadata", auth: .Metadata, destination: .ImdsRoleList,
+        method: "GET", path: aws.runtime.IMDS_SECURITY_CREDENTIALS_PREFIX,
+        headers: [aws.Header { name: "x-aws-ec2-metadata-token", value: "token" }],
+        max_response_bytes: aws.runtime.IMDS_MAX_ROLE_BYTES,
+    }
+    let creds = aws.Credentials { access_key: "", secret_key: "" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Fixed, Signed } {
+        let other = aws.parse_endpoint("http://127.0.0.1")?
+        assert aws.runtime.Attempt.execute(cfg, other, req, creds, 1_000_000_000) is .FatalError { .. }
+        for path in ["/latest/user-data", "/latest/meta-data/iam/security-credentials/../hostname", "/v2/credentials/test"] {
+            let changed = req.clone()
+            changed.path = path.clone()
+            assert aws.runtime.Attempt.execute(cfg, endpoint, changed, creds, 1_000_000_000) is .FatalError { .. }
+        }
+        assert http.ClientStubCtrl.requests().is_empty()
     }
 }
