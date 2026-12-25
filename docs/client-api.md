@@ -19,7 +19,7 @@ priv fn read_metadata() -> s3.HeadObjectOutput needs { aws.Transport } fails { a
 
 ## Upgrading from v0.2.0
 
-Pin every SDK package to `v0.3.0-beta.1`, run `blood pkg lock` and rebuild.
+Pin every SDK package to `v0.3.0-beta.2`, run `blood pkg lock` and rebuild.
 Review these changes if you implement service layers or handle errors directly.
 
 - Custom implementations of `lambda.Client`, `ec2.Client`, `sts.Client` and

@@ -15,7 +15,7 @@
   <a href="docs/architecture.md">Architecture</a>
 </p>
 
-**v0.3.0-beta.1** supports 79 operations across eight services. It adds
+**v0.3.0-beta.2** supports 79 operations across eight services. It adds
 [STS role operations](docs/services/sts.md#temporary-credentials),
 [37 Lambda reads](docs/services/lambda.md#read-function-settings-and-tags),
 [EC2 security groups](docs/services/ec2.md), [Secrets Manager](docs/services/secretsmanager.md),
@@ -76,7 +76,7 @@ Install libcurl development headers with AWS SigV4 support on the build machine.
 Run these commands beside your application's `package.blood`.
 
 ```sh
-sdk=github:hsyntax/blood-aws@v0.3.0-beta.1
+sdk=github:hsyntax/blood-aws@v0.3.0-beta.2
 blood pkg add "$sdk" --name aws --path aws/core
 blood pkg add "$sdk" --path aws/lambda
 blood pkg add "$sdk" --name aws.runtime --path aws/runtime --caps Env,Clock,Random,Scheduler

@@ -1,6 +1,6 @@
 Package {
     name: "aws.roles"
-    version: "0.3.0-beta.1"
+    version: "0.3.0-beta.2"
     deps: [
         Dep { name: "aws" }
         Dep { name: "sts" }
