@@ -9,7 +9,7 @@ backend, region and set of fixtures.
 
 ## Live coverage
 
-The original beta preparation run verified 10 operations. Subsequent curl
+The first live run verified 10 operations. Subsequent curl
 runs in `us-west-1` verified **68 of the 79 selected operations** with
 restricted roles. This counts unique operations across successful runs
 on multiple revisions.

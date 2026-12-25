@@ -1,1 +1,1 @@
-Package { name: "aws.mock", version: "0.3.0-beta.2", deps: [Dep { name: "aws" }] }
+Package { name: "aws.mock", version: "0.3.0", deps: [Dep { name: "aws" }] }

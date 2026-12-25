@@ -7,17 +7,16 @@ Run these commands from the directory containing your application's
 repository. Use the same release for every package.
 
 Use [Blood 0.0.21](verification.md) with its matching standard library.
-These instructions install **v0.3.0-beta.2**. Review the
+These instructions install **v0.3.0**. Review the
 [migration guide](client-api.md#upgrading-from-v020) if upgrading from
-v0.2.0. For the stable release, use the
-[v0.2.0 installation guide](https://github.com/hsyntax/blood-aws/blob/v0.2.0/docs/installation.md).
+v0.2.0.
 
 ## 1. Add the core and your service clients
 
 Start with the shared types and transport interface.
 
 ```sh
-sdk=github:hsyntax/blood-aws@v0.3.0-beta.2
+sdk=github:hsyntax/blood-aws@v0.3.0
 blood pkg add "$sdk" --name aws --path aws/core
 ```
 
@@ -40,9 +39,9 @@ For Secrets Manager, KMS and SES, add the dependencies you need to
 randomness to generate a version token when creating a secret.
 
 ```blood
-Dep { name: "secretsmanager", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0-beta.2", path: "aws/secretsmanager" }, caps: [.Random] }
-Dep { name: "kms", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0-beta.2", path: "aws/kms" } }
-Dep { name: "ses", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0-beta.2", path: "aws/ses" } }
+Dep { name: "secretsmanager", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0", path: "aws/secretsmanager" }, caps: [.Random] }
+Dep { name: "kms", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0", path: "aws/kms" } }
+Dep { name: "ses", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0", path: "aws/ses" } }
 ```
 
 For refreshing role credentials, include `sts` and `aws.runtime` and add
@@ -52,7 +51,7 @@ and your transport.
 ```blood
 Dep {
     name: "aws.roles"
-    source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0-beta.2", path: "aws/roles" }
+    source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0", path: "aws/roles" }
     caps: [.Env, .Fs, .Clock, .Random, .Scheduler]
 }
 ```
@@ -91,9 +90,9 @@ Use `aws.runtime` and `aws.native` together. Add the following entries to
 `deps` in `package.blood` in place of the curl installation commands.
 
 ```blood
-Dep { name: "aws.runtime", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0-beta.2", path: "aws/runtime" },
+Dep { name: "aws.runtime", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0", path: "aws/runtime" },
     caps: [.Env, .Clock, .Random, .Scheduler] }
-Dep { name: "aws.native", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0-beta.2", path: "aws/native" },
+Dep { name: "aws.native", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0", path: "aws/native" },
     caps: [.Env, .Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
 ```
 

@@ -1,6 +1,6 @@
 Package {
     name: "ec2"
-    version: "0.3.0-beta.2"
+    version: "0.3.0"
     deps: [
         Dep { name: "aws" }
         Dep { name: "aws.xmlcodec" }

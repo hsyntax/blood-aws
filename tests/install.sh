@@ -19,16 +19,16 @@ reject_dependency() {
 }
 
 case ${1-} in
-    --release)
-        # Exercise the documented Git tag independently of the current checkout.
+    --v0.2.0)
+        # Check the previous release with its original API surface.
         sdk='url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.2.0"'
         ;;
-    --beta)
+    --release)
         version=$(sed -n 's/.*version: "\([^"]*\)".*/\1/p' aws/core/package.blood)
-        case $version in
-            *-beta.*) ;;
-            *) echo "Expected a beta package version" >&2; exit 1 ;;
-        esac
+        if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+[.][0-9]+[.][0-9]+$'; then
+            echo "Expected a stable package version" >&2
+            exit 1
+        fi
         sdk="url: \"https://github.com/hsyntax/blood-aws.git\", tag: \"v$version\""
         ;;
     "")
@@ -49,7 +49,7 @@ case ${1-} in
         rev=$(git -C "$root/sdk" rev-parse HEAD)
         sdk="url: \"file://$root/sdk\", rev: \"$rev\""
         ;;
-    *) echo "Usage: $0 [--release|--beta]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--v0.2.0|--release]" >&2; exit 2 ;;
 esac
 for backend in mock curl native; do
     mkdir "$root/$backend"
@@ -72,7 +72,7 @@ for backend in mock curl native; do
         Grant { via: ["aws.native", "http", "tls.io"], caps: [.Fs, .Net] }';;
         esac
         control_plane=""
-        if [ "${1-}" != --release ]; then
+        if [ "${1-}" != --v0.2.0 ]; then
             control_plane=$(cat <<DEPS
         Dep { name: "kms", source: .Git { $sdk, path: "aws/kms" } }
         Dep { name: "secretsmanager", source: .Git { $sdk, path: "aws/secretsmanager" }, caps: [.Random] }
@@ -81,7 +81,7 @@ DEPS
 )
         fi
         dynamodb_caps=""
-        if [ "$backend" = mock ] && [ "${1-}" != --release ]; then
+        if [ "$backend" = mock ] && [ "${1-}" != --v0.2.0 ]; then
             dynamodb_caps=', caps: [.Clock, .Random]'
             cp "$fixtures/consumer_tests.blood" .
         fi
@@ -157,7 +157,7 @@ APP
         echo "Installing $backend from $sdk"
         blood pkg lock
         reject_dependency verify
-        if [ "${1-}" != --release ]; then reject_dependency aws.roles; fi
+        if [ "${1-}" != --v0.2.0 ]; then reject_dependency aws.roles; fi
         for other in mock curl native; do
             if [ "$other" != "$backend" ]; then reject_dependency "aws.$other"; fi
         done
@@ -180,7 +180,7 @@ done
 
 # The optional role providers postdate v0.2.0. Exercise their composition
 # separately so the mock-only installation still excludes aws.runtime.
-if [ "${1-}" != --release ]; then
+if [ "${1-}" != --v0.2.0 ]; then
     backend=roles
     mkdir "$root/roles"
     cd "$root/roles"

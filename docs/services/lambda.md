@@ -3,7 +3,7 @@
 # Lambda
 
 Provide `lambda.Live()` over `aws.Transport`. The v0.2.0 release supports
-`list_functions` and `invoke`. The beta adds 37 reads and
+`list_functions` and `invoke`. Version 0.3.0 adds 37 reads and
 [partition-aware Lambda endpoints](../configuration.md#lambda-routing).
 
 ## List functions
