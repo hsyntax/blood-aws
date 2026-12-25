@@ -4,8 +4,9 @@
 
 Use [Blood 0.0.21](https://github.com/anomalyco/blood/releases/tag/v0.0.21)
 with the sealed standard library from the same archive. Check `blood --version`,
-then run `blood pkg fetch` from the SDK checkout. The lockfile pins the
-toolchain's `regex`, `xml` and `verify` packages to v0.0.21. Both CI jobs verify the
+then run `blood pkg fetch` from the SDK checkout and again in `codegen/`.
+The SDK and generator lockfiles pin the same test-only `verify` package.
+The SDK also pins `regex` and `xml` to v0.0.21. Both CI jobs verify the
 Linux x86-64 release archive against a pinned SHA-256 digest before extraction.
 
 | Command | Coverage |
@@ -13,7 +14,7 @@ Linux x86-64 release archive against a pinned SHA-256 digest before extraction.
 | `make test` | Simulate disposable AWS setup and cleanup offline, then run `blood test` |
 | `blood test` | Offline unit, property, protocol, model and mock conformance tests |
 | `make properties` | Run seeded properties in both the SDK and generator workspaces |
-| `make models` | Explore the bounded SDK models |
+| `make models` | Explore the bounded SDK and generator models |
 | `make parity` | [Compare migrated bindings](codegen.md#protocol-compatibility) with their original wire contract and run AWS SDK for Go fixture tests |
 | `make check-generated` | [Reproducibility, drift detection and generator tests](codegen.md) |
 | `make check` | Workspace type checks and SDK lint |
@@ -127,9 +128,10 @@ vary member order, projected fields, target types and unsupported traits.
    for bounded inputs and compare with independent expected bytes or values.
    Exercise defaults, boundaries and invalid mutations. Include empty pages,
    opaque cursor forwarding, repeat rejection and termination for listings.
-3. Update the replay oracle and add a bounded `verify` model when history
-   affects correctness, such as retries, cancellation or a shared cache.
-   Exercise production paths and assert that the important histories occur.
+3. Update the replay oracle. Add or extend a bounded `verify` model for
+   security-sensitive bindings, state transitions, replay or resource ownership.
+   Exercise production paths, compare against an independent expectation,
+   assert reachability and document the bounds and assumptions below.
 4. Record an independent AWS SDK wire fixture using a fake HTTP endpoint,
    commit the fixture and compare the client against it in `make parity`.
    See [protocol compatibility](codegen.md#protocol-compatibility) for migration
@@ -140,8 +142,8 @@ vary member order, projected fields, target types and unsupported traits.
 
 ## Model verification
 
-Blood's `verify` package is a test-only dependency. Run `blood test -k 'model:'`
-to explore every reachable state in the finite models below. Each test uses
+Run `make models` to explore every reachable state in the finite models below.
+Use `blood test -k 'model:'` in either workspace to run just its models. Each test uses
 the asserting verifier API, so hitting an exploration limit fails the test.
 Reachability assertions check that the scenarios of interest actually occur.
 The models use synthetic data and require no AWS access.
@@ -152,7 +154,28 @@ The [Blood model verification job](../.github/workflows/models.yml) runs
 main. It uses an isolated GitHub-hosted Linux runner,
 a checksum-pinned compiler and read-only repository permissions. It receives
 no AWS credentials. Run `make models` as usual with Blood Boiler.
-To require a remote worker for this check, use `BOILER_REMOTE=always make models`.
+To require a remote worker for this check, use `BLOOD_REMOTE=always make models`.
+
+### Generator and control plane
+
+| Model | Scope and checks |
+| --- | --- |
+| [Smithy projections](../codegen/projection_model_tests.blood) | 432 CreateSecret and 648 GenerateMac variants combine member order, extra fields, authentication, operation selection, sensitivity, bounds and token or enum changes. Four variants per operation must emit identical code. All others must fail generation. |
+| [Secret creation](../aws/secretsmanager/create_model_tests.blood) | Cross name and Unicode value length boundaries with token lengths and entropy availability. Check 172 preflight refusals without dispatch and 80 responses with matching or mismatched names and versions. |
+| [Concurrent first use](../aws/secretsmanager/first_use_model_tests.blood) | Replay 180 histories of two callers over 2–5 logical calls. Successful callers must agree on the stored secret and version. Include conflicting creates, stale reads, denials and lost replies before or after commit. |
+| [Ingress reads](../aws/ec2/ingress_model_tests.blood) | Cross 65 ordered subsets of four source families with 21 protocol and port cases. Damage the first source in six ways per nonempty ordering. Verify that valid siblings cannot hide a malformed source. |
+| [Ingress changes](../aws/ec2/ingress_model_tests.blood) | Exercise 31 acknowledgement histories for each write, six unmatched-set variants for revoke, and transport loss and HTTP 503 for each operation. Require exactly one direct positive acknowledgement. |
+| [Error redaction](../aws/runtime/response_model_tests.blood) | Test 160 service errors across four sensitive inputs. Vary fragment position, identifier collisions, malformed and future codes, and header, JSON or XML origin. Compare the complete public error. |
+| [SES result scope](../aws/runtime/response_model_tests.blood) | Explore 625 XML responses with five result envelopes and three sibling positions. Only 24 have a single direct, nonempty text ID in the correct scope. |
+| [KMS response integrity](../aws/runtime/response_model_tests.blood) | Check 300 combinations of requested and returned algorithms, MAC encoding and size, and key fields. Four valid responses must decode to the expected bytes. |
+
+The first-use model exercises a test adapter for the [documented caller workflow](services/secretsmanager.md).
+It starts with an absent secret, assumes atomic creation without deletion or
+rotation, and allows one read after a conflict. A stale read can cause an
+explicit failure. The redaction cases cover exact plaintext and base64
+fragments in service errors. The KMS cases check wire decoding only.
+
+### Runtime and other services
 
 | Model | Scope and checks |
 | --- | --- |

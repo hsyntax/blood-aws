@@ -1,0 +1,140 @@
+namespace codegen
+
+// Compose independent changes to an otherwise supported Smithy service.
+// Each dimension has a benign choice so every rejection is tested alone
+// as well as in combination with other changes.
+@derive(Copy)
+priv struct ProjectionModel { kms: bool }
+
+@derive(Eq, Hash)
+priv struct ProjectionChanges { edits: Vec<str> = [] }
+
+impl verify.Named<str> for ProjectionModel {
+    fn action_name(_m: Self, action: str) -> str { action.clone() }
+}
+
+impl verify.Model<ProjectionChanges, str> for ProjectionModel {
+    fn init(_m: Self, mut out: Vec<ProjectionChanges>) { out.push(ProjectionChanges {}) }
+    fn actions(m: Self, s: ProjectionChanges, mut out: Vec<str>) {
+        let choices: Vec<str> = match s.edits.len() {
+            0 => ["ordered", "reordered"],
+            1 => ["unchanged", "optional", "required"],
+            2 => ["signed", "optional auth", "operation auth"],
+            3 => ["reviewed", "unreviewed"],
+            4 => ["sensitive", "remove sensitivity", "add sensitivity"],
+            5 => ["valid bounds", "incompatible bounds"],
+            6 if m.kms => ["known", "unknown algorithm", "remapped algorithm"],
+            6 => ["token", "no token"],
+            _ => [],
+        }
+        for choice in choices { out.push(choice.clone()) }
+    }
+    fn step(_m: Self, s: ProjectionChanges, a: str) -> Option<ProjectionChanges> {
+        let next = s.clone()
+        next.edits.push(a.clone())
+        .Some(move next)
+    }
+}
+
+priv fn projection_shapes(kms: bool, name: str, edits: Vec<str>) -> str {
+    let source = r##"{
+        "@service":{"type":"service","operations":[{"target":"@operation"}],"traits":{@auth}},
+        "@operation":{"type":"operation","input":{"target":"In"},"output":{"target":"Out"},"traits":{@opAuth}},
+        "In":{"type":"structure","members":{@members}},
+        "Out":{"type":"structure","members":{@outputs}},
+        "Identifier":{"type":"string","traits":{"smithy.api#length":{"min":1,"max":512}@extraSensitive}},
+        "Text":{"type":"string","traits":{"smithy.api#length":{"min":1,"max":256}}},
+        @scalars
+    }"##
+    let ns = if kms { "com.amazonaws.kms#" } else { "com.amazonaws.secretsmanager#" }
+    let service = if kms { "TrentService" } else { "secretsmanager" }
+    source = source.replace("@service", "$ns$service").replace("@operation", "$ns$name")
+        .replace("@auth", if edits.contains("optional auth") { r##""smithy.api#optionalAuth":{}"## } else { "" })
+        .replace("@opAuth", if edits.contains("operation auth") { r##""smithy.api#auth":[]"## } else { "" })
+    let members: Vec<str> = []
+    if kms {
+        members.push(r##""KeyId":{"target":"Identifier","traits":{"smithy.api#required":{}}}"##)
+        members.push(r##""Message":{"target":"Message","traits":{"smithy.api#required":{}}}"##)
+        members.push(r##""MacAlgorithm":{"target":"com.amazonaws.kms#MacAlgorithmSpec","traits":{"smithy.api#required":{}}}"##)
+        source = source.replace("@outputs", r##""KeyId":{"target":"Text"},"Mac":{"target":"Mac"},"MacAlgorithm":{"target":"com.amazonaws.kms#MacAlgorithmSpec"}"##)
+        source = source.replace("@scalars", r##"
+            "Message":{"type":"blob","traits":{"smithy.api#length":{"min":1,"max":4096}@sensitive}},
+            "Mac":{"type":"blob","traits":{"smithy.api#length":{"min":28,"max":64}}},
+            "com.amazonaws.kms#MacAlgorithmSpec":{"type":"enum","members":{
+                "HMAC_SHA_256":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"HMAC_SHA_256"}},
+                "HMAC_SHA_512":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"HMAC_SHA_512"}}
+            }}"##)
+        if edits.contains("unknown algorithm") { source = source.replace("HMAC_SHA_512", "HMAC_FUTURE") }
+        if edits.contains("remapped algorithm") { source = source.replace(r#":"HMAC_SHA_512""#, r#":"OTHER""#) }
+        if edits.contains("incompatible bounds") { source = source.replace("64}", "63}") }
+    } else {
+        members.push(r##""Name":{"target":"Identifier","traits":{"smithy.api#required":{}}}"##)
+        members.push(r#""SecretString":{"target":"Secret"}"#)
+        members.push(if edits.contains("no token") { r#""ClientRequestToken":{"target":"Token"}"# }
+            else { r##""ClientRequestToken":{"target":"Token","traits":{"smithy.api#idempotencyToken":{}}}"## })
+        source = source.replace("@outputs", r#""Name":{"target":"Text"},"VersionId":{"target":"Token"},"ARN":{"target":"Text"}"#)
+        source = source.replace("@scalars", r##"
+            "Token":{"type":"string","traits":{"smithy.api#length":{"min":32,"max":64}}},
+            "Secret":{"type":"string","traits":{"smithy.api#length":{"min":1,"max":65536}@sensitive}}"##)
+        if edits.contains("incompatible bounds") {
+            source = source.replace(r#""min":1,"max":512"#, r#""min":257,"max":512"#)
+        }
+    }
+    if edits.contains("optional") { members.push(r#""Future":{"target":"Text"}"#) }
+    if edits.contains("required") { members.push(r##""Future":{"target":"Text","traits":{"smithy.api#required":{}}}"##) }
+    if edits.contains("reordered") { members.sort() }
+    let sensitive = r##","smithy.api#sensitive":{}"##
+    source.replace("@members", std.text.join(members, ","))
+        .replace("@sensitive", if edits.contains("remove sensitivity") { "" } else { sensitive.clone() })
+        .replace("@extraSensitive", if edits.contains("add sensitivity") { sensitive.clone() } else { "" })
+}
+
+test "model: Smithy changes preserve reviewed AWS JSON projections or stop generation" {
+    for kms in [false, true] {
+        let service = if kms { "kms" } else { "secretsmanager" }
+        let target = if kms { "TrentService" } else { "secretsmanager" }
+        let operation = if kms { "GenerateMac" } else { "CreateSecret" }
+        let pin = Pin { service: service.clone(), shape: "com.amazonaws.$service#$target",
+            version: "1", protocol: "awsJson1_1", sha256: "", operations: [operation.clone()] }
+        let future = pin.clone()
+        future.operations = ["FutureOperation"]
+        let pins = [move pin, move future]
+        let graph = verify.spec<ProjectionModel, ProjectionChanges, str>(ProjectionModel { kms })
+            .explore(.{ name: "$operation Smithy changes" })
+        let accepted = 0u64
+        let rejected = 0u64
+        let baseline = ""
+        for i in 0..graph.states_len() {
+            let s = graph.get_cloned(i) ?? continue
+            let edits = s.edits
+            if edits.len() != 7 { continue }
+            let pin = pins[if edits.contains("unreviewed") { 1 } else { 0 }]
+            let name = pin.operations[0]
+            let shapes = std.json.Value.parse(projection_shapes(kms, name, edits))?
+            // Malformed fixtures must fail the test, never count as safe rejection.
+            let model = service_model(shapes, pin)?
+            let op = selected_operation(model, pin, name, .Null)?
+            let emitted = try generate(shapes, op)
+            if edits.contains("unreviewed") { assert (try emit_replay_policy(op)) is .Err(Invalid { .. }) }
+            let compatible = !edits.contains("required") && edits.contains("signed") && edits.contains("reviewed") &&
+                edits.contains("sensitive") && edits.contains("valid bounds") && (edits.contains("token") || edits.contains("known"))
+            if compatible {
+                let .Ok(code) = emitted else { std.test.fail_msg("rejected $operation $edits"); return }
+                if baseline.is_empty() { baseline = code.clone() }
+                assert code == baseline && code.contains("aws.ReplayPolicy { .Never }")
+                assert !code.contains("pub future:") && !code.contains("@derive(Eq, Show)\npub struct")
+                if kms {
+                    assert code.contains("input.replay_policy(), encoded)") && code.contains("decode_mac(doc, size)?")
+                } else {
+                    assert code.contains("input.replay_policy(), input.secret_string)") && code.contains("check_text(input.name, 1, 256)")
+                }
+                accepted += 1
+            } else {
+                if emitted.is_ok() { std.test.fail_msg("accepted $operation $edits") }
+                rejected += 1
+            }
+        }
+        assert accepted == 4
+        assert rejected == (if kms { 644 } else { 428 })
+    }
+}

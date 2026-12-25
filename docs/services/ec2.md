@@ -57,6 +57,11 @@ Inspect `ip_ranges`, `ipv6_ranges`, `user_id_group_pairs` and
 Unknown permission fields, missing permission lists and malformed source
 rows fail decoding. An empty `ipPermissions` element means no ingress.
 
+TCP and UDP rules, including protocol numbers 6 and 17, require both ports
+in ascending order or equal, within 0–65535. For ICMP and ICMPv6, the
+fields are a type and a code. A type of `-1` requires a code of `-1`.
+All-protocol and ICMPv6 rules can omit both fields.
+
 ## Change ingress (checkout)
 
 Use a single-address CIDR and an explicit description for a worker SSH

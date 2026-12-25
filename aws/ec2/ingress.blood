@@ -81,6 +81,25 @@ priv fn ingress_port(doc: aws.xmlcodec.Document, node: u64, name: str) -> Option
     .Some(n)
 }
 
+// TCP and UDP use an inclusive range. ICMP uses independent type and
+// code fields, and an all-protocol rule can omit both fields.
+priv fn check_ingress_ports(rule: IpPermissionOutput) fails { aws.Error } {
+    match rule.ip_protocol {
+        "tcp" | "udp" | "6" | "17" => {
+            let invalid = aws.Error.InvalidResponse { detail: "invalid TCP or UDP ingress range" }
+            let first = rule.from_port ?? fail invalid
+            let last = rule.to_port ?? fail invalid
+            if first < 0 || first > last { fail invalid }
+        },
+        "icmp" | "icmpv6" | "1" | "58" => {
+            if rule.from_port == .Some(-1) && rule.to_port != .Some(-1) {
+                fail aws.Error.InvalidResponse { detail: "expected all ICMP codes for all types" }
+            }
+        },
+        _ => {},
+    }
+}
+
 // A missing optional collection can be empty. A malformed collection
 // must never be treated as an empty set of access rules.
 priv fn checked_rows(doc: aws.xmlcodec.Document, node: u64, wrapper: str, item: str, required: bool)

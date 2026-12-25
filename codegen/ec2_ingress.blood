@@ -151,6 +151,7 @@ priv fn ec2_group_response(shapes: std.json.Value, op: Operation) -> str fails {
                 from_port: ingress_port(doc, rule, "@from")?,
                 to_port: ingress_port(doc, rule, "@to")?,
             }
+            check_ingress_ports(permission)?
 "##
     let out = template.replace("@groups", groups.xml).replace("@row", groups.item).replace("@id", group[0].xml)
         .replace("@rules", rules.xml).replace("@item", rules.item).replace("@allowed", std.text.join(allowed, ", "))

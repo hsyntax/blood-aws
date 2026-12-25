@@ -11,7 +11,7 @@ generate: generator
 check-generated: generator
 	./target/codegen --check
 	sh tests/codegen.sh
-	cd codegen && blood test && blood check && blood lint .
+	cd codegen && blood test && blood check && blood lint *.blood
 
 test:
 	python3 tests/test_integration.py
@@ -31,6 +31,7 @@ properties:
 
 models:
 	blood test -k 'model:'
+	cd codegen && blood test -k 'model:'
 
 check:
 	blood check

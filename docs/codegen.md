@@ -4,8 +4,8 @@
 
 Consumers use the committed Blood files. The [generator](../codegen) is an
 independent Blood workspace, so it can build before any SDK files exist.
-It has no package dependencies. Generation reads local files and needs no
-AWS credentials, Rust toolchain, JVM or network access.
+Its only package dependency is Blood's `verify` for tests. Generation reads
+local files and needs no AWS credentials, Rust toolchain, JVM or network access.
 
 ## Regenerate and check
 
@@ -13,6 +13,7 @@ Run these commands from the repository root. The generator writes to the
 local checkout even when Blood Boiler compiles it remotely.
 
 ```sh
+(cd codegen && blood pkg fetch)
 make generate
 make generate SERVICE=s3
 make check-generated
@@ -85,6 +86,12 @@ For example, UploadPart has stable buffered bytes and a fixed part number.
 UploadPartCopy can read a changing source. The [runtime model](../aws/runtime/idempotency_model_tests.blood)
 drives the actual clients and checks the requests seen by the backend.
 A missing operation fixture fails verification.
+
+The [projection model](../codegen/projection_model_tests.blood) also feeds
+synthetic Smithy changes through service discovery, selection and generation
+for CreateSecret and GenerateMac. It checks byte-for-byte stability for
+reordered and unselected optional members and requires rejection of changes
+outside the reviewed contract. Run it with `make models` or `make check-generated`.
 
 | Protocol | Selected operations | Generated behavior |
 | --- | --- | --- |

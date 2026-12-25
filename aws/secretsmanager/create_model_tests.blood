@@ -1,0 +1,97 @@
+namespace secretsmanager
+
+// The expected UUID is independent of the production token generator.
+priv layer CreationEntropy(available: bool): std.sys.Random {
+    fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } {
+        if !available || n != 16 { fail std.os.Errno { code: 5 } }
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    }
+}
+
+@derive(Eq, Hash)
+priv struct Creation {
+    name_len: u64
+    secret_len: u64
+    token_len: Option<u64>
+    entropy: bool
+    outcome: str = ""
+}
+
+@derive(Copy)
+priv struct CreationModel {}
+
+impl verify.Named<str> for CreationModel {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+impl verify.Model<Creation, str> for CreationModel {
+    fn init(_m: Self, mut out: Vec<Creation>) {
+        let tokens: Vec<Option<u64>> = [.None, .Some(0), .Some(31), .Some(32), .Some(64), .Some(65)]
+        for name_len in [0u64, 1, 256, 257] {
+            for secret_len in [0u64, 1, 65536, 65537] {
+                for token_len in tokens {
+                    for entropy in [false, true] {
+                        out.push(Creation { name_len, secret_len, token_len, entropy })
+                    }
+                }
+            }
+        }
+    }
+
+    fn actions(_m: Self, s: Creation, mut out: Vec<str>) {
+        if !s.outcome.is_empty() { return }
+        let token_ok = if s.token_len is .Some(n) { n >= 32 && n <= 64 } else { s.entropy }
+        if !token_ok || s.name_len == 0 || s.name_len > 256 || s.secret_len == 0 || s.secret_len > 65536 {
+            out.push("preflight")
+            return
+        }
+        for reply in ["match", "wrong name", "wrong version", "both wrong"] { out.push(reply.clone()) }
+    }
+
+    fn step(_m: Self, s: Creation, a: str) -> Option<Creation> {
+        let next = s.clone()
+        next.outcome = a.clone()
+        .Some(move next)
+    }
+}
+
+test "model: Secrets Manager creation checks bounds, entropy and response identity" {
+    let graph = verify.spec<CreationModel, Creation, str>(CreationModel {}).explore(.{ name: "CreateSecret" })
+    let refused = 0u64
+    let accepted = 0u64
+    let mismatched = 0u64
+    for i in 0..graph.states_len() {
+        let s = graph.get_cloned(i) ?? continue
+        if s.outcome.is_empty() { continue }
+        let input = CreateSecretInput {
+            name: "x".repeat(s.name_len), secret_string: "π".repeat(s.secret_len),
+            client_request_token: if s.token_len is .Some(n) { .Some("a".repeat(n)) } else { .None },
+        }
+        let expected = input.client_request_token ?? "00010203-0405-4607-8809-0a0b0c0d0e0f"
+        let name = if s.outcome == "match" || s.outcome == "wrong version" { input.name.clone() } else { "other" }
+        let token = if s.outcome == "match" || s.outcome == "wrong name" { expected.clone() } else { VERSION }
+        let reply = CREATED.replace("boiler", name).replace(VERSION, token)
+        provide { CreationEntropy(s.entropy), aws.mock.Backend([aws.mock.text(200, reply)]), Live() } {
+            let result = try Client.create_secret(input)
+            let sent = aws.mock.Recorder.requests()
+            if s.outcome == "preflight" {
+                assert sent.is_empty() && result is .Err(.Config { .. })
+                refused += 1
+            } else {
+                assert sent.len() == 1 && !sent[0].retryable
+                let doc = std.json.Value.parse_bytes(sent[0].body.view_of())?
+                assert aws.jsonrpc.text(doc, "Name", 1, 256)? == input.name
+                assert aws.jsonrpc.text(doc, "ClientRequestToken", 32, 64)? == expected
+                assert aws.jsonrpc.text(doc, "SecretString", 1, 65536)? == input.secret_string
+                if s.outcome == "match" {
+                    assert result is .Ok(created) && created.name == input.name && created.version_id == expected
+                    accepted += 1
+                } else {
+                    assert result is .Err(.InvalidResponse { .. })
+                    mismatched += 1
+                }
+            }
+        }
+    }
+    assert refused == 172 && accepted == 20 && mismatched == 60
+}

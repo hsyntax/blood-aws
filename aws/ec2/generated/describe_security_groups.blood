@@ -42,6 +42,7 @@ priv fn op_describe_security_groups(input: DescribeSecurityGroupsInput) -> Descr
                 from_port: ingress_port(doc, rule, "fromPort")?,
                 to_port: ingress_port(doc, rule, "toPort")?,
             }
+            check_ingress_ports(permission)?
             for source in checked_rows(doc, rule, "ipRanges", "item", false)? {
                 let value = doc.required_text(source, "cidrIp")?
                 check_cidr(value, false) ?? fail aws.Error.InvalidResponse { detail: "invalid EC2 ingress CIDR" }

@@ -1,0 +1,165 @@
+namespace secretsmanager
+
+// Two callers initialize one absent secret. Each turn is a logical API call.
+// Creates are atomic, with no deletion or rotation. Reads may lag behind a
+// commit, including the single read after a conflict. A transport failure can
+// hide a committed create or leave the store unchanged.
+@derive(Copy, Eq, Hash, Show)
+priv enum FirstUseReply { Missing, Found, Created, Conflict, Denied, Lost, CommittedButLost }
+
+@derive(Copy, Eq, Hash)
+priv struct Turn { who: u64, reply: FirstUseReply }
+
+@derive(Eq, Hash)
+priv enum Caller { Read, Create, Reconcile, Ready(str, str), Failed, Lost }
+
+@derive(Eq, Hash)
+priv struct FirstUse {
+    callers: Vec<Caller> = [.Read, .Read]
+    owner: Option<u64> = .None
+    history: Vec<Turn> = []
+}
+
+priv fn version_for(who: u64) -> str {
+    if who == 0 { VERSION } else { "22345678-1234-4321-8321-123456789012" }
+}
+
+@derive(Copy)
+priv struct FirstUseModel {}
+
+impl verify.Named<Turn> for FirstUseModel {
+    fn action_name(_m: Self, a: Turn) -> str { "caller ${a.who} ${std.text.show(a.reply)}" }
+}
+
+impl verify.Model<FirstUse, Turn> for FirstUseModel {
+    fn init(_m: Self, mut out: Vec<FirstUse>) { out.push(FirstUse {}) }
+
+    fn actions(_m: Self, s: FirstUse, mut out: Vec<Turn>) {
+        for who in 0..2 {
+            match s.callers[who] {
+                .Read | .Reconcile => {
+                    out.push(Turn { who, reply: .Missing })
+                    if s.owner.is_some() { out.push(Turn { who, reply: .Found }) }
+                },
+                .Create => {
+                    if s.owner.is_some() {
+                        out.push(Turn { who, reply: .Conflict })
+                    } else {
+                        out.push(Turn { who, reply: .Created })
+                        out.push(Turn { who, reply: .CommittedButLost })
+                    }
+                },
+                _ => continue,
+            }
+            out.push(Turn { who, reply: .Denied })
+            out.push(Turn { who, reply: .Lost })
+        }
+    }
+
+    fn step(_m: Self, s: FirstUse, a: Turn) -> Option<FirstUse> {
+        let next = s.clone()
+        next.history.push(a)
+        if a.reply == .Created || a.reply == .CommittedButLost { next.owner = .Some(a.who) }
+        next.callers[a.who] = match a.reply {
+            .Missing => if s.callers[a.who] == .Read { Caller.Create } else { Caller.Failed },
+            .Conflict => .Reconcile,
+            .Created | .Found => {
+                let owner = next.owner ?? return .None
+                Caller.Ready("key-$owner", version_for(owner))
+            },
+            .Denied => .Failed,
+            .Lost | .CommittedButLost => .Lost,
+        }
+        .Some(move next)
+    }
+}
+
+priv fn first_use_reply(a: Turn, owner: Option<u64>) -> Result<aws.Response, aws.Error> {
+    match a.reply {
+        .Missing => aws.mock.text(400, r#"{"__type":"ResourceNotFoundException"}"#),
+        .Conflict => aws.mock.text(400, r#"{"__type":"ResourceExistsException"}"#),
+        .Denied => aws.mock.text(403, r#"{"__type":"AccessDeniedException"}"#),
+        .Lost | .CommittedButLost => .Err(aws.Error.Transport { detail: "lost" }),
+        .Created => aws.mock.text(200, CREATED.replace(VERSION, version_for(a.who))),
+        .Found => {
+            let id = owner ?? return .Err(aws.Error.Config { detail: "read before creation" })
+            let json = CREATED.replace(VERSION, version_for(id)).replace(r#""Name":"boiler""#, "\"SecretString\":\"key-$id\"")
+            aws.mock.text(200, json)
+        },
+    }
+}
+
+// Test adapter for the documented caller workflow. Decisions use only the
+// actual client results and classifiers, never the scripted reply labels.
+priv fn advance_caller(who: u64, phase: Caller) -> Caller needs { Client } fails { aws.Error } {
+    if phase == .Create {
+        let input = CreateSecretInput {
+            name: "boiler", secret_string: "key-$who", client_request_token: .Some(version_for(who)),
+        }
+        match try Client.create_secret(input) {
+            .Ok(created) => return .Ready(input.secret_string.clone(), created.version_id.clone()),
+            .Err(e) => {
+                if CreateSecretError.classify(e) == .Some(.ResourceExistsException) { return .Reconcile }
+                fail e
+            },
+        }
+    }
+    match try Client.get_secret_value(GetSecretValueInput { secret_id: "boiler" }) {
+        .Ok(value) => .Ready(value.secret_string.clone(), value.version_id.clone()),
+        .Err(e) => {
+            if phase == .Read && GetSecretValueError.classify(e) == .Some(.ResourceNotFoundException) { return .Create }
+            fail e
+        },
+    }
+}
+
+test "model: Secrets Manager first use converges or fails explicitly across two creators" {
+    let graph = verify.spec<FirstUseModel, FirstUse, Turn>(FirstUseModel {}).explore(.{ name: "two secret creators" })
+    let histories = 0u64
+    let converged = 0u64
+    let found_after_loss = false
+    let stale_after_conflict = false
+    for i in 0..graph.states_len() {
+        let s = graph.get_cloned(i) ?? continue
+        if s.callers.contains(.Read) || s.callers.contains(.Create) || s.callers.contains(.Reconcile) { continue }
+        histories += 1
+        let actual: Vec<Caller> = [.Read, .Read]
+        let owner: Option<u64> = .None
+        for a in s.history {
+            let phase = actual[a.who].clone()
+            assert phase == .Read || phase == .Create || phase == .Reconcile
+            provide { NoEntropy(), aws.mock.Backend([first_use_reply(a, owner)]), Live() } {
+                let result = try advance_caller(a.who, phase)
+                let sent = aws.mock.Recorder.requests()
+                assert sent.len() == 1 && sent[0].retryable == (phase != .Create)
+                if phase == .Create {
+                    let doc = std.json.Value.parse_bytes(sent[0].body.view_of())?
+                    assert aws.jsonrpc.text(doc, "ClientRequestToken", 32, 64)? == version_for(a.who)
+                    assert aws.jsonrpc.text(doc, "SecretString", 1, 65536)? == "key-${a.who}"
+                    assert aws.jsonrpc.text(doc, "Name", 1, 256)? == "boiler"
+                } else {
+                    assert std.text.from_utf8(sent[0].body)? == r#"{"SecretId":"boiler"}"#
+                }
+                actual[a.who] = match result {
+                    .Ok(next) => next.clone(),
+                    .Err(.Service { status: 403, code: "AccessDeniedException", .. }) => .Failed,
+                    .Err(.Service { code: "ResourceNotFoundException", .. }) if phase == .Reconcile => .Failed,
+                    .Err(.Transport { detail: "lost" }) => .Lost,
+                    .Err(e) => fail e,
+                }
+            }
+            if a.reply == .Created || a.reply == .CommittedButLost {
+                assert owner.is_none()
+                owner = .Some(a.who)
+            }
+            if phase == .Reconcile && a.reply == .Missing { stale_after_conflict = true }
+        }
+        assert actual == s.callers && owner == s.owner
+        if actual[0] is .Ready(_, _) && actual[1] is .Ready(_, _) {
+            assert actual[0] == actual[1]
+            converged += 1
+        }
+        if owner is .Some(id) && actual[id] == .Lost && actual[1 - id] is .Ready(_, _) { found_after_loss = true }
+    }
+    assert histories == 180 && converged == 8 && found_after_loss && stale_after_conflict
+}

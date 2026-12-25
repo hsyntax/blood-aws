@@ -1,0 +1,229 @@
+namespace aws.runtime
+
+// Build a response one choice at a time. Keep the complete history so that
+// every terminal state exercises the generated client with a distinct case.
+priv struct ResponseModel { choices: Vec<Vec<str>> }
+
+@derive(Eq, Hash)
+priv struct ResponseTrace { parts: Vec<str> = [] }
+
+impl verify.Named<str> for ResponseModel {
+    fn action_name(_m: Self, action: str) -> str { action.clone() }
+}
+
+impl verify.Model<ResponseTrace, str> for ResponseModel {
+    fn init(_m: Self, mut out: Vec<ResponseTrace>) { out.push(ResponseTrace {}) }
+    fn actions(m: Self, s: ResponseTrace, mut out: Vec<str>) {
+        if s.parts.len() == m.choices.len() { return }
+        for part in m.choices[s.parts.len()] { out.push(part.clone()) }
+    }
+    fn step(_m: Self, s: ResponseTrace, action: str) -> Option<ResponseTrace> {
+        let next = s.clone()
+        next.parts.push(action.clone())
+        .Some(move next)
+    }
+}
+
+priv fn response_cases(name: str, choices: Vec<Vec<str>>) -> Vec<Vec<str>> needs { std.test.Asserts } {
+    let model = ResponseModel { choices: choices.clone() }
+    let graph = verify.spec<ResponseModel, ResponseTrace, str>(model).explore(.{ name: name.clone() })
+    let cases: Vec<Vec<str>> = []
+    for i in 0..graph.states_len() {
+        let trace = graph.get_cloned(i) ?? continue
+        if trace.parts.len() == choices.len() { cases.push(trace.parts.clone()) }
+    }
+    cases
+}
+
+test "model: SES accepts one direct nonempty message ID in exactly one scoped result" {
+    let elements: Vec<str> = ["direct", "empty", "foreign", "nested", "child"]
+    let cases = response_cases("SES XML scope", [
+        ["normal", "shadow", "duplicate", "foreign", "nested"], elements.clone(), elements.clone(), elements.clone(),
+    ])
+    let accepted: u64 = 0
+    for parts in cases {
+        let contents = ""
+        let direct: u64 = 0
+        let invalid = false
+        for i in 1..4 {
+            match parts[i] {
+                "direct" => {
+                    direct += 1
+                    contents.push("<MessageId>ok&amp;id</MessageId>")
+                },
+                "empty" => { invalid = true; contents.push("<MessageId/>") },
+                "child" => { invalid = true; contents.push("<MessageId>ok<Extra/></MessageId>") },
+                "foreign" => contents.push("<MessageId xmlns='urn:other'>foreign</MessageId>"),
+                _ => contents.push("<Extra><MessageId>nested</MessageId></Extra>"),
+            }
+        }
+        let result = "<SendEmailResult>$contents</SendEmailResult>"
+        let foreign = "<SendEmailResult xmlns='urn:other'><MessageId>shadow</MessageId></SendEmailResult>"
+        let body = match parts[0] {
+            "normal" => result.clone(),
+            "shadow" => "$foreign$result",
+            "duplicate" => "$result$result",
+            "foreign" => "<SendEmailResult xmlns='urn:other'>$contents</SendEmailResult>",
+            _ => "<Extra>$result</Extra>",
+        }
+        let xml = "<SendEmailResponse xmlns='http://ses.amazonaws.com/doc/2010-12-01/'>$body</SendEmailResponse>"
+        let ok = (parts[0] == "normal" || parts[0] == "shadow") && !invalid && direct == 1
+        provide { aws.mock.Backend([aws.mock.text(200, xml)]), ses.Live() } {
+            let sent = try ses.Client.send_email(test_email())
+            let matches = if ok { sent is .Ok(out) && out.message_id == "ok&id" } else { sent is .Err(.InvalidResponse { .. }) }
+            if !matches { std.test.fail_msg("SES XML: ${std.text.join(parts, ", ")}") }
+            if ok { accepted += 1 }
+        }
+    }
+    // Two envelopes, three possible direct positions, two ignorable choices at each remaining position.
+    assert cases.len() == 625 && accepted == 24
+}
+
+// Use fixed encodings of zero bytes so the oracle needs no base64 library.
+// B instead of the final A before padding sets a nonzero unused bit.
+priv fn model_mac(size: u64, encoding: str) -> str {
+    let bytes = if encoding == "short" { size - 1 } else if encoding == "long" { size + 1 } else { size }
+    let mac = ""
+    for _ in 0..(bytes / 3) { mac.push("AAAA") }
+    if bytes % 3 == 1 { mac.push("AA==") }
+    if bytes % 3 == 2 { mac.push("AAA=") }
+    if encoding == "malformed" { return mac.replace("AAAA", "AAA!") }
+    if encoding == "padding" {
+        if bytes % 3 == 0 { return "$mac=" }
+        return mac.replace("A=", "B=")
+    }
+    mac
+}
+
+test "model: KMS accepts only the requested algorithm and a canonical MAC of its exact size" {
+    let algorithms: Vec<(kms.MacAlgorithm, str, u64)> = [
+        (.HMAC_SHA_224, "HMAC_SHA_224", 28), (.HMAC_SHA_256, "HMAC_SHA_256", 32),
+        (.HMAC_SHA_384, "HMAC_SHA_384", 48), (.HMAC_SHA_512, "HMAC_SHA_512", 64),
+    ]
+    let cases = response_cases("KMS response integrity", [
+        ["HMAC_SHA_224", "HMAC_SHA_256", "HMAC_SHA_384", "HMAC_SHA_512", "future"],
+        ["canonical", "short", "long", "padding", "malformed"], ["key", "", "duplicate"],
+    ])
+    assert cases.len() == 75
+    for (algorithm, wire, size) in algorithms {
+        let input = test_mac()
+        input.mac_algorithm = algorithm
+        let accepted: u64 = 0
+        for parts in cases {
+            let mac = model_mac(size, parts[1])
+            let key = if parts[2] == "duplicate" { r#"key","KeyId":"other"# } else { parts[2].clone() }
+            let body = "{\"KeyId\":\"$key\",\"MacAlgorithm\":\"${parts[0]}\",\"Mac\":\"$mac\"}"
+            provide { aws.mock.Backend([aws.mock.text(200, body)]), kms.Live() } {
+                let result = try kms.Client.generate_mac(input)
+                if parts[0] == wire && parts[1] == "canonical" && parts[2] == "key" {
+                    let .Ok(out) = result else { std.test.fail_msg("KMS rejected $wire"); continue }
+                    assert out.key_id == "key" && out.mac_algorithm == algorithm && out.mac.len() == size
+                    for byte in out.mac { assert byte == 0 }
+                    accepted += 1
+                } else if !(result is .Err(.InvalidResponse { .. })) {
+                    std.test.fail_msg("KMS $wire: ${std.text.join(parts, ", ")}")
+                }
+            }
+        }
+        assert accepted == 1
+    }
+}
+
+// AP8B is the wire representation of [0, 255, 1]. Add whole base64 quanta
+// before and after it so the same fragment occurs at each modeled position.
+priv fn send_sensitive_input(field: str, position: str)
+    needs { secretsmanager.Client, kms.Client, ses.Client } fails { aws.Error } {
+    if field == "kms" {
+        let input = test_mac()
+        input.key_id = "DisabledException"
+        input.message = match position {
+            "start" => [0, 255, 1, 1, 2, 3],
+            "middle" => [1, 2, 3, 0, 255, 1, 1, 2, 3],
+            "end" => [1, 2, 3, 0, 255, 1],
+            _ => [0, 255, 1],
+        }
+        let _ = kms.Client.generate_mac(input)?
+        return
+    }
+    let value = match position {
+        "start" => "123456 + more",
+        "middle" => r#"{"token":"123456"}"#,
+        "end" => "Your code is 123456",
+        _ => "123456",
+    }
+    if field == "secret" {
+        let input = test_secret()
+        input.name = "ResourceExistsException"
+        input.secret_string = value.clone()
+        let _ = secretsmanager.Client.create_secret(input)?
+    } else {
+        let input = test_email()
+        input.message.body.text.data = "MessageRejected"
+        input.message.subject.data = "MessageRejected"
+        if field == "body" { input.message.body.text.data = value.clone() }
+        else { input.message.subject.data = value.clone() }
+        let _ = ses.Client.send_email(input)?
+    }
+}
+
+priv fn reflected_response(source: str, code: str, fragment: str) -> aws.Response {
+    let response = aws.Response { status: 400 }
+    let body = match source {
+        "XML" => "<ErrorResponse><Error><Code>$code</Code><Message>$fragment</Message></Error></ErrorResponse>",
+        "header" => {
+            response.headers.push(aws.Header { name: "X-Amzn-ErrorType", value: "$code:extra" })
+            "{\"code\":\"Ignored\",\"message\":\"$fragment\"}"
+        },
+        "__type" => "{\"__type\":\"aws#$code:extra\",\"message\":\"$fragment\"}",
+        _ => "{\"$source\":\"$code\",\"message\":\"$fragment\"}",
+    }
+    response.body = std.bytes.of_str(body)
+    response
+}
+
+test "model: sensitive error codes redact reflected fragments while retaining identifier collisions" {
+    // The oracle assigns outcomes by construction, independently of wire
+    // normalization and escaping. All service messages contain the fragment.
+    let checked: u64 = 0
+    let redacted: u64 = 0
+    for field in ["secret", "kms", "body", "subject"] {
+        let xml = field == "body" || field == "subject"
+        let sources: Vec<str> = if xml { ["XML"] } else { ["__type", "code", "Code", "header"] }
+        let known = match field {
+            "secret" => "ResourceExistsException",
+            "kms" => "DisabledException",
+            _ => "MessageRejected",
+        }
+        let fragment = if field == "kms" { "AP8B" } else { "123456" }
+        let cases = response_cases("redaction $field", [
+            ["whole", "start", "middle", "end"], ["reflected", "known", "future", "malformed"], sources.clone(),
+        ])
+        assert cases.len() == 16 * sources.len()
+        for parts in cases {
+            let (code, expected) = match parts[1] {
+                "reflected" => (fragment.clone(), "Unknown"),
+                "known" => (known.clone(), known.clone()),
+                "future" => ("FutureError", "FutureError"),
+                _ => ("bad code", "Unknown"),
+            }
+            let reply = reflected_response(parts[2], code, fragment)
+            let message = if xml { "SES SendEmail failed" } else { "AWS JSON request failed" }
+            provide { std.sys.Random.Fixed, aws.mock.Backend([.Ok(reply)]), secretsmanager.Live(), kms.Live(), ses.Live() } {
+                let label = "redaction $field: ${std.text.join(parts, ", ")}"
+                let .Err(err) = try send_sensitive_input(field, parts[0]) else { std.test.fail_msg(label); continue }
+                let want = aws.Error.Service { status: 400, code: expected.clone(), message: message.clone() }
+                if err != want { std.test.fail_msg(label) }
+                if parts[1] == "known" {
+                    match field {
+                        "secret" => assert secretsmanager.CreateSecretError.classify(err) == .Some(.ResourceExistsException),
+                        "kms" => assert kms.GenerateMacError.classify(err) == .Some(.DisabledException),
+                        _ => assert ses.SendEmailError.classify(err) == .Some(.MessageRejected),
+                    }
+                }
+                if err is .Service { code: "Unknown", .. } { redacted += 1 }
+                checked += 1
+            }
+        }
+    }
+    assert checked == 160 && redacted == 80
+}

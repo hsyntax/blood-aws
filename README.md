@@ -135,8 +135,8 @@ ship with the SDK, so applications can build without running the generator.
 
 ## Verification
 
-Run `make test` for the offline SDK suite or `make models` for bounded
-verification. Use [`make properties`](docs/verification.md#property-tests)
+Run `make test` for the offline SDK suite or [`make models`](docs/verification.md#model-verification)
+for bounded verification of the SDK and generator. Use [`make properties`](docs/verification.md#property-tests)
 to sweep deterministic seeds across the SDK and Smithy generator.
 
 Run `make check-generated` to check reproducibility and run the generator suite.
