@@ -17,7 +17,7 @@ priv fn session(move value: sts.Credentials) -> aws.runtime.ExpiringCredentials 
 /// Use [[sts.Client.assume_role]] directly for a one-time MFA code.
 pub layer AssumeRole(input: sts.AssumeRoleInput): aws.runtime.CredentialSource needs { sts.Client } {
     fn load() -> aws.runtime.ExpiringCredentials fails { aws.Error } {
-        if input.serial_number.is_some() || input.token_code.is_some() {
+        if input.mfa.is_some() {
             fail aws.Error.Config { detail: "a refreshing role cannot reuse a fixed MFA code" }
         }
         let out = sts.Client.assume_role(input) ?? fail aws.Error.Credentials { detail: "STS AssumeRole failed" }

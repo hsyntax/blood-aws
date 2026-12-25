@@ -32,7 +32,7 @@ test "transaction limits and idempotency are checked against the DynamoDB model"
     assert (try ddb_core_binding(shapes, "TransactWriteItems", token, true)) is .Err(Invalid { .. })
     token.traits = std.json.Value.parse(r#"{"smithy.api#idempotencyToken":{}}"#)?
     assert ddb_core_binding(shapes, "TransactWriteItems", token, true)?.write.contains("input.client_request_token")
-    assert replay_policy("dynamodb", "TransactWriteItems")? == "Never" && replay_policy("dynamodb", "TransactGetItems")? == "ReadOnly"
+    assert replay_policy("com.amazonaws.dynamodb#TransactWriteItems")? == .Never && replay_policy("com.amazonaws.dynamodb#TransactGetItems")? == .ReadOnly
 }
 
 test "DynamoDB rejects exchanged transaction collection shapes and cursor changes" {
@@ -40,7 +40,7 @@ test "DynamoDB rejects exchanged transaction collection shapes and cursor change
     let m = Member { name: "TransactItems", target: "com.amazonaws.dynamodb#TransactGetItemList", required: true, traits: std.json.Value.Null }
     assert ddb_core_binding(shapes, "TransactGetItems", m, true)?.write.contains("write_transact_get_item")
     assert (try ddb_core_binding(shapes, "TransactWriteItems", m, true)) is .Err(Invalid { .. })
-    assert (try ddb_constraints(shapes, "Scan")) is .Err(Invalid { .. })
+    assert (try ddb_constraints(shapes, "Scan", "com.amazonaws.dynamodb#Scan")) is .Err(Invalid { .. })
 }
 
 test "DynamoDB routes every optional index and expression through the blank check" {

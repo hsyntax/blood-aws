@@ -15,7 +15,7 @@ priv fn identity_shapes(fields: Vec<str>) -> str {
 
 test "property: Query generation is stable across member permutations and rejects incompatible shapes" (seed: u64) {
     let t: std.Tape = std.tape.fresh(seed)
-    let op = Operation { name: "GetCallerIdentity", input: "In", output: "Out", method: "POST",
+    let op = Operation { id: "com.amazonaws.sts#GetCallerIdentity", name: "GetCallerIdentity", input: "In", output: "Out", method: "POST",
         uri: "/", service: "sts", version: "2011-06-15", protocol: "awsQuery" }
     let members_json: Vec<str> = []
     let fields = ""

@@ -1,34 +1,52 @@
 namespace codegen
 
+@derive(Copy, Eq)
+priv enum ReplayRule { Never, ReadOnly, Idempotent, WithClientToken, DryRunOnly }
+
 // Require an explicit transport replay decision for each new operation.
 // Keep this separate from the verifier's trait-based replay oracle.
-priv fn replay_policy(service: str, name: str) -> str fails { Invalid } {
-    match "$service.$name" {
-        "lambda.ListFunctions" | "ec2.DescribeInstances" |
-        "sts.GetCallerIdentity" | "dynamodb.GetItem" | "dynamodb.BatchGetItem" |
-        "dynamodb.Query" | "dynamodb.Scan" | "dynamodb.TransactGetItems" |
-        "s3.GetObject" | "s3.HeadObject" | "s3.ListObjectsV2" | "s3.ListObjectVersions" |
-        "s3.ListMultipartUploads" | "s3.ListParts" => "ReadOnly",
+priv fn replay_policy(id: str) -> ReplayRule fails { Invalid } {
+    match id {
+        "com.amazonaws.ec2#RunInstances" => .WithClientToken,
+        "com.amazonaws.lambda#Invoke" => .DryRunOnly,
+        "com.amazonaws.lambda#ListFunctions" | "com.amazonaws.ec2#DescribeInstances" |
+        "com.amazonaws.sts#GetCallerIdentity" | "com.amazonaws.dynamodb#GetItem" | "com.amazonaws.dynamodb#BatchGetItem" |
+        "com.amazonaws.dynamodb#Query" | "com.amazonaws.dynamodb#Scan" | "com.amazonaws.dynamodb#TransactGetItems" |
+        "com.amazonaws.s3#GetObject" | "com.amazonaws.s3#HeadObject" | "com.amazonaws.s3#ListObjectsV2" | "com.amazonaws.s3#ListObjectVersions" |
+        "com.amazonaws.s3#ListMultipartUploads" | "com.amazonaws.s3#ListParts" => .ReadOnly,
         // The transport owns the buffered bytes and reuses the upload ID and part number.
-        "ec2.TerminateInstances" | "s3.UploadPart" => "Idempotent",
-        "sts.AssumeRole" | "sts.AssumeRoleWithWebIdentity" |
-        "s3.PutObject" | "s3.DeleteObject" | "s3.DeleteObjects" | "s3.CopyObject" |
-        "s3.CreateMultipartUpload" | "s3.AbortMultipartUpload" | "s3.UploadPartCopy" |
-        "s3.CompleteMultipartUpload" | "dynamodb.PutItem" | "dynamodb.UpdateItem" |
-        "dynamodb.DeleteItem" | "dynamodb.BatchWriteItem" | "dynamodb.TransactWriteItems" => "Never",
-        _ => fail Invalid { detail: "unreviewed replay policy for $service.$name" },
+        "com.amazonaws.ec2#TerminateInstances" | "com.amazonaws.s3#UploadPart" => .Idempotent,
+        "com.amazonaws.sts#AssumeRole" | "com.amazonaws.sts#AssumeRoleWithWebIdentity" |
+        "com.amazonaws.s3#PutObject" | "com.amazonaws.s3#DeleteObject" | "com.amazonaws.s3#DeleteObjects" | "com.amazonaws.s3#CopyObject" |
+        "com.amazonaws.s3#CreateMultipartUpload" | "com.amazonaws.s3#AbortMultipartUpload" | "com.amazonaws.s3#UploadPartCopy" |
+        "com.amazonaws.s3#CompleteMultipartUpload" | "com.amazonaws.dynamodb#PutItem" | "com.amazonaws.dynamodb#UpdateItem" |
+        "com.amazonaws.dynamodb#DeleteItem" | "com.amazonaws.dynamodb#BatchWriteItem" | "com.amazonaws.dynamodb#TransactWriteItems" => .Never,
+        _ => fail Invalid { detail: "unreviewed replay policy for $id" },
     }
 }
 
 priv fn emit_replay_policy(op: Operation) -> str fails { Invalid } {
     let ty = "${op.name}Input"
     let doc = "\n/// Transport replay eligibility for a valid request with unchanged bytes.\n"
-    if op.service == "ec2" && op.name == "RunInstances" {
-        return "${doc}pub fn $ty.replay_policy(input: $ty) -> aws.ReplayPolicy {\n    if input.client_token is .Some(token) && !token.is_empty() { .Tokenized } else { .Never }\n}\n"
+    let policy = replay_policy(op.id)?
+    let condition = match policy {
+        .WithClientToken => "if input.client_token is .Some(token) && !token.is_empty() { .Tokenized } else { .Never }",
+        .DryRunOnly => "if input.invocation_type == .DryRun { .ReadOnly } else { .Never }",
+        .Never | .ReadOnly | .Idempotent => "",
     }
-    if op.service == "lambda" && op.name == "Invoke" {
-        return "${doc}pub fn $ty.replay_policy(input: $ty) -> aws.ReplayPolicy {\n    if input.invocation_type == .DryRun { .ReadOnly } else { .Never }\n}\n"
+    if !condition.is_empty() {
+        return "${doc}pub fn $ty.replay_policy(input: $ty) -> aws.ReplayPolicy {\n    $condition\n}\n"
     }
-    let policy = replay_policy(op.service, op.name)?
-    "${doc}pub fn $ty.replay_policy(_input: $ty) -> aws.ReplayPolicy { .$policy }\n"
+    let label = replay_label(policy)
+    "${doc}pub fn $ty.replay_policy(_input: $ty) -> aws.ReplayPolicy { .$label }\n"
+}
+
+priv fn replay_label(rule: ReplayRule) -> str {
+    match rule {
+        .Never => "Never",
+        .ReadOnly => "ReadOnly",
+        .Idempotent => "Idempotent",
+        .WithClientToken => "WithClientToken",
+        .DryRunOnly => "DryRunOnly",
+    }
 }

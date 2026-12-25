@@ -41,7 +41,8 @@ test "roles: signed AssumeRole renews through the same base transport" {
 
 test "roles: a fixed MFA code never reaches the refreshing transport" {
     let input = sts.AssumeRoleInput {
-        role_arn: ROLE, role_session_name: "test", serial_number: .Some("device123"), token_code: .Some("123456"),
+        role_arn: ROLE, role_session_name: "test",
+        mfa: .Some(sts.Mfa { serial_number: "device123", token_code: "123456" }),
     }
     provide { aws.mock.Backend([]), sts.Live(), AssumeRole(input) } {
         assert (try aws.runtime.CredentialSource.load()) is .Err(aws.Error.Config { .. })

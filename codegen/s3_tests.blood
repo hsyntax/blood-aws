@@ -14,7 +14,7 @@ test "REST XML derives labels, query names, response headers and success status 
             "VersionId":{"target":"Str","traits":{"smithy.api#httpHeader":"test-version"}}
         }}
     }"##
-    let op = Operation { name: "AbortMultipartUpload", input: "In", output: "Out", method: "DELETE",
+    let op = Operation { id: "com.amazonaws.s3#AbortMultipartUpload", name: "AbortMultipartUpload", input: "In", output: "Out", method: "DELETE",
         uri: "/{Bucket}/{Key+}?x-id=AbortMultipartUpload", service: "s3", version: "1", protocol: "restXml" }
     let shapes = std.json.Value.parse(model)?
     let code = emit_s3(shapes, op)?
@@ -44,7 +44,7 @@ test "S3 Client derives payload, headers and request path while preserving condi
             "ETag":{"target":"Str","traits":{"smithy.api#httpHeader":"test-tag"}}
         }}
     }"##
-    let op = Operation { name: "PutObject", input: "In", output: "Out", method: "PUT",
+    let op = Operation { id: "com.amazonaws.s3#PutObject", name: "PutObject", input: "In", output: "Out", method: "PUT",
         uri: "/{Bucket}/{Key+}?x-id=PutObject", service: "s3", version: "1", protocol: "restXml" }
     let shapes = std.json.Value.parse(model)?
     let code = emit_s3_core(shapes, op)?
@@ -84,7 +84,7 @@ test "S3 Client rejects drift in flattened XML and cursor traits before using it
             "Key":{"target":"Str"}, "Size":{"target":"Long"}, "LastModified":{"target":"Time"}, "ETag":{"target":"Str"}
         }}
     }"##
-    let op = Operation { name: "ListObjectsV2", input: "In", output: "Out", method: "GET",
+    let op = Operation { id: "com.amazonaws.s3#ListObjectsV2", name: "ListObjectsV2", input: "In", output: "Out", method: "GET",
         uri: "/{Bucket}?list-type=2", service: "s3", version: "1", protocol: "restXml" }
     let code = emit_s3_core(std.json.Value.parse(model)?, op)?
     assert code.contains("page-limit") && code.contains("next-page") && code.contains("list-type")

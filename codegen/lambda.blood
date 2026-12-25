@@ -82,7 +82,7 @@ priv fn lambda_list(shapes: std.json.Value, op: Operation, status: u64, mut src:
 
 priv fn emit_lambda(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
     let name = op.name
-    let shape = field(shapes, "com.amazonaws.lambda#$name")?
+    let shape = field(shapes, op.id)?
     let http = field(field(shape, "traits")?, "smithy.api#http")?
     let status = field(http, "code")?.as_u64() ?? fail Invalid { detail: "missing Lambda success code" }
     if status < 200 || status >= 300 { fail Invalid { detail: "invalid Lambda success code" } }

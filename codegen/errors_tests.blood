@@ -1,20 +1,26 @@
 namespace codegen
 
 priv fn error_operation() -> Operation {
-    Operation { name: "Example", input: "Input", output: "Output", method: "POST",
+    Operation { id: "com.amazonaws.sts#Example", name: "Example", input: "Input", output: "Output", method: "POST",
         uri: "/", service: "sts", version: "1", protocol: "awsQuery" }
+}
+
+priv fn error_source(shapes: std.json.Value, op: Operation, shape: std.json.Value) -> str fails { Invalid } {
+    let binding = op.clone()
+    binding.errors = reference_list(shape, op.id, "errors")?
+    emit_errors(shapes, binding)?
 }
 
 test "operations without modeled errors keep unknown wire codes" {
     let op = error_operation()
     let empty = std.json.Value.parse("{}")?
-    let code = emit_errors(empty, op, empty)?
-    assert code == emit_errors(empty, op, std.json.Value.parse(r#"{"errors":[]}"#)?)?
+    let code = error_source(empty, op, empty)?
+    assert code == error_source(empty, op, std.json.Value.parse(r#"{"errors":[]}"#)?)?
     assert code.contains("pub enum ExampleError")
     assert code.contains("pub fn ExampleError.classify(err: aws.Error) -> Option<ExampleError>")
     assert code.contains(".Some(.Other(code.clone()))")
     let invalid = std.json.Value.parse(r#"{"errors":null}"#)?
-    assert (try emit_errors(empty, op, invalid)) is .Err(Invalid { .. })
+    assert (try error_source(empty, op, invalid)) is .Err(Invalid { .. })
 }
 
 test "modeled errors are deterministic and cannot shadow Other" {
@@ -26,12 +32,12 @@ test "modeled errors are deterministic and cannot shadow Other" {
     let first = r#"{"errors":[{"target":"ns#Denied"},{"target":"ns#Busy"}]}"#
     let second = r#"{"errors":[{"target":"ns#Busy"},{"target":"ns#Denied"}]}"#
     let op = error_operation()
-    let code = emit_errors(shapes, op, std.json.Value.parse(first)?)?
-    assert code == emit_errors(shapes, op, std.json.Value.parse(second)?)?
+    let code = error_source(shapes, op, std.json.Value.parse(first)?)?
+    assert code == error_source(shapes, op, std.json.Value.parse(second)?)?
     assert code.contains(".Some(.Denied)") && code.contains(".Some(.Busy)")
     for bad in ["Other", "Busy"] {
         let invalid = std.json.Value.parse(first.replace("Denied", bad))?
-        assert (try emit_errors(shapes, op, invalid)) is .Err(Invalid { .. })
+        assert (try error_source(shapes, op, invalid)) is .Err(Invalid { .. })
     }
 }
 
@@ -40,10 +46,10 @@ test "EC2 classifiers retain dotted wire names and flag newly modeled errors for
     op.service = "ec2"
     op.name = "DescribeInstances"
     let shapes = std.json.Value.parse(r##"{"ns#Denied":{"traits":{"smithy.api#error":"client"}}}"##)?
-    let code = emit_errors(shapes, op, std.json.Value.parse("{}")?)?
+    let code = error_source(shapes, op, std.json.Value.parse("{}")?)?
     assert code.contains("\"InvalidInstanceID.NotFound\" => .Some(.InvalidInstanceIDNotFound)")
     let updated = std.json.Value.parse(r#"{"errors":[{"target":"ns#Denied"}]}"#)?
-    assert (try emit_errors(shapes, op, updated)) is .Err(Invalid { .. })
+    assert (try error_source(shapes, op, updated)) is .Err(Invalid { .. })
 }
 
 test "AWS Query errors match wire codes and reject ambiguous aliases" {
@@ -52,10 +58,10 @@ test "AWS Query errors match wire codes and reject ambiguous aliases" {
         "ns#Busy":{"traits":{"smithy.api#error":"server"}}
     }"##
     let shape = std.json.Value.parse(r#"{"errors":[{"target":"ns#DeniedException"},{"target":"ns#Busy"}]}"#)?
-    let code = emit_errors(std.json.Value.parse(doc)?, error_operation(), shape)?
+    let code = error_source(std.json.Value.parse(doc)?, error_operation(), shape)?
     assert code.contains("\"Denied\" => .Some(.DeniedException)")
     for alias in ["Busy", "invalid-code", ""] {
         let shapes = std.json.Value.parse(doc.replace("\"Denied\"", "\"$alias\""))?
-        assert (try emit_errors(shapes, error_operation(), shape)) is .Err(Invalid { .. })
+        assert (try error_source(shapes, error_operation(), shape)) is .Err(Invalid { .. })
     }
 }

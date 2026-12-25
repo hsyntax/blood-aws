@@ -1,0 +1,74 @@
+namespace codegen
+
+test "shape graph normalizes recursive containers once and preserves Smithy traits" {
+    let shapes = std.json.Value.parse(r##"{
+        "Item":{"type":"structure","members":{
+            "Tags":{"target":"TagMap"},"Id":{"target":"smithy.api#String","traits":{"smithy.api#required":{}}}
+        }},
+        "TagMap":{"type":"map","key":{"target":"smithy.api#String"},"value":{"target":"Value"}},
+        "Value":{"type":"union","members":{"Items":{"target":"Items"},"Text":{"target":"smithy.api#String"}}},
+        "Items":{"type":"list","member":{"target":"Item"},"traits":{"smithy.api#sensitive":{}}},
+        "Unused":{"type":"structure","members":{"Broken":{"target":"Nowhere"}}}
+    }"##)?
+    let graph = build_shape_graph(shapes, ["Item", "Value", "Item"])?
+    assert graph.nodes.len() == 5
+    let .Some(item) = graph.nodes.get_view("Item") else { assert false; return }
+    assert item.kind == .Structure && item.members.len() == 2
+    assert item.members[0].name == "Id" && item.members[0].required
+    assert item.members[1].name == "Tags" && !item.members[1].required
+    let .Some(tags) = graph.nodes.get_view("TagMap") else { assert false; return }
+    assert tags.kind == .Map && tags.members[0].name == "key" && tags.members[1].name == "value"
+    let .Some(items) = graph.nodes.get_view("Items") else { assert false; return }
+    assert items.kind == .List && items.members[0].target == "Item"
+    assert items.traits.get_view("smithy.api#sensitive").is_some()
+    assert event_stream_shapes(graph).len() == 0
+}
+
+test "shape graph propagates streaming unions through cycles but excludes streaming blobs" {
+    let shapes = std.json.Value.parse(r##"{
+        "Output":{"type":"structure","members":{"Events":{"target":"Events"}}},
+        "Events":{"type":"union","traits":{"smithy.api#streaming":{}},"members":{"Event":{"target":"Output"}}},
+        "Wrapper":{"type":"list","member":{"target":"Output"}},
+        "Body":{"type":"blob","traits":{"smithy.api#streaming":{}}},
+        "Download":{"type":"structure","members":{"Content":{"target":"Body"}}}
+    }"##)?
+    let graph = build_shape_graph(shapes, ["Wrapper", "Download"])?
+    let streamed = event_stream_shapes(graph)
+    assert streamed.len() == 3
+    assert streamed.contains("Output") && streamed.contains("Events") && streamed.contains("Wrapper")
+}
+
+test "shape graph resolves enum members and implicit Smithy prelude shapes" {
+    let shapes = std.json.Value.parse(r##"{
+        "Empty":{"type":"structure"},
+        "Mode":{"type":"enum","members":{"A":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"a"}}}},
+        "Size":{"type":"intEnum","members":{"Small":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":1}}}}
+    }"##)?
+    let graph = build_shape_graph(shapes, ["Empty", "Size", "Mode", "smithy.api#PrimitiveInteger"])?
+    assert graph.nodes.len() == 5
+    let .Some(mode) = graph.nodes.get_view("Mode") else { assert false; return }
+    assert mode.kind == .Enum && string_field(mode.members[0].traits, "smithy.api#enumValue")? == "a"
+    let .Some(unit) = graph.nodes.get_view("smithy.api#Unit") else { assert false; return }
+    assert unit.kind == .Unit
+    let .Some(n) = graph.nodes.get_view("smithy.api#PrimitiveInteger") else { assert false; return }
+    assert n.kind == .Integer && field(n.traits, "smithy.api#default")?.as_u64() == .Some(0)
+}
+
+test "shape graph rejects malformed reachable references and ambiguous IDs" {
+    for doc in [
+        r#"{"S":{"type":"list","member":{"target":"Missing"}}}"#,
+        r##"{"S":{"type":"list","member":{"target":"smithy.api#Typo"}}}"##,
+        r#"{"S":{"type":"structure","members":{"A":{"target":"S"},"A":{"target":"S"}}}}"#,
+        r#"{"S":{"type":"structure","members":{"A":{"target":"S"},"a":{"target":"S"}}}}"#,
+        r#"{"S":{"type":"structure","members":{"A":{"target":1}}}}"#,
+        r#"{"S":{"type":"map","key":{"target":"S"}}}"#,
+        r#"{"S":{"type":"map","key":{"target":"S"},"value":{"target":"S"}}}"#,
+        r#"{"S":{"type":"union","members":{}}}"#,
+        r#"{"S":{"type":"enum","members":{"N":{"target":"S"}}}}"#,
+        r#"{"S":{"type":"union","members":{},"traits":[]}}"#,
+        r#"{"S":{"type":"string"},"S":{"type":"blob"}}"#,
+        r#"{"S":{"type":"operation"}}"#,
+    ] {
+        assert (try build_shape_graph(std.json.Value.parse(doc)?, ["S"])) is .Err(Invalid { .. })
+    }
+}

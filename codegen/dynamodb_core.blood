@@ -180,7 +180,7 @@ priv fn ddb_max_length(shapes: std.json.Value, target: str) -> u64 fails { Inval
     max
 }
 
-priv fn ddb_constraints(shapes: std.json.Value, name: str) -> str fails { Invalid } {
+priv fn ddb_constraints(shapes: std.json.Value, name: str, id: str) -> str fails { Invalid } {
     match name {
         "BatchWriteItem" => {
             let limit = ddb_max_length(shapes, "WriteRequests")?
@@ -198,7 +198,7 @@ priv fn ddb_constraints(shapes: std.json.Value, name: str) -> str fails { Invali
             "pub const MAX_TRANSACT_ITEMS: u64 = $limit\npub const MAX_CLIENT_REQUEST_TOKEN_LEN: u64 = $token\n\n"
         },
         "Query" | "Scan" => {
-            let shape = field(shapes, "com.amazonaws.dynamodb#$name")?
+            let shape = field(shapes, id)?
             let page = field(field(shape, "traits")?, "smithy.api#paginated")?
             if string_field(page, "inputToken")? != "ExclusiveStartKey" || string_field(page, "outputToken")? != "LastEvaluatedKey"
                 || string_field(page, "items")? != "Items" || string_field(page, "pageSize")? != "Limit" {
@@ -230,7 +230,7 @@ priv fn emit_dynamodb_core(shapes: std.json.Value, op: Operation) -> str fails {
     if op.input != "com.amazonaws.dynamodb#${name}Input" || op.output != "com.amazonaws.dynamodb#${name}Output" {
         fail Invalid { detail: "unexpected $name input or output" }
     }
-    let out = ddb_constraints(shapes, name)?
+    let out = ddb_constraints(shapes, name, op.id)?
     let guards = ""
     let writer = ""
     let reader = ""

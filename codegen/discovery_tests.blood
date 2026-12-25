@@ -1,0 +1,61 @@
+namespace codegen
+
+test "operation discovery sorts and deduplicates all reachable bindings across namespaces" {
+    let shapes = std.json.Value.parse(r##"{
+        "org#S":{"type":"service","operations":[{"target":"a#Read"}],"resources":[{"target":"R"}]},
+        "R":{"type":"resource","create":{"target":"c#Create"},"put":{"target":"b#Put"},
+             "read":{"target":"a#Read"},"update":{"target":"d#Update"},"delete":{"target":"f#Delete"},
+             "list":{"target":"e#List"},"resources":[{"target":"Nested"}]},
+        "Nested":{"type":"resource","resources":[{"target":"R"}],
+                  "operations":[{"target":"g#Read"}],"collectionOperations":[{"target":"h#Collect"}]},
+        "Hidden":{"type":"resource","operations":[{"target":"Unreachable"}]}
+    }"##)?
+    let ids = discover_operations(shapes, "org#S")?
+    assert ids == ["a#Read", "b#Put", "c#Create", "d#Update", "e#List", "f#Delete", "g#Read", "h#Collect"]
+}
+
+test "operation index preserves traits, normalizes Unit and merges modeled errors" {
+    let shapes = std.json.Value.parse(r##"{
+        "org#S":{"type":"service","operations":[{"target":"api#Write"},{"target":"api#Read"}],
+                 "errors":[{"target":"com#Common"}]},
+        "api#Write":{"type":"operation","input":{"target":"api#Input"},"output":{"target":"smithy.api#Unit"},
+                     "errors":[{"target":"com#Common"},{"target":"api#Conflict"}]},
+        "api#Read":{"type":"operation","output":{"target":"api#Output"},"traits":{"smithy.api#readonly":{}}},
+        "api#Input":{"type":"structure"},"api#Output":{"type":"structure"},
+        "com#Common":{"type":"structure","traits":{"smithy.api#error":"server"}},
+        "api#Conflict":{"type":"structure","traits":{"smithy.api#error":"client"}}
+    }"##)?
+    let ops = operation_index(shapes, "org#S")?
+    assert ops.len() == 2
+    assert ops[0].id == "api#Read" && ops[0].input == "smithy.api#Unit" && ops[0].output == "api#Output"
+    assert ops[0].traits.get_view("smithy.api#readonly").is_some()
+    assert ops[0].errors == ["com#Common"]
+    assert ops[1].id == "api#Write" && ops[1].input == "api#Input" && ops[1].output == "smithy.api#Unit"
+    assert ops[1].traits.is_null()
+    assert ops[1].errors == ["api#Conflict", "com#Common"]
+}
+
+test "operation index rejects unresolved references and malformed bindings" {
+    let base = r#"{
+        "Service":{"type":"service","operations":[{"target":"Op"}]},
+        "Op":{"type":"operation","input":{"target":"Input"}},
+        "Input":{"type":"structure"}
+    }"#
+    let good = operation_index(std.json.Value.parse(base)?, "Service")?
+    assert good[0].output == "smithy.api#Unit"
+    for bad in [
+        base.replace("operations", "resources"),
+        base.replace(r#"[{"target":"Op"}]"#, "{}"),
+        base.replace(r#""target":"Op""#, r#""target":"Missing""#),
+        base.replace(r#""target":"Op""#, r#""target":"""#),
+        base.replace(r#""operation""#, r#""structure""#),
+        base.replace(r#""target":"Input""#, r#""target":"Missing""#),
+        base.replace(r#""structure""#, r#""integer""#),
+        base.replace(r#""input":"#, r#""traits":[],"input":"#),
+        base.replace(r#""input":"#, r#""errors":[{"target":"Input"}],"input":"#),
+        base.replace(r#""operations":"#, r#""errors":[{"target":"Unknown"}],"operations":"#),
+    ] {
+        let shapes = std.json.Value.parse(bad)?
+        assert (try operation_index(shapes, "Service")) is .Err(Invalid { .. })
+    }
+}

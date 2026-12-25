@@ -1,0 +1,186 @@
+namespace codegen
+
+// Members reference nodes by full shape ID. Recursive data (e.g. DynamoDB
+// AttributeValue) stays finite and shared types are normalized only once.
+@derive(Copy, Eq)
+priv enum ShapeKind {
+    Unit, Blob, Boolean, String, Byte, Short, Integer, Long, Float, Double,
+    BigInteger, BigDecimal, Timestamp, Document, Enum, IntEnum,
+    Structure, Union, List, Set, Map
+}
+
+priv struct DataShape {
+    kind: ShapeKind
+    members: Vec<Member> = []
+    traits: std.json.Value = .Null
+}
+
+priv struct ShapeGraph {
+    nodes: Map<str, DataShape>
+}
+
+// Public data shapes in the Smithy 2.0 prelude are implicit in model JSON.
+priv fn prelude_shape(id: str) -> DataShape fails { Invalid } {
+    let kind: ShapeKind = match id {
+        "smithy.api#Unit" => .Unit,
+        "smithy.api#Blob" => .Blob,
+        "smithy.api#String" => .String,
+        "smithy.api#Boolean" | "smithy.api#PrimitiveBoolean" => .Boolean,
+        "smithy.api#Byte" | "smithy.api#PrimitiveByte" => .Byte,
+        "smithy.api#Short" | "smithy.api#PrimitiveShort" => .Short,
+        "smithy.api#Integer" | "smithy.api#PrimitiveInteger" => .Integer,
+        "smithy.api#Long" | "smithy.api#PrimitiveLong" => .Long,
+        "smithy.api#Float" | "smithy.api#PrimitiveFloat" => .Float,
+        "smithy.api#Double" | "smithy.api#PrimitiveDouble" => .Double,
+        "smithy.api#BigInteger" => .BigInteger,
+        "smithy.api#BigDecimal" => .BigDecimal,
+        "smithy.api#Timestamp" => .Timestamp,
+        "smithy.api#Document" => .Document,
+        _ => fail Invalid { detail: "missing data shape $id" },
+    }
+    let shape = DataShape { kind }
+    if id.starts_with("smithy.api#Primitive") {
+        let value = if kind == .Boolean { "false" } else { "0" }
+        shape.traits = std.json.Value.parse("{\"smithy.api#default\":$value}") ?? fail Invalid { detail: "invalid prelude default" }
+    }
+    shape
+}
+
+priv fn data_kind(id: str, ty: str) -> ShapeKind fails { Invalid } {
+    match ty {
+        "blob" => .Blob,
+        "boolean" => .Boolean,
+        "string" => .String,
+        "byte" => .Byte,
+        "short" => .Short,
+        "integer" => .Integer,
+        "long" => .Long,
+        "float" => .Float,
+        "double" => .Double,
+        "bigInteger" => .BigInteger,
+        "bigDecimal" => .BigDecimal,
+        "timestamp" => .Timestamp,
+        "document" => .Document,
+        "enum" => .Enum,
+        "intEnum" => .IntEnum,
+        "structure" => .Structure,
+        "union" => .Union,
+        "list" => .List,
+        "set" => .Set,
+        "map" => .Map,
+        _ => fail Invalid { detail: "expected data shape $id, found $ty" },
+    }
+}
+
+priv fn data_traits(node: std.json.Value, id: str) -> std.json.Value fails { Invalid } {
+    let .Some(traits) = node.get_view("traits") else { return .Null }
+    if !traits.is_object() { fail Invalid { detail: "invalid traits on $id" } }
+    traits.to_owned()
+}
+
+priv fn data_member(fields: std.json.Value, id: str, name: str) -> Member fails { Invalid } {
+    let .Some(node) = fields.get_view(name) else { fail Invalid { detail: "missing member $id.$name" } }
+    let target = string_field(node, "target") ?? fail Invalid { detail: "invalid target on $id.$name" }
+    if target.is_empty() { fail Invalid { detail: "empty target on $id.$name" } }
+    let traits = data_traits(node, "$id.$name")?
+    let required = traits.get_view("smithy.api#required").is_some()
+    Member { name: name.clone(), target, required, traits }
+}
+
+priv fn data_shape(node: std.json.Value, id: str) -> DataShape fails { Invalid } {
+    let kind = data_kind(id, string_field(node, "type")?)?
+    let shape = DataShape { kind, traits: data_traits(node, id)? }
+    match kind {
+        .Map => {
+            shape.members.push(data_member(node, id, "key")?)
+            shape.members.push(data_member(node, id, "value")?)
+        },
+        .List | .Set => shape.members.push(data_member(node, id, "member")?),
+        .Structure | .Union | .Enum | .IntEnum => {
+            let .Some(fields) = node.get_view("members") else {
+                if kind == .Structure { return shape }
+                fail Invalid { detail: "missing members on $id" }
+            }
+            let .Object { keys, .. } = fields else { fail Invalid { detail: "invalid members on $id" } }
+            if keys.len() == 0 && kind != .Structure { fail Invalid { detail: "empty members on $id" } }
+            let names: Vec<str> = []
+            let seen = Set.new<str>()
+            for i in 0..keys.len() {
+                let name = keys.get(i).clone()
+                if !valid_name(name) || !seen.insert(std.text.ascii_lower_str(name)) {
+                    fail Invalid { detail: "invalid or duplicate member $id.$name" }
+                }
+                names.push(move name)
+            }
+            names.sort()
+            for name in names {
+                let member = data_member(fields, id, name)?
+                if (kind == .Enum || kind == .IntEnum) && member.target != "smithy.api#Unit" {
+                    fail Invalid { detail: "expected Unit target on $id.$name" }
+                }
+                shape.members.push(move member)
+            }
+        },
+        _ => {},
+    }
+    shape
+}
+
+priv fn build_shape_graph(shapes: std.json.Value, roots: Vec<str>) -> ShapeGraph fails { Invalid } {
+    // JSON field lookup is linear. Index IDs once instead of repeatedly scanning
+    // the entire service model for each referenced target.
+    let .Object { keys, values } = shapes else { fail Invalid { detail: "expected Smithy shapes" } }
+    let index = Map.new<str, u64>()
+    for i in 0..keys.len() {
+        let id = keys.get(i)
+        if index.contains(id) { fail Invalid { detail: "duplicate shape $id" } }
+        index.insert(id.clone(), i)
+    }
+    let nodes = Map.new<str, DataShape>()
+    let pending = roots.clone()
+    pending.sort()
+    while !pending.is_empty() {
+        let id = pending.pop() ?? break
+        if nodes.contains(id) { continue }
+        let shape = if index.lookup(id) is .Some(i) {
+            data_shape(values.get(i), id)?
+        } else { prelude_shape(id)? }
+        for member in shape.members { pending.push(member.target.clone()) }
+        nodes.insert(move id, move shape)
+    }
+    for id in nodes.keys_view() {
+        let .Some(shape) = nodes.get_view(id) else { continue }
+        if shape.kind == .Map {
+            let .Some(key) = nodes.get_view(shape.members[0].target) else { fail Invalid { detail: "missing key on $id" } }
+            if key.kind != .String && key.kind != .Enum { fail Invalid { detail: "expected string key on $id" } }
+        }
+    }
+    ShapeGraph { nodes }
+}
+
+// Reverse reachability handles cycles and distinguishes event streams from
+// ordinary streaming blobs. Every parent of a streaming union is affected.
+priv fn event_stream_shapes(graph: ShapeGraph) -> Set<str> {
+    let parents = Map.new<str, Vec<str>>()
+    let pending: Vec<str> = []
+    for id in graph.nodes.keys_view() {
+        let .Some(shape) = graph.nodes.get_view(id) else { continue }
+        if shape.kind == .Union && shape.traits.get_view("smithy.api#streaming").is_some() {
+            pending.push(id.clone())
+        }
+        for member in shape.members {
+            let refs = parents.remove(member.target) ?? []
+            refs.push(id.clone())
+            parents.insert(member.target.clone(), move refs)
+        }
+    }
+    let streams = Set.new<str>()
+    while !pending.is_empty() {
+        let id = pending.pop() ?? break
+        if !streams.insert(id.clone()) { continue }
+        if parents.remove(id) is .Some(refs) {
+            for parent in refs { pending.push(parent.clone()) }
+        }
+    }
+    streams
+}

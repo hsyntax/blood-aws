@@ -40,7 +40,7 @@ test "EC2 termination derives numbered query prefixes and nested response paths"
         "State":{"type":"structure","members":{"Name":{"target":"Label","traits":{"smithy.api#xmlName":"label"}}}},
         "Label":{"type":"enum"}
     }"##
-    let op = Operation { name: "TerminateInstances", service: "ec2", protocol: "ec2Query", version: "2020-02-01",
+    let op = Operation { id: "com.amazonaws.ec2#TerminateInstances", name: "TerminateInstances", service: "ec2", protocol: "ec2Query", version: "2020-02-01",
         method: "POST", uri: "/", input: "In", output: "Out" }
     let src = emit_ec2(std.json.Value.parse(model)?, op)?
     assert src.contains("numbered(mut params, \"RecordId\", input.instance_ids)")
@@ -71,7 +71,7 @@ test "EC2 launch rejects a lost token guarantee before emitting a replayable req
         }},
         "Text":{"type":"string"},"Count":{"type":"integer"},"Launch":{"type":"structure"}
     }"##
-    let op = Operation { name: "RunInstances", service: "ec2", protocol: "ec2Query", version: "2016-11-15",
+    let op = Operation { id: "com.amazonaws.ec2#RunInstances", name: "RunInstances", service: "ec2", protocol: "ec2Query", version: "2016-11-15",
         method: "POST", uri: "/", input: "In", output: "Out" }
     let shapes = std.json.Value.parse(model)?
     assert (try ec2_run(shapes, op)) is .Err(Invalid { detail: "RunInstances lost ClientToken idempotency" })

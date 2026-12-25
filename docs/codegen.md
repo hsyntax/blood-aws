@@ -27,19 +27,53 @@ in a temporary directory, and tests, type-checks and lints the generator.
 For a quick read-only check with the current binary, use
 `./target/codegen --check` or `./target/codegen --check dynamodb`.
 
+## Inspect the model inventory
+
+Build the generator once with `make generator`. Inventory mode reads the
+[lockfile](../models/models.lock) and pinned JSON models, then writes a
+deterministic JSON report to stdout. It does not read or write the SDK tree.
+
+```sh
+./target/codegen --inventory > target/inventory.json
+./target/codegen --inventory lambda | jq '.services[].operations[] | select(.event_stream)'
+```
+
+Each operation lists its full Smithy ID, input, output, merged errors, and
+the operation's read-only, idempotency and pagination traits. `selected`
+indicates inclusion in the lockfile's operation list. `replay` is the
+reviewed transport rule or `Unreviewed`. Neither selection nor the presence
+of a trait grants permission to retry. `event_stream` flags a reachable
+streaming union, including through recursive shapes. A streaming blob such as
+an S3 object does not set it.
+
+The five pinned services currently contain 1,160 reachable operations.
+The SDK exposes 33 of them. Inventory can inspect a new service pin with
+`operations: []` before its endpoint, signing name or protocol emitter is
+supported. Generation and `--check` still require reviewed bindings.
+
 ## What the generator owns
 
-The [lockfile](../models/models.lock) identifies the AWS repository revision,
-service shape, version, protocol, SHA-256 digest and enabled operations.
-The input format is the [Smithy 2.0 JSON AST](https://smithy.io/2.0/spec/json-ast.html).
-The generator validates the service identity, signing name and endpoint
-prefix, resolves selected operations and their structures, and emits one
-source file per operation in the service's namespace. It follows resource
-references from the service, including nested resources and lifecycle
-operations. Lambda binds `Invoke` and `ListFunctions` through its Function
-resource. The generator resolves pagination attributes individually, so
-`ListFunctions` inherits its marker names and page size from the service. The sorted operation list
-also produces the [service and layer](../codegen/client.blood) in `generated/client.blood`.
+The lockfile identifies the AWS repository revision, service shape,
+version, protocol, SHA-256 digest and enabled operations. The input format
+is the [Smithy 2.0 JSON AST](https://smithy.io/2.0/spec/json-ast.html).
+
+1. [Discovery](../codegen/discovery.blood) follows service and resource
+   bindings including lifecycle operations. It keeps fully qualified IDs,
+   merges service and operation errors and resolves omitted input or output
+   to Smithy's Unit shape.
+2. The [shape graph](../codegen/shape_graph.blood) indexes the reachable data
+   shapes once per service, including recursive collections and implicit
+   prelude types. The [service model](../codegen/service_model.blood) rejects
+   ambiguous selections, unresolved targets and attempts to emit event streams.
+3. [Refinements](../codegen/refinements.blood) check that the DynamoDB model
+   still supports the [generated write enums](../aws/dynamodb/generated/unions.blood).
+   The nested payloads, required fields and recursive AttributeValue bindings
+   must match the codec. A new optional write variant requires review.
+4. Service emitters lower selected operations to Blood. The generated
+   [STS input](../aws/sts/generated/assume_role.blood) groups both required
+   MFA fields in a single optional value. Lambda inherits pagination
+   attributes individually from its service. The sorted selection produces
+   one [service and layer](../codegen/client.blood) in `generated/client.blood`.
 
 The generator also emits [test-only replay cases](../aws/runtime/generated)
 for every selected operation. The [oracle](../codegen/extras.blood) reads
@@ -184,3 +218,25 @@ independent of code generation.
 4. Regenerate, inspect the diff, run `make check-generated`, then exercise the
    SDK, mock and both signed transports. A model change alone cannot enable
    an operation or alter the application's backend.
+
+## Expanding coverage in parallel
+
+The current front end produces a [service model](../codegen/service_model.blood).
+Operation traits are still JSON values. Existing protocol emitters still
+select fields and implement individual operations. Use the following work
+split to replace them incrementally.
+
+| Independent work | First cases | Completion check |
+| --- | --- | --- |
+| Public type generation | Lambda nested records and lists, DynamoDB recursive unions, sensitive STS credentials | Compile generated consumers. Reject invalid variant combinations and prevent secret-bearing types from deriving `Show`. |
+| REST JSON bindings | Lambda GetFunctionConcurrency for a path label, ListTags for a map, ListLayers for pagination, Invoke for a raw payload | Compare request targets, headers, bodies, typed responses and malformed responses with independent fixtures. |
+| Endpoint resolution | Ordinary regional calls, differing signing names, global endpoints and overrides | Run model endpoint cases. Reject unsupported authentication before credentials or network I/O. |
+| Verification | Protocol vectors, independent Go fixtures, lost-response and pagination cases | Detect mutations in the emitted bytes and replay behavior without reading expected values from the emitter. |
+
+Agree on the public names and binding representation before integrating
+the first two pieces. Keep endpoint resolution independent of serialization.
+One integration change should connect the generated types, operations and
+fixtures to the service client, regenerate the selected sources and run
+the [verification suite](verification.md). Start with an additional Lambda
+read and retain the existing Invoke and ListFunctions behavior checks.
+Treat event streams as a separate transport capability.

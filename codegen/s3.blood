@@ -221,7 +221,7 @@ priv fn emit_rest_output(shapes: std.json.Value, m: Member, part: bool, mut src:
 priv fn rest_target(shapes: std.json.Value, op: Operation, omit_hint: bool, mut src: RestSource)
     -> (str, str, u64) fails { Invalid } {
     let name = op.name
-    let shape = field(shapes, "com.amazonaws.s3#$name")?
+    let shape = field(shapes, op.id)?
     let http = field(field(shape, "traits")?, "smithy.api#http")?
     let status = field(http, "code")?.as_u64() ?? fail Invalid { detail: "missing S3 HTTP success code" }
     if status < 200 || status > 299 { fail Invalid { detail: "invalid S3 HTTP success code" } }
@@ -257,7 +257,7 @@ priv fn emit_s3(shapes: std.json.Value, op: Operation) -> str fails { Invalid } 
     let name = op.name
     let projection = s3_projection(name)?
     let src = RestSource {}
-    let shape = field(shapes, "com.amazonaws.s3#$name")?
+    let shape = field(shapes, op.id)?
     let (method, path, status) = rest_target(shapes, op, false, mut src)?
     for m in projected_members(shapes, op.input, projection.inputs)? { emit_rest_input(shapes, m, mut src)? }
     let traits = field(field(shapes, op.output)?, "traits")?

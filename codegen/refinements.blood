@@ -1,0 +1,87 @@
+namespace codegen
+
+// Preserve Smithy member names and targets for the wire codec. The public
+// representation selects exactly one member, even for structure shapes.
+priv struct ExclusiveUnion {
+    id: str
+    members: Vec<Member>
+}
+
+priv const DDB_NAMESPACE: str = "com.amazonaws.dynamodb#"
+
+// Compare by wire name, then return members in the order of the refinement.
+// A new optional member would also invalidate the closed set of variants.
+priv fn ddb_members(graph: ShapeGraph, name: str, kind: ShapeKind, required: bool,
+    expected: Vec<(str, str, ShapeKind)>) -> Vec<Member> fails { Invalid } {
+    let id = "$DDB_NAMESPACE$name"
+    let .Some(shape) = graph.nodes.get_view(id) else { fail Invalid { detail: "missing refined shape $id" } }
+    if shape.kind != kind || shape.members.len() != expected.len() {
+        fail Invalid { detail: "unexpected shape or member count for $id" }
+    }
+    if shape.traits.get_view("smithy.api#sparse").is_some() || shape.traits.get_view("smithy.api#streaming").is_some() {
+        fail Invalid { detail: "unsupported sparse or streaming shape $id" }
+    }
+    let ordered: Vec<Member> = []
+    for (wire, target, target_kind) in expected {
+        for m in shape.members {
+            if m.name != wire { continue }
+            if m.required != required || m.target != "$DDB_NAMESPACE$target" ||
+                m.traits.get_view("smithy.api#default").is_some() || m.traits.get_view("smithy.api#jsonName").is_some() {
+                fail Invalid { detail: "unexpected binding for $id.$wire" }
+            }
+            let .Some(node) = graph.nodes.get_view(m.target) else { fail Invalid { detail: "missing target for $id.$wire" } }
+            if node.kind != target_kind || node.traits.get_view("smithy.api#default").is_some() {
+                fail Invalid { detail: "unexpected target for $id.$wire" }
+            }
+            ordered.push(m.clone())
+            break
+        }
+    }
+    if ordered.len() != expected.len() { fail Invalid { detail: "unexpected members of $id" } }
+    ordered
+}
+
+// The lossless AttributeValue codec treats NULL as a unit variant whose
+// only wire value is true. BOOL is a distinct, unrestricted boolean.
+priv fn check_attribute_value(graph: ShapeGraph) fails { Invalid } {
+    let _ = ddb_members(graph, "AttributeValue", .Union, false, [
+        ("S", "StringAttributeValue", .String), ("N", "NumberAttributeValue", .String),
+        ("B", "BinaryAttributeValue", .Blob), ("SS", "StringSetAttributeValue", .List),
+        ("NS", "NumberSetAttributeValue", .List), ("BS", "BinarySetAttributeValue", .List),
+        ("M", "MapAttributeValue", .Map), ("L", "ListAttributeValue", .List),
+        ("NULL", "NullAttributeValue", .Boolean), ("BOOL", "BooleanAttributeValue", .Boolean),
+    ])?
+    let lists: Vec<(str, str, ShapeKind)> = [
+        ("StringSetAttributeValue", "StringAttributeValue", .String),
+        ("NumberSetAttributeValue", "NumberAttributeValue", .String),
+        ("BinarySetAttributeValue", "BinaryAttributeValue", .Blob),
+        ("ListAttributeValue", "AttributeValue", .Union),
+    ]
+    for (name, target, kind) in lists {
+        let _ = ddb_members(graph, name, .List, false, [("member", target.clone(), kind)])?
+    }
+    for name in ["MapAttributeValue", "PutItemInputAttributeMap", "Key"] {
+        let _ = ddb_members(graph, name, .Map, false, [
+            ("key", "AttributeName", .String), ("value", "AttributeValue", .Union),
+        ])?
+    }
+}
+
+priv fn refine_shapes(service_id: str, graph: ShapeGraph) -> Vec<ExclusiveUnion> fails { Invalid } {
+    if service_id != "com.amazonaws.dynamodb#DynamoDB_20120810" { return [] }
+    check_attribute_value(graph)?
+    // The public batch write variants inline these single-field structures.
+    let _ = ddb_members(graph, "PutRequest", .Structure, true, [("Item", "PutItemInputAttributeMap", .Map)])?
+    let _ = ddb_members(graph, "DeleteRequest", .Structure, true, [("Key", "Key", .Map)])?
+    let batch = ddb_members(graph, "WriteRequest", .Structure, false, [
+        ("PutRequest", "PutRequest", .Structure), ("DeleteRequest", "DeleteRequest", .Structure),
+    ])?
+    let transaction = ddb_members(graph, "TransactWriteItem", .Structure, false, [
+        ("ConditionCheck", "ConditionCheck", .Structure), ("Put", "Put", .Structure),
+        ("Delete", "Delete", .Structure), ("Update", "Update", .Structure),
+    ])?
+    [
+        ExclusiveUnion { id: "com.amazonaws.dynamodb#WriteRequest", members: move batch },
+        ExclusiveUnion { id: "com.amazonaws.dynamodb#TransactWriteItem", members: move transaction },
+    ]
+}
