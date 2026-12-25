@@ -1,6 +1,6 @@
 Package {
     name: "ses"
-    version: "0.3.0"
+    version: "0.4.0"
     deps: [
         Dep { name: "aws" }
         Dep { name: "aws.xmlcodec" }

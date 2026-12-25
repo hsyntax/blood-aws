@@ -17,9 +17,29 @@ priv fn read_metadata() -> s3.HeadObjectOutput needs { aws.Transport } fails { a
 }
 ```
 
+## Upgrading from v0.3.0
+
+Use Blood 0.0.23 with its matching standard library. Pin all SDK dependencies to
+`github:hsyntax/blood-aws@v0.4.0`, update the [capability grants](installation.md#2-add-a-backend),
+run `blood pkg lock` and rebuild.
+
+- Add `Fs` to `aws.runtime` and `aws.curl` for live clients. The `aws.native`
+  grant already includes it. Mock-only consumers need no new permissions.
+- Check the default profile or `AWS_PROFILE` on hosts that use ECS or EC2 roles.
+  The provider now checks for [SSO](credentials.md#iam-identity-center-sso)
+  before metadata. A configured SSO profile with an unusable login returns a
+  credential error.
+- If you supplied `aws.runtime.MetadataTransport`, provide
+  [`aws.runtime.Attempt`](../aws/runtime/transport.blood) instead.
+  `DefaultCredentials` also needs `std.sys.Random` and `std.sys.Fs`.
+  The standard curl and native backends handle this wiring.
+- Update exhaustive matches on `aws.RequestAuth` for `SsoBearer`, `SsoOidc`
+  and `Metadata`. Custom backends must honor `Request.destination` and keep
+  metadata requests on the [validated link-local endpoints](../aws/runtime/metadata.blood).
+
 ## Upgrading from v0.2.0
 
-Pin every SDK package to `v0.3.0`, run `blood pkg lock` and rebuild.
+Apply the v0.3.0 upgrade steps above as well.
 Review these changes if you implement service layers or handle errors directly.
 
 - Custom implementations of `lambda.Client`, `ec2.Client`, `sts.Client` and

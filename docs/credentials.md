@@ -25,7 +25,7 @@ Keep secrets out of manifests, compiler arguments, logs and test fixtures.
 
 ## IAM Identity Center (SSO)
 
-This checkout adds SSO support after v0.3.0. Use the [checkout capability grants](installation.md#using-this-checkout).
+Use the [live backend grants](installation.md#2-add-a-backend) to allow filesystem access.
 Run `aws configure sso` once or create a modern profile in `~/.aws/config`.
 
 ```ini
@@ -128,7 +128,7 @@ can export temporary credentials from an AWS CLI profile.
 
 ## Refreshing STS roles
 
-[Install the optional `aws.roles` package](installation.md) from the v0.3.0 tag.
+[Install the optional `aws.roles` package](installation.md) from the v0.4.0 tag.
 Choose a source explicitly for each role. Bind `sts.Live()` to the **base**
 transport first. The inner transport then resolves the new session without
 calling itself. Bind application clients inside that inner scope.
