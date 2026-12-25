@@ -122,5 +122,16 @@ pub fn live() needs { aws.Transport, std.sys.Stdio, std.sys.Env } fails { aws.Er
 }
 
 pub fn application() needs { aws.Transport, std.sys.Stdio, std.sys.Env } fails { aws.Error } {
-    if std.sys.Env.var("SDK_LIVE_TEST") == .Some("1") { live()? } else { run()? }
+    try {
+        if std.sys.Env.var("SDK_LIVE_TEST") == .Some("1") { live()? } else { run()? }
+    } catch {
+        err => {
+            // Blood reports the uncaught error type. Preserve the recovery hint
+            // without echoing arbitrary credentials or service error details.
+            if err is .Credentials { detail } && detail.contains("aws sso login") {
+                std.sys.Stdio.eprintln("Run aws sso login for the selected profile.")
+            }
+            fail err
+        },
+    }
 }

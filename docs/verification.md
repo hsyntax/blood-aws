@@ -2,11 +2,11 @@
 
 # Verification
 
-Use [Blood 0.0.21](https://github.com/anomalyco/blood/releases/tag/v0.0.21)
+Use [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23)
 with the sealed standard library from the same archive. Check `blood --version`,
 then run `blood pkg fetch` from the SDK checkout and again in `codegen/`.
 The SDK and generator lockfiles pin the same test-only `verify` package.
-The SDK also pins `regex` and `xml` to v0.0.21. Both CI jobs verify the
+The SDK also pins `http`, `regex` and `xml` to v0.0.23. Both CI jobs verify the
 Linux x86-64 release archive against a pinned SHA-256 digest before extraction.
 
 | Command | Coverage |
@@ -162,11 +162,11 @@ The models use synthetic data and require no AWS access.
 
 The [Blood model verification job](../.github/workflows/models.yml) runs
 `make check-generated`, `make parity`, `make models`, `make test`, `make check`,
-`make loopback` and both installation targets on pull requests, merge groups and pushes to
+`make loopback` and `make install-test` on pull requests, merge groups and pushes to
 main. It uses an isolated GitHub-hosted Linux runner,
 a checksum-pinned compiler and read-only repository permissions. It receives
 no AWS credentials. Run `make models` as usual with Blood Boiler.
-To require a remote worker for this check, use `BLOOD_REMOTE=always make models`.
+To require a remote worker for this check, use `BOILER_REMOTE=always make models`.
 
 ### Generator and control plane
 

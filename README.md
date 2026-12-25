@@ -33,7 +33,7 @@ and [migration guide](docs/client-api.md#upgrading-from-v020) before upgrading.
 
 ## Quickstart
 
-Use [Blood 0.0.21](docs/verification.md). From the SDK checkout,
+Use [Blood 0.0.23](docs/verification.md). From the SDK checkout,
 list Lambda functions using a scripted response. The demo needs no AWS
 credentials and makes no AWS calls.
 
