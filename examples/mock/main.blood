@@ -6,6 +6,22 @@ pub fn main() fails { aws.Error } {
     }
 }
 
+test "application reports only the SSO recovery hint and preserves the error" {
+    let login = aws.Error.Credentials { detail: "synthetic-secret, run aws sso login" }
+    let busy = aws.Error.Credentials { detail: "renewal throttled, retry later" }
+    let remote = aws.Error.Service { status: 400, code: "Unknown", message: "synthetic-secret, run aws sso login" }
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, aws.mock.Backend([
+        .Err(busy.clone()), .Err(remote.clone()), .Err(login.clone()),
+    ]) } {
+        assert (try sample.application()) == .Err(busy)
+        assert (try sample.application()) == .Err(remote)
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        assert (try sample.application()) == .Err(login)
+        assert std.sys.Stdio.Capture.stderr_text()? == "Run aws sso login for the selected profile.\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+    }
+}
+
 test "shared protocol conformance without network or credentials" {
     let script: Vec<Result<aws.Response, aws.Error>> = [
         aws.mock.text(200, "{}"),
