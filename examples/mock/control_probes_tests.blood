@@ -137,3 +137,14 @@ test "control probe reconciles ambiguous ingress without touching a foreign rule
         assert aws.mock.Recorder.requests().len() == 1
     }
 }
+
+test "SES simulator rejection is reported without leaking the sender or response" {
+    let env = fixture_env()?
+    let body = "<ErrorResponse><Error><Code>MessageRejected</Code><Message>test@example.com</Message></Error></ErrorResponse>"
+    provide { std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Env.Fixed(move env),
+        aws.mock.Backend([aws.mock.text(400, body)]) } {
+        assert (try sample.control_probe("ses", RUN, ACCOUNT)) is .Err(.Service { status: 400, code: "MessageRejected", .. })
+        assert std.sys.Stdio.Capture.stderr_text()? == "SES MessageRejected\n"
+        assert aws.mock.Recorder.requests().len() == 1
+    }
+}

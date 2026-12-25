@@ -23,8 +23,8 @@
 Use the same typed calls with libcurl, pure Blood or a scripted mock. Install only the
 service clients and backend your application needs.
 
-**This is a prerelease.** Use curl for live requests. We verified 10 operations
-against AWS in `us-west-1`. See the [live results and limits](docs/conformance.md#beta-1-coverage)
+**This is a prerelease.** Use curl for live requests. We verified 62 of 79 operations
+against AWS in `us-west-1`. See the [live results and limits](docs/conformance.md#live-coverage)
 and [migration guide](docs/client-api.md#upgrading-from-v020) before upgrading.
 The [stable release](https://github.com/hsyntax/blood-aws/releases/tag/v0.2.0)
 remains v0.2.0.

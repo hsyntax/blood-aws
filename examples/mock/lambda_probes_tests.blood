@@ -119,3 +119,34 @@ test "Lambda probes reject mismatched identities, invalid policies and oversized
         }
     }
 }
+
+test "Lambda probes execute only the opted-in deployed echo alias and check the exact result" {
+    let name = "blood-aws-it-0123456789ab-echo"
+    let payload = "\"echo-$RUN\""
+    for (echo, qualifier) in [("wrong", "probe"), (name.clone(), "wrong")] {
+        let env = std.sys.EnvMap.empty().set("SDK_DISPOSABLE_RUN", RUN)?
+            .set("SDK_FIXTURE_LAMBDA_FUNCTION", name)?.set("SDK_FIXTURE_LAMBDA_QUALIFIER", qualifier)?
+            .set("SDK_FIXTURE_LAMBDA_ECHO", echo)?
+        provide { std.sys.Env.Fixed(move env), aws.mock.Backend([aws.mock.text(204, "")]) } {
+            assert (try sample.lambda_probe("Invoke")) is .Err(aws.Error.Config { .. })
+            assert aws.mock.Recorder.requests().len() == 1
+        }
+    }
+    for (body, version, failure) in [(payload.clone(), "1", false), ("wrong", "1", false),
+        (payload.clone(), r"$LATEST", false), (payload.clone(), "1", true)] {
+        let env = std.sys.EnvMap.empty().set("SDK_DISPOSABLE_RUN", RUN)?
+            .set("SDK_FIXTURE_LAMBDA_FUNCTION", name)?.set("SDK_FIXTURE_LAMBDA_QUALIFIER", "probe")?
+            .set("SDK_FIXTURE_LAMBDA_ECHO", name)?
+        let reply = aws.Response { status: 200, body: std.bytes.of_str(body) }
+        reply.headers.push(aws.Header { name: "x-amz-executed-version", value: version.clone() })
+        if failure { reply.headers.push(aws.Header { name: "x-amz-function-error", value: "Unhandled" }) }
+        provide { std.sys.Env.Fixed(move env), aws.mock.Backend([aws.mock.text(204, ""), .Ok(move reply)]) } {
+            let result = try sample.lambda_probe("Invoke")
+            assert result.is_ok() == (body == payload && version == "1" && !failure)
+            let sent = aws.mock.Recorder.requests()
+            assert sent.len() == 2 && sent[1].body == std.bytes.of_str(payload) && !sent[1].retryable
+            assert aws.header_value(sent[1].headers.view_of(), "x-amz-invocation-type") == .Some("RequestResponse")
+            assert aws.header_value(sent[1].query.view_of(), "Qualifier") == .Some("probe")
+        }
+    }
+}

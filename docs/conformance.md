@@ -7,24 +7,32 @@ The [registry](../tests/conformance.json) assigns every operation selected in
 there is a probe. Only a live report records which calls worked with a given
 backend, region and set of fixtures.
 
-## Beta 1 coverage
+## Live coverage
 
-During preparation of v0.3.0-beta.1, curl passed live checks for 10 of
-79 operations in `us-west-1` with a restricted role. We verified cleanup of
-the disposable bucket and table. These checks exercised specific requests
-and responses. They do not cover every input or AWS region.
+The original beta preparation run verified 10 operations. Subsequent curl
+runs in `us-west-1` verified **62 of the 79 selected operations** with
+restricted roles. This counts unique operations across the successful runs.
+It covers specific requests and responses in one region. The experimental
+native backend was tested on loopback only.
 
-| Service | Operations verified against AWS |
-| --- | --- |
-| STS | GetCallerIdentity |
-| Lambda | ListFunctions |
-| EC2 | DescribeInstances |
-| S3 | PutObject, GetObject, ListObjectsV2 |
-| DynamoDB | PutItem, GetItem, DeleteItem, Scan |
+| Service | Passed | Remaining live checks |
+| --- | ---: | --- |
+| S3 | 15/15 | None |
+| DynamoDB | 10/10 | None |
+| Lambda | 30/39 | Six durable execution operations and three Managed Instances operations |
+| Secrets Manager | 3/3 | None |
+| KMS | 1/1 | None |
+| STS | 1/3 | Both role exchanges |
+| EC2 | 1/7 | Four security group operations and two instance operations |
+| SES | 1/1 | None |
 
-The other 69 operations have no live result from this run. They include all
-Secrets Manager, KMS and SES operations, role exchanges, EC2 writes and
-multipart uploads. The native backend remains experimental.
+The Go client independently compared inventory, read both S3 objects,
+checked for leftover multipart uploads, verified DynamoDB state after
+deletes and transactions, confirmed secret deletion or a deletion timestamp,
+and verified the KMS MAC. Other checks use modeled responses and state
+assertions. The Lambda echo run included DryRun and a real invocation.
+SES returned MessageRejected for a pending sender and a message ID for
+the verified mailbox when sending to the AWS success simulator.
 
 ## Offline checks
 
@@ -71,6 +79,13 @@ python3 tests/conformance.py --live --warptech --scenario storage --allow-writes
 These are the only scenarios supported by the restricted deployment.
 Do not switch to the provisioning profile to bypass a denial.
 
+## Additional Warp Tech fixtures
+
+The [separate Terraform stack](../infra/conformance/README.md) adds
+opt-in, namespaced roles and temporary fixtures for extended storage,
+Secrets Manager, KMS, standard Lambda and the SES simulator. Use
+`--warptech-fixtures` for this stack. The base role remains unchanged.
+
 ## Other scenarios in an isolated AWS test account
 
 Run one scenario and region at a time with a dedicated role and a short-lived
@@ -104,7 +119,7 @@ skip the corresponding checks. An invocation with no runnable checks fails.
 | `kms` | Generate a MAC using a regional HMAC_256 test key and verify it with Go VerifyMac. | No |
 | `storage` | [Disposable S3 and DynamoDB checks](integration.md) plus Scan and Go verification | Yes |
 | `storage-extended` | Includes storage, object versions, copy, multipart completion and abort, deletion of absent keys, batch requests, updates, queries and transactions. | Yes |
-| `secretsmanager` | Create a synthetic secret and force-delete it without recovery after matching ARN, version and value. | Yes |
+| `secretsmanager` | Create a synthetic secret and force-delete it without recovery after matching ARN, version and value. Go also requires DescribeSecret to check deletion. | Yes |
 | `ses` | Send one test message from a verified sender to `success@simulator.amazonses.com`. | Yes |
 | `ingress` | Create an unattached security group in a tagged non-default VPC. Test TCP 65535 from `192.0.2.1/32`, duplicate rejection, description update, revocation and group deletion. | Yes |
 | `instances` | Launch one instance from a pinned template in a tagged test subnet. Resolve it by random client token, verify ownership, terminate it and wait. | Yes |
@@ -124,6 +139,12 @@ Use a small instance type and an image whose volumes delete on termination.
 The launcher cannot enforce cost limits or inspect the contents of an image.
 
 ## Reports and failure recovery
+
+Use `python3 tests/conformance_report.py <report1.json> <report2.json> ...`
+to combine explicit reports for one revision, dirty flag, region and backend.
+It counts each operation once, flags real echo execution and preserves
+failures even if another report passed. Select the successful reruns explicitly
+when reporting coverage after a fix. Dirty runs can contain different local edits.
 
 Each started scenario writes `target/conformance-<scenario>-<run>.json`
 with the checkout revision, dirty flag, backend, region and one result per

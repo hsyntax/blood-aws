@@ -17,12 +17,9 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
-	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
-	ddb "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 )
 
@@ -71,26 +68,12 @@ func reference(ctx context.Context, cfg aws.Config, operation, id string) ([]str
 				}
 			}
 		}
-	case "s3":
-		r, err := s3.NewFromConfig(cfg).GetObject(ctx, &s3.GetObjectInput{
-			Bucket: aws.String("blood-aws-it-" + id), Key: &id, ExpectedBucketOwner: aws.String(os.Getenv("SDK_DISPOSABLE_ACCOUNT")),
-		})
-		if err != nil {
-			return nil, err
-		}
-		defer r.Body.Close()
-		body, err := io.ReadAll(io.LimitReader(r.Body, 33))
-		if err != nil || string(body) != id || r.VersionId != nil {
-			return nil, invalid
-		}
-	case "dynamodb":
-		r, err := dynamodb.NewFromConfig(cfg).GetItem(ctx, &dynamodb.GetItemInput{
-			TableName: aws.String("blood-aws-it-" + id), ConsistentRead: aws.Bool(true),
-			Key: map[string]ddb.AttributeValue{"pk": &ddb.AttributeValueMemberS{Value: id}},
-		})
-		if err != nil || len(r.Item) != 0 {
-			return nil, invalid
-		}
+	case "s3", "s3-extended":
+		return rows, checkBucket(ctx, cfg, id, operation == "s3-extended")
+	case "dynamodb", "dynamodb-extended":
+		return rows, checkTable(ctx, cfg, id, operation == "dynamodb-extended")
+	case "secretsmanager":
+		return rows, verifySecretDeletion(ctx, cfg, id)
 	case "kms":
 		text, err := io.ReadAll(io.LimitReader(os.Stdin, 128))
 		if err != nil {

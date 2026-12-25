@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import Mock, call, patch
 
 import conformance as c
+from conformance_report import summarize
 
 ACCOUNT = "123456789012"
 REGION = "us-west-1"
@@ -73,6 +74,74 @@ class Conformance(unittest.TestCase):
                     self.assertNotIn("secret", str(request.args[1]))
         with patch.object(c, "invoke", return_value="{}"), self.assertRaises(c.Failed):
             c.session(c.configure(ARGS))
+
+    def test_managed_roles_are_pinned(self):
+        namespace = "a" * 12
+        args = ["--live", "--warptech-fixtures", "--scenario", "storage-extended", "--allow-writes"]
+        role = f"BloodAws-{namespace}-storage"
+        pins = dict(namespace=namespace, account_id=ACCOUNT)
+        meta = dict(**pins, fixtures={}, roles={"storage": f"arn:aws:iam::{ACCOUNT}:role/{role}"}, region=REGION)
+        with patch.object(Path, "read_text", return_value=json.dumps(pins)), redirect_stderr(StringIO()):
+            for wrong in [dict(namespace="b" * 12), dict(account_id="1" * 12), dict(region="us-east-1"), dict(roles={})]:
+                with patch.object(c, "invoke", return_value=json.dumps({**meta, **wrong})), self.assertRaises(c.Failed):
+                    c.configure(args)
+            with patch.object(c, "invoke", return_value=json.dumps(meta)):
+                for override in [["--profile", "admin"], ["--region", REGION], ["--experimental-native"],
+                                 ["--warptech"], ["--scenario", "instances"]]:
+                    with self.assertRaises(SystemExit):
+                        c.configure(args + override)
+                configuration = c.configure(args)
+        creds = dict(AccessKeyId="key", SecretAccessKey="secret", SessionToken="temporary")
+        for session in ("blood-aws-storage", "other"):
+            identity = dict(Arn=f"arn:aws:sts::{ACCOUNT}:assumed-role/{role}/{session}")
+            with patch.object(c, "invoke", side_effect=[json.dumps(creds), json.dumps(identity)]) as child:
+                if session == "other":
+                    with self.assertRaises(c.Failed):
+                        c.session(configuration)
+                else:
+                    env = c.session(configuration)
+                    self.assertNotIn("AWS_PROFILE", env)
+                    self.assertIn("assume-role", child.call_args_list[0].args[1])
+                    self.assertEqual(env["AWS_SESSION_TOKEN"], "temporary")
+
+    def test_managed_fixtures_ignore_environment_and_isolate_echo(self):
+        fixtures = {k: "fixture" for row in self.rows.values() if row[0] == "lambda" for k in row[1:]}
+        for echo in (True, False):
+            run = Mock(cancelled=False)
+            results = {}
+            with patch.dict(os.environ, SDK_FIXTURE_LAMBDA_FUNCTION="foreign", SDK_FIXTURE_LAMBDA_ECHO="foreign"):
+                c.execute(run, "lambda", self.rows, results, managed=fixtures, echo=echo)
+            self.assertEqual(run.blood.call_count, 29)
+            self.assertEqual(sum(s.startswith("skip: advanced") for s in results.values()), 9)
+            for request in run.blood.call_args_list:
+                self.assertNotIn("foreign", str(request))
+                self.assertEqual("LAMBDA_ECHO" in request.kwargs, echo and request.kwargs["OPERATION"] == "Invoke")
+        with patch.dict(os.environ, SDK_FIXTURE_SES_SOURCE="foreign"), self.assertRaises(c.Failed):
+            c.execute(run, "ses", self.rows, {}, managed={})
+
+    def test_curl_override_stays_with_blood(self):
+        with tempfile.TemporaryDirectory() as directory, redirect_stderr(StringIO()):
+            (Path(directory) / "libcurl.so.4").touch()
+            for path in ["", ".", directory + ":/tmp", directory + ";/tmp"]:
+                with self.assertRaises(SystemExit):
+                    c.configure(ARGS + ["--curl-lib-dir", path])
+            with self.assertRaises(SystemExit):
+                c.configure(ARGS + ["--experimental-native", "--curl-lib-dir", directory])
+            run = self.run_fixture
+            run.curl_lib_dir = c.configure(ARGS + ["--curl-lib-dir", directory]).curl_lib_dir
+            self.assertEqual(run.probe_environment("s3")["LD_LIBRARY_PATH"], directory)
+            self.assertNotIn("LD_LIBRARY_PATH", run.env)
+            with patch.object(c.subprocess, "run") as reference:
+                run.reference("s3")
+                self.assertNotIn("LD_LIBRARY_PATH", reference.call_args.kwargs["env"])
+
+    def test_ses_rejection_is_redacted_and_fails(self):
+        for stderr, expected in [(b"sender@example.org", "ses failed"),
+                                 (b"sender@example.org\nSES MessageRejected\n", "SES MessageRejected")]:
+            error = c.subprocess.CalledProcessError(1, ["probe"], stderr=stderr)
+            with patch.object(c.subprocess, "run", side_effect=error), self.assertRaises(c.Failed) as caught:
+                self.run_fixture.blood("ses", SES_SOURCE="sender@example.org")
+            self.assertEqual(str(caught.exception), expected)
 
     def test_inventory_mismatch_or_missing_output_fails(self):
         run = self.run_fixture
@@ -171,6 +240,22 @@ class Conformance(unittest.TestCase):
             with self.assertRaises(c.Failed):
                 run.instances(dict(TEMPLATE_ID="lt-abc", TEMPLATE_VERSION="2", SUBNET_ID=subnet["SubnetId"]))
             self.assertEqual(run.blood.call_count, {"lost": 2, "default": 0, "protected": 0}.get(fault, 1))
+
+    def test_summary_counts_unique_results_and_preserves_failures(self):
+        identity = "com.amazonaws.sts#GetCallerIdentity"
+        invoke = "com.amazonaws.lambda#Invoke"
+        results = dict.fromkeys(self.rows, "skip: scenario not selected")
+        results[identity] = "pass"
+        report = dict(commit="abc", dirty=False, region=REGION, backend="curl", scenario="inventory", results=results)
+        echo = dict(report, scenario="lambda", echo=True, results={**results, invoke: "pass"})
+        summary = summarize([report, echo])
+        self.assertEqual(summary["counts"]["pass"], 2)
+        self.assertTrue(summary["echo_passed"])
+        failed = dict(report, results={**results, identity: "fail"})
+        self.assertEqual(summarize([failed, report])["counts"]["fail"], 1)
+        for other in (dict(report, region="us-east-2"), dict(echo, scenario="inventory"), dict(report, results={})):
+            with self.assertRaises(c.Failed):
+                summarize([report, other])
 
     def test_report_is_sanitized_and_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(c, "ROOT", Path(tmp)), \

@@ -76,7 +76,7 @@ priv fn mac_probe(id: str, account: str, location: str)
     std.sys.Stdio.write_out("$encoded\n") ?? fail aws.Error.Transport { detail: "test MAC pipe closed" }
 }
 
-priv fn simulator_probe(id: str, source: str) needs { ses.Client } fails { aws.Error } {
+priv fn simulator_probe(id: str, source: str) needs { ses.Client, std.sys.Stdio } fails { aws.Error } {
     if source.split("@").len() != 2 || source.contains(",") || source.contains(" ") {
         fail aws.Error.Config { detail: "expected one verified test mailbox" }
     }
@@ -86,7 +86,16 @@ priv fn simulator_probe(id: str, source: str) needs { ses.Client } fails { aws.E
             subject: ses.Content { data: "Blood AWS disposable test" },
             body: ses.Body { text: ses.Content { data: "Synthetic run $id + π\n", charset: .Some("UTF-8") } },
         },
-    })?
+    }) catch {
+        err => {
+            // A typed rejection is useful evidence for an unverified sender,
+            // but only a receipt counts as a successful send.
+            if ses.SendEmailError.classify(err) == .Some(.MessageRejected) {
+                std.sys.Stdio.eprintln("SES MessageRejected")
+            }
+            fail err
+        },
+    }
     if sent.message_id.trim().is_empty() { fail aws.Error.InvalidResponse { detail: "missing SES receipt" } }
 }
 

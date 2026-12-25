@@ -81,12 +81,53 @@ def registry():
     return rows
 
 
+GROUPS = {"storage-extended": "storage", "secretsmanager": "control", "kms": "control",
+          "ses": "ses", "lambda": "lambda"}
+ADVANCED_LAMBDA = {
+    "GetCapacityProvider", "GetFunctionScalingConfig", "ListFunctionVersionsByCapacityProvider",
+    "GetDurableExecution", "GetDurableExecutionHistory", "GetDurableExecutionJob",
+    "GetDurableExecutionState", "ListDurableExecutionJobs", "ListDurableExecutionsByFunction",
+}
+
+
+def load_deployment(args):
+    """Resolve exactly one Terraform role. Never export the bootstrap session to probes."""
+    state = Path.home() / ".local/state/blood-aws/conformance"
+    pins = json.loads((state / "deployment.tfvars.json").read_text())
+    env = dict(HOME=str(Path.home()), PATH=os.environ["PATH"])
+    data = json.loads(invoke("fixture deployment", [
+        "terraform", f"-chdir={ROOT / 'infra/conformance'}", "output", "-json", "deployment",
+    ], env, 30))
+    group = GROUPS[args.scenario]
+    args.account_id, args.namespace = pins["account_id"], pins["namespace"]
+    args.role = f"BloodAws-{args.namespace}-{group}"
+    args.profile, args.region = f"blood-aws-{group}", "us-west-1"
+    arn = f"arn:aws:iam::{args.account_id}:role/{args.role}"
+    if (data["roles"].get(group) != arn or data["account_id"] != args.account_id or
+            data["namespace"] != args.namespace or data["region"] != args.region):
+        raise Failed("missing fixture role or deployment mismatch")
+    args.managed = data["fixtures"]
+    if not isinstance(args.managed, dict) or not all(isinstance(v, str) for v in args.managed.values()):
+        raise Failed("invalid Terraform fixture outputs")
+    if args.scenario == "lambda":
+        name = f"blood-aws-it-{args.namespace}-echo"
+        if (args.managed.get("LAMBDA_FUNCTION") != name or args.managed.get("LAMBDA_QUALIFIER") != "probe"):
+            raise Failed("unexpected Lambda fixture")
+
+
 def session(args):
     # Never inherit admin credentials, service endpoints, metadata or proxy configuration.
     env = dict(HOME=str(Path.home()), PATH=os.environ["PATH"], AWS_REGION=args.region,
                AWS_EC2_METADATA_DISABLED="true", AWS_IGNORE_CONFIGURED_ENDPOINT_URLS="true")
-    data = invoke("temporary credentials", ["aws", "configure", "export-credentials",
-                  "--profile", args.profile, "--format", "process"], env, 30)
+    if args.warptech_fixtures:
+        data = invoke("assume fixture role", [
+            "aws", "--profile", "warptech", "sts", "assume-role", "--role-arn",
+            f"arn:aws:iam::{args.account_id}:role/{args.role}", "--role-session-name", args.profile,
+            "--duration-seconds", "1800", "--query", "Credentials", "--output", "json",
+        ], env, 30)
+    else:
+        data = invoke("temporary credentials", ["aws", "configure", "export-credentials",
+                      "--profile", args.profile, "--format", "process"], env, 30)
     try:
         credentials = json.loads(data)
         env = dict(PATH=env["PATH"], AWS_REGION=args.region, AWS_CONFIG_FILE=os.devnull,
@@ -97,7 +138,8 @@ def session(args):
             raise Failed("temporary session required")
         identity = json.loads(invoke("identity", ["aws", "sts", "get-caller-identity", "--output", "json"], env, 20))
         prefix = f"arn:aws:sts::{args.account_id}:assumed-role/{args.role}/"
-        if not identity["Arn"].startswith(prefix) or (args.warptech and identity["Arn"] != prefix + args.profile):
+        pinned = args.warptech or args.warptech_fixtures
+        if not identity["Arn"].startswith(prefix) or (pinned and identity["Arn"] != prefix + args.profile):
             raise Failed("unexpected account or role")
     except (KeyError, TypeError, ValueError):
         raise Failed("invalid session") from None
@@ -105,22 +147,25 @@ def session(args):
 
 
 class Live(Run):
+    curl_lib_dir = None
     extended = False
     extended_attempted = False
 
-    def environment(self):
-        return dict(self.env, SDK_DISPOSABLE_RUN=self.id, SDK_DISPOSABLE_ACCOUNT=self.account,
-                    SDK_DISPOSABLE_BACKEND=self.backend)
+    def probe_environment(self, phase):
+        env = super().probe_environment(phase)
+        if self.curl_lib_dir:
+            env["LD_LIBRARY_PATH"] = self.curl_lib_dir
+        return env
 
     def blood(self, phase, **fixtures):
         self.checkpoint()
-        env = dict(self.environment(), SDK_CONFORMANCE="1", SDK_DISPOSABLE_PHASE=phase)
+        env = dict(self.probe_environment(phase), SDK_CONFORMANCE="1")
         env.update({"SDK_FIXTURE_" + key: value for key, value in fixtures.items()})
         return invoke(phase, [ROOT / "target" / f"integration-{self.backend}"], env, 60)
 
     def reference(self, op, payload=b"", **fixtures):
         self.checkpoint()
-        env = self.environment()
+        env = super().probe_environment(op)
         env.update({"SDK_FIXTURE_" + key: value for key, value in fixtures.items()})
         try:
             return subprocess.run([ORACLE, op], input=payload, capture_output=True, check=True,
@@ -146,12 +191,14 @@ class Live(Run):
                     raise Failed("expected a fresh bucket with no pending uploads")
                 self.extended_attempted = True
                 self.blood("s3-extended")
+                self.reference("s3-extended")
         elif phase == "dynamodb":
             self.reference(phase)
             self.blood("scan")
             if self.extended:
                 self.check_table()
                 self.blood("dynamodb-extended")
+                self.reference("dynamodb-extended")
 
     def delete_bucket(self):
         if self.extended_attempted:
@@ -251,19 +298,34 @@ def configure(argv):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--scenario", choices=sorted(SCENARIOS), default="inventory")
-    parser.add_argument("--warptech", action="store_true", help="use only the pinned restricted deployment")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--warptech-fixtures", action="store_true", help="use a disposable Terraform fixture role")
+    mode.add_argument("--warptech", action="store_true", help="use only the pinned restricted deployment")
     for option in ("profile", "region", "account-id", "role", "namespace"):
         parser.add_argument("--" + option)
     parser.add_argument("--allow-writes", action="store_true", help="allow billable disposable writes and cleanup")
+    parser.add_argument("--curl-lib-dir", help="absolute trusted directory containing libcurl.so.4 for the Blood probe")
     parser.add_argument("--experimental-native", action="store_true", help="use experimental TLS with disposable credentials")
     args = parser.parse_args(argv)
     if not args.live:
         if argv:
             parser.error("scenario execution requires --live")
         return args
-    if args.allow_writes != (args.scenario in WRITES):
+    if args.curl_lib_dir is not None:
+        path = Path(args.curl_lib_dir)
+        if (args.experimental_native or not path.is_absolute() or re.search(r"[:;$]", args.curl_lib_dir)
+                or not (path / "libcurl.so.4").is_file()):
+            parser.error("expected one absolute trusted libcurl directory with the curl backend")
+    args.managed = None
+    args.echo = args.warptech_fixtures and args.scenario == "lambda" and args.allow_writes
+    if not args.echo and args.allow_writes != (args.scenario in WRITES):
         parser.error("only write scenarios require --allow-writes")
-    if args.warptech:
+    if args.warptech_fixtures:
+        if (any((args.profile, args.region, args.account_id, args.role, args.namespace, args.experimental_native))
+                or args.scenario not in GROUPS):
+            parser.error("fixture runs require a supported scenario, pinned region, role and curl")
+        load_deployment(args)
+    elif args.warptech:
         if (any((args.profile, args.region, args.account_id, args.role, args.namespace, args.experimental_native))
                 or args.scenario not in ("inventory", "storage")):
             parser.error("Warp Tech supports only curl inventory and storage in the pinned region")
@@ -280,6 +342,8 @@ def configure(argv):
         parser.error("expected a commercial region")
     if args.scenario.startswith("storage") and args.region == "us-east-1":
         parser.error("bucket creation disallowed in us-east-1")
+    if (args.warptech or args.warptech_fixtures) and not args.namespace:
+        parser.error("missing namespace")
     if args.namespace is not None and not re.fullmatch("[a-f0-9]{12}", args.namespace):
         parser.error("invalid namespace")
     return args
@@ -289,12 +353,20 @@ def selected(group, scenario):
     return group == scenario or (group == "storage" and scenario == "storage-extended")
 
 
-def execute(run, scenario, rows, results):
+def execute(run, scenario, rows, results, *, managed=None, echo=False):
     pending = {}
     for shape, (group, *keys) in rows.items():
         if not selected(group, scenario):
             continue
-        fixtures = {k: os.environ.get("SDK_FIXTURE_" + k, "") for k in keys}
+        if managed is not None:
+            if scenario == "lambda" and shape.split("#")[1] in ADVANCED_LAMBDA:
+                results[shape] = "skip: advanced Lambda fixture"
+                continue
+            fixtures = {k: managed.get(k, "") for k in keys}
+            if echo and shape == "com.amazonaws.lambda#Invoke":
+                fixtures.update(LAMBDA_ECHO=managed["LAMBDA_FUNCTION"], LAMBDA_QUALIFIER=managed["LAMBDA_QUALIFIER"])
+        else:
+            fixtures = {k: os.environ.get("SDK_FIXTURE_" + k, "") for k in keys}
         missing = [key for key, value in fixtures.items() if not value.strip()]
         if missing:
             results[shape] = "skip: missing " + ", ".join(missing)
@@ -337,6 +409,8 @@ def execute(run, scenario, rows, results):
         run.reference("kms", mac, **fixtures)
     elif scenario in ("secretsmanager", "ses"):
         run.blood(scenario, **fixtures)
+        if scenario == "secretsmanager":
+            run.reference("secretsmanager")
     else:
         run.blood(next(iter(pending)).split("#")[1], **fixtures)
     if run.cancelled:
@@ -355,6 +429,7 @@ def main(argv):
     if not all(os.access(binary, os.X_OK) for binary in [ORACLE, ROOT / "target" / f"integration-{backend}"]):
         raise Failed("run make conformance-build first")
     run = Live(args.region, args.account_id, backend, session(args), args.namespace or "")
+    run.curl_lib_dir = args.curl_lib_dir
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, run.cancel)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
@@ -363,19 +438,21 @@ def main(argv):
     report = ROOT / "target" / f"conformance-{args.scenario}-{run.id}.json"
     print(f"{args.scenario} run {run.id} in {args.region} using {backend}", flush=True)
     try:
-        execute(run, args.scenario, rows, results)
+        execute(run, args.scenario, rows, results, managed=args.managed, echo=args.echo)
     except (Failed, KeyError, IndexError, ValueError, TypeError) as exc:
         for shape, row in rows.items():
             if selected(row[0], args.scenario) and results[shape].startswith("skip: scenario"):
                 results[shape] = "fail: scenario incomplete"
         if isinstance(exc, Failed):
+            if args.scenario == "ses" and str(exc) == "SES MessageRejected":
+                results["com.amazonaws.ses#SendEmail"] = "fail: SES MessageRejected"
             print(str(exc), file=sys.stderr)
         else:
             print("Malformed fixture or service response", file=sys.stderr)
         return 1
     finally:
         report.write_text(json.dumps(dict(commit=revision, dirty=dirty, region=args.region, backend=backend,
-                                          scenario=args.scenario, results=results), indent=2) + "\n")
+                                          scenario=args.scenario, echo=args.echo, results=results), indent=2) + "\n")
         print(f"{sum(status == 'pass' for status in results.values())}/{len(rows)} operations passed this run. {report}")
     return int(run.cancelled or any(status.startswith("fail") for status in results.values()))
 

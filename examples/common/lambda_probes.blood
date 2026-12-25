@@ -46,8 +46,26 @@ priv fn lambda_page<T>(items: Option<Vec<T>>) fails { aws.Error } {
     lambda_check(page.len() <= 1)?
 }
 
-/// Use preconfigured Lambda fixtures. Limit each list to one item and
-/// validate invoke permission exclusively through the DryRun API.
+// Only the deployed test alias can execute. Bind the synthetic payload and
+// function namespace to the launcher's run so stale replies cannot pass.
+priv fn lambda_echo(name: str, expected: str) needs { lambda.Client, std.sys.Env } fails { aws.Error } {
+    let run = required("SDK_DISPOSABLE_RUN")?
+    validate_run(run)?
+    let qualifier = lambda_fixture("QUALIFIER")?
+    if expected != name || name != "blood-aws-it-${run[0..12]}-echo" || qualifier != "probe" {
+        fail aws.Error.Config { detail: "expected deployed Lambda echo fixture" }
+    }
+    let payload = std.bytes.of_str("\"echo-$run\"")
+    let result = lambda.Client.invoke(lambda.InvokeInput {
+        function_name: name.clone(), qualifier: .Some(qualifier), invocation_type: .RequestResponse,
+        payload: payload.clone(),
+    })?
+    lambda_check(result.status_code == 200 && result.function_error.is_none() &&
+        result.executed_version is .Some(version) && !version.is_empty() && version != r"$LATEST" &&
+        result.payload == payload)?
+}
+
+/// Limit each list to one item. Invoke defaults to a permission-only DryRun.
 pub fn lambda_probe(operation: str) needs { aws.Transport, std.sys.Env } fails { aws.Error } {
     provide { lambda.Live() } {
         match operation {
@@ -163,10 +181,14 @@ pub fn lambda_probe(operation: str) needs { aws.Transport, std.sys.Env } fails {
                 lambda_check(result.update_runtime_on.is_some())?
             },
             "Invoke" => {
+                let name = lambda_fixture("FUNCTION")?
                 let result = lambda.Client.invoke(lambda.InvokeInput {
-                    function_name: lambda_fixture("FUNCTION")?, invocation_type: .DryRun,
+                    function_name: name.clone(), invocation_type: .DryRun,
                 })?
                 lambda_check(result.status_code == 204 && result.function_error.is_none() && result.payload.is_empty())?
+                if std.sys.Env.var("SDK_FIXTURE_LAMBDA_ECHO") is .Some(expected) {
+                    lambda_echo(name, expected)?
+                }
             },
             "ListAliases" => {
                 let input = lambda.ListAliasesInput { function_name: lambda_fixture("FUNCTION")?, max_items: .Some(1) }

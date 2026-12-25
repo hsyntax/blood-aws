@@ -31,7 +31,10 @@ def invoke(label, cmd, env, timeout):
                                 timeout=timeout, start_new_session=True, check=True)
     except subprocess.TimeoutExpired:
         raise Failed(f"{label} timed out") from None
-    except (OSError, subprocess.CalledProcessError):
+    except (OSError, subprocess.CalledProcessError) as exc:
+        if (label == "ses" and isinstance(exc, subprocess.CalledProcessError)
+                and b"SES MessageRejected" in (exc.stderr or b"").splitlines()):
+            raise CommandFailed("SES MessageRejected") from None
         raise CommandFailed(f"{label} failed") from None
     return result.stdout
 
@@ -73,10 +76,13 @@ class Run:
             raise Failed(f"invalid {action} reply")
         return doc
 
+    def probe_environment(self, phase):
+        return dict(self.env, SDK_DISPOSABLE_RUN=self.id, SDK_DISPOSABLE_ACCOUNT=self.account,
+                    SDK_DISPOSABLE_BACKEND=self.backend, SDK_DISPOSABLE_PHASE=phase)
+
     def sdk(self, phase):
         self.checkpoint()
-        env = dict(self.env, SDK_DISPOSABLE_RUN=self.id, SDK_DISPOSABLE_ACCOUNT=self.account,
-                   SDK_DISPOSABLE_BACKEND=self.backend, SDK_DISPOSABLE_PHASE=phase)
+        env = self.probe_environment(phase)
         if phase == "s3":
             self.object_attempted = True
         invoke(f"SDK {phase}", [ROOT / "target" / f"integration-{self.backend}"], env, 60)
