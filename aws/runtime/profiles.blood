@@ -1,0 +1,100 @@
+/// Local AWS CLI configuration. Only the selected profile and its referenced
+/// SSO session participate in credential resolution.
+namespace aws.runtime
+
+@derive(Eq)
+priv struct SsoProfile {
+    profile_name: str
+    account_id: str
+    role_name: str
+    start_url: str
+    sso_region: str
+    cache_path: str
+}
+
+// Read only SSO keys. Other sections may include nested settings and other
+// credential sources. Never evaluate commands or interpolate profile values.
+priv fn sso_fields(lines: [str], kind: str, name: str) -> Map<str, str> fails { aws.Error } {
+    let invalid = aws.Error.Credentials { detail: "invalid or ambiguous AWS SSO configuration" }
+    let fields = Map.new<str, str>()
+    let selected = false
+    let found = false
+    for raw in lines {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("#") || line.starts_with(";") { continue }
+        if line.starts_with("[") {
+            if !line.ends_with("]") { fail invalid }
+            let section = line[1..(line.len() - 1)].trim()
+            selected = kind == "profile" && name == "default" && section == "default"
+            if section.starts_with("$kind ") || section.starts_with("$kind\t") {
+                let label = section[kind.len()..section.len()].trim()
+                selected = label == name || label == "\"$name\"" || label == "'$name'"
+            }
+            if selected && found { fail invalid }
+            if selected { found = true }
+            continue
+        }
+        if !selected { continue }
+        let i = line.find("=") ?? line.len()
+        let key = aws.ascii_lower(line[0..i].trim())
+        if !key.starts_with("sso_") { continue }
+        if i == line.len() || fields.contains(key) { fail invalid }
+        fields.insert(key, line[(i + 1)..line.len()].trim())
+    }
+    fields
+}
+
+priv fn parse_sso_profile(config: str, name: str, home: str) -> Option<SsoProfile> fails { aws.Error } {
+    let lines = config.lines()
+    let fields = sso_fields(lines.view_of(), "profile", name)?
+    if fields.is_empty() { return .None }
+    let invalid = aws.Error.Credentials {
+        detail: "invalid AWS SSO profile, configure sso_session, sso_account_id and sso_role_name with aws configure sso",
+    }
+    let session_name = fields.get("sso_session") ?? fail invalid
+    let account_id = fields.get("sso_account_id") ?? fail invalid
+    let role_name = fields.get("sso_role_name") ?? fail invalid
+    if session_name.is_empty() || account_id.len() != 12 || role_name.is_empty() { fail invalid }
+    for c in account_id.chars() {
+        if c < '0' || c > '9' { fail invalid }
+    }
+    let session = sso_fields(lines.view_of(), "sso-session", session_name)?
+    let invalid_session = aws.Error.Credentials { detail: "missing, invalid or conflicting AWS sso-session configuration" }
+    let sso_region = session.get("sso_region") ?? fail invalid_session
+    let start_url = session.get("sso_start_url") ?? fail invalid_session
+    if !aws.is_valid_region(sso_region) || !start_url.starts_with("https://") || start_url.len() <= 8 ||
+        start_url.contains(" ") || !is_valid_secret_header_value(start_url) {
+        fail invalid_session
+    }
+    if fields.get_view("sso_region") is .Some(value) && value != sso_region { fail invalid_session }
+    if fields.get_view("sso_start_url") is .Some(value) && value != start_url { fail invalid_session }
+    if home.is_empty() { fail aws.Error.Credentials { detail: "HOME is required to locate the AWS SSO login" } }
+    // AWS CLI keys modern token files by session name, not profile or start URL.
+    let key = std.enc.hex_str(std.crypto.sha1(session_name))
+    .Some(SsoProfile {
+        profile_name: name.clone(), account_id, role_name, start_url, sso_region,
+        cache_path: std.path.join(home, ".aws/sso/cache/$key.json"),
+    })
+}
+
+priv fn selected_sso_profile() -> Option<SsoProfile> needs { CredentialEnv, std.sys.Fs } fails { aws.Error } {
+    let home = CredentialEnv.var("HOME") ?? ""
+    let path = match CredentialEnv.var("AWS_CONFIG_FILE") {
+        .Some(value) if !value.is_empty() => value.clone(),
+        _ if home.is_empty() => return .None,
+        _ => std.path.join(home, ".aws/config"),
+    }
+    if path == "/dev/null" { return .None }
+    let name = match CredentialEnv.var("AWS_PROFILE") {
+        .Some(value) if !value.is_empty() => value.clone(),
+        _ => "default",
+    }
+    let bytes = std.sys.Fs.read_regular_bounded(path, 1_048_576) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None,
+        std.sys.IoError { .. } => fail aws.Error.Credentials { detail: "cannot read AWS config file" },
+    }
+    defer bytes.zeroize()
+    let config = bytes.to_str() ?? fail aws.Error.Credentials { detail: "invalid AWS config encoding" }
+    defer std.text.zeroize(mut config)
+    parse_sso_profile(config, name, home)?
+}

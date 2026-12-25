@@ -15,9 +15,19 @@ pub struct Header {
     pub value: str
 }
 
-/// SigV4 is the default. Only STS AssumeRoleWithWebIdentity authenticates with its form token.
+/// Each exception to SigV4 is tied to a specific validated credential exchange.
 @derive(Copy, Eq, Show)
-pub enum RequestAuth { SigV4, StsWebIdentity }
+pub enum RequestAuth { SigV4, StsWebIdentity, SsoBearer, SsoOidc, Metadata }
+
+/// Metadata has no caller-provided origin. The runtime pins each destination.
+@derive(Eq)
+pub enum Destination {
+    Regional
+    EcsCredentials { id: str }
+    ImdsToken { ttl_seconds: u64 }
+    ImdsRoleList
+    ImdsCredentials { role: str }
+}
 
 /// Paths and query names/values are raw. The signer escapes them exactly once.
 pub struct Request {
@@ -30,6 +40,7 @@ pub struct Request {
     pub query: Vec<Header> = []
     pub headers: Vec<Header> = []
     pub body: Vec<u8> = []
+    pub destination: Destination = .Regional
     pub auth: RequestAuth = .SigV4
     pub retryable: bool = false
     pub max_response_bytes: u64 = 8388608
@@ -43,6 +54,8 @@ pub struct Response {
 
 pub struct Config {
     pub r#region: str
+    /// Restricted credential exchanges only. Enables link-local metadata access.
+    pub bootstrap: bool = false
     pub s3_endpoint: str = ""
     pub dynamodb_endpoint: str = ""
     pub ec2_endpoint: str = ""

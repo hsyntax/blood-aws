@@ -22,13 +22,23 @@ priv enum Mode { Generate, Check, Inventory, Coverage }
 priv fn Mode.inspect(mode: Mode) -> bool { mode == .Inventory || mode == .Coverage }
 
 priv fn check_service_binding(pin: Pin, traits: std.json.Value) fails { Invalid } {
-    // SES v1 uses email for DNS and ses for the signing scope.
-    let prefix = if pin.service == "ses" { "email" } else { pin.service.clone() }
-    if string_field(field(traits, "aws.auth#sigv4")?, "name")? != pin.service ||
+    let (prefix, signing) = match pin.service {
+        "ses" => ("email", "ses"),
+        "sso" => ("portal.sso", "awsssoportal"),
+        "ssooidc" => ("oidc", "sso-oauth"),
+        _ => (pin.service.clone(), pin.service.clone()),
+    }
+    if pin.service == "sso" || pin.service == "ssooidc" {
+        for key in ["smithy.api#auth", "smithy.api#optionalAuth", "aws.auth#sigv4a", "smithy.api#endpoint"] {
+            if traits.get_view(key).is_some() { fail Invalid { detail: "unsupported Identity Center service trait $key" } }
+        }
+    }
+    if string_field(field(traits, "aws.auth#sigv4")?, "name")? != signing ||
         string_field(field(traits, "aws.api#service")?, "endpointPrefix")? != prefix {
         fail Invalid { detail: "unsupported service, protocol, signing or endpoint change in ${pin.shape}" }
     }
-    if pin.service == "ses" || pin.service == "secretsmanager" || pin.service == "kms" {
+    if pin.service == "ses" || pin.service == "secretsmanager" || pin.service == "kms" ||
+        pin.service == "sso" || pin.service == "ssooidc" {
         verify_standard_routes(traits, prefix)?
     }
 }
@@ -68,6 +78,7 @@ priv fn projection_body(shapes: std.json.Value, op: Operation) -> str fails { In
     match op.protocol {
         "ec2Query" if op.service == "ec2" => emit_ec2(shapes, op)?,
         "restJson1" if op.service == "lambda" => emit_lambda(shapes, op)?,
+        "restJson1" if op.service == "sso" || op.service == "ssooidc" => emit_sso(shapes, op)?,
         "restXml" if op.service == "s3" => match op.name {
             "GetObject" | "PutObject" | "DeleteObject" | "DeleteObjects" | "ListObjectsV2" => emit_s3_core(shapes, op)?,
             _ => emit_s3(shapes, op)?,
@@ -103,7 +114,7 @@ priv fn valid_service_name(name: str) -> bool {
 }
 
 priv fn run() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Invalid, std.sys.IoError, std.Malformed } {
-    let services: Vec<str> = ["dynamodb", "ec2", "kms", "lambda", "s3", "secretsmanager", "ses", "sts"]
+    let services: Vec<str> = ["dynamodb", "ec2", "kms", "lambda", "s3", "secretsmanager", "ses", "sso", "ssooidc", "sts"]
     let args = std.os.args()
     let mode: Mode = .Generate
     let only = ""

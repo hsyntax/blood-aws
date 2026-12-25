@@ -27,8 +27,10 @@ SOFTWARE.
 
 ## AWS API models
 
-The [Smithy JSON models](models/) are unmodified files from
+The [Smithy JSON models](models/) come from
 [aws/api-models-aws](https://github.com/aws/api-models-aws/tree/2db75858fb106a3570a7f936172e785c7b2f12c1).
+The SSO OIDC model omits the upstream `smithy.api#examples` traits, which
+contain credential examples. The other models are unmodified.
 The Blood sources under each service's `generated/` directory adapt selected
 operations from these models. See the [Apache 2.0 license](models/LICENSE)
 and [upstream notice](models/NOTICE).

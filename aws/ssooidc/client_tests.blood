@@ -1,0 +1,53 @@
+namespace ssooidc
+
+priv fn refresh_input() -> CreateTokenInput {
+    CreateTokenInput { client_id: "id", client_secret: "s\"ecret", grant_type: "refresh_token", refresh_token: "old+/=" }
+}
+
+test "CreateToken submits the refresh grant once and accepts an optional rotated refresh token" {
+    provide { aws.mock.Backend([
+        aws.mock.text(200, r#"{"accessToken":"new","expiresIn":3600,"refreshToken":"rotated"}"#),
+        aws.mock.text(200, r#"{"accessToken":"newer","expiresIn":7200}"#),
+    ]), Live() } {
+        let first = Client.create_token(refresh_input())?
+        assert first.access_token == "new" && first.expires_in == 3600 && first.refresh_token == .Some("rotated")
+        let second = Client.create_token(refresh_input())?
+        assert second.access_token == "newer" && second.expires_in == 7200 && second.refresh_token.is_none()
+        let requests = aws.mock.Recorder.requests()
+        assert requests.len() == 2
+        let req = requests[0]
+        assert req.auth == .SsoOidc && req.service_name == "ssooidc" && req.method == "POST"
+        assert req.headers.len() == 1 && aws.header_value(req.headers, "content-type") == .Some("application/json")
+        assert aws.request_target(req) == "/token" && !req.retryable && req.max_response_bytes == 65_536
+        assert std.text.from_utf8(req.body)? == r#"{"clientId":"id","clientSecret":"s\"ecret","grantType":"refresh_token","refreshToken":"old+/="}"#
+    }
+}
+
+test "CreateToken rejects missing credentials and malformed or ambiguous success responses" {
+    for bad in ["{}", r#"{"accessToken":"","expiresIn":1}"#, r#"{"accessToken":"a","expiresIn":0}"#,
+        r#"{"accessToken":"a","expiresIn":-1}"#, r#"{"accessToken":"a","expiresIn":1,"refreshToken":true}"#,
+        r#"{"accessToken":"a","accessToken":"b","expiresIn":1}"#] {
+        provide { aws.mock.Backend([aws.mock.text(200, bad)]), Live() } {
+            let input = refresh_input()
+            input.client_secret = ""
+            assert (try Client.create_token(input)) is .Err(aws.Error.Config { .. })
+            assert (try Client.create_token(refresh_input())) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+}
+
+test "CreateToken redacts untrusted error values while preserving modeled grant failures" {
+    provide { aws.mock.Backend([
+        aws.mock.text(400, r#"{"error":"invalid_grant","error_description":"old+/="}"#),
+        aws.mock.text(400, r#"{"__type":"old+/=","message":"old+/="}"#),
+    ]), Live() } {
+        let input = refresh_input()
+        input.grant_type = "authorization_code"
+        assert (try Client.create_token(input)) is .Err(aws.Error.Config { .. })
+        let reply = try Client.create_token(refresh_input())
+        assert reply is .Err(err) && CreateTokenError.classify(err) == .Some(.InvalidGrantException)
+            && err is .Service { message, .. } && !message.contains("old")
+        assert (try Client.create_token(refresh_input())) is .Err(.Service { code: "Unknown", message, .. }) && !message.contains("old")
+        assert aws.mock.Recorder.requests().len() == 2
+    }
+}

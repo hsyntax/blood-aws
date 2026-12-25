@@ -44,7 +44,7 @@ services = {s["service"]: s for s in report["services"]}
 assert read("lambda.json")["services"] == [services["lambda"]]
 assert {k: len(v["operations"]) for k, v in services.items()} == {
     "dynamodb": 62, "ec2": 869, "kms": 56, "lambda": 99, "s3": 115,
-    "secretsmanager": 26, "ses": 71, "sts": 15,
+    "secretsmanager": 26, "ses": 71, "sso": 4, "ssooidc": 4, "sts": 15,
 }
 streams = set()
 for pin in lock["models"]:
@@ -72,11 +72,11 @@ for service in coverage["services"]:
         scoped = read("lambda-coverage.json")
         assert scoped["services"] == [service] and scoped["summary"] == service["summary"]
 summary = coverage["summary"]
-assert summary["total"] == len(rows) == 1313
-assert summary["selected"] == sum(o["selected"] for o in rows) == 79
+assert summary["total"] == len(rows) == 1321
+assert summary["selected"] == sum(o["selected"] for o in rows) == 81
 assert summary["unreviewed"] == sum(o["replay"] == "Unreviewed" for o in rows)
 assert summary["candidates"] == sum(o["status"] == "candidate" for o in rows) == 0
-assert summary["blocked"] == sum(o["status"] == "blocked" for o in rows) == 1234
+assert summary["blocked"] == sum(o["status"] == "blocked" for o in rows) == 1240
 assert all((o["status"] == "selected") == o["selected"] for o in rows)
 assert all((o["status"] == "blocked") == bool(o["blockers"]) for o in rows)
 assert {o["id"] for o in rows if any(b["code"] == "event_stream" for b in o["blockers"])} == streams
@@ -229,6 +229,33 @@ for change, expected in [
     result = subprocess.run([sys.argv[1], "lambda"], cwd=root, capture_output=True, text=True)
     assert result.returncode and expected in result.stderr, (change, result.stderr)
     assert not (root / "aws").exists()
+
+for service, operation in [("sso", "GetRoleCredentials"), ("ssooidc", "CreateToken")]:
+    pin = next(p for p in lock["models"] if p["service"] == service)
+    for change, expected in [
+        ("auth", "unexpected IAM Identity Center authentication"),
+        ("route", "unsupported IAM Identity Center operation"),
+        ("binding", "unexpected SSO smithy.api#httpHeader" if service == "sso" else "unsupported SSO binding"),
+    ]:
+        model = json.loads(Path(f"models/{service}.json").read_text())
+        shapes = model["shapes"]
+        op = shapes[f"com.amazonaws.{service}#{operation}"]
+        request = shapes[op["input"]["target"]]["members"]
+        if change == "auth":
+            op["traits"]["smithy.api#auth"] = ["aws.auth#sigv4"]
+        elif change == "route":
+            op["traits"]["smithy.api#http"]["uri"] = "/redirect"
+        elif service == "sso":
+            request["accessToken"]["traits"]["smithy.api#httpHeader"] = "x-other"
+        else:
+            del shapes[request["clientSecret"]["target"]]["traits"]["smithy.api#sensitive"]
+        data = json.dumps(model).encode()
+        pin["sha256"] = hashlib.sha256(data).hexdigest()
+        (root / f"models/{service}.json").write_bytes(data)
+        (root / "models/models.lock").write_text(json.dumps(lock))
+        result = subprocess.run([sys.argv[1], service], cwd=root, capture_output=True, text=True)
+        assert result.returncode and expected in result.stderr, (service, change, result.stderr)
+        assert not (root / "aws").exists()
 DRIFT
 cases=aws/runtime/generated/lambda_replay_tests.blood
 echo '// changed' >>"$cases"

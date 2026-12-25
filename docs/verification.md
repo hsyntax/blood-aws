@@ -37,6 +37,13 @@ text secret creation, retrieval and deletion, a binary KMS request and an
 SES v1 submission. A simulated SES 503 must result in a single send. All
 keys, messages, recipients and credentials are synthetic.
 
+The harness runs each live backend with a synthetic SSO profile in a temporary
+home directory and no AWS CLI in its search path. It checks that missing and
+expired logins produce actionable errors without exposing tokens. The
+[credential integration tests](../aws/runtime/bootstrap_tests.blood) use a
+scripted HTTP attempt to check successful login reuse, OIDC renewal and Lambda
+signing across distinct application and SSO regions.
+
 The peer also exercises both STS providers
 on each backend. It verifies the source signature, checks that web identity
 sends no AWS signing headers, and validates two signed requests per returned
@@ -192,7 +199,7 @@ fragments in service errors. The KMS cases check wire decoding only.
 | [STS XML credential scope](../aws/sts/xml_model_tests.blood) | For each role operation, explore all 64 three-element sequences of direct tokens, foreign namespace tokens, nested extensions and empty elements that rebind a prefix. Accept exactly one direct token in the root namespace. |
 | [Web identity rotation](../aws/roles/rotation_model_tests.blood) | Twelve histories at cache hit, refresh and expiration. Exercise rotated and missing files, STS denial, an expired response and recovery with a fresh token. |
 | [Request lifecycle](../aws/runtime/retry_model_tests.blood) | One to three attempts. Replay terminal histories through the retry loop with a scripted clock, rotating credentials, cancellation and transport faults. Check the shared deadline, backoff and dispatch counts. |
-| [Replay safety](../aws/runtime/idempotency_model_tests.blood) | Explore up to three attempts per operation, including all three invocation modes. Check lost replies, 503s, denials, send counts and identical retry bytes. Both role exchanges send at most once. Web identity must skip AWS credential lookup. RunInstances varies omitted, false and true DeleteOnTermination, checks primary DeviceIndex and only replays with a token. |
+| [Replay safety](../aws/runtime/idempotency_model_tests.blood) | Explore up to three attempts per operation, including all three invocation modes. Check lost replies, 503s, denials, send counts and identical retry bytes. The STS and Identity Center credential exchanges send at most once. Web identity, SSO and OIDC must skip AWS credential lookup. RunInstances varies omitted, false and true DeleteOnTermination, checks primary DeviceIndex and only replays with a token. |
 | [DynamoDB clock](../aws/runtime/clock_model_tests.blood) | Replay every pair of probes through the runtime. Accept 60 seconds and reject one nanosecond over, including both attempts and backoff. Missing or invalid dates, service errors and transport failures must never return a previous sample. |
 | [DynamoDB transactions](../aws/dynamodb/transaction_model_tests.blood) | Explore up to seven attempts with generated and supplied tokens. Check cancellation reason order, retry limits and ambiguous outcomes. |
 | [Batch processing](../aws/dynamodb/batch_model_tests.blood) | Explore partial reads and writes over three attempts, checking that retries include only outstanding work. |

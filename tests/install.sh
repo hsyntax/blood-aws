@@ -58,11 +58,11 @@ for backend in mock curl native; do
         init_consumer
         runtime=""
         if [ "$backend" != mock ]; then
-            runtime="Dep { name: \"aws.runtime\", source: .Git { $sdk, path: \"aws/runtime\" }, caps: [.Env, .Clock, .Random, .Scheduler] }"
+            runtime="Dep { name: \"aws.runtime\", source: .Git { $sdk, path: \"aws/runtime\" }, caps: [.Env, .Clock, .Fs, .Random, .Scheduler] }"
         fi
         case $backend in
             mock) extra=''; grants='';;
-            curl) extra=', caps: [.Env, .Clock, .Random, .Scheduler], allow_ffi: true'; grants='';;
+            curl) extra=', caps: [.Env, .Clock, .Fs, .Random, .Scheduler], allow_ffi: true'; grants='';;
             native)
                 extra=', caps: [.Env, .Clock, .Fs, .Net, .Process, .Random, .Scheduler]'
                 grants='
@@ -192,7 +192,7 @@ Package {
     deps: [
         Dep { name: "aws", source: .Git { $sdk, path: "aws/core" } }
         Dep { name: "sts", source: .Git { $sdk, path: "aws/sts" } }
-        Dep { name: "aws.runtime", source: .Git { $sdk, path: "aws/runtime" }, caps: [.Env, .Clock, .Random, .Scheduler] }
+        Dep { name: "aws.runtime", source: .Git { $sdk, path: "aws/runtime" }, caps: [.Env, .Clock, .Fs, .Random, .Scheduler] }
         Dep { name: "aws.roles", source: .Git { $sdk, path: "aws/roles" }, caps: [.Env, .Fs, .Clock, .Random, .Scheduler] }
     ]
 }

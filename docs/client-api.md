@@ -107,7 +107,7 @@ uploads and DynamoDB transaction retries, produce one event per send.
 ### Reading the fields
 
 Low-level callers can also use `response.metadata()` directly. The same
-`aws.ResponseMetadata` fields apply to all eight services.
+`aws.ResponseMetadata` fields apply to all services.
 
 | Field | Meaning |
 | --- | --- |

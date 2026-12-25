@@ -8,8 +8,9 @@ The mock backend skips credential lookup entirely.
 | Source | How the SDK selects it |
 | --- | --- |
 | Environment | `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, plus `AWS_SESSION_TOKEN` for temporary credentials |
-| ECS task role | When static environment credentials are absent, use the task's `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` |
-| EC2 instance profile | When neither source above is configured, request role credentials over IMDSv2 |
+| IAM Identity Center | Use the default or selected modern SSO profile and its cached CLI login |
+| ECS task role | When neither environment credentials nor SSO applies, use the task's `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` |
+| EC2 instance profile | When no preceding source applies, request role credentials over IMDSv2 |
 | Custom | Supply your own `aws.CredentialProvider` when wiring the lower-level runtime |
 
 ## Environment and execution roles
@@ -21,6 +22,61 @@ when the environment rotates. Partial credentials, including a session token
 on its own, fail with `aws.Error.Credentials`.
 
 Keep secrets out of manifests, compiler arguments, logs and test fixtures.
+
+## IAM Identity Center (SSO)
+
+This checkout adds SSO support after v0.3.0. Use the [checkout capability grants](installation.md#using-this-checkout).
+Run `aws configure sso` once or create a modern profile in `~/.aws/config`.
+
+```ini
+[profile dev]
+sso_session = company
+sso_account_id = 123456789012
+sso_role_name = Developer
+
+[sso-session company]
+sso_region = us-east-1
+sso_start_url = https://example.awsapps.com/start
+sso_registration_scopes = sso:account:access
+```
+
+Sign in outside the SDK. Start the application from the same environment.
+
+```sh
+aws sso login --profile dev
+export AWS_PROFILE=dev
+export AWS_REGION=us-west-2
+```
+
+To use `[default]`, leave `AWS_PROFILE` unset and run `aws sso login`.
+`AWS_CONFIG_FILE` overrides the config path. The SDK always locates the login in
+`$HOME/.aws/sso/cache` using the session name. The service region still comes
+from the application configuration, `AWS_REGION` or `AWS_DEFAULT_REGION`.
+Only the credential exchanges use `sso_region`.
+
+The default provider checks environment keys and the web identity guard
+before reading config. It pins the selected account, role and session for
+the provider lifetime. Rebuild the scope to change profiles. A missing
+config or a profile with no SSO settings leaves ECS and EC2 available.
+Incomplete or unsupported SSO settings fail closed. Missing, expired or
+rejected logins return a credential error. Sign in again for the same profile.
+The SDK never starts the AWS CLI or an interactive login flow.
+
+The provider calls `GetRoleCredentials` through the [generated SSO client](../aws/sso/generated)
+and caches the result in memory with the [same refresh rules](#refresh-and-failure-behavior)
+as other roles. Each refresh reopens the CLI login. If its access token has
+expired and the client registration and refresh token are usable, the
+[OIDC client](../aws/ssooidc/generated) calls `CreateToken` with the
+`refresh_token` grant. The SDK preserves other cache fields, updates rotated
+tokens and replaces the file atomically with mode `0600`. Keep the cache
+directory private and writable. SDK renewals use a nonblocking sibling
+`.lock` file. Retry if another process is renewing the login. The CLI
+does not share the lock, so the SDK checks for a changed login before publishing.
+
+Legacy inline SSO profiles, general shared credentials files, role chains
+through `source_profile` and `credential_process` are unsupported.
+The config file is limited to 1 MiB and the login file to 64 KiB.
+Use curl for real logins. Keep the experimental native backend on synthetic credentials.
 
 ## ECS and EC2 roles
 
@@ -50,8 +106,8 @@ For static credentials or a custom refresh policy, provide
 loopback branches of the [curl](../examples/curl/main.blood) and
 [native](../examples/native/main.blood) examples for the wiring.
 
-Shared profiles, SSO and arbitrary container endpoints remain outside the
-built-in chain. The optional [live test launcher](verification.md#opt-in-real-aws-checks)
+Arbitrary container endpoints remain outside the built-in chain.
+The optional [live test launcher](verification.md#opt-in-real-aws-checks)
 can export temporary credentials from an AWS CLI profile.
 
 ## Refreshing STS roles

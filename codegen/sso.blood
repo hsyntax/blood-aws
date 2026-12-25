@@ -1,0 +1,194 @@
+namespace codegen
+
+// These REST JSON projections exchange secrets. The service has a signing
+// name, but the selected operations override its default authentication.
+priv fn sso_binding(shapes: std.json.Value, op: Operation) -> bool fails { Invalid } {
+    let portal = op.id == "com.amazonaws.sso#GetRoleCredentials" && op.service == "sso"
+    let oidc = op.id == "com.amazonaws.ssooidc#CreateToken" && op.service == "ssooidc"
+    if !(portal || oidc) || op.status != 200 ||
+        (portal && (op.method != "GET" || op.uri != "/federation/credentials")) ||
+        (oidc && (op.method != "POST" || op.uri != "/token")) {
+        fail Invalid { detail: "unsupported IAM Identity Center operation ${op.id}" }
+    }
+    let traits = field(field(shapes, op.id)?, "traits")?
+    rpc_traits(traits, ["smithy.api#auth", "smithy.api#optionalAuth", "smithy.api#http", "smithy.api#examples"], op.id)?
+    let schemes = field(traits, "smithy.api#auth")?
+    let marker = field(traits, "smithy.api#optionalAuth")?
+    if !schemes.is_array() || schemes.len() != 0 || !marker.is_object() || marker.len() != 0 {
+        fail Invalid { detail: "unexpected IAM Identity Center authentication" }
+    }
+    portal
+}
+
+// Describe the exposed subset. Require all fields needed for credential use,
+// including the OIDC refresh grant, regardless of model output optionality.
+priv fn sso_struct(shapes: std.json.Value, id: str, name: str, projection: str, input: bool) -> str fails { Invalid } {
+    let out = "@derive(Eq)\npub struct $name {\n"
+    for m in projected_members(shapes, id, projection)? {
+        let required = input && m.name != "refreshToken"
+        let kind: ShapeKind = match m.name {
+            "roleCredentials" => .Structure,
+            "expiration" => .Long,
+            "expiresIn" => .Integer,
+            _ => .String,
+        }
+        let shape = data_shape(field(shapes, m.target)?, m.target)?
+        let secrets: Vec<str> = ["accessToken", "clientSecret", "refreshToken", "secretAccessKey", "sessionToken"]
+        if shape.kind != kind || m.required != required ||
+            shape.traits.get_view("smithy.api#sensitive").is_some() != secrets.contains(m.name) {
+            fail Invalid { detail: "unsupported SSO binding $id.${m.name}" }
+        }
+        let allowed: Vec<str> = []
+        if required { allowed.push("smithy.api#required") }
+        if input && name == "GetRoleCredentialsInput" {
+            let header = m.name == "accessToken"
+            let key = if header { "smithy.api#httpHeader" } else { "smithy.api#httpQuery" }
+            let wire = if header { "x-amz-sso_bearer_token" } else { snake(m.name) }
+            if string_field(m.traits, key)? != wire { fail Invalid { detail: "unexpected SSO $key for ${m.name}" } }
+            allowed.push(key)
+        }
+        if kind == .Integer || kind == .Long { allowed.push("smithy.api#default") }
+        rpc_traits(m.traits, allowed, m.name)?
+        rpc_traits(shape.traits, ["smithy.api#sensitive", "smithy.api#default"], m.target)?
+        let ty = match kind {
+            .Long | .Integer => "u64",
+            .Structure => "RoleCredentials",
+            _ if m.name == "refreshToken" && !input => "Option<str>",
+            _ => "str",
+        }
+        out.push("    pub ${snake(m.name)}: $ty\n")
+    }
+    out.push("}\n\n")
+    out
+}
+
+priv fn emit_sso(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
+    let portal = sso_binding(shapes, op)?
+    let fields = if portal { "accountId roleName accessToken" } else { "clientId clientSecret grantType refreshToken" }
+    let result = if portal { "roleCredentials" } else { "accessToken expiresIn refreshToken" }
+    let out = sso_struct(shapes, op.input, "${op.name}Input", fields, true)?
+    if portal {
+        let selected = projected_members(shapes, op.output, result)?
+        out.push(sso_struct(shapes, selected[0].target, "RoleCredentials", "accessKeyId secretAccessKey sessionToken expiration", false)?)
+    }
+    out.push(sso_struct(shapes, op.output, "${op.name}Output", result, false)?)
+    out.push("priv fn op_${snake(op.name)}(input: ${op.name}Input) -> ${op.name}Output needs { aws.Transport } fails { aws.Error } {\n")
+    let binding = "service_name: \"${op.service}\", method: \"${op.method}\", path: \"${op.uri}\""
+    if portal {
+        out.push(r#"    if input.account_id.is_empty() || input.role_name.is_empty() || input.access_token.is_empty() {
+        fail aws.Error.Config { detail: "missing SSO role input" }
+    }
+    let req = aws.Request {
+        @binding, auth: .SsoBearer,
+        query: [
+            aws.Header { name: "account_id", value: input.account_id.clone() },
+            aws.Header { name: "role_name", value: input.role_name.clone() },
+        ],
+        headers: [aws.Header { name: "x-amz-sso_bearer_token", value: input.access_token.clone() }],
+        retryable: input.replay_policy().allows_retry(), max_response_bytes: 65_536,
+    }
+    defer std.text.zeroize(mut req.headers[0].value)
+"#.replace("@binding", binding))
+    } else {
+        out.push(r#"    if input.grant_type != "refresh_token" || input.client_id.is_empty() ||
+        input.client_secret.is_empty() || input.refresh_token.is_empty() {
+        fail aws.Error.Config { detail: "expected an OIDC refresh token grant" }
+    }
+    let writer = std.json.Writer.new()
+    writer.begin_object()
+"#)
+        for m in projected_members(shapes, op.input, fields)? {
+            out.push("    writer.field_str(\"${m.name}\", input.${snake(m.name)})\n")
+        }
+        out.push(r#"    writer.end_object()
+    let req = aws.Request {
+        @binding, auth: .SsoOidc,
+        headers: [aws.Header { name: "content-type", value: "application/json" }],
+        body: std.bytes.Bytes.into_vec(move std.json.Writer.finish_bytes(move writer)),
+        retryable: input.replay_policy().allows_retry(), max_response_bytes: 65_536,
+    }
+    defer req.body.zeroize()
+"#.replace("@binding", binding))
+    }
+    out.push(r#"    let response = aws.Transport.send(req)?
+    defer response.body.zeroize()
+    if response.status != 200 {
+        fail aws.Error.Service { status: response.status, code: error_code(response), message: "Identity Center request failed" }
+    }
+    let invalid = aws.Error.InvalidResponse { detail: "invalid Identity Center response" }
+    let doc = std.json.Value.parse_bytes(response.body.view_of()) ?? fail invalid
+    if !unique_record(doc) { fail invalid }
+"#)
+    if portal {
+        out.push(r#"    let role = doc.get_view("roleCredentials") ?? fail invalid
+    if !unique_record(role) { fail invalid }
+    let expiration = (role.get_view("expiration") ?? fail invalid).as_u64() ?? fail invalid
+    if expiration == 0 || expiration > std.i64.MAX.to_u64() { fail invalid }
+    GetRoleCredentialsOutput {
+        role_credentials: RoleCredentials {
+            access_key_id: required_text(role, "accessKeyId")?,
+            secret_access_key: required_text(role, "secretAccessKey")?,
+            session_token: required_text(role, "sessionToken")?,
+            expiration,
+        },
+    }
+}
+"#)
+    } else {
+        out.push(r#"    let seconds = (doc.get_view("expiresIn") ?? fail invalid).as_u64() ?? fail invalid
+    if seconds == 0 || seconds > 2_147_483_647 { fail invalid }
+    let refresh: Option<str> = if doc.get_view("refreshToken") is .Some(value) && !value.is_null() {
+        .Some(required_text(doc, "refreshToken")?)
+    } else { .None }
+    CreateTokenOutput { access_token: required_text(doc, "accessToken")?, expires_in: seconds, refresh_token: refresh }
+}
+"#)
+    }
+    out.push(r##"
+priv fn unique_record(doc: std.json.Value) -> bool {
+    let .Object { keys, .. } = doc else { return false }
+    let seen = Set.new<str>()
+    for i in 0..keys.len() {
+        if !seen.insert(keys.get(i).clone()) { return false }
+    }
+    true
+}
+
+priv fn required_text(doc: std.json.Value, field: str) -> str fails { aws.Error } {
+    let invalid = aws.Error.InvalidResponse { detail: "missing or invalid Identity Center field" }
+    let node = doc.get_view(field) ?? fail invalid
+    let value = node.as_str() ?? fail invalid
+    if value.is_empty() { fail invalid }
+    value
+}
+
+// Never surface untrusted error text that could echo a credential.
+priv fn error_code(response: aws.Response) -> str {
+    let code = aws.header_value(response.headers.view_of(), "x-amzn-errortype") ?? ""
+    if code.is_empty() {
+        let doc = std.json.Value.parse_bytes(response.body.view_of()) ?? return "Unknown"
+        for name in ["__type", "code", "Code", "error"] {
+            if doc.get_view(name) is .Some(node) {
+                code = node.as_str() ?? return "Unknown"
+                break
+            }
+        }
+    }
+    if (try code.find(":")) is .Ok(i) { code = code[0..i].clone() }
+    if (try code.find("#")) is .Ok(i) { code = code[(i + 1)..code.len()].clone() }
+    match code {
+"##)
+    for target in op.errors {
+        let parts = target.split("#")
+        if parts.len() != 2 || !valid_name(parts[1]) {
+            fail Invalid { detail: "unsupported Identity Center error $target" }
+        }
+        let label = parts[1]
+        if !portal && label.ends_with("Exception") {
+            out.push("        \"${snake(label[0..(label.len() - 9)].clone())}\" => \"$label\",\n")
+        }
+        out.push("        \"$label\" => \"$label\",\n")
+    }
+    out.push("        _ => \"Unknown\",\n    }\n}\n")
+    out
+}

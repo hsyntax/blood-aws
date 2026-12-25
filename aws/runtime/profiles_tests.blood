@@ -1,0 +1,49 @@
+namespace aws.runtime
+
+priv const SSO_TEST_PROFILE: str = "sso_session = dev-session\nsso_account_id = 012345678901\nsso_role_name = Developer\n"
+priv const SSO_TEST_SESSION: str = "[sso-session dev-session]\nsso_region=us-east-1\nsso_start_url = https://example.awsapps.com/start\nsso_registration_scopes=sso:account:access\n"
+
+test "SSO profiles: default profile selects named session and derives AWS CLI cache path" {
+    provide { std.sys.MemFs, CredentialEnv.Fixed(std.sys.EnvMap.empty().set("HOME", "/devhome")?) } {
+        assert selected_sso_profile()?.is_none()
+        std.sys.Fs.make_dir_all("/devhome/.aws")?
+        let text = "# setup\n[default]\nregion=eu-west-1\n${SSO_TEST_PROFILE}${SSO_TEST_SESSION}"
+        std.sys.write_text("/devhome/.aws/config", text.replace("\n", "\r\n"))?
+        let profile = selected_sso_profile()? ?? fail login_error()
+        assert profile.profile_name == "default" && profile.account_id == "012345678901"
+        assert profile.role_name == "Developer" && profile.sso_region == "us-east-1"
+        assert profile.start_url == "https://example.awsapps.com/start"
+        assert profile.cache_path == "/devhome/.aws/sso/cache/6a8732fe3624aef043e5f7811b597bd5e2a56b39.json"
+    }
+}
+
+test "SSO profiles: named profile and AWS_CONFIG_FILE select one identity without executing other settings" {
+    let env = std.sys.EnvMap.empty().set("HOME", "/home")?.set("AWS_PROFILE", "team dev")?.set("AWS_CONFIG_FILE", "/override")?
+    provide { std.sys.MemFs, CredentialEnv.Fixed(env) } {
+        let config = "[default]\nsso_session=missing\n[profile unrelated]\ncredential_process = ignored\n$SSO_TEST_SESSION"
+        std.sys.write_text("/override", config)?
+        assert selected_sso_profile()?.is_none()
+        std.sys.write_text("/override", "${config}[profile \"team dev\"]\n; comment\n$SSO_TEST_PROFILE")?
+        let profile = selected_sso_profile()? ?? fail login_error()
+        assert profile.profile_name == "team dev" && profile.role_name == "Developer"
+    }
+}
+
+test "SSO profiles: partial, legacy, conflicting or duplicate SSO configuration fails closed" {
+    for text in [
+        "sso_region=us-east-1\nsso_start_url=https://example.awsapps.com/start",
+        "sso_session=missing\n",
+        SSO_TEST_PROFILE,
+        "${SSO_TEST_PROFILE}sso_role_name = Another\n$SSO_TEST_SESSION",
+        "${SSO_TEST_PROFILE}sso_region = us-west-1\n$SSO_TEST_SESSION",
+        "${SSO_TEST_PROFILE}${SSO_TEST_SESSION}$SSO_TEST_SESSION",
+        "${SSO_TEST_PROFILE}${SSO_TEST_SESSION}[default]\n",
+        SSO_TEST_PROFILE.replace("012345678901", "not-a-number"),
+    ] {
+        let result = try parse_sso_profile("[default]\n$text", "default", "/home")
+        assert result is .Err(.Credentials { .. })
+    }
+    assert parse_sso_profile("[default]\nregion=us-east-1\n", "default", "/home")?.is_none()
+    let raw = "[default]\n${SSO_TEST_PROFILE}$SSO_TEST_SESSION"
+    assert (try parse_sso_profile(raw, "default", "")) is .Err(.Credentials { .. })
+}

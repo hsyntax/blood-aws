@@ -1,0 +1,45 @@
+namespace sso
+
+priv fn role_input() -> GetRoleCredentialsInput {
+    GetRoleCredentialsInput { account_id: "123456789012", role_name: "Dev+Team", access_token: "token+/=" }
+}
+
+priv const ROLE_REPLY: str = r#"{"roleCredentials":{"accessKeyId":"key","secretAccessKey":"secret","sessionToken":"session","expiration":1900000000123}}"#
+
+test "GetRoleCredentials uses a bearer header and returns the expiration in milliseconds" {
+    provide { aws.mock.Backend([aws.mock.text(200, ROLE_REPLY)]), Live() } {
+        let role = Client.get_role_credentials(role_input())?.role_credentials
+        assert role.access_key_id == "key" && role.secret_access_key == "secret"
+        assert role.session_token == "session" && role.expiration == 1_900_000_000_123
+        let requests = aws.mock.Recorder.requests()
+        assert requests.len() == 1
+        let req = requests[0]
+        assert req.auth == .SsoBearer && req.service_name == "sso" && req.method == "GET"
+        assert req.headers.len() == 1 && aws.header_value(req.headers, "x-amz-sso_bearer_token") == .Some("token+/=")
+        assert req.body.is_empty() && !req.retryable && req.max_response_bytes == 65_536
+        assert aws.request_target(req) == "/federation/credentials?account_id=123456789012&role_name=Dev%2BTeam"
+    }
+}
+
+test "GetRoleCredentials rejects malformed or ambiguous credentials" {
+    for bad in ["{}", ROLE_REPLY.replace("1900000000123", "-1"), ROLE_REPLY.replace("1900000000123", "0"),
+        ROLE_REPLY.replace("sessionToken", "missing"), ROLE_REPLY.replace("sessionToken", "secretAccessKey"),
+        ROLE_REPLY.replace("secretAccessKey", "other"), ROLE_REPLY.replace("1900000000123", "1,\"expiration\":2")] {
+        provide { aws.mock.Backend([aws.mock.text(200, bad)]), Live() } {
+            assert (try Client.get_role_credentials(role_input())) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+}
+
+test "GetRoleCredentials rejects injected headers and redacts service errors" {
+    let failure = aws.mock.text(401, r#"{"__type":"UnauthorizedException","message":"echoed token+/="}"#)
+    provide { aws.mock.Backend([failure]), Live() } {
+        let input = role_input()
+        input.access_token = "token\nheader: bad"
+        assert (try Client.get_role_credentials(input)) is .Err(aws.Error.Config { .. })
+        let reply = try Client.get_role_credentials(role_input())
+        assert reply is .Err(err) && GetRoleCredentialsError.classify(err) == .Some(.UnauthorizedException)
+            && err is .Service { message, .. } && !message.contains("token")
+        assert aws.mock.Recorder.requests().len() == 1
+    }
+}

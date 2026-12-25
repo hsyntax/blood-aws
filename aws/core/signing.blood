@@ -334,7 +334,7 @@ pub fn sign(
     creds: Credentials,
     unix_seconds: u64,
 ) -> SignedRequest fails { Error } {
-    if req.auth != .SigV4 { fail Error.Config { detail: "web identity requests must not be signed" } }
+    if req.auth != .SigV4 || req.destination != .Regional { fail Error.Config { detail: "expected a regional SigV4 request" } }
     if !is_valid_scope_segment(creds.access_key) || creds.secret_key.is_empty() {
         fail Error.Credentials { detail: "invalid or missing AWS signing credentials" }
     }
@@ -521,6 +521,13 @@ priv fn web_identity_form(form: str) -> bool {
 /// Transport controls framing and credentials. Service clients supply only application headers.
 pub fn validate_request(req: Request) fails { Error } {
     validate_path_segments(req)?
+    // Only the restricted runtime metadata dispatch may handle link-local requests.
+    if req.destination != .Regional || req.auth == .Metadata {
+        fail Error.Config { detail: "metadata requires the bootstrap transport" }
+    }
+    if req.auth == .SsoBearer || req.auth == .SsoOidc || req.service_name == "sso" || req.service_name == "ssooidc" {
+        validate_identity_request(req)?
+    }
     // This is a single AWS Query operation, never a general anonymous transport.
     if req.auth == .StsWebIdentity {
         if req.service_name != "sts" || req.method != "POST" || req.path != "/" ||

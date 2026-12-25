@@ -297,10 +297,14 @@ pub layer Signed: aws.runtime.Attempt needs { http.Client, std.sys.Clock } {
     fn execute(cfg: aws.Config, endpoint: aws.Endpoint, req: aws.Request, creds: aws.Credentials, deadline_ns: u64) -> aws.runtime.AttemptOutcome {
         let method = parse_method(req.method) catch { err => return aws.runtime.AttemptOutcome.FatalError { error: err } }
         let signed: aws.SignedRequest = try {
-            if req.auth == .StsWebIdentity {
-                aws.SignedRequest { target: aws.request_target(req), headers: req.headers.clone() }
-            } else {
-                aws.sign(req, endpoint.host_header, cfg.r#region, creds, current_unix_seconds()?)?
+            match req.auth {
+                .SigV4 => aws.sign(req, endpoint.host_header, cfg.r#region, creds, current_unix_seconds()?)?,
+                .Metadata => {
+                    aws.runtime.validate_metadata_attempt(endpoint, req)?
+                    aws.SignedRequest { target: req.path.clone(), headers: req.headers.clone() }
+                },
+                .StsWebIdentity | .SsoBearer | .SsoOidc =>
+                    aws.SignedRequest { target: aws.request_target(req), headers: req.headers.clone() },
             }
         } catch {
             err => return aws.runtime.AttemptOutcome.FatalError { error: err },
@@ -310,13 +314,16 @@ pub layer Signed: aws.runtime.Attempt needs { http.Client, std.sys.Clock } {
             return aws.runtime.AttemptOutcome.FatalError { error: aws.Error.Transport { detail: "request timed out" } }
         }
 
-        let timeout: http.ClientTimeout = build_attempt_timeout(rem_ms)
+        let timeout = if req.auth == .Metadata { metadata_timeout(rem_ms) } else { build_attempt_timeout(rem_ms) }
         let client_req: http.ClientRequest = try {
             build_client_request(method, req, endpoint, signed, timeout)?
         } catch {
             err => return aws.runtime.AttemptOutcome.FatalError { error: err },
         }
 
+        defer {
+            if req.auth != .SigV4 { http.internal.zeroize_client_request(mut client_req) }
+        }
         let opened_res: Result<http.OpenedResponse, http.ClientError> = try http.Client.open(client_req)
         let opened: http.OpenedResponse = match move opened_res {
             .Ok(o) => move o,
@@ -332,4 +339,4 @@ pub layer Signed: aws.runtime.Attempt needs { http.Client, std.sys.Clock } {
     }
 }
 
-pub bundle Backend = { std.tasks.PoolTasks, http.DnsLookup, http.Client.Live, Metadata, aws.runtime.DefaultCredentials, Signed, aws.runtime.Configured }
+pub bundle Backend = { std.tasks.PoolTasks, http.DnsLookup, http.Client.Live, Signed, LinkLocal, aws.runtime.DefaultCredentials, aws.runtime.Configured }

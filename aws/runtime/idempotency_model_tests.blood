@@ -9,7 +9,7 @@ priv struct ReplayCase {
 }
 
 priv fn submit_operation(operation: str, deletion: Option<bool>)
-    needs { ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client, secretsmanager.Client, kms.Client, ses.Client } fails { aws.Error } {
+    needs { ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client, secretsmanager.Client, kms.Client, ses.Client, sso.Client, ssooidc.Client } fails { aws.Error } {
     match operation {
         "RunInstances" | "RunInstances:tokenized" => {
             let token: Option<str> = if operation == "RunInstances:tokenized" { .Some("a+b") } else { .None }
@@ -289,6 +289,16 @@ priv fn submit_operation(operation: str, deletion: Option<bool>)
                 web_identity_token: "test.jwt.token",
             })?
         },
+        "GetRoleCredentials" => {
+            let _ = sso.Client.get_role_credentials(sso.GetRoleCredentialsInput {
+                account_id: "123456789012", role_name: "developer", access_token: "access",
+            })?
+        },
+        "CreateToken" => {
+            let _ = ssooidc.Client.create_token(ssooidc.CreateTokenInput {
+                client_id: "id", client_secret: "secret", grant_type: "refresh_token", refresh_token: "refresh",
+            })?
+        },
         "GetCallerIdentity" => {
             let _ = sts.Client.get_caller_identity(sts.GetCallerIdentityInput {})?
         },
@@ -318,6 +328,8 @@ priv fn successful_reply(operation: str) -> aws.Response {
         "GetSecretValue" => r#"{"ARN":"arn:aws:secretsmanager:us-east-2:123456789012:secret:boiler-abcdef","SecretString":"fake","VersionId":"12345678-1234-4321-8321-123456789012"}"#,
         "DeleteSecret" => "{}",
         "GenerateMac" => r#"{"KeyId":"key","MacAlgorithm":"HMAC_SHA_256","Mac":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}"#,
+        "CreateToken" => r#"{"accessToken":"token","expiresIn":3600}"#,
+        "GetRoleCredentials" => r#"{"roleCredentials":{"accessKeyId":"key","secretAccessKey":"secret","sessionToken":"token","expiration":1900000000000}}"#,
         "SendEmail" => "<SendEmailResponse><SendEmailResult><MessageId>mid</MessageId></SendEmailResult></SendEmailResponse>",
         "TerminateInstances" => "<TerminateInstancesResponse/>",
         "ListFunctions" => r#"{"Functions":[]}"#,
@@ -367,13 +379,18 @@ priv fn successful_reply(operation: str) -> aws.Response {
 }
 
 priv fn replay_operation(m: ReplayCase, events: Vec<str>, last: str) -> str
-    needs { Recorded, aws.Captured, ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client, secretsmanager.Client, kms.Client, ses.Client } {
+    needs { Recorded, aws.Captured, ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client, secretsmanager.Client, kms.Client, ses.Client, sso.Client, ssooidc.Client } {
     let result = try submit_operation(m.operation, m.delete_on_termination)
     let log = Recorded.log()
     if !log.fault.is_empty() { return log.fault.clone() }
-    let web = m.operation == "AssumeRoleWithWebIdentity"
+    let auth: aws.RequestAuth = match m.operation {
+        "AssumeRoleWithWebIdentity" => .StsWebIdentity,
+        "GetRoleCredentials" => .SsoBearer,
+        "CreateToken" => .SsoOidc,
+        _ => .SigV4,
+    }
     if log.sent.len() != events.len() { return "wrong send count" }
-    let lookups = if web { 0u64 } else { events.len() }
+    let lookups = if auth != .SigV4 { 0u64 } else { events.len() }
     if log.calls != lookups { return "wrong credential lookup count" }
     // A logical call exposes only the terminal response, including when a
     // retry returns the same status or fails after an earlier HTTP response.
@@ -404,7 +421,7 @@ priv fn replay_operation(m: ReplayCase, events: Vec<str>, last: str) -> str
         return "wrong multipart identity or bytes"
     }
     for req in log.sent {
-        if (req.auth == .StsWebIdentity) != web { return "wrong authentication mode" }
+        if req.auth != auth { return "wrong authentication mode" }
         if req.retryable != m.safe || req.service_name != first.service_name || req.method != first.method || req.path != first.path || req.path_segments != first.path_segments
             || req.query != first.query || req.headers != first.headers || req.body != first.body {
             return "changed request on retry"
@@ -446,7 +463,7 @@ impl verify.Model<ReplayTrace, str> for ReplayCase {
 
 test "model: idempotency of generated operations and ambiguous writes across all clients" {
     let cases: Vec<ReplayCase> = []
-    for generated in [s3_replay_cases(), sts_replay_cases(), dynamodb_replay_cases(),
+    for generated in [s3_replay_cases(), sts_replay_cases(), sso_replay_cases(), ssooidc_replay_cases(), dynamodb_replay_cases(),
                       ec2_replay_cases(), lambda_replay_cases(), kms_replay_cases(), secretsmanager_replay_cases(), ses_replay_cases()] {
         assert !generated.is_empty()
         for item in generated {
@@ -472,7 +489,8 @@ test "model: idempotency of generated operations and ambiguous writes across all
         for i in 0..space.states_len() {
             if space.get_cloned(i) is .Some(s) && s.terminal {
                 let fault = provide { Scenario(s.events, successful_reply(op)), Live(scenario_config(3)), aws.Capture,
-                    ec2.Live(), lambda.Live(), s3.Live(), dynamodb.Live(), sts.Live(), secretsmanager.Live(), kms.Live(), ses.Live() } {
+                    ec2.Live(), lambda.Live(), s3.Live(), dynamodb.Live(), sts.Live(), secretsmanager.Live(), kms.Live(), ses.Live(),
+                    sso.Live(), ssooidc.Live() } {
                     replay_operation(model, s.events, s.events[s.events.len() - 1])
                 }
                 if !fault.is_empty() { std.test.fail_msg("$op ($deletion): $fault") }

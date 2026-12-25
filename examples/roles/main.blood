@@ -26,6 +26,10 @@ pub fn run(cfg: aws.Config) needs { aws.Transport, aws.runtime.Attempt, std.sys.
         provide { aws.roles.AssumeRole(input), aws.runtime.CachedCredentials, aws.runtime.Live(cfg) } {
             application()?
         }
+    }
+    let bootstrap = cfg.clone()
+    bootstrap.bootstrap = true
+    provide { aws.runtime.NoCredentials, aws.runtime.Live(bootstrap), sts.Live() } {
         let web = aws.roles.WebIdentityConfig { role_arn: ROLE, role_session_name: "example" }
         provide {
             SyntheticToken, aws.roles.WebIdentityWithTokenSource(web),

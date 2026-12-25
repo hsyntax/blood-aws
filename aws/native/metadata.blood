@@ -1,113 +1,30 @@
 namespace aws.native
 
-priv const IMDS_CONNECT_TIMEOUT_MS: u64 = 1_000u64
-priv const IMDS_HEADERS_TIMEOUT_MS: u64 = 2_000u64
-priv const IMDS_TOTAL_TIMEOUT_MS: u64 = 3_000u64
-priv const IMDS_IDLE_TIMEOUT_MS: u64 = 2_000u64
-
-priv fn imds_timeout() -> http.ClientTimeout {
+priv fn metadata_timeout(remaining_ms: u64) -> http.ClientTimeout {
     http.ClientTimeout {
-        connect_ms: IMDS_CONNECT_TIMEOUT_MS,
-        headers_ms: IMDS_HEADERS_TIMEOUT_MS,
-        total_ms: IMDS_TOTAL_TIMEOUT_MS,
-        idle_ms: IMDS_IDLE_TIMEOUT_MS,
+        connect_ms: std.num.min(remaining_ms, 1_000),
+        headers_ms: std.num.min(remaining_ms, 2_000),
+        total_ms: std.num.min(remaining_ms, 3_000),
+        idle_ms: std.num.min(remaining_ms, 2_000),
     }
 }
 
-/// [[aws.runtime.MetadataTransport]] adapter backed by an `http.Client`, strictly pinning all requests to
-/// fixed ECS and EC2 link-local addresses and allowed role credential paths.
-pub layer HttpMetadata: aws.runtime.MetadataTransport needs { http.Client } {
-    fn put_token(ttl_seconds: u64) -> str fails { aws.Error } {
-        if ttl_seconds == 0 || ttl_seconds > aws.runtime.IMDS_TOKEN_TTL_SECONDS {
-            fail aws.Error.Credentials { detail: "invalid IMDSv2 token TTL" }
+/// Use the ordinary attempt implementation with a single-hop, literal-IP client only
+/// for pinned metadata requests. The application's HTTP policy stays unchanged.
+pub layer LinkLocal: aws.runtime.Attempt needs {
+    aws.runtime.Attempt, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots,
+} {
+    fn execute(cfg: aws.Config, endpoint: aws.Endpoint, req: aws.Request, creds: aws.Credentials,
+        deadline_ns: u64) -> aws.runtime.AttemptOutcome {
+        if req.auth != .Metadata {
+            return aws.runtime.Attempt.execute(cfg, endpoint, req, creds, deadline_ns)
         }
-        let req: http.ClientRequest = http.ClientRequest.put("${aws.runtime.IMDS_BASE_URL}${aws.runtime.IMDS_TOKEN_PATH}")
-            .with_timeout(imds_timeout())
-            .with_max_response_bytes(aws.runtime.IMDS_MAX_TOKEN_BYTES)
-        let req: http.ClientRequest = try {
-            req.with_header("X-aws-ec2-metadata-token-ttl-seconds", "$ttl_seconds")?
-        } catch {
-            http.InvalidHeader.EmptyName
-                | http.InvalidHeader.BadNameByte { .. }
-                | http.InvalidHeader.BadValueByte { .. }
-                | http.InvalidHeader.EmptyBearerToken =>
-                fail aws.Error.Credentials { detail: "failed to construct IMDSv2 token header" },
-        }
-        let resp: http.ClientResponse = try {
-            http.Client.execute(req)?
-        } catch {
-            http.ClientError.Request { .. } | http.ClientError.Response { .. } =>
-                fail aws.Error.Credentials { detail: "failed to request IMDSv2 session token" },
-        }
-        if resp.status != 200u16 {
-            fail aws.Error.Credentials { detail: "IMDSv2 token endpoint returned HTTP ${resp.status}" }
-        }
-        let token: str = try {
-            std.text.from_utf8(resp.body)?
-        } catch {
-            std.Malformed { .. } => fail aws.Error.Credentials { detail: "IMDSv2 token response was not valid UTF-8" },
-        }
-        if token.is_empty() || !aws.runtime.is_valid_secret_header_value(token) {
-            std.text.zeroize(mut token)
-            fail aws.Error.Credentials { detail: "IMDSv2 token response was empty or malformed" }
-        }
-        token
-    }
-
-    fn get_metadata(path: str, token: str, max_bytes: u64) -> str fails { aws.Error } {
-        let url = aws.runtime.metadata_get_url(path, token)?
-        let limit: u64 = if max_bytes == 0 || max_bytes > aws.runtime.IMDS_MAX_CRED_BYTES {
-            aws.runtime.IMDS_MAX_CRED_BYTES
-        } else {
-            max_bytes
-        }
-        let req: http.ClientRequest = http.ClientRequest.get(url)
-            .with_timeout(imds_timeout())
-            .with_max_response_bytes(limit)
-        let req: http.ClientRequest = if token.is_empty() {
-            move req
-        } else {
-            req.with_header("X-aws-ec2-metadata-token", token)
-                ?? fail aws.Error.Credentials { detail: "failed to attach IMDSv2 session token" }
-        }
-        let resp: http.ClientResponse = try {
-            http.Client.execute(req)?
-        } catch {
-            http.ClientError.Request { .. } | http.ClientError.Response { .. } =>
-                fail aws.Error.Credentials { detail: "failed to fetch role metadata" },
-        }
-        if resp.status != 200u16 {
-            fail aws.Error.Credentials { detail: "role metadata endpoint returned HTTP ${resp.status}" }
-        }
-        try {
-            std.text.from_utf8(resp.body)?
-        } catch {
-            std.Malformed { .. } => fail aws.Error.Credentials { detail: "role metadata response was not valid UTF-8" },
-        }
-    }
-}
-
-/// Production restricted [[aws.runtime.MetadataTransport]] layer using a locally-scoped single-hop
-/// `http.ClientFetch` paired with `http.LiteralLookup` (no DNS, no redirects) solely for
-/// the ECS or EC2 metadata endpoint, keeping the caller's general `http.Client` fail-closed.
-pub layer Metadata: aws.runtime.MetadataTransport needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } {
-    fn put_token(ttl_seconds: u64) -> str fails { aws.Error } {
         provide {
             http.LiteralLookup,
             http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }),
-            HttpMetadata,
+            Signed,
         } {
-            aws.runtime.MetadataTransport.put_token(ttl_seconds)?
-        }
-    }
-
-    fn get_metadata(path: str, token: str, max_bytes: u64) -> str fails { aws.Error } {
-        provide {
-            http.LiteralLookup,
-            http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }),
-            HttpMetadata,
-        } {
-            aws.runtime.MetadataTransport.get_metadata(path, token, max_bytes)?
+            aws.runtime.Attempt.execute(cfg, endpoint, req, creds, deadline_ns)
         }
     }
 }

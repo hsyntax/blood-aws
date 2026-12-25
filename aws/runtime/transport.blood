@@ -39,8 +39,7 @@ pub enum AttemptOutcome {
     FatalError { error: aws.Error }
 }
 
-/// Backends execute one validated request. StsWebIdentity authenticates with
-/// its form token and receives empty credentials. All other calls use SigV4.
+/// Backends receive signing credentials only after a validated SigV4 dispatch.
 pub shareable service Attempt {
     fn execute(cfg: aws.Config, endpoint: aws.Endpoint, req: aws.Request, creds: aws.Credentials, deadline_ns: u64) -> AttemptOutcome
 }
@@ -66,9 +65,8 @@ priv fn stop_reason(deadline_ns: u64) -> Option<aws.Error> needs { RequestScope,
 priv fn execute_attempt(cfg: aws.Config, endpoint: aws.Endpoint, req: aws.Request, deadline_ns: u64) -> AttemptOutcome
     needs { RequestScope, Attempt, aws.CredentialProvider, std.sys.Clock } {
     if stop_reason(deadline_ns) is .Some(error) { return .FatalError { error } }
-    // Never consult the source provider for web identity. It may itself be
-    // waiting for this STS exchange, or no AWS keys may exist yet.
-    if req.auth == .StsWebIdentity {
+    // Credential exchanges must never recurse into the provider awaiting them.
+    if req.auth != .SigV4 {
         return Attempt.execute(cfg, endpoint, req, aws.Credentials { access_key: "", secret_key: "" }, deadline_ns)
     }
     let creds: aws.Credentials = try {
@@ -113,13 +111,22 @@ priv fn sleep_before_retry(delay_ms: u64, deadline_ns: u64) -> bool needs { Requ
 priv fn send_in_scope(cfg: aws.Config, req: aws.Request) -> aws.Response
     needs { RequestScope, Attempt, aws.CredentialProvider, std.sys.Clock, std.sys.Random }
     fails { aws.Error } {
-    aws.validate_config(cfg)?
-    aws.validate_request(req)?
-    let endpoint: aws.Endpoint = aws.resolve_endpoint(cfg, req.service_name)?
+    let endpoint = if req.auth == .Metadata {
+        if !cfg.bootstrap { fail aws.Error.Config { detail: "metadata disabled on application transport" } }
+        metadata_endpoint(req)?
+    } else {
+        aws.validate_config(cfg)?
+        aws.validate_request(req)?
+        if cfg.bootstrap && req.auth == .SigV4 {
+            fail aws.Error.Config { detail: "signing disabled on bootstrap transport" }
+        }
+        aws.resolve_endpoint(cfg, req.service_name)?
+    }
 
     let policy: aws.RetryPolicy = aws.RetryPolicy.from_max_attempts(if req.retryable { cfg.max_attempts } else { 1u64 })
     let start_ns: u64 = std.sys.Clock.now()
-    let budget_ns: u64 = aws.sat_mul_u64(cfg.timeout_ms, 1_000_000u64)
+    let timeout = if req.auth == .Metadata { 3000u64 } else { cfg.timeout_ms }
+    let budget_ns: u64 = aws.sat_mul_u64(timeout, 1_000_000u64)
     let deadline_ns: u64 = std.u64.saturating_add(start_ns, budget_ns)
 
     let attempt: u64 = 0u64
