@@ -18,10 +18,11 @@ reject_dependency() {
     fi
 }
 
+tag=""
 case ${1-} in
     --v0.2.0)
         # Check the previous release with its original API surface.
-        sdk='url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.2.0"'
+        tag=v0.2.0
         ;;
     --release)
         version=$(sed -n 's/.*version: "\([^"]*\)".*/\1/p' aws/core/package.blood)
@@ -29,7 +30,7 @@ case ${1-} in
             echo "Expected a stable package version" >&2
             exit 1
         fi
-        sdk="url: \"https://github.com/hsyntax/blood-aws.git\", tag: \"v$version\""
+        tag="v$version"
         ;;
     "")
         # The temporary file:// dependency only exists on this machine.
@@ -51,6 +52,15 @@ case ${1-} in
         ;;
     *) echo "Usage: $0 [--v0.2.0|--release]" >&2; exit 2 ;;
 esac
+if [ -n "$tag" ]; then
+    sdk="url: \"https://github.com/hsyntax/blood-aws.git\", tag: \"$tag\""
+fi
+# Published releases before SSO omit Fs from the runtime and curl edges.
+# The checkout can still carry the previous release's version until tagging.
+case $tag in
+    v0.2.0|v0.3.0) runtime_caps='[.Env, .Clock, .Random, .Scheduler]' ;;
+    *) runtime_caps='[.Env, .Clock, .Fs, .Random, .Scheduler]' ;;
+esac
 for backend in mock curl native; do
     mkdir "$root/$backend"
     (
@@ -58,11 +68,11 @@ for backend in mock curl native; do
         init_consumer
         runtime=""
         if [ "$backend" != mock ]; then
-            runtime="Dep { name: \"aws.runtime\", source: .Git { $sdk, path: \"aws/runtime\" }, caps: [.Env, .Clock, .Fs, .Random, .Scheduler] }"
+            runtime="Dep { name: \"aws.runtime\", source: .Git { $sdk, path: \"aws/runtime\" }, caps: $runtime_caps }"
         fi
         case $backend in
             mock) extra=''; grants='';;
-            curl) extra=', caps: [.Env, .Clock, .Fs, .Random, .Scheduler], allow_ffi: true'; grants='';;
+            curl) extra=", caps: $runtime_caps, allow_ffi: true"; grants='';;
             native)
                 extra=', caps: [.Env, .Clock, .Fs, .Net, .Process, .Random, .Scheduler]'
                 grants='
@@ -192,7 +202,7 @@ Package {
     deps: [
         Dep { name: "aws", source: .Git { $sdk, path: "aws/core" } }
         Dep { name: "sts", source: .Git { $sdk, path: "aws/sts" } }
-        Dep { name: "aws.runtime", source: .Git { $sdk, path: "aws/runtime" }, caps: [.Env, .Clock, .Fs, .Random, .Scheduler] }
+        Dep { name: "aws.runtime", source: .Git { $sdk, path: "aws/runtime" }, caps: $runtime_caps }
         Dep { name: "aws.roles", source: .Git { $sdk, path: "aws/roles" }, caps: [.Env, .Fs, .Clock, .Random, .Scheduler] }
     ]
 }
