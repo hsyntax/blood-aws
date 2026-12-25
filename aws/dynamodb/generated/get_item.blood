@@ -27,7 +27,7 @@ priv fn encode_get_item_input(input: GetItemInput) -> Vec<u8> fails { aws.Error 
     w.key("Key")
     write_attr_map(mut w, input.key, 0)?
     if input.consistent_read { w.field_bool("ConsistentRead", true) }
-    if input.projection_expression is .Some(v) && !v.is_empty() { w.field_str("ProjectionExpression", v) }
+    write_nonblank(mut w, "ProjectionExpression", "projection_expression", input.projection_expression)?
     if input.expression_attribute_names.len() > 0 { w.key("ExpressionAttributeNames"); write_str_map(mut w, input.expression_attribute_names) }
     if input.return_consumed_capacity is .Some(rc) { w.field_str("ReturnConsumedCapacity", return_consumed_capacity_wire(rc)) }
     w.end_object()

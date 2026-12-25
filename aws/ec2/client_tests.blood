@@ -127,3 +127,33 @@ test "EC2 generated XML binding respects namespace scopes, reservation order and
         }
     }
 }
+
+priv fn instance_page(instances: u64, fields: u64) -> str {
+    let row = "<item><instanceId>i-1</instanceId>"
+    for i in 0..fields { row.push("<f$i>v</f$i>") }
+    row.push("</item>")
+    let rows = ""
+    for _ in 0..instances { rows.push(row) }
+    "<DescribeInstancesResponse><reservationSet><item><instancesSet>$rows</instancesSet></item></reservationSet></DescribeInstancesResponse>"
+}
+
+test "DescribeInstances decodes a full page of detailed instances within the byte limit" {
+    // 1,000 instances is the largest page. Tags, interfaces and volumes can
+    // each add dozens of elements to an instance.
+    let page = instance_page(1000, 298)
+    assert page.len() < RESPONSE_LIMIT
+    provide { aws.mock.Backend([aws.mock.text(200, page)]), Live() } {
+        assert Client.describe_instances(DescribeInstancesInput { max_results: .Some(1000) })?.instances.len() == 1000
+    }
+}
+
+test "DescribeInstances still bounds response bytes and dense element indexes" {
+    let long = instance_page(1, 0).replace("i-1", "i-1".repeat(RESPONSE_LIMIT / 3))
+    let dense = instance_page(1, 0).replace("</item></instancesSet>", "${"<a/>".repeat(ELEMENT_LIMIT)}</item></instancesSet>")
+    assert long.len() > RESPONSE_LIMIT && dense.len() < RESPONSE_LIMIT
+    provide { aws.mock.Backend([aws.mock.text(200, long), aws.mock.text(200, dense)]), Live() } {
+        for _ in 0..2 {
+            assert (try Client.describe_instances(DescribeInstancesInput {})) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+}

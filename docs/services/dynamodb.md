@@ -76,6 +76,13 @@ An empty or whitespace-only condition fails with `aws.Error.Config` before
 the client sends the request. A transaction's ConditionCheck always requires
 a nonblank expression.
 
+## Blank options
+
+Index names and key, filter, projection and update expressions follow the
+same rule. `.None` omits the option. An empty or whitespace-only value
+fails with `aws.Error.Config` before the client sends the request. Dropping
+a blank index or filter would read the whole base table.
+
 ## Transactional writes
 
 Grant `Clock,Random` for `TransactionsLive()`. The layer uses the supplied

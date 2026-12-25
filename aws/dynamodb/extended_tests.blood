@@ -402,6 +402,38 @@ test "DynamoDB guard rejects blank conditions before sending any write" {
     assert recorded_requests(state).is_empty()
 }
 
+test "DynamoDB rejects each blank read and update option before sending" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+    let key: Map<str, AttributeValue> = Map.new()
+    key.insert("PK", .S("a"))
+    provide { FakeTransport(state.share()), Live() } {
+        for text in ["", " \t\n"] {
+            let blank: Option<str> = .Some(text.clone())
+            let scan = ScanInput { table_name: "rows" }
+            for input in [
+                ScanInput { index_name: blank.clone(), ..scan.clone() },
+                ScanInput { filter_expression: blank.clone(), ..scan.clone() },
+                ScanInput { projection_expression: blank.clone(), ..scan.clone() },
+            ] { assert (try Client.scan(input)) is .Err(aws.Error.Config { .. }) }
+            let query = QueryInput { table_name: "rows", key_condition_expression: .Some("PK = :a") }
+            for input in [
+                QueryInput { index_name: blank.clone(), ..query.clone() },
+                QueryInput { key_condition_expression: blank.clone(), ..query.clone() },
+                QueryInput { filter_expression: blank.clone(), ..query.clone() },
+                QueryInput { projection_expression: blank.clone(), ..query.clone() },
+            ] { assert (try Client.query(input)) is .Err(aws.Error.Config { .. }) }
+            let update = try Client.update_item(UpdateItemInput { table_name: "rows", key: key.clone(), update_expression: blank.clone() })
+            assert update is .Err(aws.Error.Config { detail: "update_expression cannot be blank when set" })
+            let get = GetItemInput { table_name: "rows", key: key.clone(), projection_expression: blank.clone() }
+            assert (try Client.get_item(get)) is .Err(aws.Error.Config { .. })
+            let item = TransactGetItem { table_name: "rows", key: key.clone(), projection_expression: blank.clone() }
+            assert (try Client.transact_get_items(TransactGetItemsInput { transact_items: [item] })) is .Err(aws.Error.Config { .. })
+        }
+    }
+    assert recorded_requests(state).is_empty()
+}
+
 test "DynamoDB guard requires exactly one TransactGetItems response per request" {
     let state = new_fake_transport()
     defer Shared.release_mutex(move state)

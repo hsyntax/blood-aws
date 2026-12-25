@@ -42,3 +42,16 @@ test "DynamoDB rejects exchanged transaction collection shapes and cursor change
     assert (try ddb_core_binding(shapes, "TransactWriteItems", m, true)) is .Err(Invalid { .. })
     assert (try ddb_constraints(shapes, "Scan")) is .Err(Invalid { .. })
 }
+
+test "DynamoDB routes every optional index and expression through the blank check" {
+    for (name, target) in [
+        ("IndexName", "IndexName"), ("FilterExpression", "ConditionExpression"), ("ProjectionExpression", "ProjectionExpression"),
+        ("KeyConditionExpression", "KeyExpression"), ("UpdateExpression", "UpdateExpression"), ("ConditionExpression", "ConditionExpression"),
+    ] {
+        let id = "com.amazonaws.dynamodb#$target"
+        let model = std.json.Value.parse("{\"$id\":{\"type\":\"string\"}}")?
+        let m = Member { name: name.clone(), target: id.clone(), required: false, traits: std.json.Value.Null }
+        let write = ddb_core_binding(model, "Query", m, true)?.write
+        assert write == "write_nonblank(mut w, \"$name\", \"${snake(name)}\", input.${snake(name)})?"
+    }
+}

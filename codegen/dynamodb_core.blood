@@ -106,12 +106,8 @@ priv fn ddb_core_binding(shapes: std.json.Value, op: str, m: Member, input: bool
                 write: "if $value.len() > 0 { w.key($wire); write_attr_map(mut w, $value, 0)? }",
             }
         },
-        // FilterExpression shares this Smithy shape but is not a write condition.
-        "ConditionExpression" if name == "ConditionExpression" && kind == "string" => DdbBinding {
-            declaration: "Option<str> = .None", write: "write_condition_expression(mut w, $value)?",
-        },
         "IndexName" | "ProjectionExpression" | "ConditionExpression" | "UpdateExpression" | "KeyExpression" if kind == "string" => DdbBinding {
-            declaration: "Option<str> = .None", write: "if $value is .Some(v) && !v.is_empty() { w.field_str($wire, v) }",
+            declaration: "Option<str> = .None", write: "write_nonblank(mut w, $wire, \"$key\", $value)?",
         },
         "ClientRequestToken" if kind == "string" => DdbBinding {
             declaration: "Option<str> = .None", write: "if $value is .Some(v) { w.field_str($wire, v) }",

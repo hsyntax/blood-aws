@@ -152,3 +152,27 @@ test "S3 embedded errors and per-key errors use distinct envelopes" {
         assert out.deleted.is_empty() && out.errors == [DeleteError { key: "a", code: "Denied", message: "" }]
     }
 }
+
+test "ListObjectsV2 infers truncation from the token only when IsTruncated is absent" {
+    let token = "<NextContinuationToken>t+1</NextContinuationToken>"
+    let cases = [
+        (token.clone(), true), ("", false), ("<NextContinuationToken/>", false),
+        ("<IsTruncated>false</IsTruncated>$token", false), ("<IsTruncated>true</IsTruncated>$token", true),
+    ]
+    let input = ListObjectsV2Input { bucket: "example", prefix: .Some("k") }
+    for (fields, more) in cases {
+        let body = "<ListBucketResult>$fields<Contents><Key>k</Key><Size>1</Size></Contents></ListBucketResult>"
+        provide { aws.mock.Backend([aws.mock.text(200, body)]), Live() } {
+            let page = Client.list_objects_v2(input)?
+            assert page.contents.len() == 1 && page.is_truncated == more
+            let next = input.next_page(page)?
+            assert next.is_some() == more
+            if next is .Some(req) { assert req.continuation_token == .Some("t+1") && req.prefix == input.prefix }
+        }
+    }
+    // An inferred page still cannot repeat the request's cursor.
+    input.continuation_token = .Some("t+1")
+    provide { aws.mock.Backend([aws.mock.text(200, "<ListBucketResult>$token</ListBucketResult>")]), Live() } {
+        assert (try Client.list_objects_v2(input)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+}
