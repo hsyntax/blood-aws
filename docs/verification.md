@@ -23,8 +23,8 @@ Linux x86-64 release archive against a pinned SHA-256 digest before extraction.
 | `make loopback` | Check mock behavior and verify live transport signatures, bytes, retries, redirects, limits and socket reuse on loopback |
 | `make interop` | Regenerate the [AWS SDK for Go v2 fixtures](../aws/interop) in a temporary directory and compare byte-for-byte |
 | `make install-test` | Install the checkout by Git revision and exercise the new consumer APIs |
-| `make install-beta-test` | Install the beta tag matching the SDK package version in fresh consumers |
-| `make install-release-test` | Install the published v0.2.0 tag from GitHub in fresh consumers |
+| `make install-release-test` | Install the release tag matching the SDK package version in fresh consumers |
+| `make install-v0.2.0-test` | Install the published v0.2.0 tag from GitHub in fresh consumers |
 | `make bench` | Alternate five rounds of 500 signed, sequential ListFunctions calls per backend after ten warmups per round |
 | `make verify` | Run the offline suites with ordinary test defaults, plus generation, lint, fixture, loopback and install checks |
 
@@ -83,10 +83,10 @@ An [additional consumer](../tests/roles_consumer_tests.blood) exercises signed
 AssumeRole and file-based web identity through a scripted attempt layer,
 without installing a network backend.
 
-The release test fetches the public tag independently and covers the API
-available in that release. The beta test runs the same consumer checks as
-the checkout against the published beta tag. Run the tag tests separately
-from `make verify`. CI adds the beta test on beta tag pushes.
+The release test runs the same consumer checks as the checkout against
+the public tag matching the SDK version. CI runs it on release tag pushes.
+The separate v0.2.0 test covers the API available in that release and runs
+on every verification build. Run both tag tests separately from `make verify`.
 
 ## Property tests
 

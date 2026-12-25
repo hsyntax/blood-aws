@@ -1,6 +1,6 @@
 Package {
     name: "lambda"
-    version: "0.3.0-beta.1"
+    version: "0.3.0"
     deps: [Dep { name: "aws" }, Dep { name: "regex", source: .Blood }]
     test_deps: [Dep { name: "aws.mock" }]
 }

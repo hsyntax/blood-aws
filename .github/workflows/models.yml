@@ -7,7 +7,7 @@ on:
   merge_group:
   push:
     branches: [main]
-    tags: ['v*-beta.*']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
 permissions:
   contents: read
@@ -46,13 +46,13 @@ jobs:
         run: make loopback
       - name: Install fresh consumers from the checkout
         run: make install-test
-      - name: Install fresh consumers from the published SDK
-        run: make install-release-test
-      - name: Install fresh consumers from the beta tag
+      - name: Install fresh consumers from v0.2.0
+        run: make install-v0.2.0-test
+      - name: Install fresh consumers from the release tag
         if: github.ref_type == 'tag'
         run: |
           grep -F "version: \"${GITHUB_REF_NAME#v}\"" aws/core/package.blood
-          make install-beta-test
+          make install-release-test
 
   properties:
     name: Nightly Blood properties

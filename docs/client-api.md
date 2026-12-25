@@ -19,7 +19,7 @@ priv fn read_metadata() -> s3.HeadObjectOutput needs { aws.Transport } fails { a
 
 ## Upgrading from v0.2.0
 
-Pin every SDK package to `v0.3.0-beta.1`, run `blood pkg lock` and rebuild.
+Pin every SDK package to `v0.3.0`, run `blood pkg lock` and rebuild.
 Review these changes if you implement service layers or handle errors directly.
 
 - Custom implementations of `lambda.Client`, `ec2.Client`, `sts.Client` and
@@ -164,7 +164,7 @@ untrusted correlation values. The SDK logs nothing by default.
 
 Call `input.next_page(page)?` on ListObjectsV2, ListObjectVersions,
 ListMultipartUploads, ListParts, Query, Scan, DescribeInstances or ListFunctions.
-The beta also supports DescribeSecurityGroups, ListLayers, ListLayerVersions, ListFunctionUrlConfigs,
+v0.3.0 also supports DescribeSecurityGroups, ListLayers, ListLayerVersions, ListFunctionUrlConfigs,
 ListAliases, ListCodeSigningConfigs, ListFunctionsByCodeSigningConfig,
 ListFunctionEventInvokeConfigs, ListFunctionVersionsByCapacityProvider,
 ListProvisionedConcurrencyConfigs, GetDurableExecutionHistory,
