@@ -18,19 +18,18 @@ reject_dependency() {
     fi
 }
 
-tag=""
 case ${1-} in
-    --v0.2.0)
-        # Check the previous release with its original API surface.
-        tag=v0.2.0
-        ;;
     --release)
         version=$(sed -n 's/.*version: "\([^"]*\)".*/\1/p' aws/core/package.blood)
         if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+[.][0-9]+[.][0-9]+$'; then
             echo "Expected a stable package version" >&2
             exit 1
         fi
-        tag="v$version"
+        if [ "$(git tag --points-at HEAD --list "v$version")" != "v$version" ]; then
+            echo "Run the release install test from tag v$version. Use make install-test for a checkout." >&2
+            exit 1
+        fi
+        sdk="url: \"https://github.com/hsyntax/blood-aws.git\", tag: \"v$version\""
         ;;
     "")
         # The temporary file:// dependency only exists on this machine.
@@ -50,17 +49,9 @@ case ${1-} in
         rev=$(git -C "$root/sdk" rev-parse HEAD)
         sdk="url: \"file://$root/sdk\", rev: \"$rev\""
         ;;
-    *) echo "Usage: $0 [--v0.2.0|--release]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--release]" >&2; exit 2 ;;
 esac
-if [ -n "$tag" ]; then
-    sdk="url: \"https://github.com/hsyntax/blood-aws.git\", tag: \"$tag\""
-fi
-# Published releases before SSO omit Fs from the runtime and curl edges.
-# The checkout can still carry the previous release's version until tagging.
-case $tag in
-    v0.2.0|v0.3.0) runtime_caps='[.Env, .Clock, .Random, .Scheduler]' ;;
-    *) runtime_caps='[.Env, .Clock, .Fs, .Random, .Scheduler]' ;;
-esac
+runtime_caps='[.Env, .Clock, .Fs, .Random, .Scheduler]'
 for backend in mock curl native; do
     mkdir "$root/$backend"
     (
@@ -81,17 +72,8 @@ for backend in mock curl native; do
         Grant { via: ["aws.native", "http", "tls"], caps: [.Fs] }
         Grant { via: ["aws.native", "http", "tls.io"], caps: [.Fs, .Net] }';;
         esac
-        control_plane=""
-        if [ "${1-}" != --v0.2.0 ]; then
-            control_plane=$(cat <<DEPS
-        Dep { name: "kms", source: .Git { $sdk, path: "aws/kms" } }
-        Dep { name: "secretsmanager", source: .Git { $sdk, path: "aws/secretsmanager" }, caps: [.Random] }
-        Dep { name: "ses", source: .Git { $sdk, path: "aws/ses" } }
-DEPS
-)
-        fi
         dynamodb_caps=""
-        if [ "$backend" = mock ] && [ "${1-}" != --v0.2.0 ]; then
+        if [ "$backend" = mock ]; then
             dynamodb_caps=', caps: [.Clock, .Random]'
             cp "$fixtures/consumer_tests.blood" .
         fi
@@ -102,7 +84,9 @@ Package {
     deps: [
         Dep { name: "aws", source: .Git { $sdk, path: "aws/core" } }
         $runtime
-        $control_plane
+        Dep { name: "kms", source: .Git { $sdk, path: "aws/kms" } }
+        Dep { name: "secretsmanager", source: .Git { $sdk, path: "aws/secretsmanager" }, caps: [.Random] }
+        Dep { name: "ses", source: .Git { $sdk, path: "aws/ses" } }
         Dep { name: "lambda", source: .Git { $sdk, path: "aws/lambda" } }
         Dep { name: "s3", source: .Git { $sdk, path: "aws/s3" } }
         Dep { name: "dynamodb", source: .Git { $sdk, path: "aws/dynamodb" }$dynamodb_caps }
@@ -167,7 +151,7 @@ APP
         echo "Installing $backend from $sdk"
         blood pkg lock
         reject_dependency verify
-        if [ "${1-}" != --v0.2.0 ]; then reject_dependency aws.roles; fi
+        reject_dependency aws.roles
         for other in mock curl native; do
             if [ "$other" != "$backend" ]; then reject_dependency "aws.$other"; fi
         done
@@ -188,15 +172,13 @@ APP
     )
 done
 
-# The optional role providers postdate v0.2.0. Exercise their composition
-# separately so the mock-only installation still excludes aws.runtime.
-if [ "${1-}" != --v0.2.0 ]; then
-    backend=roles
-    mkdir "$root/roles"
-    cd "$root/roles"
-    init_consumer
-    cp "$fixtures/roles_consumer_tests.blood" .
-    cat >package.blood <<MANIFEST
+# Exercise roles separately so the mock-only installation still excludes aws.runtime.
+backend=roles
+mkdir "$root/roles"
+cd "$root/roles"
+init_consumer
+cp "$fixtures/roles_consumer_tests.blood" .
+cat >package.blood <<MANIFEST
 Package {
     name: "consumer"
     deps: [
@@ -207,8 +189,7 @@ Package {
     ]
 }
 MANIFEST
-    echo "Installing optional role providers"
-    blood pkg lock
-    for dep in aws.mock aws.curl aws.native http tls tls.io verify; do reject_dependency "$dep"; done
-    blood test -k 'installed '
-fi
+echo "Installing optional role providers"
+blood pkg lock
+for dep in aws.mock aws.curl aws.native http tls tls.io verify; do reject_dependency "$dep"; done
+blood test -k 'installed '

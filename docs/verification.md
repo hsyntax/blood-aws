@@ -23,8 +23,7 @@ Linux x86-64 release archive against a pinned SHA-256 digest before extraction.
 | `make loopback` | Check mock behavior and verify live transport signatures, bytes, retries, redirects, limits and socket reuse on loopback |
 | `make interop` | Regenerate the [AWS SDK for Go v2 fixtures](../aws/interop) in a temporary directory and compare byte-for-byte |
 | `make install-test` | Install the checkout by Git revision and exercise the new consumer APIs |
-| `make install-release-test` | Install the release tag matching the SDK package version in fresh consumers |
-| `make install-v0.2.0-test` | Install the published v0.2.0 tag from GitHub in fresh consumers |
+| `make install-release-test` | Install the current release tag from GitHub in fresh consumers |
 | `make bench` | Alternate five rounds of 500 signed, sequential ListFunctions calls per backend after ten warmups per round |
 | `make verify` | Run the offline suites with ordinary test defaults, plus generation, lint, fixture, loopback and install checks |
 
@@ -82,7 +81,7 @@ Linux. They run the mock executable, check that only curl links libcurl and
 inspect each lockfile for unwanted backends and test dependencies. The
 checkout test uses a temporary Git repository with a local file URL.
 Its consumers build locally because a remote Boiler worker cannot fetch that
-repository. The tag tests can build remotely. The checkout test runs
+repository. The release test can build remotely. The checkout test runs
 [two external consumer tests](../tests/consumer_tests.blood) against
 the mock backend. They check the DynamoDB clock sample and the EC2 primary
 interface deletion flag without launching instances or contacting AWS.
@@ -92,8 +91,7 @@ without installing a network backend.
 
 The release test runs the same consumer checks as the checkout against
 the public tag matching the SDK version. CI runs it on release tag pushes.
-The separate v0.2.0 test covers the API available in that release and runs
-on every verification build. Run both tag tests separately from `make verify`.
+To run it locally, check out the release tag and run `make install-release-test`.
 
 ## Property tests
 

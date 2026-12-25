@@ -150,8 +150,8 @@ Use `make parity` to compare generated requests and responses with the
 original wire contract and AWS SDK for Go fixtures.
 Use the [AWS conformance scenarios](docs/conformance.md) to check selected
 operations against real AWS and compare inventory with the Go SDK.
-Run `make install-test` to exercise fresh consumers of the checkout or
-`make install-release-test` to check the published v0.3.0 tag.
+Run `make install-test` to exercise fresh consumers of the checkout.
+On a release tag, `make install-release-test` verifies installation from GitHub.
 
 [Verification and live tests](docs/verification.md) · [Benchmark chart and methodology](docs/benchmarks.md)
 
