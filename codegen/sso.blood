@@ -185,7 +185,10 @@ priv fn error_code(response: aws.Response) -> str {
         }
         let label = parts[1]
         if !portal && label.ends_with("Exception") {
-            out.push("        \"${snake(label[0..(label.len() - 9)].clone())}\" => \"$label\",\n")
+            // OAuth uses server_error for the modeled InternalServerException.
+            let wire = if label == "InternalServerException" { "server_error" }
+                else { snake(label[0..(label.len() - 9)].clone()) }
+            out.push("        \"$wire\" => \"$label\",\n")
         }
         out.push("        \"$label\" => \"$label\",\n")
     }

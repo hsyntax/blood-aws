@@ -47,3 +47,30 @@ test "SSO profiles: partial, legacy, conflicting or duplicate SSO configuration 
     let raw = "[default]\n${SSO_TEST_PROFILE}$SSO_TEST_SESSION"
     assert (try parse_sso_profile(raw, "default", "")) is .Err(.Credentials { .. })
 }
+
+test "SSO profiles: expand home-relative config overrides without consulting the live environment" {
+    let env = env_map_of([("HOME", "/home/dev"), ("AWS_CONFIG_FILE", "~/configs/team")])
+    provide { std.sys.MemFs, CredentialEnv.Fixed(env) } {
+        std.sys.Fs.make_dir_all("/home/dev/configs")?
+        std.sys.write_text("/home/dev/configs/team", "[default]\n${SSO_TEST_PROFILE}$SSO_TEST_SESSION")?
+        let profile = selected_sso_profile()? ?? fail login_error()
+        assert profile.role_name == "Developer"
+    }
+    for path in ["~/config", "~someone/config", r"$HOME/config", r"/${CONF}/config"] {
+        let missing = env_map_of([("AWS_CONFIG_FILE", path.clone())])
+        provide { std.sys.MemFs, CredentialEnv.Fixed(missing) } {
+            assert (try selected_sso_profile()) is .Err(.Credentials { .. })
+        }
+    }
+}
+
+test "SSO profiles: header comments, mixed separators and nested settings preserve the selected identity" {
+    let section = "[profile dev] # active\nregion=eu-west-1\ns3 =\n    sso_session = nested\n    sso_role_name = Wrong\n"
+    let session = "[sso-session dev-session]; shared\nsso_region:us-east-1\nsso_start_url: https://example.awsapps.com/start?a=b\n"
+    let raw = "${section}${SSO_TEST_PROFILE.replace(" = ", ": ")}$session"
+    let profile = parse_sso_profile(raw, "dev", "/home")? ?? fail login_error()
+    assert profile.role_name == "Developer" && profile.start_url == "https://example.awsapps.com/start?a=b"
+    assert parse_sso_profile("${section}[profile unrelated] ; other\nsso_session=bad\n", "dev", "/home")?.is_none()
+    assert (try parse_sso_profile(raw.replace("] # active", "] junk"), "dev", "/home")) is .Err(.Credentials { .. })
+    assert (try parse_sso_profile(raw.replace("Developer", "Developer\n  more"), "dev", "/home")) is .Err(.Credentials { .. })
+}

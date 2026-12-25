@@ -20,7 +20,7 @@ priv layer FakeSso(mode: str): sso.Client, ssooidc.Client needs { std.sys.Fs } {
             std.sys.write_text(SSO_CACHE, NEW_LOGIN) ?? fail login_error()
         }
         if mode == "reject" {
-            fail aws.Error.Service { status: 400, code: "old-refresh", message: "synthetic" }
+            fail aws.Error.Service { status: 400, code: "InvalidGrantException", message: "synthetic old-refresh" }
         }
         ssooidc.CreateTokenOutput { access_token: "valid", expires_in: 1800, refresh_token: .Some("rotated") }
     }
@@ -101,13 +101,14 @@ test "SSO credentials: reject invalid role sessions and sanitize service failure
     }
 }
 
-test "SSO credentials: skip renewal while another process owns the CLI cache lock" {
+test "SSO credentials: bound the wait while another process owns the CLI cache lock" {
     provide { std.sys.MemFs, std.sys.Clock.Test, FakeSso("invalid"), SsoSource(test_sso_profile()) } {
         std.sys.write_text(SSO_CACHE, OLD_LOGIN)?
         let lock = std.sys.Fs.open("${SSO_CACHE}.lock", .ReadWriteCreateNoFollow)?
         defer { std.sys.Fs.close(move lock) ?? () }
         std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
         assert (try CredentialSource.load()) is .Err(.Credentials { detail }) && detail.contains("lock")
+        assert std.sys.Clock.Test.reading() == 1_000_000_000
         assert std.sys.Fs.read_text(SSO_CACHE)? == OLD_LOGIN
     }
 }

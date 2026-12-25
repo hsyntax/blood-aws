@@ -90,7 +90,7 @@ priv fn error_code(response: aws.Response) -> str {
         "AuthorizationPendingException" => "AuthorizationPendingException",
         "expired_token" => "ExpiredTokenException",
         "ExpiredTokenException" => "ExpiredTokenException",
-        "internal_server" => "InternalServerException",
+        "server_error" => "InternalServerException",
         "InternalServerException" => "InternalServerException",
         "invalid_client" => "InvalidClientException",
         "InvalidClientException" => "InvalidClientException",

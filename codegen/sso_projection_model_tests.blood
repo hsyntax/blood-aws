@@ -1,0 +1,121 @@
+namespace codegen
+
+// Exercise both credential exchanges through discovery, service selection and
+// generation. Each incompatible edit also occurs by itself, so another failure
+// cannot hide an unchecked wire or authentication change.
+@derive(Copy)
+priv struct SsoProjectionModel {}
+
+impl verify.Named<str> for SsoProjectionModel {
+    fn action_name(_m: Self, action: str) -> str { action.clone() }
+}
+
+impl verify.Model<ProjectionChanges, str> for SsoProjectionModel {
+    fn init(_m: Self, mut out: Vec<ProjectionChanges>) { out.push(ProjectionChanges {}) }
+
+    fn actions(_m: Self, s: ProjectionChanges, mut out: Vec<str>) {
+        let choices: Vec<str> = match s.edits.len() {
+            0 => ["ordered", "reordered"],
+            1 => ["unchanged", "optional", "required"],
+            2 => ["reviewed auth", "no marker", "signed"],
+            3 => ["reviewed route", "method", "path", "status"],
+            4 => ["sensitive", "remove sensitivity"],
+            5 => ["reviewed fields", "move secret", "change expiration type"],
+            _ => [],
+        }
+        for choice in choices { out.push(choice.clone()) }
+    }
+
+    fn step(_m: Self, s: ProjectionChanges, a: str) -> Option<ProjectionChanges> {
+        let next = s.clone()
+        next.edits.push(a.clone())
+        .Some(move next)
+    }
+}
+
+priv fn sso_projection_shapes(portal: bool, operation: str, edits: Vec<str>) -> str {
+    let source = r##"{
+        "Service":{"type":"service","operations":[{"target":"@op"}]},
+        "@op":{"type":"operation","input":{"target":"In"},"output":{"target":"Out"},"traits":{
+            "smithy.api#auth":[],"smithy.api#optionalAuth":{},
+            "smithy.api#http":{"method":"@method","uri":"@path","code":200}
+        }},
+        "In":{"type":"structure","members":{@inputs}},
+        @result,
+        "Text":{"type":"string"},
+        "Secret":{"type":"string","traits":{"smithy.api#sensitive":{}}},
+        "Expiry":{"type":"@expiry"}
+    }"##
+    let fields: Vec<str> = []
+    if portal {
+        fields.push(r##""roleName":{"target":"Text","traits":{"smithy.api#required":{},"smithy.api#httpQuery":"role_name"}}"##)
+        fields.push(r##""accountId":{"target":"Text","traits":{"smithy.api#required":{},"smithy.api#httpQuery":"account_id"}}"##)
+        fields.push(r##""accessToken":{"target":"Secret","traits":{"smithy.api#required":{},"smithy.api#httpHeader":"x-amz-sso_bearer_token"}}"##)
+        source = source.replace("@result", r#"
+            "Out":{"type":"structure","members":{"roleCredentials":{"target":"Role"}}},
+            "Role":{"type":"structure","members":{
+                "expiration":{"target":"Expiry"},"secretAccessKey":{"target":"Secret"},
+                "sessionToken":{"target":"Secret"},"accessKeyId":{"target":"Text"}
+            }}"#)
+    } else {
+        fields.push(if edits.contains("move secret") {
+            r##""refreshToken":{"target":"Secret","traits":{"smithy.api#httpQuery":"token"}}"##
+        } else { r#""refreshToken":{"target":"Secret"}"# })
+        fields.push(r##""grantType":{"target":"Text","traits":{"smithy.api#required":{}}}"##)
+        fields.push(r##""clientSecret":{"target":"Secret","traits":{"smithy.api#required":{}}}"##)
+        fields.push(r##""clientId":{"target":"Text","traits":{"smithy.api#required":{}}}"##)
+        source = source.replace("@result", r#"
+            "Out":{"type":"structure","members":{
+                "accessToken":{"target":"Secret"},"expiresIn":{"target":"Expiry"},"refreshToken":{"target":"Secret"}
+            }}"#)
+    }
+    if edits.contains("optional") { fields.push(r#""future":{"target":"Text"}"#) }
+    if edits.contains("required") { fields.push(r##""future":{"target":"Text","traits":{"smithy.api#required":{}}}"##) }
+    if edits.contains("reordered") { fields.sort() }
+    source = source.replace("@op", operation).replace("@inputs", std.text.join(fields, ","))
+    if edits.contains("signed") { source = source.replace("[]", r##"["aws.auth#sigv4"]"##) }
+    if edits.contains("no marker") { source = source.replace(r##""smithy.api#optionalAuth":{},"##, "") }
+    if edits.contains("remove sensitivity") { source = source.replace(r##""smithy.api#sensitive":{}"##, "") }
+    if portal && edits.contains("move secret") { source = source.replace("x-amz-sso_bearer_token", "x-unreviewed") }
+    if edits.contains("status") { source = source.replace("200", "201") }
+    source.replace("@method", if edits.contains("method") { "PUT" } else if portal { "GET" } else { "POST" })
+        .replace("@path", if edits.contains("path") { "/changed" } else if portal { "/federation/credentials" } else { "/token" })
+        .replace("@expiry", if edits.contains("change expiration type") { "string" } else if portal { "long" } else { "integer" })
+}
+
+test "model: Identity Center Smithy projections preserve the reviewed exchanges or reject drift" {
+    let graph = verify.spec<SsoProjectionModel, ProjectionChanges, str>(SsoProjectionModel {})
+        .explore(.{ name: "Identity Center Smithy changes" })
+    for portal in [true, false] {
+        let name = if portal { "GetRoleCredentials" } else { "CreateToken" }
+        let service = if portal { "sso" } else { "ssooidc" }
+        let pin = Pin { service: service.clone(), shape: "Service", version: "1", protocol: "restJson1",
+            sha256: "", operations: [name.clone()] }
+        let accepted = 0u64
+        let rejected = 0u64
+        let baseline = ""
+        for i in 0..graph.states_len() {
+            let s = graph.get_cloned(i) ?? continue
+            let edits = s.edits
+            if edits.len() != 6 { continue }
+            // A malformed fixture must fail the test before the rejection check.
+            let shapes = std.json.Value.parse(sso_projection_shapes(portal, "com.amazonaws.$service#$name", edits))?
+            let model = service_model(shapes, pin)?
+            let op = selected_operation(model, pin, name, .Null)?
+            let emitted = try generate(shapes, op)
+            if edits.contains("required") || !edits.contains("reviewed auth") || !edits.contains("reviewed route")
+                || !edits.contains("sensitive") || !edits.contains("reviewed fields") {
+                if emitted.is_ok() { std.test.fail_msg("accepted $name $edits") }
+                rejected += 1
+                continue
+            }
+            let .Ok(code) = emitted else { std.test.fail_msg("rejected $name $edits"); return }
+            if baseline.is_empty() { baseline = code.clone() }
+            assert code == baseline && code.contains("aws.ReplayPolicy { .Never }")
+            assert !code.contains("pub future:") && !code.contains("@derive(Eq, Show)\npub struct")
+            assert code.contains(if portal { "auth: .SsoBearer" } else { "auth: .SsoOidc" })
+            accepted += 1
+        }
+        assert accepted == 4 && rejected == 428
+    }
+}

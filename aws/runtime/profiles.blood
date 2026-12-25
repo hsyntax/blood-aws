@@ -19,25 +19,40 @@ priv fn sso_fields(lines: [str], kind: str, name: str) -> Map<str, str> fails { 
     let fields = Map.new<str, str>()
     let selected = false
     let found = false
+    let option_indent = std.u64.MAX
+    let sso_option = false
     for raw in lines {
         let line = raw.trim()
         if line.is_empty() || line.starts_with("#") || line.starts_with(";") { continue }
+        // A deeper indent continues the preceding option (e.g. an s3 block).
+        // SSO settings must be single-line, top-level options.
+        let indent = raw.find(line) ?? fail invalid
+        if selected && indent > option_indent {
+            if sso_option { fail invalid }
+            continue
+        }
         if line.starts_with("[") {
-            if !line.ends_with("]") { fail invalid }
-            let section = line[1..(line.len() - 1)].trim()
+            let end = line.find("]") ?? fail invalid
+            let section = line[1..end].trim()
+            option_indent = std.u64.MAX
             selected = kind == "profile" && name == "default" && section == "default"
             if section.starts_with("$kind ") || section.starts_with("$kind\t") {
                 let label = section[kind.len()..section.len()].trim()
                 selected = label == name || label == "\"$name\"" || label == "'$name'"
             }
-            if selected && found { fail invalid }
-            if selected { found = true }
+            if selected {
+                let tail = line[(end + 1)..line.len()].trim()
+                if found || !(tail.is_empty() || tail.starts_with("#") || tail.starts_with(";")) { fail invalid }
+                found = true
+            }
             continue
         }
         if !selected { continue }
-        let i = line.find("=") ?? line.len()
+        option_indent = indent
+        let i = std.num.min(line.find("=") ?? line.len(), line.find(":") ?? line.len())
         let key = aws.ascii_lower(line[0..i].trim())
-        if !key.starts_with("sso_") { continue }
+        sso_option = key.starts_with("sso_")
+        if !sso_option { continue }
         if i == line.len() || fields.contains(key) { fail invalid }
         fields.insert(key, line[(i + 1)..line.len()].trim())
     }
@@ -77,10 +92,21 @@ priv fn parse_sso_profile(config: str, name: str, home: str) -> Option<SsoProfil
     })
 }
 
+// Resolve paths against the captured environment. Treat unsupported expansions
+// as configuration errors so a literal path miss cannot select a metadata role.
+priv fn config_override(value: str, home: str) -> str fails { aws.Error } {
+    if value.contains(r"$") || (value.starts_with("~") && !value.starts_with("~/")) {
+        fail aws.Error.Credentials { detail: "unsupported AWS_CONFIG_FILE expansion, use a path or ~/ relative to HOME" }
+    }
+    if !value.starts_with("~/") { return value.clone() }
+    if home.is_empty() { fail aws.Error.Credentials { detail: "HOME is required for a ~/ AWS_CONFIG_FILE path" } }
+    "$home${value[1..value.len()]}"
+}
+
 priv fn selected_sso_profile() -> Option<SsoProfile> needs { CredentialEnv, std.sys.Fs } fails { aws.Error } {
     let home = CredentialEnv.var("HOME") ?? ""
     let path = match CredentialEnv.var("AWS_CONFIG_FILE") {
-        .Some(value) if !value.is_empty() => value.clone(),
+        .Some(value) if !value.is_empty() => config_override(value, home)?,
         _ if home.is_empty() => return .None,
         _ => std.path.join(home, ".aws/config"),
     }

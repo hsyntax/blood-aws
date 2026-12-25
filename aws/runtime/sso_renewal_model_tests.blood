@@ -1,0 +1,92 @@
+namespace aws.runtime
+
+// Two SDK processes have seen the same expired login. The first has the
+// sibling lock and an outstanding OIDC request. Schedule its completion at
+// a particular sleep of the second process, using independent file handles.
+// The CLI can replace or delete the login without taking the SDK lock.
+priv fn complete_peer(owner: std.os.Fd, outcome: str, change: str, release: bool)
+    needs { std.sys.Fs } fails { std.sys.IoError, aws.Error, std.Malformed } {
+    let profile = test_sso_profile()
+    let previous = read_login(profile)?
+    assert login_field(previous, "accessToken")? == "old"
+    if change == "logout" { std.sys.Fs.remove(SSO_CACHE)? }
+    if change == "login" { std.sys.write_text(SSO_CACHE, NEW_LOGIN)? }
+    if outcome != "lost" {
+        let token: Option<str> = if outcome == "rotate" { .Some("rotated") } else { .None }
+        let grant = ssooidc.CreateTokenOutput { access_token: "peer", expires_in: 900, refresh_token: token }
+        let text = updated_login(previous, grant, std.time.Timestamp { ns: 900_000_000_000 })?
+        if outcome == "oversize" {
+            while text.len() <= SSO_LOGIN_LIMIT { text.push(text.clone()) }
+        }
+        let saved = try save_login(profile, previous, text)
+        assert saved.is_ok() == (change == "none" && outcome != "oversize")
+    }
+    if change == "logout" { assert !std.sys.Fs.exists(SSO_CACHE)? }
+    if change == "login" { assert std.sys.Fs.read_text(SSO_CACHE)? == NEW_LOGIN }
+    if change == "none" && (outcome == "lost" || outcome == "oversize") {
+        assert std.sys.Fs.read_text(SSO_CACHE)? == OLD_LOGIN
+    }
+    if release { std.sys.Fs.lock(owner, .Unlock)? }
+}
+
+priv layer PeerClock(owner: std.os.Fd, at_ns: u64, outcome: str, change: str, release: bool): std.sys.Clock
+    needs { std.sys.Clock, std.sys.Fs } {
+    fn now() -> u64 { std.sys.Clock.now() }
+    fn wall() -> std.time.Timestamp { std.sys.Clock.wall() }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) {
+        std.sys.Clock.sleep(d)
+        if std.sys.Clock.now() == at_ns {
+            complete_peer(owner, outcome, change, release) catch { _ => { assert false }, }
+        }
+    }
+}
+
+test "model: SSO renewal coordinates two SDK writers and an independent CLI login or logout" {
+    let cases = response_cases("SSO publication", [
+        ["first", "middle", "deadline"], ["rotate", "retain", "lost", "oversize"],
+        ["none", "login", "logout"], ["release", "held"],
+    ])
+    let handoffs = 0u64
+    let timeouts = 0u64
+    for parts in cases {
+        let at_ns = match parts[0] { "first" => 50_000_000u64, "middle" => 500_000_000, _ => 1_000_000_000 }
+        let success = parts[1] == "rotate" || parts[1] == "retain"
+        let release = parts[3] == "release"
+        let fallback = parts[2] == "none" && !success
+        let grant = aws.mock.text(200, r#"{"accessToken":"second","expiresIn":900,"refreshToken":"second-refresh"}"#)
+        provide { std.sys.MemFs, std.sys.Clock.Test, aws.mock.Backend([grant]), ssooidc.Live() } {
+            std.sys.write_text(SSO_CACHE, OLD_LOGIN)?
+            let owner = std.sys.Fs.open("${SSO_CACHE}.lock", .ReadWriteCreateNoFollow)?
+            defer { std.sys.Fs.close(move owner) ?? () }
+            std.sys.Fs.lock(owner, .ExclusiveNonBlocking)?
+            let result = provide { PeerClock(owner, at_ns, parts[1], parts[2], release) } {
+                try access_token(test_sso_profile())
+            }
+            assert std.sys.Clock.Test.reading() == (if release { at_ns } else { 1_000_000_000 })
+            assert aws.mock.Recorder.requests().len() == (if fallback && release { 1 } else { 0 })
+            if !release { std.sys.Fs.lock(owner, .Unlock)? }
+            // All exit paths must release the second handle, including errors.
+            std.sys.Fs.lock(owner, .ExclusiveNonBlocking)?
+            if parts[2] == "logout" {
+                assert result is .Err(.Credentials { detail }) && detail.contains("aws sso login")
+                assert !std.sys.Fs.exists(SSO_CACHE)?
+            } else if parts[2] == "login" {
+                assert result == .Ok("valid") && std.sys.Fs.read_text(SSO_CACHE)? == NEW_LOGIN
+            } else if success {
+                assert result == .Ok("peer")
+                let doc = read_login(test_sso_profile())?
+                assert login_field(doc, "refreshToken")? == (if parts[1] == "rotate" { "rotated" } else { "old-refresh" })
+            } else if release {
+                assert result == .Ok("second")
+                assert login_field(read_login(test_sso_profile())?, "refreshToken")? == "second-refresh"
+                handoffs += 1
+            } else {
+                assert result is .Err(.Credentials { detail }) && detail.contains("lock")
+                assert std.sys.Fs.read_text(SSO_CACHE)? == OLD_LOGIN
+                timeouts += 1
+            }
+        }
+    }
+    assert cases.len() == 72 && handoffs == 6 && timeouts == 6
+}

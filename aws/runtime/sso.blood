@@ -78,16 +78,53 @@ priv fn save_login(profile: SsoProfile, previous: std.json.Value, text: str)
     std.sys.AtomicFile.commit(move file) ?? fail invalid
 }
 
+// Only a rejected grant or registration calls for another interactive login.
+// SlowDown is also an HTTP 400. Never expose a remote message or unknown code.
+priv fn renewal_error(err: aws.Error) -> aws.Error {
+    let throttled = aws.Error.Credentials { detail: "AWS SSO token renewal throttled, retry later" }
+    if err is .Service { status: 429, .. } { return throttled }
+    match ssooidc.CreateTokenError.classify(err) {
+        .Some(.SlowDownException) => throttled,
+        .Some(.InvalidGrantException) | .Some(.ExpiredTokenException) | .Some(.InvalidClientException) => login_error(),
+        _ => aws.Error.Credentials { detail: "AWS SSO token renewal failed" },
+    }
+}
+
+// A second build may see the same expired token. Only wait on contention,
+// and cap both elapsed time and polls (including with a frozen test clock).
+priv fn lock_login(lock: std.os.Fd) -> bool needs { std.sys.Fs, std.sys.Clock } fails { aws.Error } {
+    let deadline = std.sys.Clock.now().saturating_add(1_000_000_000)
+    for poll in 0..=20 {
+        if std.tasks.scope_cancelled() {
+            fail aws.Error.Credentials { detail: "AWS SSO token renewal cancelled" }
+        }
+        let acquired = try {
+            std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+            true
+        } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => false,
+            std.sys.IoError { .. } => fail aws.Error.Credentials { detail: "cannot lock AWS SSO cache for renewal" },
+        }
+        if acquired { return true }
+        let left = deadline.saturating_sub(std.sys.Clock.now())
+        if poll == 20 || left == 0 { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(left, 50_000_000).to_i64() })
+    }
+    false
+}
+
 priv fn refresh_login(profile: SsoProfile) -> str
     needs { std.sys.Fs, std.sys.Clock, ssooidc.Client } fails { aws.Error } {
     // A stable sibling lock coordinates SDK instances even across atomic renames.
     let busy = aws.Error.Credentials { detail: "cannot lock AWS SSO cache for renewal, retry the request" }
     let lock = std.sys.Fs.open("${profile.cache_path}.lock", .ReadWriteCreateNoFollow) ?? fail busy
     defer { std.sys.Fs.close(move lock) ?? () }
-    std.sys.Fs.lock(lock, .ExclusiveNonBlocking) ?? fail busy
+    let acquired = lock_login(lock)?
+    // A peer may have published its token just before the wait ran out.
     let doc = read_login(profile)?
     let now = std.sys.Clock.wall()
     if login_time(login_field(doc, "expiresAt")?)?.ns > now.ns { return login_field(doc, "accessToken")? }
+    if !acquired { fail busy }
     if login_time(login_field(doc, "registrationExpiresAt")?)?.ns <= now.ns { fail login_error() }
     let input = ssooidc.CreateTokenInput {
         client_id: login_field(doc, "clientId")?,
@@ -100,8 +137,7 @@ priv fn refresh_login(profile: SsoProfile) -> str
         std.text.zeroize(mut input.refresh_token)
     }
     let renewed = ssooidc.Client.create_token(input) catch {
-        aws.Error.Service { status: 400, .. } | aws.Error.Service { status: 401, .. } => fail login_error(),
-        _ => fail aws.Error.Credentials { detail: "AWS SSO token renewal failed" },
+        err => fail renewal_error(err),
     }
     if renewed.expires_in == 0 || renewed.expires_in > std.i64.MAX.to_u64() / 1_000_000_000 ||
         renewed.access_token.trim().is_empty() || !is_valid_secret_header_value(renewed.access_token) {

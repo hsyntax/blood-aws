@@ -49,7 +49,12 @@ export AWS_REGION=us-west-2
 ```
 
 To use `[default]`, leave `AWS_PROFILE` unset and run `aws sso login`.
-`AWS_CONFIG_FILE` overrides the config path. The SDK always locates the login in
+`AWS_CONFIG_FILE` overrides the config path. A leading `~/` expands using the
+captured `HOME`. Other users' home directories (`~user`) and variable references
+in the path are unsupported and return a credential error. The parser accepts
+`=` or `:` between keys and values and `#` or `;` comments after section headers.
+SSO keys must be top-level, single-line options.
+The SDK always locates the login in
 `$HOME/.aws/sso/cache` using the session name. The service region still comes
 from the application configuration, `AWS_REGION` or `AWS_DEFAULT_REGION`.
 Only the credential exchanges use `sso_region`.
@@ -69,9 +74,20 @@ expired and the client registration and refresh token are usable, the
 [OIDC client](../aws/ssooidc/generated) calls `CreateToken` with the
 `refresh_token` grant. The SDK preserves other cache fields, updates rotated
 tokens and replaces the file atomically with mode `0600`. Keep the cache
-directory private and writable. SDK renewals use a nonblocking sibling
-`.lock` file. Retry if another process is renewing the login. The CLI
-does not share the lock, so the SDK checks for a changed login before publishing.
+directory private and writable.
+
+Concurrent SDK processes coordinate through a sibling `.lock` file. If another
+build is renewing the login, the provider waits up to one second, checking
+every 50 ms. It rereads the cache after acquiring the lock or reaching the
+limit and reuses a fresh access token. If the lock is still held and the
+token is still expired, retry the request later. The CLI does not share this
+lock. The SDK checks for a changed login immediately before publishing, but
+a CLI write between that check and the atomic replacement can still race.
+
+OIDC throttling (`slow_down` or HTTP 429) also calls for retrying later.
+An invalid grant, expired token or rejected client registration requires
+a fresh `aws sso login`. The SDK never retries the same OIDC request
+automatically or includes remote error messages in credential errors.
 
 Legacy inline SSO profiles, general shared credentials files, role chains
 through `source_profile` and `credential_process` are unsupported.
