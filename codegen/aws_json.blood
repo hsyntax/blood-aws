@@ -1,0 +1,223 @@
+namespace codegen
+
+// Reviewed projections for single-request, flat AWS JSON 1.1 operations.
+// All exposed success fields are required by the caller, even where the
+// service model permits partial results (e.g. a binary-only secret).
+priv fn rpc_projection(id: str) -> (str, str, str) fails { Invalid } {
+    match id {
+        "com.amazonaws.secretsmanager#CreateSecret" => ("secretsmanager", "ClientRequestToken Name SecretString", "ARN Name VersionId"),
+        "com.amazonaws.secretsmanager#GetSecretValue" => ("secretsmanager", "SecretId", "ARN SecretString VersionId"),
+        "com.amazonaws.secretsmanager#DeleteSecret" => ("secretsmanager", "ForceDeleteWithoutRecovery SecretId", ""),
+        "com.amazonaws.kms#GenerateMac" => ("TrentService", "KeyId MacAlgorithm Message", "KeyId MacAlgorithm Mac"),
+        _ => fail Invalid { detail: "unsupported AWS JSON operation $id" },
+    }
+}
+
+priv fn rpc_traits(traits: std.json.Value, allowed: Vec<str>, id: str) fails { Invalid } {
+    if traits.is_null() { return }
+    let .Object { keys, .. } = traits else { fail Invalid { detail: "invalid traits on $id" } }
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if key != "smithy.api#documentation" && !allowed.contains(key) {
+            fail Invalid { detail: "unsupported trait $key on $id" }
+        }
+    }
+}
+
+// Pin the mapping between the requested algorithm and the number of bytes
+// returned by KMS. A new digest needs an explicit size before it can be used.
+priv fn rpc_mac_enum(shape: DataShape) -> str fails { Invalid } {
+    let decl = "@derive(Copy, Eq)\npub enum MacAlgorithm {\n"
+    let arms = ""
+    let sha256 = false
+    for m in shape.members {
+        let size: u64 = match m.name {
+            "HMAC_SHA_224" => 28,
+            "HMAC_SHA_256" => 32,
+            "HMAC_SHA_384" => 48,
+            "HMAC_SHA_512" => 64,
+            _ => fail Invalid { detail: "unsupported MAC algorithm ${m.name}" },
+        }
+        if m.target != "smithy.api#Unit" || string_field(m.traits, "smithy.api#enumValue")? != m.name {
+            fail Invalid { detail: "changed MAC algorithm ${m.name}" }
+        }
+        if m.name == "HMAC_SHA_256" { sha256 = true }
+        decl.push("    ${m.name}\n")
+        arms.push("        .${m.name} => (\"${m.name}\", $size),\n")
+    }
+    if !sha256 { fail Invalid { detail: "missing HMAC_SHA_256" } }
+    decl.push("}\n\npriv fn mac_spec(value: MacAlgorithm) -> (str, u64) {\n    match value {\n${arms}    }\n}\n\n")
+    decl
+}
+
+priv fn rpc_scalar(shapes: std.json.Value, m: Member, input: bool) -> DataShape fails { Invalid } {
+    let shape = data_shape(field(shapes, m.target)?, m.target)?
+    let kind: ShapeKind = match m.name {
+        "Message" | "Mac" => ShapeKind.Blob,
+        "MacAlgorithm" => .Enum,
+        "ForceDeleteWithoutRecovery" => .Boolean,
+        _ => .String,
+    }
+    let names: Vec<str> = ["SecretId", "Name", "Message", "KeyId", "MacAlgorithm"]
+    let required = input && names.contains(m.name)
+    let token = m.name == "ClientRequestToken"
+    let sensitive = m.name == "Message" || m.name == "SecretString"
+    if shape.kind != kind || m.required != required || token != m.traits.get_view("smithy.api#idempotencyToken").is_some() ||
+        sensitive != shape.traits.get_view("smithy.api#sensitive").is_some() {
+        fail Invalid { detail: "unsupported AWS JSON binding ${m.name}" }
+    }
+    let allowed: Vec<str> = []
+    if token { allowed.push("smithy.api#idempotencyToken") }
+    if required { allowed.push("smithy.api#required") }
+    if kind == .Boolean {
+        if !field(m.traits, "smithy.api#default")?.is_null() || field(shape.traits, "smithy.api#default")?.as_bool() != .Some(false) {
+            fail Invalid { detail: "unexpected deletion default" }
+        }
+        allowed.push("smithy.api#default")
+        rpc_traits(shape.traits, ["smithy.api#default"], m.target)?
+    } else if kind == .Enum {
+        rpc_traits(shape.traits, [], m.target)?
+        if m.target != "com.amazonaws.kms#MacAlgorithmSpec" { fail Invalid { detail: "unsupported MAC enum" } }
+    } else {
+        rpc_traits(shape.traits, ["smithy.api#length", "smithy.api#sensitive"], m.target)?
+        let bounds = public_bounds(shape)?
+        if bounds.min == 0 || bounds.max == std.u64.MAX { fail Invalid { detail: "missing AWS JSON length constraints" } }
+        if token && (bounds.min > 36 || bounds.max < 36) { fail Invalid { detail: "token must admit a UUID" } }
+    }
+    rpc_traits(m.traits, allowed, m.name)?
+    shape
+}
+
+// CreateSecret echoes the name and uses the request token as VersionId.
+// Only send values representable by both sides of this non-replayable write.
+priv fn rpc_input_bounds(shapes: std.json.Value, op: Operation, name: str, shape: DataShape) -> JsonBounds fails { Invalid } {
+    let b = public_bounds(shape)?
+    if op.name != "CreateSecret" { return b }
+    let echo = match name {
+        "Name" => "Name",
+        "ClientRequestToken" => "VersionId",
+        _ => return b,
+    }
+    let member = data_member(field(field(shapes, op.output)?, "members")?, op.output, echo)?
+    let out = public_bounds(rpc_scalar(shapes, member, false)?)?
+    b.min = std.num.max(b.min, out.min)
+    b.max = std.num.min(b.max, out.max)
+    if b.min > b.max || (echo == "VersionId" && (b.min > 36 || b.max < 36)) {
+        fail Invalid { detail: "incompatible CreateSecret bounds for $name and $echo" }
+    }
+    b
+}
+
+priv fn rpc_type(name: str, kind: ShapeKind) -> str {
+    if name == "ClientRequestToken" { return "Option<str> = .None" }
+    match kind {
+        .Boolean => "bool",
+        .Enum => "MacAlgorithm",
+        .Blob => "Vec<u8>",
+        _ => "str",
+    }
+}
+
+priv fn emit_aws_json(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
+    let (prefix, inputs, outputs) = rpc_projection(op.id)?
+    let ns = "com.amazonaws.${op.service}#"
+    if op.protocol != "awsJson1_1" || op.method != "POST" || op.uri != "/" || op.id != "$ns${op.name}" ||
+        string_field(field(shapes, "$ns$prefix")?, "type")? != "service" {
+        fail Invalid { detail: "unexpected AWS JSON target for ${op.id}" }
+    }
+    let service = data_traits(field(shapes, "$ns$prefix")?, "$ns$prefix")?
+    for key in ["smithy.api#auth", "smithy.api#optionalAuth", "aws.auth#sigv4a", "smithy.api#endpoint"] {
+        if service.get_view(key).is_some() { fail Invalid { detail: "unsupported AWS JSON service trait $key" } }
+    }
+    rpc_traits(data_traits(field(shapes, op.input)?, op.input)?, ["smithy.api#input"], op.input)?
+    rpc_traits(data_traits(field(shapes, op.output)?, op.output)?, ["smithy.api#output"], op.output)?
+    rpc_traits(data_traits(field(shapes, op.id)?, op.id)?, ["smithy.api#examples"], op.id)?
+    let types = ""
+    let fields = ""
+    let checks = ""
+    let writer = ""
+    let sensitive: Option<str> = .None
+    let reader = ""
+    let result = ""
+    for m in projected_members(shapes, op.input, inputs)? {
+        let shape = rpc_scalar(shapes, m, true)?
+        let key = snake(m.name)
+        fields.push("    pub $key: ${rpc_type(m.name, shape.kind)}\n")
+        let value = "input.$key"
+        if m.name == "ClientRequestToken" {
+            checks.push("    let token = if input.client_request_token is .Some(t) { t.clone() } else { new_version_token()? }\n")
+            value = "token"
+        }
+        match shape.kind {
+            .Boolean => writer.push("    w.field_bool(\"${m.name}\", $value)\n"),
+            .Enum => {
+                types.push(rpc_mac_enum(shape)?)
+                checks.push("    let (algorithm, size) = mac_spec($value)\n")
+                writer.push("    w.field_str(\"${m.name}\", algorithm)\n")
+            },
+            .Blob => {
+                let b = public_bounds(shape)?
+                checks.push("    if $value.len() < ${b.min} || $value.len() > ${b.max} { fail aws.Error.Config { detail: \"invalid ${m.name} length\" } }\n")
+                writer.push("    let encoded = std.enc.base64_str($value.view_of(), std.enc.Base64.Standard)\n")
+                writer.push("    defer std.text.zeroize(mut encoded)\n")
+                value = "encoded"
+                writer.push("    w.field_str(\"${m.name}\", $value)\n")
+            },
+            _ => {
+                let bounds = rpc_input_bounds(shapes, op, m.name, shape)?
+                checks.push("    aws.jsonrpc.check_text($value, ${bounds.min}, ${bounds.max})?\n")
+                writer.push("    w.field_str(\"${m.name}\", $value)\n")
+            },
+        }
+        if shape.traits.get_view("smithy.api#sensitive").is_some() {
+            if sensitive.is_some() { fail Invalid { detail: "multiple sensitive AWS JSON inputs" } }
+            sensitive = .Some(value.clone())
+        }
+    }
+    let derive = if outputs.is_empty() { "@derive(Copy, Eq)" } else { "@derive(Eq)" }
+    types.push("@derive(Eq)\npub struct ${op.name}Input {\n${fields}}\n\n$derive\npub struct ${op.name}Output {\n")
+    if outputs.is_empty() {
+        for m in members(shapes, op.output)? {
+            if m.required { fail Invalid { detail: "unbound required output ${m.name}" } }
+        }
+    } else {
+        for m in projected_members(shapes, op.output, outputs)? {
+            let shape = rpc_scalar(shapes, m, false)?
+            let key = snake(m.name)
+            types.push("    pub $key: ${rpc_type(m.name, shape.kind)}\n")
+            match shape.kind {
+                .Enum => {
+                    reader.push("    if aws.jsonrpc.text(doc, \"MacAlgorithm\", 1, 128)? != algorithm { fail aws.Error.InvalidResponse { detail: \"unexpected MAC algorithm\" } }\n")
+                    result.push("        mac_algorithm: input.mac_algorithm,\n")
+                },
+                .Blob => {
+                    let b = public_bounds(shape)?
+                    if b.min > 28 || b.max < 64 { fail Invalid { detail: "MAC shape excludes supported sizes" } }
+                    result.push("        mac: decode_mac(doc, size)?,\n")
+                },
+                _ => {
+                    let b = public_bounds(shape)?
+                    result.push("        $key: aws.jsonrpc.text(doc, \"${m.name}\", ${b.min}, ${b.max})?,\n")
+                },
+            }
+        }
+    }
+    if op.name == "GetSecretValue" {
+        reader.push("    if doc.get_view(\"SecretBinary\").is_some() { fail aws.Error.InvalidResponse { detail: \"expected a text secret\" } }\n")
+    }
+    let random = if op.name == "CreateSecret" { ", std.sys.Random" } else { "" }
+    types.push("}\n\npriv fn op_${snake(op.name)}(input: ${op.name}Input) -> ${op.name}Output needs { aws.Transport$random } fails { aws.Error } {\n")
+    types.push("${checks}    let w = std.json.Writer.new()\n    w.begin_object()\n${writer}    w.end_object()\n")
+    let bind = if outputs.is_empty() { "_" } else { "doc" }
+    let protected = sensitive ?? "\"\""
+    types.push("    let $bind = aws.jsonrpc.send(\"${op.service}\", \"$prefix.${op.name}\", move w, input.replay_policy(), $protected)?\n")
+    let output = "${op.name}Output {\n${result}    }"
+    if op.name == "CreateSecret" {
+        types.push("${reader}    let created = $output\n")
+        types.push("    if created.name != input.name || created.version_id != token {\n")
+        types.push("        fail aws.Error.InvalidResponse { detail: \"unexpected secret name or version\" }\n    }\n    created\n}\n")
+    } else {
+        types.push("${reader}    $output\n}\n")
+    }
+    types
+}

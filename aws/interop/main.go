@@ -1880,7 +1880,7 @@ func main() {
 		os.Exit(1)
 	}
 	protocols["sts"] = &stsFixtures
-	for _, service := range []string{"ec2", "lambda", "sts"} {
+	for _, service := range []string{"ec2", "lambda", "sts", "kms", "secretsmanager", "ses"} {
 		filename := service + "_protocol_vectors.json"
 		if err := writeJSON(filepath.Join(*outDir, filename), protocols[service]); err != nil {
 			fmt.Fprintf(os.Stderr, "write %s: %v\n", filename, err)
@@ -1888,7 +1888,7 @@ func main() {
 		}
 	}
 
-	fmt.Printf("generated %d sigv4 vectors, %d s3, %d dynamodb, %d ec2, %d lambda and %d sts protocol cases in %s\n",
+	fmt.Printf("generated %d sigv4 vectors, %d s3, %d dynamodb, %d ec2, %d lambda, %d kms, %d secretsmanager, %d ses and %d sts protocol cases in %s\n",
 		len(sigv4Fixtures.Vectors), len(s3Fixtures.Cases), len(ddbFixtures.Cases),
-		len(protocols["ec2"].Cases), len(protocols["lambda"].Cases), len(stsFixtures.Cases), *outDir)
+		len(protocols["ec2"].Cases), len(protocols["lambda"].Cases), len(protocols["kms"].Cases), len(protocols["secretsmanager"].Cases), len(protocols["ses"].Cases), len(stsFixtures.Cases), *outDir)
 }

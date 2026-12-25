@@ -1,0 +1,28 @@
+namespace aws.runtime
+
+test "Lambda rejects endpoint conflicts and unknown partitions before credential lookup or dispatch" {
+    for cfg in [
+        aws.Config { r#region: "us-east-2", lambda_endpoint: "https://example.org", lambda_dual_stack: true },
+        aws.Config { r#region: "us-west-2", lambda_endpoint: "http://127.0.0.1:8080", lambda_fips: true },
+        aws.Config { r#region: "unknown-east-1" },
+    ] {
+        provide { Scenario(["no credentials"], aws.Response { status: 200 }), Live(cfg), lambda.Live() } {
+            assert (try lambda.Client.get_account_settings(lambda.GetAccountSettingsInput {})) is .Err(aws.Error.Config { .. })
+            let log = Recorded.log()
+            assert log.calls == 0 && log.sent.is_empty()
+        }
+    }
+}
+
+test "Lambda signs the selected regional host with the original service and region" {
+    let req = aws.Request { service_name: "lambda", method: "GET", path: "/2016-08-19/account-settings" }
+    let cfg = aws.Config.default_for_region("cn-north-1")?
+    cfg.lambda_fips = true
+    cfg.lambda_dual_stack = true
+    let ep = aws.resolve_endpoint(cfg, req.service_name)?
+    let creds = aws.Credentials { access_key: "TESTKEY", secret_key: "synthetic" }
+    let signed = aws.sign(req, ep.host_header, cfg.r#region, creds, 1_440_938_160)?
+    assert aws.header_value(signed.headers.view_of(), "host") == .Some("lambda-fips.cn-north-1.api.amazonwebservices.com.cn")
+    let auth = aws.header_value(signed.headers.view_of(), "authorization") ?? ""
+    assert auth.contains("Credential=TESTKEY/20150830/cn-north-1/lambda/aws4_request")
+}

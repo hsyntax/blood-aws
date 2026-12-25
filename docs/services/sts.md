@@ -25,7 +25,7 @@ The [shared example](../../examples/common/sample.blood) exercises this call
 with the mock and both loopback transports. Treat identity fields as private
 in logs.
 
-## Temporary credentials (checkout)
+## Temporary credentials
 
 The [AssumeRole](../../aws/sts/generated/assume_role.blood) and
 [AssumeRoleWithWebIdentity](../../aws/sts/generated/assume_role_with_web_identity.blood)

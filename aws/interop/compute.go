@@ -23,6 +23,9 @@ func buildComputeCases() (map[string]*ProtocolFixtureFile, error) {
 		"ec2":    {Generator: "aws-sdk-go-v2/service/ec2"},
 		"lambda": {Generator: "aws-sdk-go-v2/service/lambda"},
 	}
+	for _, name := range []string{"secretsmanager", "kms", "ses"} {
+		cases[name] = &ProtocolFixtureFile{Generator: "aws-sdk-go-v2/service/" + name}
+	}
 	mock := &mockHTTPClient{}
 	signer := fixedTimeSigner{inner: v4.NewSigner(), now: time.Unix(defaultUnixTime, 0).UTC()}
 	creds := credentials.NewStaticCredentialsProvider(testAccessKey, testSecretKey, "")
@@ -52,7 +55,7 @@ func buildComputeCases() (map[string]*ProtocolFixtureFile, error) {
 		return nil
 	}
 
-	mock.resp = makeMockResp(200, nil, []byte(`<DescribeInstancesResponse><reservationSet><item><instancesSet><item><instanceId>i-123</instanceId><instanceState><name>running</name></instanceState><instanceType>t3.micro</instanceType><subnetId>subnet-1</subnetId></item></instancesSet></item></reservationSet><nextToken>next&amp;+</nextToken></DescribeInstancesResponse>`))
+	mock.resp = makeMockResp(200, nil, []byte(`<DescribeInstancesResponse><reservationSet><item><instancesSet><item><instanceId>i-123</instanceId><instanceState><name>running</name></instanceState><instanceType>t3.micro</instanceType><subnetId>subnet-1</subnetId><ipAddress>192.0.2.9</ipAddress><tagSet><item><key>Role</key><value>worker</value></item></tagSet><groupSet><item><groupId>sg-123</groupId></item></groupSet></item></instancesSet></item></reservationSet><nextToken>next&amp;+</nextToken></DescribeInstancesResponse>`))
 	page, err := instances.DescribeInstances(ctx, &ec2.DescribeInstancesInput{
 		NextToken: aws.String("a+/="), MaxResults: aws.Int32(5),
 		Filters: []ec2types.Filter{{Name: aws.String("tag:Name"), Values: []string{"a & b", "c+d"}}},
@@ -64,7 +67,10 @@ func buildComputeCases() (map[string]*ProtocolFixtureFile, error) {
 		return nil, fmt.Errorf("expected one described instance")
 	}
 	first := page.Reservations[0].Instances[0]
-	record("ec2", "DescribeInstances", "describe", map[string]any{"id": aws.ToString(first.InstanceId), "type": string(first.InstanceType), "state": string(first.State.Name), "subnet": aws.ToString(first.SubnetId), "next": aws.ToString(page.NextToken)})
+	if len(first.Tags) != 1 || len(first.SecurityGroups) != 1 {
+		return nil, fmt.Errorf("missing identity fields")
+	}
+	record("ec2", "DescribeInstances", "describe", map[string]any{"id": aws.ToString(first.InstanceId), "type": string(first.InstanceType), "state": string(first.State.Name), "subnet": aws.ToString(first.SubnetId), "ip": aws.ToString(first.PublicIpAddress), "key": aws.ToString(first.Tags[0].Key), "value": aws.ToString(first.Tags[0].Value), "group": aws.ToString(first.SecurityGroups[0].GroupId), "next": aws.ToString(page.NextToken)})
 
 	for _, token := range []string{"stable+/=", ""} {
 		input := &ec2.RunInstancesInput{
@@ -126,6 +132,130 @@ func buildComputeCases() (map[string]*ProtocolFixtureFile, error) {
 	f := listed.Functions[0]
 	record("lambda", "ListFunctions", "list", map[string]any{"name": aws.ToString(f.FunctionName), "arn": aws.ToString(f.FunctionArn), "version": aws.ToString(f.Version), "runtime": string(f.Runtime), "next": aws.ToString(listed.NextMarker)})
 
+	const functionARN = "arn:aws:lambda:us-east-2:123456789012:function:sample"
+	mock.resp = makeMockResp(200, nil, []byte(`{"ReservedConcurrentExecutions":0}`))
+	concurrency, err := functions.GetFunctionConcurrency(ctx, &lambda.GetFunctionConcurrencyInput{FunctionName: aws.String(functionARN)})
+	if err != nil {
+		return nil, err
+	}
+	if concurrency.ReservedConcurrentExecutions == nil {
+		return nil, fmt.Errorf("expected an explicit zero concurrency")
+	}
+	record("lambda", "GetFunctionConcurrency", "concurrency", map[string]any{"reserved": strconv.Itoa(int(*concurrency.ReservedConcurrentExecutions))})
+
+	mock.resp = makeMockResp(200, nil, []byte(`{"Tags":{"team":"one/two","empty":""}}`))
+	tags, err := functions.ListTags(ctx, &lambda.ListTagsInput{Resource: aws.String(functionARN)})
+	if err != nil {
+		return nil, err
+	}
+	record("lambda", "ListTags", "tags", map[string]any{"team": tags.Tags["team"], "empty": tags.Tags["empty"]})
+
+	mock.resp = makeMockResp(200, nil, []byte(`{"Layers":[{"LayerName":"tools","LatestMatchingVersion":{"Version":9,"CompatibleRuntimes":["python3.12"],"CompatibleArchitectures":["arm64"]}}],"NextMarker":"another+/="}`))
+	layers, err := functions.ListLayers(ctx, &lambda.ListLayersInput{
+		CompatibleArchitecture: "arm64", CompatibleRuntime: "python3.12", Marker: aws.String("a+/="), MaxItems: aws.Int32(2),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(layers.Layers) != 1 || layers.Layers[0].LatestMatchingVersion == nil {
+		return nil, fmt.Errorf("expected one layer with a matching version")
+	}
+	layer := layers.Layers[0]
+	version := layer.LatestMatchingVersion
+	record("lambda", "ListLayers", "layers", map[string]any{
+		"name": aws.ToString(layer.LayerName), "version": strconv.FormatInt(version.Version, 10),
+		"runtime": string(version.CompatibleRuntimes[0]), "arch": string(version.CompatibleArchitectures[0]), "next": aws.ToString(layers.NextMarker),
+	})
+
+	mock.resp = makeMockResp(200, nil, []byte(`{"AccountLimit":{"ConcurrentExecutions":1000,"UnreservedConcurrentExecutions":0},"AccountUsage":{"FunctionCount":12,"TotalCodeSize":4294967297}}`))
+	account, err := functions.GetAccountSettings(ctx, &lambda.GetAccountSettingsInput{})
+	if err != nil {
+		return nil, err
+	}
+	if account.AccountLimit == nil || account.AccountLimit.UnreservedConcurrentExecutions == nil || account.AccountUsage == nil {
+		return nil, fmt.Errorf("expected account limits and usage")
+	}
+	record("lambda", "GetAccountSettings", "account", map[string]any{
+		"limit": fmt.Sprint(account.AccountLimit.ConcurrentExecutions), "unreserved": fmt.Sprint(*account.AccountLimit.UnreservedConcurrentExecutions),
+		"functions": fmt.Sprint(account.AccountUsage.FunctionCount), "size": fmt.Sprint(account.AccountUsage.TotalCodeSize),
+	})
+
+	const layerARN = "arn:aws:lambda:us-east-2:123456789012:layer:tools"
+	const versionARN = layerARN + ":9"
+	const versionJSON = `{"Content":{"CodeSize":19,"Location":"https://example.invalid/layer?token=sample"},"Version":9,"LayerVersionArn":"` + versionARN + `"}`
+	mock.resp = makeMockResp(200, nil, []byte(versionJSON))
+	byName, err := functions.GetLayerVersion(ctx, &lambda.GetLayerVersionInput{LayerName: aws.String(layerARN), VersionNumber: aws.Int64(9)})
+	if err != nil {
+		return nil, err
+	}
+	if byName.Content == nil {
+		return nil, fmt.Errorf("expected layer content")
+	}
+	record("lambda", "GetLayerVersion", "version", map[string]any{"version": fmt.Sprint(byName.Version), "location": aws.ToString(byName.Content.Location), "size": fmt.Sprint(byName.Content.CodeSize)})
+
+	mock.resp = makeMockResp(200, nil, []byte(versionJSON))
+	byARN, err := functions.GetLayerVersionByArn(ctx, &lambda.GetLayerVersionByArnInput{Arn: aws.String(versionARN)})
+	if err != nil {
+		return nil, err
+	}
+	record("lambda", "GetLayerVersionByArn", "version_arn", map[string]any{"version": fmt.Sprint(byARN.Version), "arn": aws.ToString(byARN.LayerVersionArn)})
+
+	mock.resp = makeMockResp(200, nil, []byte(`{"Policy":"{\"Statement\":[]}","RevisionId":"r1"}`))
+	policy, err := functions.GetLayerVersionPolicy(ctx, &lambda.GetLayerVersionPolicyInput{LayerName: aws.String("tools"), VersionNumber: aws.Int64(9)})
+	if err != nil {
+		return nil, err
+	}
+	record("lambda", "GetLayerVersionPolicy", "version_policy", map[string]any{"policy": aws.ToString(policy.Policy), "revision": aws.ToString(policy.RevisionId)})
+
+	mock.resp = makeMockResp(200, nil, []byte(`{"LayerVersions":[{"Version":9,"CompatibleArchitectures":["arm64"]}],"NextMarker":"more+/="}`))
+	versions, err := functions.ListLayerVersions(ctx, &lambda.ListLayerVersionsInput{
+		LayerName: aws.String("tools"), CompatibleArchitecture: "arm64", CompatibleRuntime: "python3.12", Marker: aws.String("a+/="), MaxItems: aws.Int32(5),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(versions.LayerVersions) != 1 {
+		return nil, fmt.Errorf("expected one layer version")
+	}
+	record("lambda", "ListLayerVersions", "versions", map[string]any{"version": fmt.Sprint(versions.LayerVersions[0].Version), "next": aws.ToString(versions.NextMarker)})
+
+	const urlJSON = `{"FunctionUrl":"https://1234567890abcdef.lambda-url.us-east-2.on.aws/","FunctionArn":"` + functionARN + `:live","CreationTime":"2025-03-22T10:00:00Z","LastModifiedTime":"2025-03-22T11:00:00Z","AuthType":"AWS_IAM","InvokeMode":"BUFFERED","Cors":{"AllowCredentials":false,"AllowMethods":["GET"],"MaxAge":120}}`
+	mock.resp = makeMockResp(200, nil, []byte(urlJSON))
+	urlConfig, err := functions.GetFunctionUrlConfig(ctx, &lambda.GetFunctionUrlConfigInput{FunctionName: aws.String(functionARN), Qualifier: aws.String("live")})
+	if err != nil {
+		return nil, err
+	}
+	if urlConfig.Cors == nil || urlConfig.Cors.AllowCredentials == nil || urlConfig.Cors.MaxAge == nil {
+		return nil, fmt.Errorf("expected explicit CORS settings")
+	}
+	record("lambda", "GetFunctionUrlConfig", "url", map[string]any{
+		"url": aws.ToString(urlConfig.FunctionUrl), "auth": string(urlConfig.AuthType), "mode": string(urlConfig.InvokeMode),
+		"credentials": fmt.Sprint(*urlConfig.Cors.AllowCredentials), "age": fmt.Sprint(*urlConfig.Cors.MaxAge),
+	})
+	mock.resp = makeMockResp(200, nil, []byte(`{"FunctionUrlConfigs":[`+urlJSON+`],"NextMarker":"more+/="}`))
+	urls, err := functions.ListFunctionUrlConfigs(ctx, &lambda.ListFunctionUrlConfigsInput{FunctionName: aws.String("sample"), Marker: aws.String("a+/="), MaxItems: aws.Int32(5)})
+	if err != nil {
+		return nil, err
+	}
+	if len(urls.FunctionUrlConfigs) != 1 {
+		return nil, fmt.Errorf("expected one URL config")
+	}
+	record("lambda", "ListFunctionUrlConfigs", "urls", map[string]any{"arn": aws.ToString(urls.FunctionUrlConfigs[0].FunctionArn), "next": aws.ToString(urls.NextMarker)})
+
+	if err := lambdaReadCases(ctx, functions, mock, record); err != nil {
+		return nil, err
+	}
+
+	if err := lambdaDurableCases(ctx, functions, mock, record); err != nil {
+		return nil, err
+	}
+	if err := lambdaJobCases(ctx, functions, mock, record); err != nil {
+		return nil, err
+	}
+	if err := lambdaMappingCases(ctx, functions, mock, record); err != nil {
+		return nil, err
+	}
+
 	invoke := &lambda.InvokeInput{FunctionName: aws.String("sample"), Qualifier: aws.String("v1"), InvocationType: lambdatypes.InvocationTypeRequestResponse, LogType: lambdatypes.LogTypeTail, Payload: []byte{0, 255, 1}}
 	mock.resp = makeMockResp(200, []HeaderPair{{"X-Amz-Function-Error", "Handled"}, {"X-Amz-Executed-Version", "7"}, {"X-Amz-Log-Result", "bG9n"}}, []byte{255, 0, 1})
 	called, err := functions.Invoke(ctx, invoke)
@@ -136,6 +266,9 @@ func buildComputeCases() (map[string]*ProtocolFixtureFile, error) {
 	mock.resp = makeMockResp(429, []HeaderPair{{"X-Amzn-Errortype", "TooManyRequestsException:detail"}}, []byte(`{"message":"slow down"}`))
 	_, err = functions.Invoke(ctx, invoke)
 	if err = failure("lambda", "Invoke", "invoke_error", err); err != nil {
+		return nil, err
+	}
+	if err := controlPlaneCases(ctx, instances, mock, creds, signer, record); err != nil {
 		return nil, err
 	}
 	return cases, nil

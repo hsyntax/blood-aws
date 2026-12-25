@@ -6,9 +6,13 @@
 account, a short-lived role and an isolated namespace. Budget for S3 requests
 and storage and on-demand DynamoDB reads, writes and storage. Resources left
 behind after a failure can keep accruing charges. For read-only checks across
-all five services, use [the smoke test](verification.md#opt-in-real-aws-checks).
+S3, DynamoDB, EC2, Lambda and STS, use [the smoke test](verification.md#opt-in-real-aws-checks).
 
 ## Run
+
+For a deployment with a restricted role and a reserved storage namespace,
+use the [Terraform setup and role launcher](../infra/warptech/README.md).
+The generic instructions below assume a dedicated test account.
 
 1. Follow the [verification setup](verification.md) for Blood and libcurl.
    Use Python 3 on Linux and an AWS CLI v2 release that supports

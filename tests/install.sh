@@ -4,6 +4,13 @@ set -eu
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 fixtures="$PWD/tests"
+# Boiler collects source files from a Git working tree. Keep each consumer
+# independent of the SDK checkout and of the other backends.
+init_consumer() {
+    git init -q
+    printf '%s\n' '.blood/' 'consumer' > .gitignore
+}
+
 reject_dependency() {
     if grep -Fq "name: \"$1\"" package.lock; then
         echo "Unexpected dependency $1 in $backend consumer" >&2
@@ -16,8 +23,17 @@ case ${1-} in
         # Exercise the documented Git tag independently of the current checkout.
         sdk='url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.2.0"'
         ;;
+    --beta)
+        version=$(sed -n 's/.*version: "\([^"]*\)".*/\1/p' aws/core/package.blood)
+        case $version in
+            *-beta.*) ;;
+            *) echo "Expected a beta package version" >&2; exit 1 ;;
+        esac
+        sdk="url: \"https://github.com/hsyntax/blood-aws.git\", tag: \"v$version\""
+        ;;
     "")
-        export BLOOD_PKG_ALLOW_LOCAL=1
+        # The temporary file:// dependency only exists on this machine.
+        export BOILER_REMOTE=never BLOOD_PKG_ALLOW_LOCAL=1
         version=$(sed -n 's/.*version: "\([^"]*\)".*/\1/p' aws/core/package.blood)
         for manifest in aws/*/package.blood; do
             if ! grep -Fq "version: \"$version\"" "$manifest"; then
@@ -33,12 +49,13 @@ case ${1-} in
         rev=$(git -C "$root/sdk" rev-parse HEAD)
         sdk="url: \"file://$root/sdk\", rev: \"$rev\""
         ;;
-    *) echo "Usage: $0 [--release]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--release|--beta]" >&2; exit 2 ;;
 esac
 for backend in mock curl native; do
     mkdir "$root/$backend"
     (
         cd "$root/$backend"
+        init_consumer
         runtime=""
         if [ "$backend" != mock ]; then
             runtime="Dep { name: \"aws.runtime\", source: .Git { $sdk, path: \"aws/runtime\" }, caps: [.Env, .Clock, .Random, .Scheduler] }"
@@ -54,8 +71,17 @@ for backend in mock curl native; do
         Grant { via: ["aws.native", "http", "tls"], caps: [.Fs] }
         Grant { via: ["aws.native", "http", "tls.io"], caps: [.Fs, .Net] }';;
         esac
+        control_plane=""
+        if [ "${1-}" != --release ]; then
+            control_plane=$(cat <<DEPS
+        Dep { name: "kms", source: .Git { $sdk, path: "aws/kms" } }
+        Dep { name: "secretsmanager", source: .Git { $sdk, path: "aws/secretsmanager" }, caps: [.Random] }
+        Dep { name: "ses", source: .Git { $sdk, path: "aws/ses" } }
+DEPS
+)
+        fi
         dynamodb_caps=""
-        if [ "$backend" = mock ] && [ -z "${1-}" ]; then
+        if [ "$backend" = mock ] && [ "${1-}" != --release ]; then
             dynamodb_caps=', caps: [.Clock, .Random]'
             cp "$fixtures/consumer_tests.blood" .
         fi
@@ -66,6 +92,7 @@ Package {
     deps: [
         Dep { name: "aws", source: .Git { $sdk, path: "aws/core" } }
         $runtime
+        $control_plane
         Dep { name: "lambda", source: .Git { $sdk, path: "aws/lambda" } }
         Dep { name: "s3", source: .Git { $sdk, path: "aws/s3" } }
         Dep { name: "dynamodb", source: .Git { $sdk, path: "aws/dynamodb" }$dynamodb_caps }
@@ -130,7 +157,7 @@ APP
         echo "Installing $backend from $sdk"
         blood pkg lock
         reject_dependency verify
-        if [ -z "${1-}" ]; then reject_dependency aws.roles; fi
+        if [ "${1-}" != --release ]; then reject_dependency aws.roles; fi
         for other in mock curl native; do
             if [ "$other" != "$backend" ]; then reject_dependency "aws.$other"; fi
         done
@@ -153,10 +180,11 @@ done
 
 # The optional role providers postdate v0.2.0. Exercise their composition
 # separately so the mock-only installation still excludes aws.runtime.
-if [ -z "${1-}" ]; then
+if [ "${1-}" != --release ]; then
     backend=roles
     mkdir "$root/roles"
     cd "$root/roles"
+    init_consumer
     cp "$fixtures/roles_consumer_tests.blood" .
     cat >package.blood <<MANIFEST
 Package {

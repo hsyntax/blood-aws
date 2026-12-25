@@ -1,0 +1,81 @@
+namespace aws.runtime
+
+// Synthetic inputs shared by the replay model and the independent Go comparisons.
+priv fn ssh_rule() -> ec2.IpPermission {
+    ec2.IpPermission {
+        ip_protocol: "tcp", from_port: 22, to_port: 22,
+        ip_ranges: [ec2.IpRange { cidr_ip: "192.0.2.1/32", description: .Some("boiler-123") }],
+    }
+}
+
+priv fn test_secret() -> secretsmanager.CreateSecretInput {
+    secretsmanager.CreateSecretInput {
+        name: "boiler", secret_string: "fake\nvalue", client_request_token: .Some("12345678-1234-4321-8321-123456789012"),
+    }
+}
+
+priv fn test_mac() -> kms.GenerateMacInput {
+    kms.GenerateMacInput { key_id: "alias/otp", message: [0, 255, 1], mac_algorithm: .HMAC_SHA_256 }
+}
+
+priv fn test_email() -> ses.SendEmailInput {
+    ses.SendEmailInput {
+        source: "from@example.com",
+        destination: ses.Destination { to_addresses: ["to+test@example.com", "other@example.com"] },
+        message: ses.Message {
+            subject: ses.Content { data: "Verify & sign in" },
+            body: ses.Body { text: ses.Content { data: "Your code: 123 + 456", charset: .Some("UTF-8") } },
+        },
+    }
+}
+
+test "Secrets Manager, KMS and SES v1 match AWS Go SDK v2 requests, endpoints and decoded values" {
+    let cfg = aws.Config.default_for_region("us-east-2")?
+    let seen = Set.new<str>()
+    for service in ["secretsmanager", "kms", "ses"] {
+        let fixtures = provide { std.sys.Host } { compute_fixtures(service)? }
+        for c in fixtures.cases {
+            let want = c.decoded
+            assert seen.insert(c.name.clone())
+            provide { std.sys.Random.Fixed, aws.mock.Backend([compute_reply(c)?]), secretsmanager.Live(), kms.Live(), ses.Live() } {
+                match c.name {
+                    "create" => {
+                        let out = secretsmanager.Client.create_secret(test_secret())?
+                        assert out.arn == want.get("arn")? && out.version_id == want.get("version")? && out.name == want.get("name")?
+                    },
+                    "read" => {
+                        let out = secretsmanager.Client.get_secret_value(secretsmanager.GetSecretValueInput { secret_id: "boiler" })?
+                        assert out.secret_string == want.get("value")? && out.version_id == want.get("version")? && out.arn == want.get("arn")?
+                    },
+                    "delete" => {
+                        let _ = secretsmanager.Client.delete_secret(secretsmanager.DeleteSecretInput {
+                            secret_id: "boiler", force_delete_without_recovery: true,
+                        })?
+                    },
+                    "mac" => {
+                        let out = kms.Client.generate_mac(test_mac())?
+                        assert out.mac_algorithm == .HMAC_SHA_256 && want.get("algorithm")? == "HMAC_SHA_256"
+                        assert out.key_id == want.get("key")? && std.enc.hex_str(out.mac.view_of()) == want.get("hex")?
+                    },
+                    "send" => {
+                        let out = ses.Client.send_email(test_email())?
+                        assert out.message_id == want.get("id")?
+                    },
+                    _ => std.test.fail_msg("unexpected control plane fixture"),
+                }
+                let sent = aws.mock.Recorder.requests()
+                assert sent.len() == 1
+                let req = sent[0]
+                assert req.service_name == service && req.retryable == (c.name == "read")
+                assert aws.resolve_endpoint(cfg, service)?.host_header == c.request.host
+                assert req.method == c.request.method && aws.request_target(req) == c.request.target
+                assert std.enc.hex_str(req.body.view_of()) == c.request.body_hex
+                let headers = compute_headers(c.request.headers)
+                for key in ["content-type", "x-amz-target"] {
+                    assert aws.header_value(req.headers.view_of(), key) == aws.header_value(headers.view_of(), key)
+                }
+            }
+        }
+    }
+    assert seen.len() == 5
+}

@@ -7,8 +7,9 @@
 `aws.runtime.from_env()` reads `AWS_REGION` first and then
 `AWS_DEFAULT_REGION`. For explicit configuration, use
 `aws.Config.default_for_region("us-west-2")?`. Both use regional HTTPS
-origins in the standard AWS partition. Pass raw keys and query values so the
-signer encodes them exactly once.
+origins. The SDK resolves Lambda, KMS, Secrets Manager and SES v1 using
+the region’s partition. Other services retain their standard AWS partition defaults.
+Pass raw keys and query values so the signer encodes them exactly once.
 
 | Service | Endpoint override |
 | --- | --- |
@@ -17,6 +18,9 @@ signer encodes them exactly once.
 | EC2 | `AWS_ENDPOINT_URL_EC2` |
 | Lambda | `AWS_ENDPOINT_URL_LAMBDA` |
 | STS | `AWS_ENDPOINT_URL_STS` |
+| Secrets Manager | `AWS_ENDPOINT_URL_SECRETS_MANAGER` |
+| KMS | `AWS_ENDPOINT_URL_KMS` |
+| SES v1 | `AWS_ENDPOINT_URL_SES` |
 
 Only use trusted origins. They can receive signed traffic, session tokens and web identity tokens.
 Overrides reject paths, userinfo, queries and fragments. Both transports
@@ -24,6 +28,27 @@ disable redirects. Cleartext HTTP is restricted to explicit loopback hosts
 and the restricted metadata origins. The native default reactor blocks HTTP
 and private IPs. The [native loopback example](../examples/native/main.blood)
 uses an explicit reactor configuration and synthetic keys.
+
+### Lambda routing
+
+`lambda_endpoint` now holds only an explicit override. Its default is empty.
+Call `aws.resolve_endpoint(cfg, "lambda")?` to inspect the effective origin.
+The Lambda client selects a regional endpoint at dispatch, including the
+partition suffix for China, GovCloud, sovereign and isolated regions.
+
+```blood
+let cfg = aws.Config.default_for_region("us-west-2")?
+cfg.lambda_fips = true
+cfg.lambda_dual_stack = true
+let ep = aws.resolve_endpoint(cfg, "lambda")?
+assert ep.origin == "https://lambda-fips.us-west-2.api.aws"
+```
+
+These settings select the hostname. They do not change the signing region,
+the SigV4 service name or the TLS implementation. An explicit Lambda override
+cannot be combined with either option. The runtime rejects an unsupported
+regional partition before credential lookup. A custom origin still needs a
+valid signing region.
 
 ## Timeouts and retries
 
@@ -55,6 +80,10 @@ retry transient transport failures and HTTP 408, 429, 500, 502, 503 and 504
 with bounded full jitter and numeric `Retry-After`.
 
 - [EC2](services/ec2.md) retries launches only with a nonempty client token.
+- Security group reads and `GetSecretValue` may retry. Ingress changes,
+  secret creation and deletion, `GenerateMac` and `SendEmail` run once.
+  A lost email response leaves delivery uncertain. Reconcile at the
+  application level before sending another code.
 - Ordinary [Lambda invocations](services/lambda.md), [S3 writes](services/s3.md)
   and ordinary [DynamoDB writes](services/dynamodb.md) are never automatically
   replayed by the transport.
@@ -67,7 +96,8 @@ with bounded full jitter and numeric `Retry-After`.
 
 Every operation exposes a [typed error classifier](client-api.md#errors-and-retries).
 The underlying service error retains the status, code and message.
-STS role exchanges replace potentially sensitive service messages. The
+STS role exchanges, SES, KMS and Secrets Manager replace potentially
+sensitive service messages. The
 refresh cache also sanitizes credential source failures.
 
 | [`aws.Error`](../aws/core/types.blood) variant | What to check |

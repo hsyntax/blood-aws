@@ -25,3 +25,9 @@ test "curl rejects invalid credentials before attempting I/O" {
         assert (try aws.Transport.send(aws.Request { service_name: "s3", method: "GET" })) is .Err(aws.Error.Credentials { .. })
     }
 }
+
+test "legacy Lambda signing re-escapes only the path" {
+    assert legacy_lambda_target("/tags/arn%3Atest%2Fone") == "/tags/arn%253Atest%252Fone"
+    assert legacy_lambda_target("/functions/a%3Ab?Qualifier=%24LATEST") == "/functions/a%253Ab?Qualifier=%24LATEST"
+    assert legacy_lambda_target("/functions?Marker=a%2Fb%2Bc") == "/functions?Marker=a%2Fb%2Bc"
+}

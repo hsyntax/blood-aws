@@ -1,0 +1,161 @@
+namespace sample
+
+// The launcher checks STS identity and provisions an isolated, run-tagged
+// group. Keep the writable names, recipient and rule fixed in the probe.
+pub fn control_probe(scenario: str, id: str, account: str)
+    needs { aws.Transport, std.sys.Env, std.sys.Random, std.sys.Stdio } fails { aws.Error } {
+    validate_run(id)?
+    if account.len() != 12 { fail aws.Error.Config { detail: "invalid account" } }
+    for c in account.chars() {
+        if c < '0' || c > '9' { fail aws.Error.Config { detail: "invalid account" } }
+    }
+    let location = required("AWS_REGION")?
+    provide { secretsmanager.Live(), kms.Live(), ses.Live(), ec2.Live() } {
+        match scenario {
+            "secretsmanager" => secret_probe(id, account, location)?,
+            "ingress" => ingress_probe(id, required("SDK_FIXTURE_GROUP_ID")?)?,
+            "kms" => mac_probe(id, account, location)?,
+            "ses" => simulator_probe(id, required("SDK_FIXTURE_SES_SOURCE")?)?,
+            _ => fail aws.Error.Config { detail: "unknown control probe" },
+        }
+    }
+}
+
+priv fn probe_hex(value: str) -> bool {
+    for c in value.chars() {
+        if !(c >= 'a' && c <= 'f' || c >= '0' && c <= '9') { return false }
+    }
+    true
+}
+
+priv fn secret_probe(id: str, account: str, location: str) needs { secretsmanager.Client } fails { aws.Error } {
+    let name = "blood-aws-it-$id"
+    let value = "$name π"
+    let lookup = secretsmanager.GetSecretValueInput { secret_id: name.clone() }
+    let before = try secretsmanager.Client.get_secret_value(lookup)
+    if !(before is .Err(e) && secretsmanager.GetSecretValueError.classify(e) == .Some(.ResourceNotFoundException)) {
+        fail aws.Error.InvalidResponse { detail: "cannot confirm test secret is absent" }
+    }
+    let created = try secretsmanager.Client.create_secret(secretsmanager.CreateSecretInput {
+        name: name.clone(), client_request_token: .Some(id.clone()), secret_string: value.clone(),
+    })
+    // A lost reply can hide a committed write. Never replay the create or
+    // force-delete by name. Require the run token, contents and full ARN.
+    if created is .Err(e) && e is .Service { status, .. } && status < 500 { fail e.clone() }
+    let saved = secretsmanager.Client.get_secret_value(lookup)?
+    let prefix = "arn:aws:secretsmanager:$location:$account:secret:$name-"
+    let invalid = aws.Error.InvalidResponse { detail: "unverified test secret" }
+    if !saved.arn.starts_with(prefix) || saved.arn.len() != prefix.len() + 6 ||
+        saved.version_id != id || saved.secret_string != value { fail invalid }
+    for c in saved.arn[prefix.len()..saved.arn.len()].chars() {
+        if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9') { fail invalid }
+    }
+    if created is .Ok(out) && out.arn != saved.arn { fail invalid }
+    let _ = secretsmanager.Client.delete_secret(secretsmanager.DeleteSecretInput {
+        secret_id: saved.arn.clone(), force_delete_without_recovery: true,
+    })?
+    if created is .Err(e) { fail e }
+}
+
+priv fn mac_probe(id: str, account: str, location: str)
+    needs { kms.Client, std.sys.Env, std.sys.Stdio } fails { aws.Error } {
+    let key = required("SDK_FIXTURE_KMS_KEY_ARN")?
+    let prefix = "arn:aws:kms:$location:$account:key/"
+    if !key.starts_with(prefix) || key.len() == prefix.len() {
+        fail aws.Error.Config { detail: "expected a regional test key ARN" }
+    }
+    let result = kms.Client.generate_mac(kms.GenerateMacInput {
+        key_id: key.clone(), mac_algorithm: .HMAC_SHA_256, message: std.bytes.of_str(id),
+    })?
+    if result.key_id != key || result.mac_algorithm != .HMAC_SHA_256 || result.mac.len() != 32 {
+        fail aws.Error.InvalidResponse { detail: "unexpected test MAC response" }
+    }
+    // Only the MAC of the synthetic run ID crosses the launcher pipe for
+    // independent VerifyMac. All other probe output stays empty.
+    let encoded = std.enc.base64_str(result.mac.view_of(), std.enc.Base64.Standard)
+    std.sys.Stdio.write_out("$encoded\n") ?? fail aws.Error.Transport { detail: "test MAC pipe closed" }
+}
+
+priv fn simulator_probe(id: str, source: str) needs { ses.Client, std.sys.Stdio } fails { aws.Error } {
+    if source.split("@").len() != 2 || source.contains(",") || source.contains(" ") {
+        fail aws.Error.Config { detail: "expected one verified test mailbox" }
+    }
+    let sent = ses.Client.send_email(ses.SendEmailInput {
+        source: source.clone(), destination: ses.Destination { to_addresses: ["success@simulator.amazonses.com"] },
+        message: ses.Message {
+            subject: ses.Content { data: "Blood AWS disposable test" },
+            body: ses.Body { text: ses.Content { data: "Synthetic run $id + π\n", charset: .Some("UTF-8") } },
+        },
+    }) catch {
+        err => {
+            // A typed rejection is useful evidence for an unverified sender,
+            // but only a receipt counts as a successful send.
+            if ses.SendEmailError.classify(err) == .Some(.MessageRejected) {
+                std.sys.Stdio.eprintln("SES MessageRejected")
+            }
+            fail err
+        },
+    }
+    if sent.message_id.trim().is_empty() { fail aws.Error.InvalidResponse { detail: "missing SES receipt" } }
+}
+
+priv const PROBE_CIDR: str = "192.0.2.1/32"
+
+priv fn ingress_state(group: str) -> Vec<ec2.IpPermissionOutput> needs { ec2.Client } fails { aws.Error } {
+    let response = ec2.Client.describe_security_groups(ec2.DescribeSecurityGroupsInput { group_ids: [group.clone()] })?
+    if response.next_token.is_some() || response.security_groups.len() != 1 || response.security_groups[0].group_id != group {
+        fail aws.Error.InvalidResponse { detail: "incomplete security group response" }
+    }
+    response.security_groups[0].ip_permissions.clone()
+}
+
+priv fn expected_ingress(description: str) -> Vec<ec2.IpPermissionOutput> {
+    [ec2.IpPermissionOutput {
+        ip_protocol: "tcp", from_port: .Some(65535), to_port: .Some(65535),
+        ip_ranges: [ec2.IpRange { cidr_ip: PROBE_CIDR, description: .Some(description.clone()) }],
+    }]
+}
+
+priv fn change_ingress(group: str, description: str) needs { ec2.Client } fails { aws.Error } {
+    let rule = ec2.IpPermission {
+        ip_protocol: "tcp", from_port: 65535, to_port: 65535,
+        ip_ranges: [ec2.IpRange { cidr_ip: PROBE_CIDR, description: .Some(description.clone()) }],
+    }
+    let grant = ec2.AuthorizeSecurityGroupIngressInput { group_id: group.clone(), ip_permissions: [rule.clone()] }
+    let _ = ec2.Client.authorize_security_group_ingress(grant)?
+    if ingress_state(group)? != expected_ingress(description) {
+        fail aws.Error.InvalidResponse { detail: "unexpected initial test grant" }
+    }
+    let duplicate = try ec2.Client.authorize_security_group_ingress(grant)
+    if !(duplicate is .Err(e) && ec2.AuthorizeSecurityGroupIngressError.classify(e) == .Some(.InvalidPermissionDuplicate)) {
+        fail aws.Error.InvalidResponse { detail: "expected duplicate ingress rejection" }
+    }
+    rule.ip_ranges[0].description = .Some("$description-updated")
+    let _ = ec2.Client.update_security_group_rule_descriptions_ingress(ec2.UpdateSecurityGroupRuleDescriptionsIngressInput {
+        group_id: group.clone(), ip_permissions: [move rule],
+    })?
+}
+
+priv fn ingress_probe(id: str, group: str) needs { ec2.Client } fails { aws.Error } {
+    if !group.starts_with("sg-") || (group.len() != 11 && group.len() != 20) || !probe_hex(group[3..group.len()]) {
+        fail aws.Error.Config { detail: "invalid isolated group id" }
+    }
+    if !ingress_state(group)?.is_empty() { fail aws.Error.Config { detail: "expected empty test group" } }
+    let description = "blood-aws-it-$id"
+    let result = try change_ingress(group, description)
+    // Reconcile even after a transport error, but never revoke an altered
+    // source or an unrelated rule. The launcher owns the parent group.
+    let current = ingress_state(group)?
+    let updated = current == expected_ingress("$description-updated")
+    if !current.is_empty() {
+        if !updated && current != expected_ingress(description) {
+            fail aws.Error.InvalidResponse { detail: "unverified test grant" }
+        }
+        let _ = ec2.Client.revoke_security_group_ingress(ec2.RevokeSecurityGroupIngressInput {
+            group_id: group.clone(), ip_protocol: "tcp", from_port: 65535, to_port: 65535, cidr_ip: PROBE_CIDR,
+        })?
+        if !ingress_state(group)?.is_empty() { fail aws.Error.InvalidResponse { detail: "grant still present" } }
+    }
+    if result is .Err(e) { fail e }
+    if !updated { fail aws.Error.InvalidResponse { detail: "missing ingress update" } }
+}

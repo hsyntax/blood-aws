@@ -1,0 +1,242 @@
+namespace codegen
+
+// Compile the regional subset of Smithy endpoint rules into ordered leaves.
+// This is a generator check. These URLs never authorize a runtime request.
+@derive(Copy, Eq)
+priv enum EndpointCondition {
+    RegionSet
+    EndpointSet
+    Fips(bool)
+    DualStack(bool)
+    PartitionSupports(bool)
+    Commercial
+    China
+    GovCloud
+}
+
+@derive(Eq)
+priv enum EndpointDecision {
+    Url(str)
+    Override
+    Error(str)
+}
+
+priv struct EndpointLeaf {
+    conditions: Vec<EndpointCondition>
+    decision: EndpointDecision
+}
+
+priv struct EndpointArgs {
+    region_name: Option<str> = .None
+    custom: Option<str> = .None
+    fips: bool = false
+    dual: bool = false
+}
+
+// Partition DNS data from aws-sdk-go-v2 v1.49.1 (Apache-2.0), matching
+// aws/interop/go.mod. All these partitions support both FIPS and dual stack.
+// https://github.com/aws/aws-sdk-go-v2/blob/v1.49.1/internal/endpoints/awsrulesfn/partitions.json
+priv fn partition_dns(name: str) -> (str, str) fails { Invalid } {
+    let pieces = name.split("-")
+    if pieces.len() < 3 { fail Invalid { detail: "unsupported region $name" } }
+    let prefix = if pieces.len() == 4 { "${pieces[0]}-${pieces[1]}" } else { pieces[0].clone() }
+    let area = pieces[pieces.len() - 2]
+    let number = pieces[pieces.len() - 1]
+    if pieces.len() > 4 || area.is_empty() || number.is_empty() { fail Invalid { detail: "invalid region $name" } }
+    for i in 0..area.len() {
+        if area.byte(i) < 'a' || area.byte(i) > 'z' { fail Invalid { detail: "invalid region $name" } }
+    }
+    for i in 0..number.len() {
+        if number.byte(i) < '0' || number.byte(i) > '9' { fail Invalid { detail: "invalid region $name" } }
+    }
+    match prefix {
+        "af" | "ap" | "ca" | "eu" | "il" | "me" | "mx" | "sa" | "us" | "us-gov" => ("amazonaws.com", "api.aws"),
+        "cn" => ("amazonaws.com.cn", "api.amazonwebservices.com.cn"),
+        "eusc-de" => ("amazonaws.eu", "api.amazonwebservices.eu"),
+        "us-iso" => ("c2s.ic.gov", "api.aws.ic.gov"),
+        "us-isob" => ("sc2s.sgov.gov", "api.aws.scloud"),
+        "eu-isoe" => ("cloud.adc-e.uk", "api.cloud-aws.adc-e.uk"),
+        "us-isof" => ("csp.hci.ic.gov", "api.aws.hci.ic.gov"),
+        _ => fail Invalid { detail: "unknown region partition for $name" },
+    }
+}
+
+priv fn endpoint_keys(node: std.json.Value, allowed: str) fails { Invalid } {
+    let .Object { keys, .. } = node else { fail Invalid { detail: "expected endpoint object" } }
+    let names = allowed.split(" ")
+    let seen = Set.new<str>()
+    for i in 0..keys.len() {
+        let name = keys.get(i)
+        if name.is_empty() || !names.contains(name) || !seen.insert(name.clone()) {
+            fail Invalid { detail: "unsupported or duplicate endpoint field $name" }
+        }
+    }
+}
+
+priv fn endpoint_ref(v: std.json.Value) -> str fails { Invalid } {
+    endpoint_keys(v, "ref")?
+    string_field(v, "ref")?
+}
+
+priv fn endpoint_predicate(v: std.json.Value, bound: bool) -> EndpointCondition fails { Invalid } {
+    endpoint_keys(v, "fn argv")?
+    let name = string_field(v, "fn")?
+    let args = field(v, "argv")?
+    let .Some(first) = args.at_view(0) else { fail Invalid { detail: "missing arguments for $name" } }
+    if name == "isSet" && args.len() == 1 {
+        return match endpoint_ref(first)? {
+            "Region" => .RegionSet,
+            "Endpoint" => .EndpointSet,
+            _ => fail Invalid { detail: "invalid isSet parameter" },
+        }
+    }
+    // Secrets Manager selects some regional hosts by partition name.
+    if name == "stringEquals" && bound && args.len() == 2 {
+        let invalid = Invalid { detail: "unsupported partition name expression" }
+        let .Some(expr) = args.at_view(1) else { fail invalid }
+        endpoint_keys(expr, "fn argv")?
+        let attr = field(expr, "argv")?
+        let .Some(source) = attr.at_view(0) else { fail invalid }
+        let .Some(key) = attr.at_view(1) else { fail invalid }
+        if string_field(expr, "fn")? != "getAttr" || attr.len() != 2 ||
+            endpoint_ref(source)? != "PartitionResult" || key.as_str() != .Some("name") { fail invalid }
+        return match first.as_str() {
+            .Some("aws") => .Commercial,
+            .Some("aws-cn") => .China,
+            .Some("aws-us-gov") => .GovCloud,
+            _ => fail invalid,
+        }
+    }
+    if name != "booleanEquals" || args.len() != 2 { fail Invalid { detail: "unsupported endpoint function $name" } }
+    let .Some(second) = args.at_view(1) else { fail Invalid { detail: "missing boolean operand" } }
+    let (expr, value) = if first.as_bool() is .Some(flag) {
+        (second.to_owned(), flag)
+    } else {
+        (first.to_owned(), second.as_bool() ?? fail Invalid { detail: "expected constant boolean operand" })
+    }
+    if expr.get_view("ref").is_some() {
+        return match endpoint_ref(expr)? {
+            "UseFIPS" => .Fips(value),
+            "UseDualStack" => .DualStack(value),
+            _ => fail Invalid { detail: "unknown endpoint boolean" },
+        }
+    }
+    endpoint_keys(expr, "fn argv")?
+    let attr = field(expr, "argv")?
+    let .Some(source) = attr.at_view(0) else { fail Invalid { detail: "missing partition reference" } }
+    let .Some(key) = attr.at_view(1) else { fail Invalid { detail: "missing partition key" } }
+    if !bound || string_field(expr, "fn")? != "getAttr" || attr.len() != 2 || endpoint_ref(source)? != "PartitionResult" ||
+        (key.as_str() != .Some("supportsFIPS") && key.as_str() != .Some("supportsDualStack")) {
+        fail Invalid { detail: "unsupported partition attribute expression" }
+    }
+    .PartitionSupports(value)
+}
+
+priv fn endpoint_url(node: std.json.Value, conditions: Vec<EndpointCondition>, bound: bool) -> EndpointDecision fails { Invalid } {
+    endpoint_keys(node, "url properties headers")?
+    for key in ["properties", "headers"] {
+        if node.get_view(key) is .Some(object) { endpoint_keys(object, "")? }
+    }
+    let url = field(node, "url")?
+    if url.is_object() {
+        if endpoint_ref(url)? != "Endpoint" || !conditions.contains(.EndpointSet) {
+            fail Invalid { detail: "unsupported endpoint URL reference" }
+        }
+        return .Override
+    }
+    let template = url.as_str() ?? fail Invalid { detail: "expected endpoint URL" }
+    let check = template.clone()
+    if bound {
+        check = check.replace("{PartitionResult#dnsSuffix}", "").replace("{PartitionResult#dualStackDnsSuffix}", "")
+    }
+    if conditions.contains(.RegionSet) { check = check.replace("{Region}", "") }
+    if !template.starts_with("https://") || check.contains("{") || check.contains("}") {
+        fail Invalid { detail: "unsupported endpoint URL template $template" }
+    }
+    .Url(template)
+}
+
+// Assignments are scoped to a rule and its descendants. Compile every branch,
+// including branches the model's current endpoint examples never select.
+priv fn endpoint_leaves(rules: std.json.Value, parent: Vec<EndpointCondition>, inherited: bool, depth: u64,
+    mut leaves: Vec<EndpointLeaf>) fails { Invalid } {
+    if depth > 32 || !rules.is_array() || rules.len() == 0 { fail Invalid { detail: "invalid or over-deep endpoint tree" } }
+    for i in 0..rules.len() {
+        let .Some(rule) = rules.at_view(i) else { fail Invalid { detail: "missing endpoint rule" } }
+        let kind = string_field(rule, "type")?
+        let conditions = parent.clone()
+        let bound = inherited
+        let tests = field(rule, "conditions")?
+        if !tests.is_array() { fail Invalid { detail: "invalid endpoint conditions" } }
+        for j in 0..tests.len() {
+            let .Some(predicate) = tests.at_view(j) else { fail Invalid { detail: "missing endpoint condition" } }
+            if string_field(predicate, "fn")? == "aws.partition" {
+                endpoint_keys(predicate, "fn argv assign")?
+                let args = field(predicate, "argv")?
+                let .Some(arg) = args.at_view(0) else { fail Invalid { detail: "missing partition region" } }
+                if bound || !conditions.contains(.RegionSet) || args.len() != 1 || endpoint_ref(arg)? != "Region" ||
+                    string_field(predicate, "assign")? != "PartitionResult" {
+                    fail Invalid { detail: "invalid partition binding" }
+                }
+                bound = true
+            } else {
+                conditions.push(endpoint_predicate(predicate, bound)?)
+            }
+        }
+        if kind == "tree" {
+            endpoint_keys(rule, "type conditions rules")?
+            endpoint_leaves(field(rule, "rules")?, conditions, bound, depth + 1, mut leaves)?
+            continue
+        }
+        let decision: EndpointDecision = match kind {
+            "endpoint" => {
+                endpoint_keys(rule, "type conditions endpoint")?
+                endpoint_url(field(rule, "endpoint")?, conditions, bound)?
+            },
+            "error" => {
+                endpoint_keys(rule, "type conditions error")?
+                let message = string_field(rule, "error")?
+                if message.contains("{") || message.contains("}") { fail Invalid { detail: "dynamic endpoint error" } }
+                .Error(message)
+            },
+            _ => fail Invalid { detail: "unsupported endpoint rule $kind" },
+        }
+        leaves.push(EndpointLeaf { conditions, decision })
+    }
+}
+
+priv fn evaluate_endpoint(leaves: Vec<EndpointLeaf>, args: EndpointArgs) -> EndpointDecision fails { Invalid } {
+    for leaf in leaves {
+        let matches = true
+        for guard in leaf.conditions {
+            matches = match guard {
+                .RegionSet => args.region_name.is_some(),
+                .EndpointSet => args.custom.is_some(),
+                .Fips(v) => args.fips == v,
+                .DualStack(v) => args.dual == v,
+                .PartitionSupports(v) => v,
+                .China => (args.region_name ?? "").starts_with("cn-"),
+                .GovCloud => (args.region_name ?? "").starts_with("us-gov-"),
+                .Commercial => {
+                    let name = args.region_name ?? fail Invalid { detail: "partition without region" }
+                    let (standard, _) = partition_dns(name)?
+                    standard == "amazonaws.com" && !name.starts_with("us-gov-")
+                },
+            }
+            if !matches { break }
+        }
+        if !matches { continue }
+        match leaf.decision {
+            .Error(message) => return .Error(message.clone()),
+            .Override => return .Url(args.custom.clone() ?? fail Invalid { detail: "missing custom endpoint" }),
+            .Url(template) => {
+                let name = args.region_name ?? ""
+                if !template.contains("{PartitionResult#") { return .Url(template.replace("{Region}", name)) }
+                let (suffix, dual) = partition_dns(name)?
+                return .Url(template.replace("{PartitionResult#dnsSuffix}", suffix)
+                    .replace("{PartitionResult#dualStackDnsSuffix}", dual).replace("{Region}", name))
+            },
+        }
+    }
+    fail Invalid { detail: "no endpoint rule matched" }
+}

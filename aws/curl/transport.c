@@ -24,6 +24,10 @@ static size_t append(char *src, size_t size, size_t count, void *ctx) {
     return n;
 }
 
+uint64_t blood_aws_curl_version(void) {
+    return curl_version_info(CURLVERSION_FIRST)->version_num;
+}
+
 uint64_t blood_aws_open(void) {
     struct handle *h = calloc(1, sizeof *h);
     if (!h) return 0;
@@ -48,7 +52,7 @@ void blood_aws_body(uint64_t id, unsigned char *out, size_t len) {
 
 #define SET(k, v) do { rc = curl_easy_setopt(h->easy, CURLOPT_##k, (v)); if (rc) goto done; } while (0)
 
-uint64_t blood_aws_perform(uint64_t id, const char *url, const char *method,
+uint64_t blood_aws_perform(uint64_t id, const char *url, const char *wire_target, const char *method,
     const char *scope, const char *key, const char *secret,
     const char *fields, size_t fields_len, const unsigned char *body, size_t len,
     uint64_t timeout_ms, uint64_t limit, unsigned char *headers, size_t cap,
@@ -79,6 +83,7 @@ uint64_t blood_aws_perform(uint64_t id, const char *url, const char *method,
         goto done;
     }
     SET(CURLU, target);
+    if (*wire_target) SET(REQUEST_TARGET, wire_target);
     SET(NOPROXY, "*");
     SET(NOSIGNAL, 1L);
     SET(FOLLOWLOCATION, 0L);

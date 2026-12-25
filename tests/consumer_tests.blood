@@ -31,3 +31,76 @@ test "installed EC2 client sends the primary interface deletion setting" {
         assert fields.contains("NetworkInterface.1.DeleteOnTermination=true")
     }
 }
+
+test "installed Lambda reads validate labels and preserve new layer states" {
+    let layer = aws.mock.text(200, r#"{"Layers":[{"State":"Future"}]}"#)
+    provide { aws.mock.Backend([aws.mock.text(200, "{}"), layer]), lambda.Live() } {
+        let out = lambda.Client.get_function_concurrency(lambda.GetFunctionConcurrencyInput { function_name: "sample" })?
+        assert out.reserved_concurrent_executions.is_none()
+        let page = lambda.Client.list_layers(lambda.ListLayersInput { states: .Some([.Active]) })?
+        let .Some(rows) = page.layers else { std.test.fail_msg("missing layers"); return }
+        assert rows[0].state == .Some(.Unknown("Future"))
+    }
+}
+
+test "installed Lambda resolves regional variants and reads layer versions" {
+    let cfg = aws.Config.default_for_region("us-west-2")?
+    cfg.lambda_dual_stack = true
+    assert aws.resolve_endpoint(cfg, "lambda")?.host_header == "lambda.us-west-2.api.aws"
+    provide { aws.mock.Backend([aws.mock.text(200, r#"{"Version":9}"#)]), lambda.Live() } {
+        let version = lambda.Client.get_layer_version(lambda.GetLayerVersionInput { layer_name: "tools", version_number: 9 })?
+        assert version.version == 9
+    }
+}
+
+test "installed Lambda reads preserve alias routing weights and event timestamps" {
+    let alias = aws.mock.text(200, r#"{"RoutingConfig":{"AdditionalVersionWeights":{"9":0.25}}}"#)
+    let event = aws.mock.text(200, r#"{"LastModified":1700000000.125}"#)
+    provide { aws.mock.Backend([alias, event]), lambda.Live() } {
+        let out = lambda.Client.get_alias(lambda.GetAliasInput { function_name: "sample", name: "live" })?
+        let .Some(config) = out.routing_config else { std.test.fail_msg("missing config"); return }
+        let .Some(weights) = config.additional_version_weights else { std.test.fail_msg("missing weights"); return }
+        assert weights.lookup("9") == .Some(0.25)
+        let settings = lambda.Client.get_function_event_invoke_config(lambda.GetFunctionEventInvokeConfigInput { function_name: "sample" })?
+        let .Some(modified) = settings.last_modified else { std.test.fail_msg("missing timestamp"); return }
+        assert modified.ns == 1700000000125000000
+    }
+}
+
+test "installed Lambda exposes durable jobs and enum-keyed event source endpoints" {
+    let jobs = aws.mock.text(200, r#"{"Jobs":[],"NextMarker":"next"}"#)
+    let mapping = aws.mock.text(200, r#"{"SelfManagedEventSource":{"Endpoints":{"KAFKA_BOOTSTRAP_SERVERS":["a:9092"]}}}"#)
+    provide { aws.mock.Backend([jobs, mapping]), lambda.Live() } {
+        let input = lambda.ListDurableExecutionJobsInput { function_name: "demo", dry_run: .Some(false), job_statuses: .Some([.FAILED]) }
+        let page = lambda.Client.list_durable_execution_jobs(input)?
+        let .Some(next) = input.next_page(page)? else { std.test.fail_msg("missing next page"); return }
+        assert next.marker == .Some("next") && next.dry_run == .Some(false) && next.max_items == 100
+        let out = lambda.Client.get_event_source_mapping(lambda.GetEventSourceMappingInput {
+            uuid: "00112233-4455-6677-8899-aabbccddeeff",
+        })?
+        assert out.self_managed_event_source is .Some(source) && source.endpoints is .Some(endpoints) &&
+            endpoints.get(.KAFKA_BOOTSTRAP_SERVERS)? == ["a:9092"]
+    }
+}
+
+test "installed control plane clients use generated types over a shared mock" {
+    let responses: Vec<Result<aws.Response, aws.Error>> = [
+        aws.mock.text(200, "<DescribeSecurityGroupsResponse><securityGroupInfo><item><groupId>sg-123</groupId><ipPermissions/></item></securityGroupInfo></DescribeSecurityGroupsResponse>"),
+        aws.mock.text(200, r#"{"ARN":"arn:aws:secretsmanager:us-east-2:123456789012:secret:boiler-abcdef","VersionId":"12345678-1234-4321-8321-123456789012","SecretString":"test"}"#),
+        aws.mock.text(200, r#"{"KeyId":"key","MacAlgorithm":"HMAC_SHA_256","Mac":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}"#),
+        aws.mock.text(200, "<SendEmailResponse><SendEmailResult><MessageId>mid</MessageId></SendEmailResult></SendEmailResponse>"),
+    ]
+    provide { aws.mock.Backend(move responses), std.sys.Random.Fixed, ec2.Live(), secretsmanager.Live(), kms.Live(), ses.Live() } {
+        let page = ec2.Client.describe_security_groups(ec2.DescribeSecurityGroupsInput { group_ids: ["sg-123"] })?
+        assert page.security_groups[0].ip_permissions.is_empty()
+        let secret = secretsmanager.Client.get_secret_value(secretsmanager.GetSecretValueInput { secret_id: "boiler" })?
+        assert secret.secret_string == "test"
+        let mac = kms.Client.generate_mac(kms.GenerateMacInput { key_id: "alias/otp", message: [0, 255], mac_algorithm: .HMAC_SHA_256 })?
+        assert mac.mac.len() == 32
+        let sent = ses.Client.send_email(ses.SendEmailInput {
+            source: "from@example.com", destination: ses.Destination { to_addresses: ["to@example.com"] },
+            message: ses.Message { subject: ses.Content { data: "Verify" }, body: ses.Body { text: ses.Content { data: "Code" } } },
+        })?
+        assert sent.message_id == "mid"
+    }
+}

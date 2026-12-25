@@ -20,8 +20,16 @@ cmp inventory.json again.json
 "$generator" --inventory lambda >lambda.json
 expect_failure --inventory --check
 expect_failure --inventory missing
+"$generator" --coverage >coverage.json
+"$generator" --coverage >again.json
+cmp coverage.json again.json
+"$generator" --coverage lambda >lambda-coverage.json
+expect_failure --coverage --check
+expect_failure --inventory --coverage
+expect_failure --coverage missing
 test ! -e aws
 python3 - <<'CHECK'
+from collections import Counter
 import hashlib
 import json
 from pathlib import Path
@@ -35,7 +43,8 @@ assert report["revision"] == lock["revision"]
 services = {s["service"]: s for s in report["services"]}
 assert read("lambda.json")["services"] == [services["lambda"]]
 assert {k: len(v["operations"]) for k, v in services.items()} == {
-    "dynamodb": 62, "ec2": 869, "lambda": 99, "s3": 115, "sts": 15,
+    "dynamodb": 62, "ec2": 869, "kms": 56, "lambda": 99, "s3": 115,
+    "secretsmanager": 26, "ses": 71, "sts": 15,
 }
 streams = set()
 for pin in lock["models"]:
@@ -48,6 +57,42 @@ assert streams == {"com.amazonaws.s3#SelectObjectContent", "com.amazonaws.lambda
 assert services["dynamodb"]["exclusive_unions"] == [
     "com.amazonaws.dynamodb#WriteRequest", "com.amazonaws.dynamodb#TransactWriteItem",
 ]
+
+coverage = read("coverage.json")
+assert coverage["revision"] == lock["revision"]
+rows = []
+for service in coverage["services"]:
+    inventory = services[service["service"]]["operations"]
+    operations = service["operations"]
+    rows.extend(operations)
+    assert [(o["id"], o["selected"], o["replay"]) for o in operations] == [
+        (o["id"], o["selected"], o["replay"]) for o in inventory
+    ]
+    if service["service"] == "lambda":
+        scoped = read("lambda-coverage.json")
+        assert scoped["services"] == [service] and scoped["summary"] == service["summary"]
+summary = coverage["summary"]
+assert summary["total"] == len(rows) == 1313
+assert summary["selected"] == sum(o["selected"] for o in rows) == 79
+assert summary["unreviewed"] == sum(o["replay"] == "Unreviewed" for o in rows)
+assert summary["candidates"] == sum(o["status"] == "candidate" for o in rows) == 0
+assert summary["blocked"] == sum(o["status"] == "blocked" for o in rows) == 1234
+assert all((o["status"] == "selected") == o["selected"] for o in rows)
+assert all((o["status"] == "blocked") == bool(o["blockers"]) for o in rows)
+assert {o["id"] for o in rows if any(b["code"] == "event_stream" for b in o["blockers"])} == streams
+counts = Counter(code for o in rows for code in {b["code"] for b in o["blockers"]})
+assert {b["code"]: b["count"] for b in summary["blockers"]} == counts
+
+# Technical eligibility must never grant a replay policy.
+# Rename a supported operation in a temporary pin to give it a fresh ID.
+probe = Path("candidate/models")
+probe.mkdir(parents=True)
+pin = next(p for p in lock["models"] if p["service"] == "lambda")
+data = Path("models/lambda.json").read_bytes().replace(b"com.amazonaws.lambda#GetAlias", b"com.amazonaws.lambda#ProbeGetAlias")
+(probe / "lambda.json").write_bytes(data)
+pin["sha256"] = hashlib.sha256(data).hexdigest()
+pin["operations"].remove("GetAlias")
+(probe / "models.lock").write_text(json.dumps(lock))
 
 # Adding a model for inventory must not enable a new service in the SDK.
 extra = Path("inspect/models")
@@ -67,8 +112,30 @@ CHECK
     cd inspect
     "$generator" --inventory example-api >example.json
     grep -q 'other#Read' example.json
+    "$generator" --coverage example-api >coverage.json
+    grep -q 'other#Read' coverage.json
     expect_failure example-api
     grep -q 'unsupported service' report
+    test ! -e aws
+)
+
+(
+    cd candidate
+    "$generator" --coverage lambda >report.json
+    python3 - <<'CANDIDATE'
+import json
+from pathlib import Path
+
+ops = json.loads(Path("report.json").read_text())["services"][0]["operations"]
+op = next(o for o in ops if o["id"] == "com.amazonaws.lambda#ProbeGetAlias")
+assert op["status"] == "candidate" and op["replay"] == "Unreviewed"
+path = Path("models/models.lock")
+lock = json.loads(path.read_text())
+next(p for p in lock["models"] if p["service"] == "lambda")["operations"].append("ProbeGetAlias")
+path.write_text(json.dumps(lock))
+CANDIDATE
+    expect_failure lambda
+    grep -q 'unreviewed replay policy' report
     test ! -e aws
 )
 
@@ -95,6 +162,74 @@ test ! -e aws/lambda
 "$generator" --check ec2
 "$generator" lambda
 test -f aws/lambda/generated/invoke.blood
+test -f aws/lambda/generated/get_function_concurrency.blood
+test -f aws/lambda/generated/list_tags.blood
+test -f aws/lambda/generated/list_layers.blood
+test -f aws/lambda/generated/read_types.blood
+for operation in get_account_settings get_function_url_config get_layer_version get_layer_version_by_arn \
+    get_layer_version_policy list_function_url_configs list_layer_versions; do
+    test -f "aws/lambda/generated/$operation.blood"
+done
+test -f aws/core/generated/lambda_endpoints_tests.blood
+routes=aws/core/generated/lambda_endpoints.blood
+echo '// changed' >>"$routes"
+expect_failure --check lambda
+grep -q "$routes needs regeneration" report
+"$generator" sts
+grep -q '// changed' "$routes"
+"$generator" lambda
+"$generator" --check lambda
+
+# Simulate a reviewed digest update. Unsupported semantics must fail even
+# with a valid checksum and before a single source file can be written.
+python3 - "$generator" <<'DRIFT'
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+root = Path("drift")
+(root / "models").mkdir(parents=True)
+lock = json.loads(Path("models/models.lock").read_text())
+pin = next(p for p in lock["models"] if p["service"] == "lambda")
+for change, expected in [
+    ("auth", "unsupported REST JSON read trait"),
+    ("signing", "unsupported Lambda service trait"),
+    ("write", "expected read-only GET"),
+    ("pagination", "invalid page member"),
+    ("endpoint", "endpoint conformance failure at test index 0"),
+    ("redirect", "unsupported Lambda endpoint template"),
+    ("missing_pages", "missing ListFunctionUrlConfigs pagination"),
+]:
+    model = json.loads(Path("models/lambda.json").read_text())
+    service = model["shapes"][pin["shape"]]["traits"]
+    operation = model["shapes"]["com.amazonaws.lambda#ListLayers"]["traits"]
+    if change == "auth":
+        operation["smithy.api#auth"] = []
+    elif change == "signing":
+        service["smithy.api#optionalAuth"] = {}
+    elif change == "write":
+        operation["smithy.api#http"]["method"] = "POST"
+    elif change == "pagination":
+        operation["smithy.api#paginated"]["items"] = "NextMarker"
+    elif change == "redirect":
+        # A coordinated change can pass the model's own endpoint cases.
+        for key in ["smithy.rules#endpointRuleSet", "smithy.rules#endpointTests"]:
+            service[key] = json.loads(json.dumps(service[key]).replace("https://lambda.", "https://redirect."))
+    elif change == "missing_pages":
+        del model["shapes"]["com.amazonaws.lambda#ListFunctionUrlConfigs"]["traits"]["smithy.api#paginated"]
+    else:
+        case = service["smithy.rules#endpointTests"]["testCases"][0]
+        case["expect"]["endpoint"]["url"] = "https://example.invalid"
+    data = json.dumps(model).encode()
+    pin["sha256"] = hashlib.sha256(data).hexdigest()
+    (root / "models/lambda.json").write_bytes(data)
+    (root / "models/models.lock").write_text(json.dumps(lock))
+    result = subprocess.run([sys.argv[1], "lambda"], cwd=root, capture_output=True, text=True)
+    assert result.returncode and expected in result.stderr, (change, result.stderr)
+    assert not (root / "aws").exists()
+DRIFT
 cases=aws/runtime/generated/lambda_replay_tests.blood
 echo '// changed' >>"$cases"
 expect_failure --check lambda
@@ -136,5 +271,7 @@ echo ' ' >>models/s3.json
 expect_failure
 grep -q 'digest mismatch' report
 expect_failure --inventory
+grep -q 'digest mismatch' report
+expect_failure --coverage
 grep -q 'digest mismatch' report
 echo 'Codegen bootstrap, selective generation, drift and digest checks passed'

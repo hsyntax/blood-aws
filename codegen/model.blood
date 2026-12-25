@@ -9,6 +9,8 @@ priv struct Operation {
     input: str
     output: str
     method: str
+    status: u64 = 0
+    pagination: std.json.Value = .Null
     uri: str
     service: str
     version: str

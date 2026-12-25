@@ -1,0 +1,143 @@
+namespace ses
+
+priv fn example_mail() -> SendEmailInput {
+    SendEmailInput {
+        source: "from@example.com",
+        destination: Destination { to_addresses: ["to+test@example.com"] },
+        message: Message {
+            subject: Content { data: "Verify & sign in" },
+            body: Body { text: Content { data: "123456", charset: .Some("UTF-8") } },
+        },
+    }
+}
+
+priv fn success() -> str {
+    r#"<SendEmailResponse xmlns="http://ses.amazonaws.com/doc/2010-12-01/"><SendEmailResult><MessageId>a&amp;b</MessageId></SendEmailResult><ResponseMetadata><MessageId>ignored</MessageId></ResponseMetadata></SendEmailResponse>"#
+}
+
+test "property: SES SendEmail encodes UTF-8 form values once and preserves recipient order" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let input = example_mail()
+    let recipients = 1 + t.pick(50)
+    let expected = "Action=SendEmail"
+    input.destination.to_addresses = []
+    for i in 1..=recipients {
+        input.destination.to_addresses.push("to+$i@example.com")
+        expected.push("&Destination.ToAddresses.member.$i=to%2B$i%40example.com")
+    }
+    let fragments = [("&", "%26"), ("=", "%3D"), ("+", "%2B"), (" ", "+"), ("%20", "%2520"),
+        ("\r\n", "%0D%0A"), ("λ", "%CE%BB"), ("?", "%3F"), ("!", "%21")]
+    let value = ""
+    let encoded = ""
+    for _ in 0..(1 + t.pick(14)) {
+        let (raw, wire) = fragments[t.pick(fragments.len())]
+        value.push(raw)
+        encoded.push(wire)
+    }
+    input.message.body.text.data = value.clone()
+    expected.push("&Message.Body.Text.Charset=UTF-8&Message.Body.Text.Data=$encoded")
+    if t.pick(2) == 1 {
+        input.message.subject.charset = .Some("us-ascii")
+        expected.push("&Message.Subject.Charset=us-ascii")
+    }
+    expected.push("&Message.Subject.Data=Verify+%26+sign+in&Source=from%40example.com&Version=2010-12-01")
+    provide { aws.mock.Backend([aws.mock.text(200, success())]), Live() } {
+        assert Client.send_email(input)?.message_id == "a&b"
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 1
+        let req = sent[0]
+        assert req.service_name == "ses" && req.method == "POST" && req.auth == .SigV4 && aws.request_target(req) == "/"
+        assert !req.retryable && req.max_response_bytes == 65536
+        assert aws.header_value(req.headers.view_of(), "content-type") == .Some("application/x-www-form-urlencoded")
+        assert std.text.from_utf8(req.body)? == expected
+    }
+}
+
+test "SES SendEmail rejects invalid recipient counts and unsafe header values before sending" {
+    provide { aws.mock.Backend([]), Live() } {
+        let input = example_mail()
+        input.destination.to_addresses = []
+        assert (try Client.send_email(input)) is .Err(.Config { .. })
+        for _ in 0..51 { input.destination.to_addresses.push("to@example.com") }
+        assert (try Client.send_email(input)) is .Err(.Config { .. })
+        for bad in ["", "no-domain", "broken@", "λ@example.com", "to@example.com\r\nBcc: other@example.com"] {
+            input = example_mail()
+            input.destination.to_addresses = [bad.clone()]
+            assert (try Client.send_email(input)) is .Err(.Config { .. })
+            input = example_mail()
+            input.source = bad.clone()
+            assert (try Client.send_email(input)) is .Err(.Config { .. })
+        }
+        for bad in ["", "hello\r\nTo: abc@example.com"] {
+            input = example_mail()
+            input.message.subject.data = bad.clone()
+            assert (try Client.send_email(input)) is .Err(.Config { .. })
+            input = example_mail()
+            input.message.body.text.charset = .Some(bad.clone())
+            assert (try Client.send_email(input)) is .Err(.Config { .. })
+        }
+        input = example_mail()
+        input.message.body.text.data = ""
+        assert (try Client.send_email(input)) is .Err(.Config { .. })
+        assert aws.mock.Recorder.requests().is_empty()
+    }
+}
+
+test "SES requires a single direct result and nonempty MessageId in the expected envelope" {
+    let xml = success()
+    let tag = "<MessageId>a&amp;b</MessageId>"
+    for bad in [xml.replace(tag, ""), xml.replace(tag, "<MessageId/>"), xml.replace(tag, "$tag$tag"),
+        xml.replace(tag, "<Nested>$tag</Nested>"), xml.replace("SendEmailResponse", "Other"),
+        xml.replace("SendEmailResult", "Result"), xml.replace("ses.amazonaws.com", "example.com"),
+        xml.replace("</SendEmailResult>", "</SendEmailResult><SendEmailResult/>")] {
+        provide { aws.mock.Backend([aws.mock.text(200, bad)]), Live() } {
+            assert (try Client.send_email(example_mail())) is .Err(.InvalidResponse { .. })
+        }
+    }
+}
+
+test "SES classifies AWS Query wire errors without returning message text or verification codes" {
+    let errors: Vec<(str, SendEmailError)> = [
+        ("ConfigurationSetDoesNotExist", .ConfigurationSetDoesNotExistException),
+        ("AccountSendingPausedException", .AccountSendingPausedException),
+        ("ConfigurationSetSendingPausedException", .ConfigurationSetSendingPausedException),
+        ("MailFromDomainNotVerifiedException", .MailFromDomainNotVerifiedException),
+        ("MessageRejected", .MessageRejected), ("FutureError", .Other("FutureError")),
+        ("123456", .Other("Unknown")), ("invalid address: to@example.com", .Other("Unknown")),
+    ]
+    for (code, expected) in errors {
+        let xml = "<ErrorResponse><Error><Code>$code</Code><Message>echo 123456</Message></Error></ErrorResponse>"
+        provide { aws.mock.Backend([aws.mock.text(400, xml)]), Live() } {
+            let .Err(err) = try Client.send_email(example_mail()) else { std.test.fail_msg("expected SES error"); return }
+            assert err is .Service { status: 400, message: "SES SendEmail failed", .. }
+            assert SendEmailError.classify(err) == .Some(expected.clone())
+        }
+    }
+}
+
+test "SES suppresses reflected message fragments while preserving modeled error codes" {
+    let input = example_mail()
+    input.message.body.text.data = "Your code is 123456.\n"
+    input.message.subject.data = "MessageRejected & reference A_1-b.c"
+    for (code, expected) in [("123456", "Unknown"), ("A_1-b.c", "Unknown"),
+        ("MessageRejected", "MessageRejected"), ("FutureError", "FutureError")] {
+        let xml = "<ErrorResponse><Error><Code>$code</Code></Error></ErrorResponse>"
+        provide { aws.mock.Backend([aws.mock.text(400, xml)]), Live() } {
+            let result = try Client.send_email(input)
+            assert result is .Err(.Service { code: actual, message: "SES SendEmail failed", .. }) && actual == expected
+        }
+    }
+}
+
+test "SES SendEmail never replays an ambiguous transport failure or server error" {
+    let input = example_mail()
+    assert input.replay_policy() == .Never
+    let lost = aws.Error.Transport { detail: "lost reply" }
+    assert SendEmailError.classify(lost).is_none()
+    provide { aws.mock.Backend([.Err(lost), aws.mock.text(503, ""), aws.mock.text(200, success())]), Live() } {
+        assert (try Client.send_email(input)) is .Err(.Transport { .. })
+        assert (try Client.send_email(input)) is .Err(.Service { status: 503, code: "Unknown", .. })
+        assert aws.mock.Recorder.remaining() == 1
+        for req in aws.mock.Recorder.requests() { assert !req.retryable }
+    }
+}

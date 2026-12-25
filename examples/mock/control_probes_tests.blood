@@ -1,0 +1,150 @@
+namespace mockdemo
+
+priv const TEST_KEY: str = "arn:aws:kms:us-west-1:123456789012:key/01234567-0123-4123-8123-0123456789ab"
+priv const TEST_GROUP: str = "sg-0123456789abcdef0"
+
+priv fn fixture_env() -> std.sys.EnvMap fails { std.Malformed } {
+    std.sys.EnvMap.empty().set("AWS_REGION", "us-west-1")?
+        .set("SDK_FIXTURE_GROUP_ID", TEST_GROUP)?
+        .set("SDK_FIXTURE_SES_SOURCE", "test@example.com")?
+        .set("SDK_FIXTURE_KMS_KEY_ARN", TEST_KEY)?
+}
+
+test "control probe requires a valid fixture before contacting AWS" {
+    provide { std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Env.Test, aws.mock.Backend([]) } {
+        std.sys.Env.Test.set("AWS_REGION", "us-west-1")
+        std.sys.Env.Test.set("SDK_FIXTURE_KMS_KEY_ARN", TEST_KEY.replace("us-west-1", "us-east-1"))
+        std.sys.Env.Test.set("SDK_FIXTURE_SES_SOURCE", "sender@example.com,other@example.com")
+        std.sys.Env.Test.set("SDK_FIXTURE_GROUP_ID", "sg-existing")
+        for phase in ["ingress", "ses", "kms", "wrong"] {
+            assert (try sample.control_probe(phase, RUN, ACCOUNT)) is .Err(.Config { .. })
+        }
+        assert (try sample.control_probe("secretsmanager", "existing", ACCOUNT)) is .Err(.Config { .. })
+        assert aws.mock.Recorder.requests().is_empty()
+    }
+}
+
+test "control probe sends to the SES simulator and forwards only the synthetic MAC" {
+    let encoded = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    let mac = "{\"KeyId\":\"$TEST_KEY\",\"MacAlgorithm\":\"HMAC_SHA_256\",\"Mac\":\"$encoded\"}"
+    let mail = "<SendEmailResponse><SendEmailResult><MessageId>ok</MessageId></SendEmailResult></SendEmailResponse>"
+    provide { std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Env.Fixed(fixture_env()?), aws.mock.Backend([
+        aws.mock.text(200, mail), aws.mock.text(200, mac), aws.mock.text(200, mac.replace(TEST_KEY, "other")),
+    ]) } {
+        sample.control_probe("ses", RUN, ACCOUNT)?
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        sample.control_probe("kms", RUN, ACCOUNT)?
+        assert (try sample.control_probe("kms", RUN, ACCOUNT)) is .Err(.InvalidResponse { .. })
+        assert std.sys.Stdio.Capture.stdout_text()? == "$encoded\n"
+        let sent = aws.mock.Recorder.requests()
+        let email = std.text.from_utf8(sent[0].body)?
+        assert email.contains("Destination.ToAddresses.member.1=success%40simulator.amazonses.com&")
+        assert !email.contains("member.2=") && email.contains("Source=test%40example.com&")
+        assert std.text.from_utf8(sent[1].body)?.contains("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+        assert sent.len() == 3 && !sent[0].retryable && !sent[1].retryable
+    }
+}
+
+test "control probe deletes only a verified version by ARN even after lost creation" {
+    let name = "blood-aws-it-$RUN"
+    let arn = "arn:aws:secretsmanager:us-west-1:$ACCOUNT:secret:$name-Abc123"
+    let created = "{\"ARN\":\"$arn\",\"Name\":\"$name\",\"VersionId\":\"$RUN\"}"
+    let saved = "{\"ARN\":\"$arn\",\"SecretString\":\"$name π\",\"VersionId\":\"$RUN\"}"
+    let missing = aws.mock.text(400, r#"{"__type":"ResourceNotFoundException"}"#)
+    for lost in [false, true] {
+        let reply: Result<aws.Response, aws.Error> = if lost { .Err(aws.Error.Transport { detail: "lost" }) } else { aws.mock.text(200, created) }
+        provide { std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Env.Fixed(fixture_env()?), aws.mock.Backend([
+            missing.clone(), reply, aws.mock.text(200, saved), aws.mock.text(200, "{}"),
+        ]) } {
+            let result = try sample.control_probe("secretsmanager", RUN, ACCOUNT)
+            if lost { assert result is .Err(.Transport { detail: "lost" }) } else { assert result.is_ok() }
+            let sent = aws.mock.Recorder.requests()
+            assert sent.len() == 4 && !sent[1].retryable && !sent[3].retryable
+            assert std.text.from_utf8(sent[3].body)? == "{\"ForceDeleteWithoutRecovery\":true,\"SecretId\":\"$arn\"}"
+            assert std.sys.Stdio.Capture.stdout_text()? == ""
+        }
+    }
+    for other in [saved.replace(ACCOUNT, "111111111111"), saved.replace("Abc123", "Xyz789"),
+        saved.replace("π", "other"), saved.replace("\"VersionId\":\"", "\"VersionId\":\"1")] {
+        provide { std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Env.Fixed(fixture_env()?), aws.mock.Backend([
+            missing.clone(), aws.mock.text(200, created), aws.mock.text(200, other),
+        ]) } {
+            assert (try sample.control_probe("secretsmanager", RUN, ACCOUNT)) is .Err(.InvalidResponse { .. })
+            assert aws.mock.Recorder.requests().len() == 3
+        }
+    }
+    provide { std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Env.Fixed(fixture_env()?), aws.mock.Backend([aws.mock.text(200, saved)]) } {
+        assert (try sample.control_probe("secretsmanager", RUN, ACCOUNT)) is .Err(.InvalidResponse { .. })
+        assert aws.mock.Recorder.requests().len() == 1
+    }
+    provide { std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Env.Fixed(fixture_env()?), aws.mock.Backend([
+        missing, aws.mock.text(400, r#"{"__type":"ResourceExistsException"}"#),
+    ]) } {
+        assert (try sample.control_probe("secretsmanager", RUN, ACCOUNT)) is .Err(.Service { code: "ResourceExistsException", .. })
+        assert aws.mock.Recorder.requests().len() == 2
+    }
+}
+
+priv fn ingress_reply(description: str) -> Result<aws.Response, aws.Error> {
+    let xml = "<DescribeSecurityGroupsResponse><securityGroupInfo><item><groupId>$TEST_GROUP</groupId><ipPermissions>"
+    if !description.is_empty() {
+        xml.push("<item><ipProtocol>tcp</ipProtocol><fromPort>65535</fromPort><toPort>65535</toPort>")
+        xml.push("<ipRanges><item><cidrIp>192.0.2.1/32</cidrIp><description>$description</description></item></ipRanges></item>")
+    }
+    xml.push("</ipPermissions></item></securityGroupInfo></DescribeSecurityGroupsResponse>")
+    aws.mock.text(200, xml)
+}
+
+priv fn ingress_ack(action: str) -> Result<aws.Response, aws.Error> {
+    aws.mock.text(200, "<${action}Response><return>true</return></${action}Response>")
+}
+
+test "control probe checks duplicate ingress, description renewal and confirmed revocation" {
+    let name = "blood-aws-it-$RUN"
+    let duplicate = "<Response><Errors><Error><Code>InvalidPermission.Duplicate</Code></Error></Errors></Response>"
+    provide { std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Env.Fixed(fixture_env()?), aws.mock.Backend([
+        ingress_reply(""), ingress_ack("AuthorizeSecurityGroupIngress"), ingress_reply(name), aws.mock.text(400, duplicate),
+        ingress_ack("UpdateSecurityGroupRuleDescriptionsIngress"), ingress_reply("$name-updated"),
+        ingress_ack("RevokeSecurityGroupIngress"), ingress_reply(""),
+    ]) } {
+        sample.control_probe("ingress", RUN, ACCOUNT)?
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 8 && sent[1].body == sent[3].body
+        assert std.text.from_utf8(sent[4].body)?.contains("Description=$name-updated")
+        assert std.text.from_utf8(sent[6].body)?.contains("Action=RevokeSecurityGroupIngress&")
+    }
+}
+
+test "control probe reconciles ambiguous ingress without touching a foreign rule" {
+    let name = "blood-aws-it-$RUN"
+    for observed in ["foreign", name] {
+        provide { std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Env.Fixed(fixture_env()?), aws.mock.Backend([
+            ingress_reply(""), .Err(aws.Error.Transport { detail: "lost" }), ingress_reply(observed),
+            ingress_ack("RevokeSecurityGroupIngress"), ingress_reply(""),
+        ]) } {
+            let result = try sample.control_probe("ingress", RUN, ACCOUNT)
+            let sent = aws.mock.Recorder.requests()
+            if observed == "foreign" {
+                assert result is .Err(.InvalidResponse { .. }) && sent.len() == 3
+            } else {
+                assert result is .Err(.Transport { .. }) && sent.len() == 5
+                assert std.text.from_utf8(sent[3].body)?.contains("Action=RevokeSecurityGroupIngress&")
+            }
+        }
+    }
+    provide { std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Env.Fixed(fixture_env()?), aws.mock.Backend([ingress_reply("other")]) } {
+        assert (try sample.control_probe("ingress", RUN, ACCOUNT)) is .Err(.Config { .. })
+        assert aws.mock.Recorder.requests().len() == 1
+    }
+}
+
+test "SES simulator rejection is reported without leaking the sender or response" {
+    let env = fixture_env()?
+    let body = "<ErrorResponse><Error><Code>MessageRejected</Code><Message>test@example.com</Message></Error></ErrorResponse>"
+    provide { std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Env.Fixed(move env),
+        aws.mock.Backend([aws.mock.text(400, body)]) } {
+        assert (try sample.control_probe("ses", RUN, ACCOUNT)) is .Err(.Service { status: 400, code: "MessageRejected", .. })
+        assert std.sys.Stdio.Capture.stderr_text()? == "SES MessageRejected\n"
+        assert aws.mock.Recorder.requests().len() == 1
+    }
+}

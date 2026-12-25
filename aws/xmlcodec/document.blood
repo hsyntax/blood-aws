@@ -103,3 +103,12 @@ pub fn Document.wrapped(doc: Document, parent: u64, wrapper: str, item: str) -> 
     let .Some(node) = doc.optional(parent, wrapper)? else { return [] }
     doc.children(node, item)?
 }
+
+/// Opt in to a closed set of direct children when ignoring an unknown
+/// extension would hide security-sensitive data, such as an ingress source.
+pub fn Document.only_children(doc: Document, parent: u64, names: Vec<str>) fails { aws.Error } {
+    container(doc, parent)?
+    for i in doc.elements[parent].children {
+        if !doc.elements[i].same_namespace || !names.contains(doc.elements[i].name) { fail invalid() }
+    }
+}

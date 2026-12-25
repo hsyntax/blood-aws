@@ -1,0 +1,155 @@
+namespace mockdemo
+
+priv fn lambda_fixtures() -> std.sys.EnvMap fails { std.Malformed } {
+    let env = std.sys.EnvMap.empty()
+    for (key, value) in [
+        ("FUNCTION", "sample"), ("ALIAS", "live"), ("QUALIFIER", "7"), ("JOB_ID", "job-42"),
+        ("CAPACITY_PROVIDER", "workers"), ("MAPPING_UUID", "00112233-4455-6677-8899-aabbccddeeff"),
+        ("SIGNING_ARN", "arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0"),
+        ("EXECUTION_ARN", "arn:aws:lambda:us-east-2:123456789012:function:sample:7/durable-execution/checkout/run-42"),
+        ("CHECKPOINT_TOKEN", "YSsvPQ=="), ("LAYER", "tools"), ("VERSION", "9"),
+        ("LAYER_VERSION_ARN", "arn:aws:lambda:us-east-2:123456789012:layer:tools:9"),
+        ("RESOURCE_ARN", "arn:aws:lambda:us-east-2:123456789012:function:sample"),
+    ] {
+        env = env.set("SDK_FIXTURE_LAMBDA_$key", value)?
+    }
+    env
+}
+
+test "Lambda probes exercise all selected operations without executing code" {
+    let policy = r#"{"Policy":"{\"Statement\":[]}"}"#
+    let layer = r#"{"Version":9,"LayerVersionArn":"arn:aws:lambda:us-east-2:123456789012:layer:tools:9"}"#
+    let cases: Vec<(str, str)> = [
+        ("GetAccountSettings", r#"{"AccountLimit":{},"AccountUsage":{}}"#),
+        ("GetAlias", r#"{"Name":"live","AliasArn":"arn:aws:lambda:us-east-2:123456789012:function:sample:live","FunctionVersion":"7"}"#),
+        ("GetCapacityProvider", r#"{"CapacityProvider":{"CapacityProviderArn":"arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers","State":"Active","VpcConfig":{"SubnetIds":["subnet-01234567"],"SecurityGroupIds":[]},"PermissionsConfig":{"CapacityProviderOperatorRoleArn":"arn:aws:iam::123456789012:role/operator"}}}"#),
+        ("GetCodeSigningConfig", r#"{"CodeSigningConfig":{"CodeSigningConfigId":"csc-0123456789abcdef0","CodeSigningConfigArn":"arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0","AllowedPublishers":{"SigningProfileVersionArns":["arn:aws:signer:us-east-2:123456789012:/signing-profiles/signer/abc"]},"CodeSigningPolicies":{"UntrustedArtifactOnDeployment":"Enforce"},"LastModified":"2025-01-01T00:00:00Z"}}"#),
+        ("GetDurableExecution", r#"{"DurableExecutionArn":"arn:aws:lambda:us-east-2:123456789012:function:sample:7/durable-execution/checkout/run-42","DurableExecutionName":"checkout","FunctionArn":"arn:aws:lambda:us-east-2:123456789012:function:sample:7","StartTimestamp":1700000000.125,"Status":"RUNNING"}"#),
+        ("GetDurableExecutionHistory", r#"{"Events":[]}"#),
+        ("GetDurableExecutionJob", r#"{"JobId":"job-42","JobStatus":"COMPLETED","JobType":"StopDurableExecutionsByFunction","StartTimestamp":1700000000.125}"#),
+        ("GetDurableExecutionState", r#"{"Operations":[]}"#),
+        ("GetEventSourceMapping", r#"{"UUID":"00112233-4455-6677-8899-aabbccddeeff"}"#),
+        ("GetFunctionCodeSigningConfig", r#"{"FunctionName":"sample","CodeSigningConfigArn":"arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0"}"#),
+        ("GetFunctionConcurrency", r#"{"ReservedConcurrentExecutions":0}"#),
+        ("GetFunctionEventInvokeConfig", r#"{"FunctionArn":"arn:aws:lambda:us-east-2:123456789012:function:sample"}"#),
+        ("GetFunctionRecursionConfig", r#"{"RecursiveLoop":"Terminate"}"#),
+        ("GetFunctionScalingConfig", r#"{"FunctionArn":"arn:aws:lambda:us-east-2:123456789012:function:sample:7"}"#),
+        ("GetFunctionUrlConfig", r#"{"FunctionUrl":"https://1234567890abcdef.lambda-url.us-east-2.on.aws/","FunctionArn":"arn:aws:lambda:us-east-2:123456789012:function:sample","AuthType":"AWS_IAM","CreationTime":"2025-03-22T10:00:00Z","LastModifiedTime":"2025-03-22T11:00:00Z"}"#),
+        ("GetLayerVersion", layer.clone()), ("GetLayerVersionByArn", layer.clone()),
+        ("GetLayerVersionPolicy", policy.clone()), ("GetPolicy", policy.clone()),
+        ("GetProvisionedConcurrencyConfig", r#"{"RequestedProvisionedConcurrentExecutions":1,"Status":"READY"}"#),
+        ("GetResourcePolicy", policy.clone()),
+        ("GetRuntimeManagementConfig", r#"{"FunctionArn":"arn:aws:lambda:us-east-2:123456789012:function:sample","UpdateRuntimeOn":"Auto"}"#),
+        ("Invoke", ""),
+        ("ListAliases", r#"{"Aliases":[]}"#),
+        ("ListCapacityProviders", r#"{"CapacityProviders":[]}"#),
+        ("ListCodeSigningConfigs", r#"{"CodeSigningConfigs":[]}"#),
+        ("ListDurableExecutionJobs", r#"{"Jobs":[]}"#),
+        ("ListDurableExecutionsByFunction", r#"{"DurableExecutions":[]}"#),
+        ("ListEventSourceMappings", r#"{"EventSourceMappings":[]}"#),
+        ("ListFunctionEventInvokeConfigs", r#"{"FunctionEventInvokeConfigs":[]}"#),
+        ("ListFunctionUrlConfigs", r#"{"FunctionUrlConfigs":[]}"#),
+        ("ListFunctionVersionsByCapacityProvider", r#"{"CapacityProviderArn":"arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers","FunctionVersions":[]}"#),
+        ("ListFunctions", r#"{"Functions":[{"FunctionName":"sample","FunctionArn":"arn:aws:lambda:us-east-2:123456789012:function:sample"}],"NextMarker":"a+/="}"#),
+        ("ListFunctionsByCodeSigningConfig", r#"{"FunctionArns":[]}"#),
+        ("ListLayerVersions", r#"{"LayerVersions":[]}"#), ("ListLayers", r#"{"Layers":[]}"#),
+        ("ListProvisionedConcurrencyConfigs", r#"{"ProvisionedConcurrencyConfigs":[]}"#),
+        ("ListTags", r#"{"Tags":{}}"#), ("ListVersionsByFunction", r#"{"Versions":[]}"#),
+    ]
+    let seen = Set.new<str>()
+    let env = lambda_fixtures()?
+    provide { std.sys.Env.Fixed(move env) } {
+        for (operation, body) in cases {
+            assert seen.insert(operation.clone())
+            let status: u16 = if operation == "Invoke" { 204 } else { 200 }
+            provide { aws.mock.Backend([aws.mock.text(status, body)]) } {
+                if !((try sample.lambda_probe(operation)) is .Ok(.None)) { std.test.fail_msg("Lambda probe failed for $operation") }
+                let sent = aws.mock.Recorder.requests()
+                assert sent.len() == 1 && sent[0].service_name == "lambda"
+                let request = sent[0]
+                if operation == "Invoke" {
+                    assert request.method == "POST" && request.body.is_empty()
+                    assert aws.header_value(request.headers.view_of(), "x-amz-invocation-type") == .Some("DryRun")
+                } else { assert request.method == "GET" }
+                if operation.starts_with("List") && operation != "ListTags" ||
+                    operation == "GetDurableExecutionHistory" || operation == "GetDurableExecutionState" {
+                    assert aws.header_value(request.query.view_of(), "MaxItems") == .Some("1")
+                }
+                if operation == "GetDurableExecution" || operation == "GetDurableExecutionHistory" {
+                    assert aws.header_value(request.query.view_of(), "IncludeExecutionData") == .Some("false")
+                }
+            }
+        }
+    }
+    assert seen.len() == 39
+}
+
+test "Lambda probes reject unknown requests and absent or invalid fixtures before sending" {
+    provide { std.sys.Env.Empty, aws.mock.Backend([]) } {
+        for operation in ["GetPolicy", "Invoke", "GetLayerVersionByArn", "GetEventSourceMapping", "GetDurableExecutionState", "DeleteFunction"] {
+            assert (try sample.lambda_probe(operation)) is .Err(aws.Error.Config { .. })
+        }
+        assert aws.mock.Recorder.requests().is_empty()
+    }
+    let wrong = lambda_fixtures()?.set("SDK_FIXTURE_LAMBDA_FUNCTION", "sample:other")?
+    provide { std.sys.Env.Fixed(move wrong), aws.mock.Backend([]) } {
+        assert (try sample.lambda_probe("Invoke")) is .Err(aws.Error.Config { .. })
+        assert aws.mock.Recorder.requests().is_empty()
+    }
+    for bad in ["", "1.1", "-1", "0", "01", " 7"] {
+        let env = lambda_fixtures()?.set("SDK_FIXTURE_LAMBDA_VERSION", bad)?
+        provide { std.sys.Env.Fixed(move env), aws.mock.Backend([]) } {
+            assert (try sample.lambda_probe("GetLayerVersion")) is .Err(aws.Error.Config { .. })
+            assert aws.mock.Recorder.requests().is_empty()
+        }
+    }
+}
+
+test "Lambda probes reject mismatched identities, invalid policies and oversized pages" {
+    for (operation, body) in [
+        ("GetAlias", r#"{"Name":"wrong","FunctionVersion":"7","AliasArn":"arn:aws:lambda:us-east-2:123456789012:function:sample:live"}"#),
+        ("GetPolicy", r#"{"Policy":"{}"}"#),
+        ("GetLayerVersion", r#"{"Version":8,"LayerVersionArn":"arn:aws:lambda:us-east-2:123456789012:layer:tools:8"}"#),
+        ("GetFunctionEventInvokeConfig", r#"{"FunctionArn":"arn:aws:lambda:us-east-2:123456789012:function:sample2"}"#),
+        ("ListLayers", r#"{"Layers":[{},{}]}"#), ("Invoke", ""),
+    ] {
+        let env = lambda_fixtures()?
+        provide { std.sys.Env.Fixed(move env), aws.mock.Backend([aws.mock.text(200, body)]) } {
+            assert (try sample.lambda_probe(operation)) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+}
+
+test "Lambda probes execute only the opted-in deployed echo alias and check the exact result" {
+    let name = "blood-aws-it-0123456789ab-echo"
+    let payload = "\"echo-$RUN\""
+    for (echo, qualifier) in [("wrong", "probe"), (name.clone(), "wrong")] {
+        let env = std.sys.EnvMap.empty().set("SDK_DISPOSABLE_RUN", RUN)?
+            .set("SDK_FIXTURE_LAMBDA_FUNCTION", name)?.set("SDK_FIXTURE_LAMBDA_QUALIFIER", qualifier)?
+            .set("SDK_FIXTURE_LAMBDA_ECHO", echo)?
+        provide { std.sys.Env.Fixed(move env), aws.mock.Backend([aws.mock.text(204, "")]) } {
+            assert (try sample.lambda_probe("Invoke")) is .Err(aws.Error.Config { .. })
+            assert aws.mock.Recorder.requests().len() == 1
+        }
+    }
+    for (body, version, failure) in [(payload.clone(), "1", false), ("wrong", "1", false),
+        (payload.clone(), r"$LATEST", false), (payload.clone(), "1", true)] {
+        let env = live_env("lambda")?.set("SDK_FIXTURE_OPERATION", "Invoke")?
+            .set("SDK_FIXTURE_LAMBDA_FUNCTION", name)?.set("SDK_FIXTURE_LAMBDA_QUALIFIER", "probe")?
+            .set("SDK_FIXTURE_LAMBDA_ECHO", name)?
+        let reply = aws.Response { status: 200, body: std.bytes.of_str(body) }
+        reply.headers.push(aws.Header { name: "x-amz-executed-version", value: version.clone() })
+        if failure { reply.headers.push(aws.Header { name: "x-amz-function-error", value: "Unhandled" }) }
+        provide { std.sys.Env.Fixed(move env), std.sys.Random.Fixed, std.sys.Stdio.Capture,
+            aws.mock.Backend([aws.mock.text(204, ""), .Ok(move reply)]) } {
+            let result = try sample.disposable()
+            assert result.is_ok() == (body == payload && version == "1" && !failure)
+            let receipt = std.sys.Stdio.Capture.stdout_text()?
+            if result.is_ok() { assert receipt == payload } else { assert receipt.is_empty() }
+            let sent = aws.mock.Recorder.requests()
+            assert sent.len() == 2 && sent[1].body == std.bytes.of_str(payload) && !sent[1].retryable
+            assert aws.header_value(sent[1].headers.view_of(), "x-amz-invocation-type") == .Some("RequestResponse")
+            assert aws.header_value(sent[1].query.view_of(), "Qualifier") == .Some("probe")
+        }
+    }
+}

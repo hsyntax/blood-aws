@@ -27,9 +27,23 @@
       "protocol": "ec2Query",
       "sha256": "68d869d70e95071cc210d299231ce3d8bae8584407a111513220e4b6aeca6c0a",
       "operations": [
+        "AuthorizeSecurityGroupIngress",
         "DescribeInstances",
+        "DescribeSecurityGroups",
+        "RevokeSecurityGroupIngress",
         "RunInstances",
-        "TerminateInstances"
+        "TerminateInstances",
+        "UpdateSecurityGroupRuleDescriptionsIngress"
+      ]
+    },
+    {
+      "service": "kms",
+      "shape": "com.amazonaws.kms#TrentService",
+      "version": "2014-11-01",
+      "protocol": "awsJson1_1",
+      "sha256": "d3903b1a6918d1f78728a3aaa0d0469defb6035454ff9911311205bc82c998b9",
+      "operations": [
+        "GenerateMac"
       ]
     },
     {
@@ -39,8 +53,45 @@
       "protocol": "restJson1",
       "sha256": "75228807ee5eaa1396208280f79e2c433ac0398797b153bef7e560e2e41dc8a7",
       "operations": [
+        "GetAccountSettings",
+        "GetAlias",
+        "GetCapacityProvider",
+        "GetCodeSigningConfig",
+        "GetDurableExecution",
+        "GetDurableExecutionHistory",
+        "GetDurableExecutionJob",
+        "GetDurableExecutionState",
+        "GetEventSourceMapping",
+        "GetFunctionCodeSigningConfig",
+        "GetFunctionConcurrency",
+        "GetFunctionEventInvokeConfig",
+        "GetFunctionRecursionConfig",
+        "GetFunctionScalingConfig",
+        "GetFunctionUrlConfig",
+        "GetLayerVersion",
+        "GetLayerVersionByArn",
+        "GetLayerVersionPolicy",
+        "GetPolicy",
+        "GetProvisionedConcurrencyConfig",
+        "GetResourcePolicy",
+        "GetRuntimeManagementConfig",
         "Invoke",
-        "ListFunctions"
+        "ListAliases",
+        "ListCapacityProviders",
+        "ListCodeSigningConfigs",
+        "ListDurableExecutionJobs",
+        "ListDurableExecutionsByFunction",
+        "ListEventSourceMappings",
+        "ListFunctionEventInvokeConfigs",
+        "ListFunctionUrlConfigs",
+        "ListFunctionVersionsByCapacityProvider",
+        "ListFunctions",
+        "ListFunctionsByCodeSigningConfig",
+        "ListLayerVersions",
+        "ListLayers",
+        "ListProvisionedConcurrencyConfigs",
+        "ListTags",
+        "ListVersionsByFunction"
       ]
     },
     {
@@ -65,6 +116,28 @@
         "PutObject",
         "UploadPart",
         "UploadPartCopy"
+      ]
+    },
+    {
+      "service": "secretsmanager",
+      "shape": "com.amazonaws.secretsmanager#secretsmanager",
+      "version": "2017-10-17",
+      "protocol": "awsJson1_1",
+      "sha256": "a762c0e0f4190250cc1e6d8df1a731fa9d26b172f252f7da387a6eef1c94e26d",
+      "operations": [
+        "CreateSecret",
+        "DeleteSecret",
+        "GetSecretValue"
+      ]
+    },
+    {
+      "service": "ses",
+      "shape": "com.amazonaws.ses#SimpleEmailService",
+      "version": "2010-12-01",
+      "protocol": "awsQuery",
+      "sha256": "eb061a201fd24d227bc701e9a188146c1ccf39faae04fef37df2110bfbd152d3",
+      "operations": [
+        "SendEmail"
       ]
     },
     {

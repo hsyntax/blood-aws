@@ -3,19 +3,35 @@ namespace ec2
 
 /// Typed operations over a single transport. Each method performs one logical request.
 pub shareable service Client {
+    fn authorize_security_group_ingress(input: AuthorizeSecurityGroupIngressInput) -> AuthorizeSecurityGroupIngressOutput fails { aws.Error }
     fn describe_instances(input: DescribeInstancesInput) -> DescribeInstancesOutput fails { aws.Error }
+    fn describe_security_groups(input: DescribeSecurityGroupsInput) -> DescribeSecurityGroupsOutput fails { aws.Error }
+    fn revoke_security_group_ingress(input: RevokeSecurityGroupIngressInput) -> RevokeSecurityGroupIngressOutput fails { aws.Error }
     fn run_instances(input: RunInstancesInput) -> RunInstancesOutput fails { aws.Error }
     fn terminate_instances(input: TerminateInstancesInput) -> TerminateInstancesOutput fails { aws.Error }
+    fn update_security_group_rule_descriptions_ingress(input: UpdateSecurityGroupRuleDescriptionsIngressInput) -> UpdateSecurityGroupRuleDescriptionsIngressOutput fails { aws.Error }
 }
 
 pub layer Live(): Client needs { aws.Transport } {
+    fn authorize_security_group_ingress(input: AuthorizeSecurityGroupIngressInput) -> AuthorizeSecurityGroupIngressOutput fails { aws.Error } {
+        op_authorize_security_group_ingress(input)?
+    }
     fn describe_instances(input: DescribeInstancesInput) -> DescribeInstancesOutput fails { aws.Error } {
         op_describe_instances(input)?
+    }
+    fn describe_security_groups(input: DescribeSecurityGroupsInput) -> DescribeSecurityGroupsOutput fails { aws.Error } {
+        op_describe_security_groups(input)?
+    }
+    fn revoke_security_group_ingress(input: RevokeSecurityGroupIngressInput) -> RevokeSecurityGroupIngressOutput fails { aws.Error } {
+        op_revoke_security_group_ingress(input)?
     }
     fn run_instances(input: RunInstancesInput) -> RunInstancesOutput fails { aws.Error } {
         op_run_instances(input)?
     }
     fn terminate_instances(input: TerminateInstancesInput) -> TerminateInstancesOutput fails { aws.Error } {
         op_terminate_instances(input)?
+    }
+    fn update_security_group_rule_descriptions_ingress(input: UpdateSecurityGroupRuleDescriptionsIngressInput) -> UpdateSecurityGroupRuleDescriptionsIngressOutput fails { aws.Error } {
+        op_update_security_group_rule_descriptions_ingress(input)?
     }
 }

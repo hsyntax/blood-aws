@@ -1,0 +1,21 @@
+namespace aws
+
+priv fn validate_lambda_options(custom: str, fips: bool, dual: bool) fails { Error } {
+    if custom.is_empty() { return }
+    if fips { fail Error.Config { detail: "Invalid Configuration: FIPS and custom endpoint are not supported" } }
+    if dual { fail Error.Config { detail: "Invalid Configuration: Dualstack and custom endpoint are not supported" } }
+}
+
+priv fn lambda_regional_origin(name: str, fips: bool, dual: bool) -> str fails { Error } {
+    let (standard, dual_stack) = regional_suffixes(name)?
+    let label = if fips { "lambda-fips" } else { "lambda" }
+    let suffix = if dual { dual_stack } else { standard }
+    "https://$label.$name.$suffix"
+}
+
+priv fn lambda_endpoint(name: str, custom: str, fips: bool, dual: bool) -> Endpoint fails { Error } {
+    validate_lambda_options(custom, fips, dual)?
+    if !custom.is_empty() { return parse_endpoint(custom)? }
+    if name.is_empty() { fail Error.Config { detail: "Invalid Configuration: Missing Region" } }
+    parse_endpoint(lambda_regional_origin(name, fips, dual)?)?
+}

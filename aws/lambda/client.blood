@@ -1,5 +1,13 @@
 namespace lambda
 
+// FunctionName and NamespacedFunctionName have a larger wire limit for
+// ARNs. The name preceding an optional qualifier is limited to 64 bytes.
+priv fn check_bare_function_name(value: str) fails { aws.Error } {
+    if value.len() > 64 && (value.find(":") ?? value.len()) > 64 {
+        fail aws.Error.Config { detail: "invalid Lambda function name" }
+    }
+}
+
 priv fn field(doc: std.json.Value, name: str) -> Option<str> fails { aws.Error } {
     let .Some(value) = doc.get_view(name) else { return .None }
     if value is .Null { return .None }
@@ -11,11 +19,14 @@ priv fn service_error(resp: aws.Response) -> aws.Error {
     let code = aws.header_value(resp.headers.view_of(), "x-amzn-errortype") ?? ""
     let message = "Lambda request failed"
     if (try std.json.Value.parse_bytes(resp.body.view_of())) is .Ok(doc) {
-        if code.is_empty() { code = (field(doc, "__type") ?? .None) ?? "" }
+        for key in ["__type", "code", "Code"] {
+            if !code.is_empty() { break }
+            code = (field(doc, key) ?? .None) ?? ""
+        }
         message = (field(doc, "message") ?? .None) ?? (field(doc, "Message") ?? .None) ?? "Lambda request failed"
     }
-    if (try code.find("#")) is .Ok(i) { code = code[(i + 1)..code.len()].clone() }
     if (try code.find(":")) is .Ok(i) { code = code[0..i].clone() }
+    if (try code.find("#")) is .Ok(i) { code = code[(i + 1)..code.len()].clone() }
     if code.is_empty() { code = "Unknown" }
     aws.Error.Service { status: resp.status, code, message }
 }

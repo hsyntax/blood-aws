@@ -1,0 +1,285 @@
+namespace codegen
+
+priv fn get_example() -> Operation {
+    Operation { id: "sample#Fetch", name: "Fetch", service: "sample", version: "1", protocol: "restJson1",
+        method: "GET", status: 200, uri: "/v1/items/{Id}", input: "In", output: "Out" }
+}
+
+priv fn get_graph(source: str) -> ShapeGraph fails { Invalid } {
+    let shapes = std.json.Value.parse(source) ?? fail Invalid { detail: "invalid GET test model" }
+    build_shape_graph(shapes, ["In", "Out"])?
+}
+
+test "REST JSON GET emits constrained labels and rejects unsupported methods, status, paths and bindings" {
+    let source = r##"{
+        "In":{"type":"structure","members":{
+            "Id":{"target":"Key","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}}
+        }},
+        "Key":{"type":"string","traits":{"smithy.api#length":{"min":2,"max":81},"smithy.api#pattern":"^[a-z]+$"}},
+        "Out":{"type":"structure","members":{"Value":{"target":"Key"}}}
+    }"##
+    let graph = get_graph(source)?
+    let op = get_example()
+    let code = emit_rest_json_get(graph, op)?
+    assert code.contains(r#"path: "/v1/items/$label""#)
+    assert code.contains("label.len() < 2 || label.len() > 81")
+    assert code.contains(r#"regex.Matcher.compile(r"^[a-z]+$""#)
+    assert code.contains("priv const FETCH_LABEL_PATTERN: Option<regex.Matcher>")
+    assert code.contains("let .Some(rule_label) = FETCH_LABEL_PATTERN else { fail aws.Error.Config")
+    assert code.contains("decode_fetch_output(doc)?")
+    assert code.contains("retryable: input.replay_policy().allows_retry()")
+    for changed in [
+        source.replace("httpLabel", "httpQuery"),
+        source.replace("smithy.api#required", "smithy.api#httpHeader"),
+        source.replace("^[a-z]+$", r#"^a\"b$"#),
+        source.replace("^[a-z]+$", "unanchored"),
+        source.replace(r#""Value":{"target":"Key"}"#, r##""Value":{"target":"Key","traits":{"smithy.api#httpHeader":"X-Value"}}"##),
+    ] {
+        let bad = get_graph(changed)?
+        assert (try emit_rest_json_get(bad, op)) is .Err(Invalid { .. })
+    }
+    for uri in ["/bad", "/{Id+}", "/{Id}/{Id}", "/{Id}/..", "/{Id}?flag", "//{Id}", "/{Id}/$"] {
+        op.uri = uri.clone()
+        assert (try emit_rest_json_get(graph, op)) is .Err(Invalid { .. })
+    }
+    op.uri = "/{Id}"
+    op.method = "POST"
+    assert (try emit_rest_json_get(graph, op)) is .Err(Invalid { .. })
+    op.method = "GET"
+    op.status = 204
+    assert (try emit_rest_json_get(graph, op)) is .Err(Invalid { .. })
+}
+
+test "durable job refinements require the reviewed label and qualifier bindings" {
+    let source = r##"{
+        "In":{"type":"structure","members":{
+            "FunctionName":{"target":"com.amazonaws.lambda#NamespacedFunctionName","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}},
+            "Qualifier":{"target":"com.amazonaws.lambda#NumericLatestPublishedOrAliasQualifier","traits":{"smithy.api#httpQuery":"Qualifier"}}
+        }},
+        "com.amazonaws.lambda#NamespacedFunctionName":{"type":"string"},
+        "com.amazonaws.lambda#NumericLatestPublishedOrAliasQualifier":{"type":"string"},
+        "Out":{"type":"structure"}
+    }"##
+    let op = get_example()
+    op.uri = "/functions/{FunctionName}/jobs"
+    op.id = "com.amazonaws.lambda#ListDurableExecutionJobs"
+    let graph = get_graph(source)?
+    assert emit_rest_json_get(graph, op)?.contains("check_job_function(input.function_name, input.qualifier)?")
+    for bad in [source.replace("NamespacedFunctionName", "Other"), source.replace("OrAliasQualifier", "Other"),
+        source.replace(r##""smithy.api#httpQuery":"Qualifier""##, r##""smithy.api#httpQuery":"Alias""##)] {
+        assert (try emit_rest_json_get(get_graph(bad)?, op)) is .Err(Invalid { .. })
+    }
+    op.id = "com.amazonaws.lambda#GetDurableExecutionJob"
+    assert (try emit_rest_json_get(graph, op)) is .Err(Invalid { .. })
+    op.id = "com.amazonaws.lambda#ListDurableExecutionsByFunction"
+    assert !emit_rest_json_get(graph, op)?.contains("check_job_function")
+}
+
+test "REST JSON GET binds repeated enum queries, page bounds and inherited optional tokens" {
+    let source = r##"{
+        "In":{"type":"structure","members":{
+            "Flags":{"target":"Flags","traits":{"smithy.api#httpQuery":"Flag"}},
+            "Count":{"target":"Limit","traits":{"smithy.api#httpQuery":"Count"}},
+            "After":{"target":"smithy.api#String","traits":{"smithy.api#httpQuery":"Token"}}
+        }},
+        "Flags":{"type":"list","member":{"target":"s#Status"},"traits":{"smithy.api#length":{"min":1,"max":4}}},
+        "s#Status":{"type":"enum","members":{"Ready":{"target":"smithy.api#Unit"}}},
+        "Limit":{"type":"integer","traits":{"smithy.api#range":{"min":1,"max":17}}},
+        "Out":{"type":"structure","members":{"More":{"target":"smithy.api#String"}}}
+    }"##
+    let graph = get_graph(source)?
+    let op = get_example()
+    op.uri = "/items"
+    op.pagination = std.json.Value.parse(r#"{"outputToken":"More"}"#)?
+    op.pagination_defaults = std.json.Value.parse(r#"{"inputToken":"After","outputToken":"Ignored"}"#)?
+    let code = emit_rest_json_get(graph, op)?
+    assert code.contains("v.len() < 1 || v.len() > 4")
+    assert code.contains("for item in v {")
+    assert code.contains(r#"name: "Flag", value: status_wire(item)"#)
+    assert code.contains("v < 1 || v > 17")
+    assert code.contains("result.more == input.after")
+    for changed in [
+        source.replace(r##""smithy.api#httpQuery":"Flag""##, r##""smithy.api#httpQuery":"Count""##),
+        source.replace(r##""smithy.api#httpQuery":"Flag""##, r##""smithy.api#httpQuery":"bad$wire""##),
+        source.replace(r##""smithy.api#httpQuery":"Flag""##, r##""smithy.api#httpQuery":"Flag","smithy.api#httpPayload":{}"##),
+        source.replace(r#""max":17"#, r#""max":0"#),
+        source.replace(r#""target":"s#Status""#, r##""target":"smithy.api#String""##),
+        source.replace(r#""More""#, r#""Wrong""#),
+    ] {
+        let bad = get_graph(changed)?
+        assert (try emit_rest_json_get(bad, op)) is .Err(Invalid { .. })
+    }
+}
+
+test "REST JSON GET places each path label once and validates a required layer version" {
+    let source = r##"{
+        "In":{"type":"structure","members":{
+            "LayerName":{"target":"smithy.api#String","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}},
+            "VersionNumber":{"target":"com.amazonaws.lambda#LayerVersionNumber","traits":{
+                "smithy.api#httpLabel":{},"smithy.api#required":{},"smithy.api#default":null}}
+        }},
+        "com.amazonaws.lambda#LayerVersionNumber":{"type":"long","traits":{"smithy.api#default":0}},
+        "Out":{"type":"structure"}
+    }"##
+    let graph = get_graph(source)?
+    let op = get_example()
+    op.uri = "/layers/{LayerName}/versions/{VersionNumber}"
+    let code = emit_rest_json_get(graph, op)?
+    assert code.contains(r#"path: "/layers/$label/versions/$label_version_number""#)
+    assert code.contains("label_version_number == 0 || label_version_number > 9223372036854775807")
+    for bad in [
+        source.replace("default\":null", "default\":0"),
+        source.replace("default\":0", "default\":1"),
+        source.replace("LayerVersionNumber", "DifferentLong"),
+        source.replace("smithy.api#required", "smithy.api#optional"),
+    ] {
+        assert (try emit_rest_json_get(get_graph(bad)?, op)) is .Err(Invalid { .. })
+    }
+    for bad in ["/{LayerName}", "/{LayerName}/{LayerName}", "/{LayerName}/{VersionNumber+}", "/{LayerName}/x{VersionNumber}"] {
+        op.uri = bad.clone()
+        assert (try emit_rest_json_get(graph, op)) is .Err(Invalid { .. })
+    }
+}
+
+test "REST JSON GET separates static query literals from required and optional constrained inputs" {
+    let graph = get_graph(r##"{
+        "In":{"type":"structure","members":{
+            "Arn":{"target":"Key","traits":{"smithy.api#required":{},"smithy.api#httpQuery":"Arn"}},
+            "Alias":{"target":"Key","traits":{"smithy.api#httpQuery":"Alias"}}
+        }},
+        "Key":{"type":"string","traits":{"smithy.api#length":{"min":1,"max":128},"smithy.api#pattern":"^[a-z]+$"}},
+        "Out":{"type":"structure"}
+    }"##)?
+    let op = get_example()
+    op.uri = "/layers?find=LayerVersion"
+    let code = emit_rest_json_get(graph, op)?
+    assert code.contains(r#"path: "/layers""#)
+    assert code.contains(r#"name: "find", value: "LayerVersion""#)
+    assert code.contains("let query_arn = input.arn") && code.contains("query_arn.len() > 128")
+    assert code.contains(r#"name: "Arn", value: query_arn.clone()"#)
+    assert code.contains("if input.alias is .Some(v)") && code.contains("v.len() > 128")
+    assert code.contains("FETCH_QUERY_ARN_PATTERN") && code.contains("FETCH_QUERY_ALIAS_PATTERN")
+    for bad in ["/layers?find", "/layers?find=", "/layers?find=value&find=other", "/layers?Arn=literal",
+        "/layers?find=a=b", r"/layers?foo=$arg", "/layers?find=a%20b", "/layers?find=a?b=c"] {
+        op.uri = bad.clone()
+        assert (try emit_rest_json_get(graph, op)) is .Err(Invalid { .. })
+    }
+    let empty = get_graph(r#"{"In":{"type":"structure"},"Out":{"type":"structure"}}"#)?
+    op.uri = "/account-settings"
+    assert emit_rest_json_get(empty, op)?.contains(r#"path: "/account-settings""#)
+}
+
+test "REST JSON GET translates only reviewed Lambda URL alias assertions" {
+    let name = "com.amazonaws.lambda#FunctionUrlFunctionName"
+    let qualifier = "com.amazonaws.lambda#FunctionUrlQualifier"
+    let pattern = r"^(arn:(aws[a-zA-Z-]*)?:lambda:)?((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:)?(\d{12}:)?(function:)?([a-zA-Z0-9-_]{1,64})(:((?!\d+$)[0-9a-zA-Z-_]+))?$"
+    let alias = r"^((?!^\d+$)^[0-9a-zA-Z-_]+$)$"
+    assert get_pattern(name, pattern)?.ends_with(r"(:([0-9]*[a-zA-Z_-][0-9a-zA-Z_-]*))?$")
+    assert get_pattern(qualifier, alias)? == r"^[0-9]*[a-zA-Z_-][0-9a-zA-Z_-]*$"
+    assert (try get_pattern(name, pattern.replace("64", "65"))) is .Err(Invalid { .. })
+    assert (try get_pattern(qualifier, "^[0-9]+$")) is .Err(Invalid { .. })
+    assert (try get_pattern("other#Name", alias)) is .Err(Invalid { .. })
+}
+
+test "GET query defaults omit modeled values and preserve explicit false on nullable filters" {
+    let source = r##"{
+        "In":{"type":"structure","members":{
+            "IncludeData":{"target":"Flag","traits":{"smithy.api#httpQuery":"Include","smithy.api#default":true}},
+            "DryRun":{"target":"Switch","traits":{"smithy.api#httpQuery":"DryRun","smithy.api#default":null}},
+            "MaxItems":{"target":"Limit","traits":{"smithy.api#httpQuery":"MaxItems","smithy.api#default":100}}
+        }},
+        "Flag":{"type":"boolean"},
+        "Switch":{"type":"boolean","traits":{"smithy.api#default":false}},
+        "Limit":{"type":"integer","traits":{"smithy.api#default":100,"smithy.api#range":{"min":1,"max":1000}}},
+        "Out":{"type":"structure"}
+    }"##
+    let op = get_example()
+    op.uri = "/jobs"
+    let code = emit_rest_json_get(get_graph(source)?, op)?
+    assert code.contains("if input.include_data != true")
+    assert code.contains("if input.dry_run is .Some(v)")
+    assert code.contains(r#"name: "DryRun", value: if v { "true" } else { "false" }"#)
+    assert code.contains("if input.max_items != 100")
+    assert code.contains("v < 1 || v > 1000")
+    for bad in [
+        source.replace("default\":null", "default\":true"),
+        source.replace("default\":true", "default\":1"),
+        source.replace("default\":100", "default\":0"),
+        source.replace("default\":100", "default\":1001"),
+        source.replace("default\":100,", "default\":99,"),
+        source.replace("default\":true", "default\":true,\"smithy.api#required\":{}"),
+    ] {
+        assert (try emit_rest_json_get(get_graph(bad)?, op)) is .Err(Invalid { .. })
+    }
+}
+
+test "GET timestamp filters and unique enum lists preserve query wire constraints" {
+    let source = r##"{
+        "In":{"type":"structure","members":{
+            "Start":{"target":"Time","traits":{"smithy.api#httpQuery":"Start"}},
+            "Jobs":{"target":"Jobs","traits":{"smithy.api#httpQuery":"Job"}}
+        }},
+        "Time":{"type":"timestamp"},
+        "Jobs":{"type":"list","member":{"target":"s#Status"},"traits":{
+            "smithy.api#uniqueItems":{},"smithy.api#length":{"min":1,"max":6}}},
+        "s#Status":{"type":"enum","members":{"Ready":{"target":"smithy.api#Unit"}}},
+        "Out":{"type":"structure"}
+    }"##
+    let op = get_example()
+    op.uri = "/jobs"
+    let code = emit_rest_json_get(get_graph(source)?, op)?
+    assert code.contains("v.ns % 1_000_000 != 0")
+    assert code.contains(r#"name: "Start", value: std.time.format_rfc3339(v)"#)
+    assert code.contains("let text = status_wire(item)")
+    assert code.contains("if !seen.insert(text.clone())")
+    assert code.contains(r#"name: "Job", value: text"#)
+    for bad in [
+        source.replace("uniqueItems\":{}", "uniqueItems\":false"),
+        source.replace("httpQuery\":\"Start\"", "httpQuery\":\"Start\",\"smithy.api#timestampFormat\":\"epoch-seconds\""),
+        source.replace(r#""timestamp""#, r##""timestamp","traits":{"smithy.api#timestampFormat":"http-date"}"##),
+    ] {
+        assert (try emit_rest_json_get(get_graph(bad)?, op)) is .Err(Invalid { .. })
+    }
+}
+
+test "GET treats slashes in reviewed Lambda ARN labels as data and pins regex translations" {
+    let source = r##"{
+        "In":{"type":"structure","members":{
+            "Id":{"target":"com.amazonaws.lambda#PolicyResourceArn","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}}
+        }},
+        "com.amazonaws.lambda#PolicyResourceArn":{"type":"string","traits":{"smithy.api#pattern":"^arn:[a-z/]+$"}},
+        "Out":{"type":"structure"}
+    }"##
+    let op = get_example()
+    op.uri = "/v1/items/{Id}/history"
+    let code = emit_rest_json_get(get_graph(source)?, op)?
+    assert code.contains(r#"path_segments: ["v1", "items", label.clone(), "history"]"#)
+    assert code.contains(r#"part.is_empty() || part == "." || part == "..""#)
+    assert code.contains("if !rule_label.matches(label)")
+    let other = emit_rest_json_get(get_graph(source.replace("PolicyResourceArn", "OtherArn"))?, op)?
+    assert other.contains(r#"label.contains("/")"#)
+    assert !other.contains("path_segments")
+    let alias = "com.amazonaws.lambda#Alias"
+    let durable = "com.amazonaws.lambda#DurableExecutionArn"
+    let pattern = r"^arn:([a-zA-Z0-9-]+):lambda:([a-zA-Z0-9-]+):(\d{12}):function:([a-zA-Z0-9_-]+):(\$LATEST(?:\.PUBLISHED)?|[0-9]+)/durable-execution/([a-zA-Z0-9_-]+)/([a-zA-Z0-9_-]+)$"
+    assert get_pattern(alias, r"^(?!^[0-9]+$)([a-zA-Z0-9-_]+)$")? == r"^[0-9]*[a-zA-Z_-][0-9a-zA-Z_-]*$"
+    assert get_pattern(durable, pattern)? == pattern.replace("(?:", "(")
+    assert (try get_pattern(durable, pattern.replace("12", "11"))) is .Err(Invalid { .. })
+    assert (try get_pattern(alias, "^[0-9]+$")) is .Err(Invalid { .. })
+    assert (try emit_rest_json_get(get_graph(source.replace("PolicyResourceArn", "DurableExecutionArn"))?, op)) is .Err(Invalid { .. })
+}
+
+test "Lambda UUID path refinement requires the reviewed wire width" {
+    let source = r##"{
+        "In":{"type":"structure","members":{
+            "Id":{"target":"com.amazonaws.lambda#UUIDString","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}}
+        }},
+        "com.amazonaws.lambda#UUIDString":{"type":"string","traits":{"smithy.api#length":{"min":36,"max":36}}},
+        "Out":{"type":"structure"}
+    }"##
+    assert emit_rest_json_get(get_graph(source)?, get_example())?.contains("[0-9a-fA-F]{8}-")
+    for changed in [source.replace("36", "35"), source.replace(r#""min":36,"#, ""),
+        source.replace("smithy.api#length", "smithy.api#pattern")] {
+        assert (try emit_rest_json_get(get_graph(changed)?, get_example())) is .Err(Invalid { .. })
+    }
+}

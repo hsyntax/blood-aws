@@ -41,10 +41,39 @@ impl verify.Model<CursorState, str> for CursorModel {
 priv fn page_reply(api: str, token: str) -> Result<aws.Response, aws.Error> {
     let more = !token.is_empty()
     let body = match api {
-        "lambda" => {
+        "GetDurableExecutionHistory" | "GetDurableExecutionState" |
+        "ListCapacityProviders" | "ListDurableExecutionJobs" | "ListDurableExecutionsByFunction" |
+        "ListEventSourceMappings" | "ListVersionsByFunction" |
+        "layers" | "versions" | "urls" | "lambda" |
+        "ListCodeSigningConfigs" | "ListFunctionVersionsByCapacityProvider" |
+        "ListFunctionsByCodeSigningConfig" | "ListProvisionedConcurrencyConfigs" |
+        "ListFunctionEventInvokeConfigs" | "ListAliases" => {
+            let items = match api {
+                "GetDurableExecutionHistory" => "Events",
+                "GetDurableExecutionState" => "Operations",
+                "ListCapacityProviders" => "CapacityProviders",
+                "ListDurableExecutionJobs" => "Jobs",
+                "ListDurableExecutionsByFunction" => "DurableExecutions",
+                "ListEventSourceMappings" => "EventSourceMappings",
+                "ListVersionsByFunction" => "Versions",
+                "layers" => "Layers",
+                "versions" => "LayerVersions",
+                "ListCodeSigningConfigs" => "CodeSigningConfigs",
+                "ListFunctionVersionsByCapacityProvider" => "FunctionVersions",
+                "ListFunctionsByCodeSigningConfig" => "FunctionArns",
+                "ListProvisionedConcurrencyConfigs" => "ProvisionedConcurrencyConfigs",
+                "ListFunctionEventInvokeConfigs" => "FunctionEventInvokeConfigs",
+                "ListAliases" => "Aliases",
+                "urls" => "FunctionUrlConfigs",
+                _ => "Functions",
+            }
             let field = if more { ",\"NextMarker\":\"$token\"" } else { "" }
-            "{\"Functions\":[]$field}"
+            let extra = if api == "ListFunctionVersionsByCapacityProvider" {
+                r#","CapacityProviderArn":"arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers""#
+            } else { "" }
+            "{\"$items\":[]$extra$field}"
         },
+        "groups" => "<DescribeSecurityGroupsResponse><securityGroupInfo/><nextToken>$token</nextToken></DescribeSecurityGroupsResponse>",
         "ec2" => "<DescribeInstancesResponse><nextToken>$token</nextToken></DescribeInstancesResponse>",
         _ => {
             let field = if more { "<NextContinuationToken>$token</NextContinuationToken>" } else { "" }
@@ -57,12 +86,208 @@ priv fn page_reply(api: str, token: str) -> Result<aws.Response, aws.Error> {
 priv fn fetch_cursor(api: str, token: Option<str>) -> Option<str>
     needs { lambda.Client, ec2.Client, s3.Client } fails { aws.Error } {
     match api {
+        "GetDurableExecutionHistory" => {
+            let input = lambda.GetDurableExecutionHistoryInput {
+                durable_execution_arn: "arn:aws:lambda:us-east-2:123456789012:function:sample:7/durable-execution/checkout/run-42",
+                include_execution_data: .Some(false), reverse_order: .Some(true),
+                marker: token.clone(), max_items: 5,
+            }
+            let page = lambda.Client.get_durable_execution_history(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.marker = page.next_marker.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost GetDurableExecutionHistory filters" } }
+            next.marker
+        },
+        "GetDurableExecutionState" => {
+            let input = lambda.GetDurableExecutionStateInput {
+                durable_execution_arn: "arn:aws:lambda:us-east-2:123456789012:function:sample:7/durable-execution/checkout/run-42",
+                checkpoint_token: "YSsvPQ==",
+                marker: token.clone(), max_items: 5,
+            }
+            let page = lambda.Client.get_durable_execution_state(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.marker = page.next_marker.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost GetDurableExecutionState filters" } }
+            next.marker
+        },
+        "ListCapacityProviders" => {
+            let input = lambda.ListCapacityProvidersInput {
+                state: .Some(.Active),
+                marker: token.clone(), max_items: .Some(5),
+            }
+            let page = lambda.Client.list_capacity_providers(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.marker = page.next_marker.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost ListCapacityProviders filters" } }
+            next.marker
+        },
+        "ListDurableExecutionJobs" => {
+            let input = lambda.ListDurableExecutionJobsInput {
+                function_name: "sample", qualifier: .Some("7"), dry_run: .Some(false),
+                job_statuses: .Some([.COMPLETED, .FAILED]), job_type: .Some(.STOP_DURABLE_EXECUTIONS_BY_FUNCTION),
+                marker: token.clone(), max_items: 5,
+            }
+            let page = lambda.Client.list_durable_execution_jobs(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.marker = page.next_marker.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost durable job filters" } }
+            next.marker
+        },
+        "ListDurableExecutionsByFunction" => {
+            let input = lambda.ListDurableExecutionsByFunctionInput {
+                function_name: "team.sample", qualifier: .Some("7"), durable_execution_name: .Some("checkout"),
+                statuses: .Some([.RUNNING, .SUCCEEDED]), reverse_order: .Some(false),
+                started_after: .Some(std.time.Timestamp { ns: 1700000000123000000 }),
+                marker: token.clone(), max_items: 5,
+            }
+            let page = lambda.Client.list_durable_executions_by_function(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.marker = page.next_marker.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost ListDurableExecutionsByFunction filters" } }
+            next.marker
+        },
+        "ListEventSourceMappings" => {
+            let input = lambda.ListEventSourceMappingsInput {
+                function_name: .Some("team.sample"),
+                event_source_arn: .Some("arn:aws:kinesis:us-east-2:123456789012:stream/events"),
+                marker: token.clone(), max_items: .Some(5),
+            }
+            let page = lambda.Client.list_event_source_mappings(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.marker = page.next_marker.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost ListEventSourceMappings filters" } }
+            next.marker
+        },
+        "ListVersionsByFunction" => {
+            let input = lambda.ListVersionsByFunctionInput {
+                function_name: "team.sample",
+                marker: token.clone(), max_items: .Some(5),
+            }
+            let page = lambda.Client.list_versions_by_function(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.marker = page.next_marker.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost ListVersionsByFunction filters" } }
+            next.marker
+        },
+        "ListCodeSigningConfigs" => {
+            let input = lambda.ListCodeSigningConfigsInput {
+                marker: token.clone(), max_items: .Some(5),
+            }
+            let page = lambda.Client.list_code_signing_configs(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.marker = page.next_marker.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost ListCodeSigningConfigs filters" } }
+            next.marker
+        },
+        "ListFunctionVersionsByCapacityProvider" => {
+            let input = lambda.ListFunctionVersionsByCapacityProviderInput {
+                capacity_provider_name: "arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers", marker: token.clone(), max_items: .Some(5),
+            }
+            let page = lambda.Client.list_function_versions_by_capacity_provider(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.marker = page.next_marker.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost ListFunctionVersionsByCapacityProvider filters" } }
+            next.marker
+        },
+        "ListFunctionsByCodeSigningConfig" => {
+            let input = lambda.ListFunctionsByCodeSigningConfigInput {
+                code_signing_config_arn: "arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0", marker: token.clone(), max_items: .Some(5),
+            }
+            let page = lambda.Client.list_functions_by_code_signing_config(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.marker = page.next_marker.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost ListFunctionsByCodeSigningConfig filters" } }
+            next.marker
+        },
+        "ListProvisionedConcurrencyConfigs" => {
+            let input = lambda.ListProvisionedConcurrencyConfigsInput {
+                function_name: "sample", marker: token.clone(), max_items: .Some(5),
+            }
+            let page = lambda.Client.list_provisioned_concurrency_configs(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.marker = page.next_marker.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost ListProvisionedConcurrencyConfigs filters" } }
+            next.marker
+        },
+        "ListFunctionEventInvokeConfigs" => {
+            let input = lambda.ListFunctionEventInvokeConfigsInput {
+                function_name: "sample", marker: token.clone(), max_items: .Some(5),
+            }
+            let page = lambda.Client.list_function_event_invoke_configs(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.marker = page.next_marker.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost ListFunctionEventInvokeConfigs filters" } }
+            next.marker
+        },
+        "ListAliases" => {
+            let input = lambda.ListAliasesInput {
+                function_name: "sample", function_version: .Some("8"), marker: token.clone(), max_items: .Some(5),
+            }
+            let page = lambda.Client.list_aliases(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.marker = page.next_marker.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost ListAliases filters" } }
+            next.marker
+        },
+        "versions" => {
+            let input = lambda.ListLayerVersionsInput { layer_name: "tools", marker: token.clone(),
+                max_items: .Some(5), compatible_architecture: .Some(.Arm64), compatible_runtime: .Some(.Python312) }
+            let page = lambda.Client.list_layer_versions(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            if next.layer_name != input.layer_name || next.max_items != input.max_items ||
+                next.compatible_architecture != input.compatible_architecture || next.compatible_runtime != input.compatible_runtime {
+                fail aws.Error.Config { detail: "lost Lambda layer version filters" }
+            }
+            next.marker
+        },
+        "urls" => {
+            let input = lambda.ListFunctionUrlConfigsInput { function_name: "handler", marker: token.clone(), max_items: .Some(5) }
+            let page = lambda.Client.list_function_url_configs(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            if next.function_name != input.function_name || next.max_items != input.max_items {
+                fail aws.Error.Config { detail: "lost Lambda function or page size" }
+            }
+            next.marker
+        },
+        "layers" => {
+            let input = lambda.ListLayersInput {
+                marker: token.clone(), max_items: .Some(5), states: .Some([.Active, .Pending]),
+                compatible_architecture: .Some(.Arm64), compatible_runtime: .Some(.Python312),
+            }
+            let page = lambda.Client.list_layers(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            if next.max_items != input.max_items || next.states != input.states ||
+                next.compatible_architecture != input.compatible_architecture || next.compatible_runtime != input.compatible_runtime {
+                fail aws.Error.Config { detail: "lost Lambda layer filters" }
+            }
+            next.marker
+        },
         "lambda" => {
             let input = lambda.ListFunctionsInput { marker: token.clone(), max_items: .Some(5) }
             let page = lambda.Client.list_functions(input)?
             let .Some(next) = input.next_page(page)? else { return .None }
             if next.max_items != input.max_items { fail aws.Error.Config { detail: "lost Lambda page size" } }
             next.marker
+        },
+        "groups" => {
+            let input = ec2.DescribeSecurityGroupsInput { group_ids: ["sg-123"], next_token: token.clone() }
+            let page = ec2.Client.describe_security_groups(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            if next.group_ids != input.group_ids { fail aws.Error.Config { detail: "lost security group IDs" } }
+            next.next_token
         },
         "ec2" => {
             let input = ec2.DescribeInstancesInput {
@@ -98,6 +323,12 @@ test "next_page validates caller-supplied string cursors without a transport" {
     lambda_page.next_marker = .Some("")
     assert functions.next_page(lambda_page)?.is_none()
 
+    let layers = lambda.ListLayersInput { marker: .Some("current") }
+    let layer_page = lambda.ListLayersOutput { next_marker: .Some("current") }
+    assert (try layers.next_page(layer_page)) is .Err(aws.Error.InvalidResponse { .. })
+    layer_page.next_marker = .Some("")
+    assert layers.next_page(layer_page)?.is_none()
+
     let describe = ec2.DescribeInstancesInput { next_token: .Some("current") }
     let ec2_page = ec2.DescribeInstancesOutput { instances: [], next_token: .Some("current") }
     assert (try describe.next_page(ec2_page)) is .Err(aws.Error.InvalidResponse { .. })
@@ -123,7 +354,13 @@ test "model: S3, Lambda and EC2 preserve opaque cursors and reject immediate rep
         if s.outcome.is_empty() { continue }
         let n = s.tokens.len()
         if n == 2 { outcomes.push(s.outcome.clone()) }
-        for api in ["s3", "ec2", "lambda"] {
+        for api in ["s3", "ec2", "groups", "lambda", "layers", "versions", "urls",
+            "GetDurableExecutionHistory", "GetDurableExecutionState",
+            "ListCapacityProviders", "ListDurableExecutionJobs", "ListDurableExecutionsByFunction",
+            "ListEventSourceMappings", "ListVersionsByFunction",
+            "ListCodeSigningConfigs", "ListFunctionVersionsByCapacityProvider",
+            "ListFunctionsByCodeSigningConfig", "ListProvisionedConcurrencyConfigs",
+            "ListFunctionEventInvokeConfigs", "ListAliases"] {
             let replies: Vec<Result<aws.Response, aws.Error>> = []
             for token in s.tokens { replies.push(page_reply(api, token)) }
             match s.outcome {
@@ -148,7 +385,7 @@ test "model: S3, Lambda and EC2 preserve opaque cursors and reject immediate rep
                 for j in 0..n {
                     let req = sent[j + 1]
                     let token = s.tokens[j]
-                    if api == "ec2" {
+                    if api == "ec2" || api == "groups" {
                         let encoded = if token == "a+b" { "a%2Bb" } else { "c%2Fd" }
                         assert std.text.from_utf8(req.body)?.ends_with("&NextToken=$encoded")
                     } else {

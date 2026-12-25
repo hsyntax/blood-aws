@@ -82,7 +82,7 @@ class Harness(unittest.TestCase):
         return subprocess.CompletedProcess(cmd, 0, json.dumps(reply).encode())
 
     def test_reject_before_child(self):
-        for args in [ARGS[:-1], ARGS[:-1] + ["--create"], ARGS + ["--region", "us-east-1"],
+        for args in [ARGS + ["--namespace", "abcd*"], ARGS[:-1], ARGS[:-1] + ["--create"], ARGS + ["--region", "us-east-1"],
                      ARGS + ["--account-id", "abc"], ARGS + ["--bucket", "mine"]]:
             with self.assertRaises(SystemExit):
                 integration.main(args)
@@ -90,6 +90,16 @@ class Harness(unittest.TestCase):
             with patch.dict(os.environ, {key: ""}), self.assertRaises(SystemExit):
                 integration.main(ARGS)
         self.assertEqual(self.calls, [])
+
+    def test_role_namespace_preserves_unique_run_and_independent_tag(self):
+        namespace = "abcdef012345"
+        self.run = integration.Run(REGION, ACCOUNT, "curl", CREDS, namespace)
+        self.assertRegex(self.run.id, "^" + namespace + "[0-9a-f]{20}$")
+        with patch.object(integration.secrets, "token_hex", side_effect=[self.run.id[12:], "tag"]) as token:
+            self.assertEqual(integration.main(ARGS + ["--namespace", namespace]), 0)
+            self.assertEqual([c.args for c in token.call_args_list], [(10,), (16,)])
+        self.assertIn("delete-bucket", self.calls)
+        self.assertIn("delete-table", self.calls)
 
     def test_backend_selection_and_isolation(self):
         for args, backend in [(ARGS, "curl"), (ARGS + ["--experimental-native"], "experimental-native")]:

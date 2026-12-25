@@ -1,0 +1,165 @@
+namespace codegen
+
+@derive(std.Json)
+priv struct CoverageReport {
+    revision: str
+    summary: CoverageSummary = CoverageSummary {}
+    services: Vec<ServiceCoverage> = []
+}
+
+@derive(std.Json)
+priv struct ServiceCoverage {
+    service: str
+    id: str
+    protocol: str
+    summary: CoverageSummary = CoverageSummary {}
+    operations: Vec<OperationCoverage> = []
+}
+
+@derive(std.Json)
+priv struct CoverageSummary {
+    total: u64 = 0
+    selected: u64 = 0
+    unreviewed: u64 = 0
+    candidates: u64 = 0
+    blocked: u64 = 0
+    blockers: Vec<BlockerCount> = []
+}
+
+@derive(std.Json)
+priv struct BlockerCount {
+    code: str
+    count: u64
+}
+
+@derive(std.Json)
+priv struct OperationCoverage {
+    id: str
+    method: str
+    selected: bool
+    replay: str
+    status: str
+    blockers: Vec<Blocker>
+}
+
+@derive(std.Json)
+priv struct Blocker {
+    code: str
+    detail: str
+}
+
+// Keep first occurrence order from the sorted operations. Count affected
+// operations once per category, even if several traits need the same work.
+priv fn coverage_record(mut summary: CoverageSummary, row: OperationCoverage) {
+    summary.total += 1
+    if row.selected { summary.selected += 1 }
+    if row.replay == "Unreviewed" { summary.unreviewed += 1 }
+    if row.status == "candidate" { summary.candidates += 1 }
+    if row.status == "blocked" { summary.blocked += 1 }
+    let seen = Set.new<str>()
+    for issue in row.blockers {
+        if !seen.insert(issue.code.clone()) { continue }
+        let found = for i in 0..summary.blockers.len() {
+            if summary.blockers[i].code == issue.code {
+                summary.blockers[i].count += 1
+                break true
+            }
+        } else { false }
+        if !found { summary.blockers.push(BlockerCount { code: issue.code.clone(), count: 1 }) }
+    }
+}
+
+// Missing projections also need a decision about operation-specific behavior.
+// Already implemented projections have made those decisions explicitly.
+priv fn projection_requirements(shape: OperationShape, mut issues: Vec<Blocker>) {
+    for (key, code) in [
+        ("smithy.api#auth", "authentication"), ("smithy.api#optionalAuth", "authentication"),
+        ("aws.auth#unsignedPayload", "authentication"), ("smithy.api#endpoint", "endpoint_context"),
+        ("smithy.rules#operationContextParams", "endpoint_context"), ("smithy.rules#staticContextParams", "endpoint_context"),
+        ("aws.api#clientDiscoveredEndpoint", "endpoint_discovery"), ("aws.protocols#httpChecksum", "checksum"),
+        ("smithy.api#paginated", "pagination"), ("smithy.waiters#waitable", "waiter"),
+    ] {
+        if shape.traits.get_view(key).is_some() {
+            issues.push(Blocker { code: code.clone(), detail: "review $key for ${shape.id}" })
+        }
+    }
+}
+
+// Use the actual lowering passes, discarding their source. No allowlist or
+// replay decisions are fabricated to inspect an operation.
+priv fn probe_operation(shapes: std.json.Value, graph: ShapeGraph, shape: OperationShape, op: Operation,
+    mut issues: Vec<Blocker>) fails { Invalid } {
+    if uses_read_emitter(op) {
+        if op.method != "GET" {
+            issues.push(Blocker { code: "http_method", detail: "REST JSON ${op.method} needs a request binding" })
+            projection_requirements(shape, mut issues)
+            return
+        }
+        let node = field(shapes, op.id)?
+        if (try validate_read_binding(graph, op, node)) is .Err(Invalid { detail }) {
+            issues.push(Blocker { code: "read_traits", detail: detail.clone() })
+        }
+        if (try emit_rest_json_get(graph, op)) is .Err(Invalid { detail }) {
+            issues.push(Blocker { code: "get_bindings", detail: detail.clone() })
+        }
+        if (try emit_public_types(graph, [op.clone()])) is .Err(Invalid { detail }) {
+            issues.push(Blocker { code: "public_types", detail: detail.clone() })
+        }
+    } else if (try projection_body(shapes, op)) is .Err(Invalid { detail }) {
+        issues.push(Blocker { code: "projection", detail: detail.clone() })
+        projection_requirements(shape, mut issues)
+    }
+    if (try emit_errors(shapes, op)) is .Err(Invalid { detail }) {
+        issues.push(Blocker { code: "errors", detail: detail.clone() })
+    }
+    let node = field(shapes, op.id)?
+    if (try emit_cursor(op, node)) is .Err(Invalid { detail }) {
+        issues.push(Blocker { code: "cursor", detail: detail.clone() })
+    }
+}
+
+priv fn coverage_service(pin: Pin, model: ServiceModel, shapes: std.json.Value, defaults: std.json.Value,
+    registered: bool) -> ServiceCoverage fails { Invalid } {
+    let result = ServiceCoverage { service: pin.service.clone(), id: pin.shape.clone(), protocol: pin.protocol.clone() }
+    let common: Vec<Blocker> = []
+    if !registered {
+        common.push(Blocker { code: "service", detail: "unregistered service ${pin.service}" })
+    }
+    if (try check_service_binding(pin, defaults)) is .Err(Invalid { detail }) {
+        common.push(Blocker { code: "signing", detail: detail.clone() })
+    }
+    if pin.service == "lambda" && (try lambda_endpoint_sources(defaults)) is .Err(Invalid { detail }) {
+        common.push(Blocker { code: "endpoint", detail: detail.clone() })
+    }
+    let names = Set.new<str>()
+    let ambiguous = Set.new<str>()
+    for shape in model.operations {
+        let name = snake(shape.id.split("#")[1])
+        if !names.insert(name.clone()) { let _ = ambiguous.insert(name.clone()) }
+    }
+    for shape in model.operations {
+        let name = shape.id.split("#")[1]
+        let selected = model.selected.contains(name)
+        let replay = if (try replay_policy(shape.id)) is .Ok(rule) { replay_label(rule) } else { "Unreviewed" }
+        let issues = common.clone()
+        if ambiguous.contains(snake(name)) {
+            issues.push(Blocker { code: "name", detail: "ambiguous operation name $name" })
+        }
+        let method = if shape.traits.get_view("smithy.api#http") is .Some(http) { string_field(http, "method") ?? "" } else { "" }
+        match try bind_operation(shape, model.streams, pin, name, defaults) {
+            .Err(Invalid { detail }) => {
+                let code = if uses_event_stream(shape, model.streams) { "event_stream" } else { "binding" }
+                issues.push(Blocker { code, detail: detail.clone() })
+            },
+            .Ok(op) => {
+                method = op.method.clone()
+                probe_operation(shapes, model.graph, shape, op, mut issues)?
+            },
+        }
+        let status = if !issues.is_empty() { "blocked" } else if selected { "selected" } else { "candidate" }
+        let row = OperationCoverage { id: shape.id.clone(), method, selected, replay, status, blockers: move issues }
+        coverage_record(mut result.summary, row)
+        result.operations.push(move row)
+    }
+    result
+}

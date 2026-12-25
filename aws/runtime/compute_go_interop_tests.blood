@@ -7,6 +7,7 @@ priv struct ComputeHeader { name: str, value: str }
 
 @derive(std.Json)
 priv struct ComputeRequest {
+    host: str
     method: str
     target: str
     headers: Vec<ComputeHeader>
@@ -59,7 +60,8 @@ priv fn form_parts(body: Vec<u8>) -> Vec<str> fails { std.Malformed } {
 
 test "EC2 Query matches AWS Go SDK v2 filters, launch tokens, state changes and errors" {
     let fixtures = provide { std.sys.Host } { compute_fixtures("ec2")? }
-    let expected: Vec<str> = ["describe", "launch_with_token", "launch_without_token", "terminate", "terminate_error"]
+    let expected: Vec<str> = ["describe", "launch_with_token", "launch_without_token", "terminate", "terminate_error",
+        "groups", "authorize", "renew", "revoke"]
     assert fixtures.cases.len() == expected.len()
     let seen = Set.new<str>()
     for c in fixtures.cases {
@@ -77,6 +79,32 @@ test "EC2 Query matches AWS Go SDK v2 filters, launch tokens, state changes and 
                 let instance = page.instances[0]
                 assert instance.instance_id == want.get("id")? && instance.state == want.lookup("state")
                 assert instance.instance_type == want.lookup("type") && instance.subnet_id == want.lookup("subnet")
+                assert instance.public_ip_address == want.lookup("ip")
+                assert instance.tags == [ec2.Tag { key: want.get("key")?, value: want.get("value")? }]
+                assert instance.security_groups == [ec2.GroupIdentifier { group_id: want.get("group")? }]
+            } else if name == "groups" {
+                let page = ec2.Client.describe_security_groups(ec2.DescribeSecurityGroupsInput { group_ids: ["sg-123"] })?
+                assert page.security_groups.len() == 1
+                let group = page.security_groups[0]
+                assert group.group_id == want.get("group")? && group.ip_permissions.len() == 1
+                let permission = group.ip_permissions[0]
+                assert permission.ip_protocol == "tcp" && permission.from_port == .Some(22) && permission.to_port == .Some(22)
+                assert permission.ip_ranges[0].cidr_ip == want.get("cidr")? && permission.ip_ranges[0].description == want.lookup("description")
+                assert permission.ipv6_ranges[0].cidr_ipv6 == want.get("ipv6")?
+                assert permission.user_id_group_pairs[0].group_id == want.get("pair")?
+                assert permission.prefix_list_ids[0].prefix_list_id == want.get("prefix")?
+            } else if name == "authorize" {
+                let _ = ec2.Client.authorize_security_group_ingress(ec2.AuthorizeSecurityGroupIngressInput {
+                    group_id: "sg-123", ip_permissions: [ssh_rule()],
+                })?
+            } else if name == "renew" {
+                let _ = ec2.Client.update_security_group_rule_descriptions_ingress(ec2.UpdateSecurityGroupRuleDescriptionsIngressInput {
+                    group_id: "sg-123", ip_permissions: [ssh_rule()],
+                })?
+            } else if name == "revoke" {
+                let _ = ec2.Client.revoke_security_group_ingress(ec2.RevokeSecurityGroupIngressInput {
+                    group_id: "sg-123", ip_protocol: "tcp", from_port: 22, to_port: 22, cidr_ip: "192.0.2.1/32",
+                })?
             } else if name.starts_with("launch") {
                 let input = ec2.RunInstancesInput {
                     launch_template_id: "lt-abc", version: .Some(r"$Latest"), subnet_id: .Some("subnet-1"),
@@ -105,7 +133,7 @@ test "EC2 Query matches AWS Go SDK v2 filters, launch tokens, state changes and 
             let req = sent[0]
             assert req.service_name == "ec2" && req.method == c.request.method
             assert aws.request_target(req) == c.request.target
-            assert req.retryable == (name != "launch_without_token")
+            assert req.retryable == (name != "launch_without_token" && name != "authorize" && name != "renew" && name != "revoke")
             let headers = compute_headers(c.request.headers)
             assert aws.header_value(req.headers.view_of(), "content-type") == aws.header_value(headers.view_of(), "content-type")
             assert form_parts(req.body)? == form_parts(std.enc.hex_decode_vec(c.request.body_hex)?)?
@@ -113,9 +141,147 @@ test "EC2 Query matches AWS Go SDK v2 filters, launch tokens, state changes and 
     }
 }
 
+priv fn check_mapping_fixture(name: str, want: Map<str, str>) needs { lambda.Client, std.test.Asserts } fails { aws.Error, NotFound } {
+    if name == "GetEventSourceMapping" {
+        let out = lambda.Client.get_event_source_mapping(lambda.GetEventSourceMappingInput {
+            uuid: "00112233-4455-6677-8899-aabbccddeeff",
+        })?
+        assert out.uuid == want.lookup("uuid")
+        let .Some(source) = out.self_managed_event_source else { std.test.fail_msg("missing event source"); return }
+        let .Some(endpoints) = source.endpoints else { std.test.fail_msg("missing endpoints"); return }
+        assert endpoints.get(.KAFKA_BOOTSTRAP_SERVERS)? == [want.get("kafka")?]
+        assert endpoints.get(.Unknown("FUTURE"))? == [want.get("future")?]
+    } else {
+        let page = lambda.Client.list_event_source_mappings(lambda.ListEventSourceMappingsInput {
+            function_name: .Some("team.sample"), event_source_arn: .Some("arn:aws:kinesis:us-east-2:123456789012:stream/events"),
+            marker: .Some("a+/="), max_items: .Some(5),
+        })?
+        assert page.next_marker == want.lookup("next")
+        let .Some(rows) = page.event_source_mappings else { std.test.fail_msg("missing mappings"); return }
+        assert rows.len() == 1 && rows[0].event_source_arn == want.lookup("arn")
+        assert rows[0].maximum_retry_attempts == .Some(-1) && want.get("retries")? == "-1"
+        assert rows[0].maximum_record_age_in_seconds == .Some(-1) && want.get("age")? == "-1"
+    }
+}
+
+priv fn check_durable_fixture(name: str, want: Map<str, str>) needs { lambda.Client, std.test.Asserts } fails { aws.Error, NotFound } {
+    let function = "arn:aws:lambda:us-east-2:123456789012:function:sample"
+    let durable = "${function}:7/durable-execution/checkout/run-42"
+    match name {
+        "GetDurableExecutionJob" => {
+            let out = lambda.Client.get_durable_execution_job(lambda.GetDurableExecutionJobInput {
+                function_name: "sample", job_id: "job-42",
+            })?
+            assert out.job_id == want.get("id")? && "${out.start_timestamp.ns}" == want.get("ns")?
+            assert out.job_type == .STOP_DURABLE_EXECUTIONS_BY_FUNCTION && want.get("type")? == "StopDurableExecutionsByFunction"
+            let .Some(stop) = out.stop_durable_executions_by_function_details else { std.test.fail_msg("missing job details"); return }
+            assert stop.dry_run && want.get("dry")? == "true"
+            assert "${stop.approximate_executions_to_stop_count}" == want.get("count")?
+            assert stop.execution_statuses == .Some([.RUNNING, .PAUSED]) && want.get("second")? == "PAUSED"
+        },
+        "ListDurableExecutionJobs" => {
+            let page = lambda.Client.list_durable_execution_jobs(lambda.ListDurableExecutionJobsInput {
+                function_name: "sample", qualifier: .Some("7"), dry_run: .Some(false),
+                job_statuses: .Some([.COMPLETED, .FAILED]), job_type: .Some(.STOP_DURABLE_EXECUTIONS_BY_FUNCTION),
+                marker: .Some("a+/="), max_items: 5,
+            })?
+            assert page.next_marker == want.lookup("next") && page.jobs.len() == 1
+            let row = page.jobs[0]
+            assert row.job_id == want.get("id")? && row.job_status == .COMPLETED && want.get("status")? == "COMPLETED"
+            assert !row.dry_run && want.get("dry")? == "false"
+        },
+        "GetDurableExecution" => {
+            let out = lambda.Client.get_durable_execution(lambda.GetDurableExecutionInput {
+                durable_execution_arn: durable.clone(), include_execution_data: false,
+            })?
+            assert out.durable_execution_arn == want.get("arn")? && "${out.start_timestamp.ns}" == want.get("ns")?
+            assert out.status == .RUNNING && want.get("status")? == "RUNNING"
+            assert out.execution_data_included == .Some(false) && want.get("data")? == "false"
+        },
+        "GetDurableExecutionState" => {
+            let out = lambda.Client.get_durable_execution_state(lambda.GetDurableExecutionStateInput {
+                durable_execution_arn: durable.clone(), checkpoint_token: "YSsvPQ==", marker: .Some("a+/="), max_items: 5,
+            })?
+            assert out.operations.len() == 1 && out.next_marker == want.lookup("next")
+            let step = out.operations[0]
+            assert step.id == want.get("id")? && step.status == .SUCCEEDED && want.get("status")? == "SUCCEEDED"
+            let .Some(details) = step.step_details else { std.test.fail_msg("missing step details"); return }
+            assert "${details.attempt}" == want.get("attempt")? && details.result == want.lookup("result")
+        },
+        "ListDurableExecutionsByFunction" => {
+            let out = lambda.Client.list_durable_executions_by_function(lambda.ListDurableExecutionsByFunctionInput {
+                function_name: "sample", qualifier: .Some("7"), durable_execution_name: .Some("checkout"),
+                statuses: .Some([.RUNNING, .SUCCEEDED]), reverse_order: .Some(false),
+                started_after: .Some(std.time.Timestamp { ns: 1699999900125000000 }),
+                started_before: .Some(std.time.Timestamp { ns: 1700000100000000000 }),
+                marker: .Some("a+/="), max_items: 5,
+            })?
+            let .Some(items) = out.durable_executions else { std.test.fail_msg("missing executions"); return }
+            assert items.len() == 1 && out.next_marker == want.lookup("next")
+            assert items[0].durable_execution_name == want.get("name")? && items[0].function_arn == want.get("function")?
+        },
+        "GetDurableExecutionHistory" => {
+            let out = lambda.Client.get_durable_execution_history(lambda.GetDurableExecutionHistoryInput {
+                durable_execution_arn: durable.clone(), include_execution_data: .Some(true), reverse_order: .Some(true),
+                marker: .Some("a+/="), max_items: 5,
+            })?
+            assert out.events.len() == 1 && out.next_marker == want.lookup("next")
+            let event = out.events[0]
+            assert "${event.event_id}" == want.get("id")?
+            assert event.event_type == .Some(.ExecutionStarted) && want.get("type")? == "ExecutionStarted"
+            let .Some(start) = event.execution_started_details else { std.test.fail_msg("missing execution start"); return }
+            assert start.input.payload == want.lookup("payload") && start.input.truncated == .Some(false)
+        },
+        "ListVersionsByFunction" => {
+            let out = lambda.Client.list_versions_by_function(lambda.ListVersionsByFunctionInput {
+                function_name: function.clone(), marker: .Some("a+/="), max_items: .Some(5),
+            })?
+            let .Some(rows) = out.versions else { std.test.fail_msg("missing versions"); return }
+            assert rows.len() == 1 && out.next_marker == want.lookup("next")
+            let version = rows[0]
+            assert version.version == want.lookup("version") && "${version.code_size}" == want.get("size")?
+            let .Some(config) = version.accelerator_config else { std.test.fail_msg("missing accelerator"); return }
+            assert config.accelerator_memory_size == .MEMORY_12 && want.get("memory")? == "12"
+        },
+        "GetCapacityProvider" => {
+            let out = lambda.Client.get_capacity_provider(lambda.GetCapacityProviderInput {
+                capacity_provider_name: "arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers",
+            })?
+            let provider = out.capacity_provider
+            assert provider.capacity_provider_arn == want.get("arn")?
+            assert provider.vpc_config.subnet_ids == [want.get("subnet")?] && provider.vpc_config.security_group_ids.is_empty()
+            let .Some(config) = provider.propagate_tags else { std.test.fail_msg("missing tag configuration"); return }
+            let .Some(tags) = config.explicit_tags else { std.test.fail_msg("missing explicit tags"); return }
+            assert tags.get("team")? == want.get("team")?
+        },
+        "ListCapacityProviders" => {
+            let out = lambda.Client.list_capacity_providers(lambda.ListCapacityProvidersInput {
+                state: .Some(.Active), marker: .Some("a+/="), max_items: .Some(5),
+            })?
+            assert out.capacity_providers.len() == 1 && out.next_marker == want.lookup("next")
+            let provider = out.capacity_providers[0]
+            assert provider.state == .Active && want.get("state")? == "Active"
+            assert provider.permissions_config.capacity_provider_operator_role_arn == want.get("role")?
+        },
+        _ => std.test.fail_msg("unexpected fixture $name"),
+    }
+}
+
 test "Lambda REST JSON matches AWS Go SDK v2 markers, binary payloads and service errors" {
     let fixtures = provide { std.sys.Host } { compute_fixtures("lambda")? }
-    let expected: Vec<str> = ["list", "invoke", "invoke_error"]
+    let durable: Vec<str> = [
+        "GetDurableExecution", "GetDurableExecutionState", "ListDurableExecutionsByFunction", "GetDurableExecutionHistory",
+        "ListVersionsByFunction", "GetCapacityProvider", "ListCapacityProviders", "GetDurableExecutionJob", "ListDurableExecutionJobs",
+    ]
+    let expected: Vec<str> = ["list", "concurrency", "tags", "layers", "account", "version",
+        "version_arn", "version_policy", "versions", "url", "urls", "invoke", "invoke_error",
+        "GetCodeSigningConfig", "GetFunctionCodeSigningConfig", "GetFunctionRecursionConfig",
+        "GetFunctionScalingConfig", "GetPolicy", "GetProvisionedConcurrencyConfig", "GetResourcePolicy",
+        "GetRuntimeManagementConfig", "ListCodeSigningConfigs", "ListFunctionVersionsByCapacityProvider",
+        "ListFunctionsByCodeSigningConfig", "ListProvisionedConcurrencyConfigs",
+        "GetFunctionEventInvokeConfig", "ListFunctionEventInvokeConfigs", "GetAlias", "ListAliases",
+        "GetEventSourceMapping", "ListEventSourceMappings"]
+    for name in durable { expected.push(name.clone()) }
     assert fixtures.cases.len() == expected.len()
     let seen = Set.new<str>()
     for c in fixtures.cases {
@@ -123,7 +289,181 @@ test "Lambda REST JSON matches AWS Go SDK v2 markers, binary payloads and servic
         assert expected.contains(name) && seen.insert(name.clone())
         let want = c.decoded
         provide { aws.mock.Backend([compute_reply(c)?]), lambda.Live() } {
-            if name == "list" {
+            let arn = "arn:aws:lambda:us-east-2:123456789012:function:sample"
+            if name == "GetEventSourceMapping" || name == "ListEventSourceMappings" {
+                check_mapping_fixture(name, want)?
+            } else if durable.contains(name) {
+                check_durable_fixture(name, want)?
+            } else if name == "GetCodeSigningConfig" {
+                let out = lambda.Client.get_code_signing_config(lambda.GetCodeSigningConfigInput {
+                    code_signing_config_arn: "arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0",
+                })?
+                let config = out.code_signing_config
+                assert config.code_signing_policies.untrusted_artifact_on_deployment == .Some(.Enforce) && want.get("policy")? == "Enforce"
+                assert config.allowed_publishers.signing_profile_version_arns == [want.get("publisher")?]
+            } else if name == "GetFunctionCodeSigningConfig" {
+                let out = lambda.Client.get_function_code_signing_config(lambda.GetFunctionCodeSigningConfigInput {
+                    function_name: "arn:aws:lambda:us-east-2:123456789012:function:sample",
+                })?
+                assert out.code_signing_config_arn == want.get("arn")? && out.function_name == want.get("name")?
+            } else if name == "GetFunctionRecursionConfig" {
+                let out = lambda.Client.get_function_recursion_config(lambda.GetFunctionRecursionConfigInput {
+                    function_name: "sample",
+                })?
+                assert out.recursive_loop == .Some(.Terminate) && want.get("loop")? == "Terminate"
+            } else if name == "GetFunctionScalingConfig" {
+                let out = lambda.Client.get_function_scaling_config(lambda.GetFunctionScalingConfigInput {
+                    function_name: "sample", qualifier: r"$LATEST.PUBLISHED",
+                })?
+                let .Some(applied) = out.applied_function_scaling_config else { std.test.fail_msg("missing out.applied_function_scaling_config"); return }
+                let .Some(requested) = out.requested_function_scaling_config else { std.test.fail_msg("missing out.requested_function_scaling_config"); return }
+                assert applied.min_execution_environments == .Some(0) && want.get("min")? == "0"
+                assert requested.max_execution_environments == .Some(10) && want.get("max")? == "10"
+            } else if name == "GetPolicy" {
+                let out = lambda.Client.get_policy(lambda.GetPolicyInput {
+                    function_name: "team.sample", qualifier: .Some(r"$LATEST"),
+                })?
+                assert out.policy == want.lookup("policy") && out.revision_id == want.lookup("revision")
+            } else if name == "GetProvisionedConcurrencyConfig" {
+                let out = lambda.Client.get_provisioned_concurrency_config(lambda.GetProvisionedConcurrencyConfigInput {
+                    function_name: "arn:aws:lambda:us-east-2:123456789012:function:sample", qualifier: "live",
+                })?
+                assert out.available_provisioned_concurrent_executions == .Some(0) && want.get("available")? == "0"
+                assert out.status == .Some(.IN_PROGRESS) && want.get("status")? == "IN_PROGRESS"
+            } else if name == "GetResourcePolicy" {
+                let out = lambda.Client.get_resource_policy(lambda.GetResourcePolicyInput {
+                    resource_arn: "arn:aws:lambda:us-east-2:123456789012:runtime/python/3.12",
+                })?
+                assert out.policy == want.lookup("policy") && out.revision_id == want.lookup("revision")
+            } else if name == "GetRuntimeManagementConfig" {
+                let out = lambda.Client.get_runtime_management_config(lambda.GetRuntimeManagementConfigInput {
+                    function_name: "sample", qualifier: .Some("7"),
+                })?
+                assert out.function_arn == want.lookup("arn")
+                assert out.update_runtime_on == .Some(.FunctionUpdate) && want.get("update")? == "FunctionUpdate"
+            } else if name == "ListCodeSigningConfigs" {
+                let out = lambda.Client.list_code_signing_configs(lambda.ListCodeSigningConfigsInput {
+                    marker: .Some("a+/="), max_items: .Some(5),
+                })?
+                let .Some(items) = out.code_signing_configs else { std.test.fail_msg("missing out.code_signing_configs"); return }
+                assert items.len() == 1
+                assert items[0].code_signing_config_arn == want.get("arn")?
+                assert out.next_marker == want.lookup("next")
+            } else if name == "ListFunctionVersionsByCapacityProvider" {
+                let out = lambda.Client.list_function_versions_by_capacity_provider(lambda.ListFunctionVersionsByCapacityProviderInput {
+                    capacity_provider_name: "arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers", marker: .Some("a+/="), max_items: .Some(5),
+                })?
+                assert out.function_versions.len() == 1 && out.function_versions[0].function_arn == want.get("arn")?
+                assert out.function_versions[0].state == .Active && want.get("state")? == "Active"
+                assert out.next_marker == want.lookup("next")
+            } else if name == "ListFunctionsByCodeSigningConfig" {
+                let out = lambda.Client.list_functions_by_code_signing_config(lambda.ListFunctionsByCodeSigningConfigInput {
+                    code_signing_config_arn: "arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0", marker: .Some("a+/="), max_items: .Some(5),
+                })?
+                assert out.function_arns == .Some([want.get("arn")?])
+                assert out.next_marker == want.lookup("next")
+            } else if name == "ListProvisionedConcurrencyConfigs" {
+                let out = lambda.Client.list_provisioned_concurrency_configs(lambda.ListProvisionedConcurrencyConfigsInput {
+                    function_name: "sample", marker: .Some("a+/="), max_items: .Some(5),
+                })?
+                let .Some(items) = out.provisioned_concurrency_configs else { std.test.fail_msg("missing out.provisioned_concurrency_configs"); return }
+                assert items.len() == 1
+                assert items[0].status == .Some(.IN_PROGRESS) && want.get("status")? == "IN_PROGRESS"
+                assert out.next_marker == want.lookup("next")
+            } else if name == "GetFunctionEventInvokeConfig" {
+                let out = lambda.Client.get_function_event_invoke_config(lambda.GetFunctionEventInvokeConfigInput {
+                    function_name: "sample", qualifier: .Some("live"),
+                })?
+                let .Some(stamp) = out.last_modified else { std.test.fail_msg("missing out.last_modified"); return }
+                assert "${stamp.ns}" == want.get("ns")?
+                assert out.maximum_retry_attempts == .Some(0) && want.get("retries")? == "0"
+            } else if name == "ListFunctionEventInvokeConfigs" {
+                let out = lambda.Client.list_function_event_invoke_configs(lambda.ListFunctionEventInvokeConfigsInput {
+                    function_name: "sample", marker: .Some("a+/="), max_items: .Some(5),
+                })?
+                let .Some(items) = out.function_event_invoke_configs else { std.test.fail_msg("missing out.function_event_invoke_configs"); return }
+                assert items.len() == 1
+                let .Some(stamp) = items[0].last_modified else { std.test.fail_msg("missing items[0].last_modified"); return }
+                assert "${stamp.ns}" == want.get("ns")?
+                assert out.next_marker == want.lookup("next")
+            } else if name == "GetAlias" {
+                let out = lambda.Client.get_alias(lambda.GetAliasInput {
+                    function_name: "sample", name: "beta",
+                })?
+                let .Some(routing) = out.routing_config else { std.test.fail_msg("missing out.routing_config"); return }
+                let .Some(weights) = routing.additional_version_weights else { std.test.fail_msg("missing routing.additional_version_weights"); return }
+                assert weights.lookup("9") == .Some(0.25) && want.get("weight")? == "0.25"
+                assert out.function_version == want.lookup("version")
+            } else if name == "ListAliases" {
+                let out = lambda.Client.list_aliases(lambda.ListAliasesInput {
+                    function_name: "sample", function_version: .Some("8"), marker: .Some("a+/="), max_items: .Some(5),
+                })?
+                let .Some(items) = out.aliases else { std.test.fail_msg("missing out.aliases"); return }
+                assert items.len() == 1
+                assert items[0].name == want.lookup("name")
+                assert out.next_marker == want.lookup("next")
+            } else if name == "account" {
+                let out = lambda.Client.get_account_settings(lambda.GetAccountSettingsInput {})?
+                let .Some(limit) = out.account_limit else { std.test.fail_msg("missing account limit"); return }
+                let .Some(usage) = out.account_usage else { std.test.fail_msg("missing account usage"); return }
+                assert "${limit.concurrent_executions}" == want.get("limit")?
+                assert limit.unreserved_concurrent_executions == .Some(0) && want.get("unreserved")? == "0"
+                assert "${usage.function_count}" == want.get("functions")? && "${usage.total_code_size}" == want.get("size")?
+            } else if name == "version" {
+                let out = lambda.Client.get_layer_version(lambda.GetLayerVersionInput {
+                    layer_name: "arn:aws:lambda:us-east-2:123456789012:layer:tools", version_number: 9,
+                })?
+                let .Some(content) = out.content else { std.test.fail_msg("missing layer content"); return }
+                assert "${out.version}" == want.get("version")? && content.location == want.lookup("location")
+                assert "${content.code_size}" == want.get("size")?
+            } else if name == "version_arn" {
+                let out = lambda.Client.get_layer_version_by_arn(lambda.GetLayerVersionByArnInput {
+                    arn: "arn:aws:lambda:us-east-2:123456789012:layer:tools:9",
+                })?
+                assert "${out.version}" == want.get("version")? && out.layer_version_arn == want.lookup("arn")
+            } else if name == "version_policy" {
+                let out = lambda.Client.get_layer_version_policy(lambda.GetLayerVersionPolicyInput { layer_name: "tools", version_number: 9 })?
+                assert out.policy == want.lookup("policy") && out.revision_id == want.lookup("revision")
+            } else if name == "versions" {
+                let out = lambda.Client.list_layer_versions(lambda.ListLayerVersionsInput {
+                    layer_name: "tools", compatible_architecture: .Some(.Arm64), compatible_runtime: .Some(.Python312),
+                    marker: .Some("a+/="), max_items: .Some(5),
+                })?
+                let .Some(items) = out.layer_versions else { std.test.fail_msg("missing layer versions"); return }
+                assert items.len() == 1 && "${items[0].version}" == want.get("version")? && out.next_marker == want.lookup("next")
+            } else if name == "url" {
+                let out = lambda.Client.get_function_url_config(lambda.GetFunctionUrlConfigInput { function_name: arn, qualifier: .Some("live") })?
+                assert out.function_url == want.get("url")? && out.auth_type == .AWS_IAM && want.get("auth")? == "AWS_IAM"
+                assert out.invoke_mode == .Some(.BUFFERED) && want.get("mode")? == "BUFFERED"
+                let .Some(cors) = out.cors else { std.test.fail_msg("missing CORS settings"); return }
+                assert cors.allow_credentials == .Some(false) && want.get("credentials")? == "false"
+                assert cors.max_age == .Some(120) && want.get("age")? == "120"
+            } else if name == "urls" {
+                let out = lambda.Client.list_function_url_configs(lambda.ListFunctionUrlConfigsInput {
+                    function_name: "sample", marker: .Some("a+/="), max_items: .Some(5),
+                })?
+                assert out.function_url_configs.len() == 1 && out.next_marker == want.lookup("next")
+                assert out.function_url_configs[0].function_arn == want.get("arn")?
+            } else if name == "concurrency" {
+                let out = lambda.Client.get_function_concurrency(lambda.GetFunctionConcurrencyInput { function_name: arn })?
+                let .Some(n) = out.reserved_concurrent_executions else { assert false; return }
+                assert "$n" == want.get("reserved")?
+            } else if name == "tags" {
+                let out = lambda.Client.list_tags(lambda.ListTagsInput { resource: arn })?
+                let .Some(tags) = out.tags else { assert false; return }
+                assert tags.len() == 2 && tags.get("team")? == want.get("team")? && tags.get("empty")? == want.get("empty")?
+            } else if name == "layers" {
+                let out = lambda.Client.list_layers(lambda.ListLayersInput {
+                    compatible_architecture: .Some(.Arm64), compatible_runtime: .Some(.Python312),
+                    marker: .Some("a+/="), max_items: .Some(2),
+                })?
+                let .Some(layers) = out.layers else { assert false; return }
+                assert layers.len() == 1 && out.next_marker == want.lookup("next") && layers[0].layer_name == want.lookup("name")
+                let .Some(version) = layers[0].latest_matching_version else { assert false; return }
+                assert "${version.version}" == want.get("version")?
+                assert version.compatible_runtimes == .Some([.Python312]) && want.get("runtime")? == "python3.12"
+                assert version.compatible_architectures == .Some([.Arm64]) && want.get("arch")? == "arm64"
+            } else if name == "list" {
                 let page = lambda.Client.list_functions(lambda.ListFunctionsInput { marker: .Some("a+/="), max_items: .Some(2) })?
                 assert page.next_marker == want.lookup("next") && page.functions.len() == 1
                 let f = page.functions[0]
@@ -150,14 +490,18 @@ test "Lambda REST JSON matches AWS Go SDK v2 markers, binary payloads and servic
             let sent = aws.mock.Recorder.requests()
             assert sent.len() == 1
             let req = sent[0]
-            assert req.service_name == "lambda" && req.method == c.request.method && req.retryable == (name == "list")
+            assert req.service_name == "lambda" && req.method == c.request.method && req.retryable == (c.request.method == "GET")
             assert std.enc.hex_str(req.body.view_of()) == c.request.body_hex
             if name == "list" {
                 // The v0.2.0 client appends a slash before ListFunctions query parameters.
                 assert aws.request_target(req) == c.request.target.replace("/functions?", "/functions/?")
             } else {
                 assert aws.request_target(req) == c.request.target
-                let headers = compute_headers(c.request.headers)
+            }
+            let headers = compute_headers(c.request.headers)
+            if c.request.method == "GET" {
+                assert req.headers.is_empty() && aws.header_value(headers.view_of(), "content-type").is_none()
+            } else {
                 for key in ["x-amz-invocation-type", "x-amz-log-type"] {
                     assert aws.header_value(req.headers.view_of(), key) == aws.header_value(headers.view_of(), key)
                 }

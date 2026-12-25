@@ -1,0 +1,68 @@
+namespace codegen
+
+// Only the four regional built-ins are understood. Validate the model's
+// parameter types and defaults before relying on the EndpointArgs defaults.
+priv fn regional_rules(model: std.json.Value) -> Vec<EndpointLeaf> fails { Invalid } {
+    endpoint_keys(model, "version parameters rules")?
+    if string_field(model, "version")? != "1.0" { fail Invalid { detail: "unsupported endpoint rules version" } }
+    let params = field(model, "parameters")?
+    endpoint_keys(params, "Region Endpoint UseFIPS UseDualStack")?
+    for name in ["Region", "Endpoint", "UseFIPS", "UseDualStack"] {
+        let p = field(params, name)?
+        endpoint_keys(p, "builtIn type required default documentation")?
+        let flag = name == "UseFIPS" || name == "UseDualStack"
+        let ty = if flag { "boolean" } else { "string" }
+        let builtin = if name == "Endpoint" { "SDK::Endpoint" } else { "AWS::$name" }
+        if string_field(p, "type")? != ty || string_field(p, "builtIn")? != builtin ||
+            field(p, "required")?.as_bool() != .Some(flag) || p.get_view("default").is_some() != flag ||
+            (flag && field(p, "default")?.as_bool() != .Some(false)) {
+            fail Invalid { detail: "unexpected endpoint parameter $name" }
+        }
+    }
+    let leaves: Vec<EndpointLeaf> = []
+    endpoint_leaves(field(model, "rules")?, [], false, 0, mut leaves)?
+    leaves
+}
+
+priv fn endpoint_args(params: std.json.Value) -> EndpointArgs fails { Invalid } {
+    endpoint_keys(params, "Region Endpoint UseFIPS UseDualStack")?
+    let args = EndpointArgs {}
+    if params.get_view("Region").is_some() { args.region_name = .Some(string_field(params, "Region")?) }
+    if params.get_view("Endpoint").is_some() { args.custom = .Some(string_field(params, "Endpoint")?) }
+    if params.get_view("UseFIPS") is .Some(value) {
+        args.fips = value.as_bool() ?? fail Invalid { detail: "expected boolean UseFIPS" }
+    }
+    if params.get_view("UseDualStack") is .Some(value) {
+        args.dual = value.as_bool() ?? fail Invalid { detail: "expected boolean UseDualStack" }
+    }
+    args
+}
+
+priv fn expected_endpoint(expect: std.json.Value) -> EndpointDecision fails { Invalid } {
+    endpoint_keys(expect, "error endpoint")?
+    if expect.len() != 1 { fail Invalid { detail: "ambiguous endpoint test expectation" } }
+    if expect.get_view("error").is_some() { return .Error(string_field(expect, "error")?) }
+    let endpoint = field(expect, "endpoint")?
+    endpoint_keys(endpoint, "url")?
+    .Url(string_field(endpoint, "url")?)
+}
+
+priv fn verify_endpoint_rules(traits: std.json.Value) -> u64 fails { Invalid } {
+    let leaves = regional_rules(field(traits, "smithy.rules#endpointRuleSet")?)?
+    let tests = field(traits, "smithy.rules#endpointTests")?
+    endpoint_keys(tests, "version testCases")?
+    let cases = field(tests, "testCases")?
+    if string_field(tests, "version")? != "1.0" || !cases.is_array() || cases.len() == 0 {
+        fail Invalid { detail: "invalid endpoint conformance tests" }
+    }
+    for i in 0..cases.len() {
+        let .Some(item) = cases.at_view(i) else { fail Invalid { detail: "missing endpoint test" } }
+        endpoint_keys(item, "documentation params expect")?
+        let args = if item.get_view("params") is .Some(params) { endpoint_args(params)? } else { EndpointArgs {} }
+        let expected = expected_endpoint(field(item, "expect")?)?
+        if evaluate_endpoint(leaves, args)? != expected {
+            fail Invalid { detail: "endpoint conformance failure at test index $i" }
+        }
+    }
+    cases.len()
+}

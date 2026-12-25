@@ -319,7 +319,7 @@ priv fn compute_sigv4_signature(
 
 /// Signs `req` using AWS Signature Version 4 at `unix_seconds` (UTC).
 ///
-/// - `req.path` and `req.query` are raw and escaped exactly once into `SignedRequest.target`
+/// - The path (string or segments) and `req.query` are raw and escaped exactly once into `SignedRequest.target`
 ///   (query parameters sorted by encoded name, then encoded value).
 /// - For `service_name == "s3"`, raw slashes are preserved without path normalization or
 ///   double-encoding, and `x-amz-content-sha256` is included automatically unless provided.
@@ -356,7 +356,8 @@ pub fn sign(
 
     let (date_stamp, amz_date): (str, str) = format_sigv4_dates(unix_seconds)?
 
-    let target_path = encoded_path(req.path)
+    validate_path_segments(req)?
+    let target_path = request_path(req)
     let is_s3 = req.service_name == "s3"
     let canonical_uri: str = if is_s3 {
         target_path.clone()
@@ -519,6 +520,7 @@ priv fn web_identity_form(form: str) -> bool {
 
 /// Transport controls framing and credentials. Service clients supply only application headers.
 pub fn validate_request(req: Request) fails { Error } {
+    validate_path_segments(req)?
     // This is a single AWS Query operation, never a general anonymous transport.
     if req.auth == .StsWebIdentity {
         if req.service_name != "sts" || req.method != "POST" || req.path != "/" ||
@@ -548,6 +550,28 @@ pub fn validate_request(req: Request) fails { Error } {
     }
 }
 
+priv fn validate_path_segments(req: Request) fails { Error } {
+    if req.path_segments.is_empty() { return }
+    if req.path != "/" || req.service_name != "lambda" || req.method != "GET" {
+        fail Error.Config { detail: "unsupported segmented request path" }
+    }
+    for segment in req.path_segments {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            fail Error.Config { detail: "invalid request path segment" }
+        }
+    }
+}
+
+priv fn request_path(req: Request) -> str {
+    if req.path_segments.is_empty() { return encoded_path(req.path) }
+    let out = ""
+    for segment in req.path_segments {
+        out.push("/")
+        out.push(uri_encode(segment, true))
+    }
+    out
+}
+
 priv fn encoded_path(path: str) -> str {
     if path.starts_with("/") { uri_encode(path, false) } else { uri_encode("/$path", false) }
 }
@@ -558,5 +582,5 @@ priv fn join_target(path: str, query: str) -> str {
 
 /// The exact origin-form request target for both signing implementations.
 pub fn request_target(req: Request) -> str {
-    join_target(encoded_path(req.path), build_canonical_query(req.query.view_of()))
+    join_target(request_path(req), build_canonical_query(req.query.view_of()))
 }

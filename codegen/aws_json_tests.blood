@@ -1,0 +1,55 @@
+namespace codegen
+
+test "AWS JSON 1.1 text secret generation preserves service target, sensitivity and token semantics" {
+    let source = r##"{
+        "com.amazonaws.secretsmanager#secretsmanager":{"type":"service"},
+        "com.amazonaws.secretsmanager#CreateSecret":{"type":"operation"},
+        "In":{"type":"structure","members":{
+            "Name":{"target":"InputName","traits":{"smithy.api#required":{}}},
+            "SecretString":{"target":"Secret"},
+            "ClientRequestToken":{"target":"Token","traits":{"smithy.api#idempotencyToken":{}}}
+        }},
+        "Out":{"type":"structure","members":{
+            "ARN":{"target":"Text"},"Name":{"target":"Text"},"VersionId":{"target":"Text"}
+        }},
+        "InputName":{"type":"string","traits":{"smithy.api#length":{"min":1,"max":512}}},
+        "Text":{"type":"string","traits":{"smithy.api#length":{"min":2,"max":256}}},
+        "Token":{"type":"string","traits":{"smithy.api#length":{"min":32,"max":64}}},
+        "Secret":{"type":"string","traits":{"smithy.api#length":{"min":1,"max":1024},"smithy.api#sensitive":{}}}
+    }"##
+    let op = Operation {
+        id: "com.amazonaws.secretsmanager#CreateSecret", name: "CreateSecret", input: "In", output: "Out",
+        service: "secretsmanager", version: "2017-10-17", method: "POST", uri: "/", protocol: "awsJson1_1",
+    }
+    let body = emit_aws_json(std.json.Value.parse(source)?, op)?
+    assert body.contains("secretsmanager.CreateSecret") && body.contains("new_version_token()?")
+    assert body.contains("pub secret_string: str") && body.contains("input.secret_string, 1, 1024")
+    assert body.contains("pub client_request_token: Option<str>") && !body.contains("Show")
+    assert body.contains("check_text(input.name, 2, 256)") && body.contains("check_text(token, 32, 64)")
+    assert body.contains("created.name != input.name") && body.contains("created.version_id != token")
+    assert body.contains("input.replay_policy(), input.secret_string)")
+    for bad in [
+        source.replace(r#""min":1,"max":512"#, r#""min":257,"max":512"#),
+        source.replace("256}", "35}"),
+        source.replace("sensitive", "streaming"), source.replace("idempotencyToken", "httpLabel"),
+        source.replace("64}", "35}"), source.replace("secretsmanager#secretsmanager", "secretsmanager#Other"),
+        source.replace(r#""type":"service""#, r#""type":"service","traits":{"smithy.api#optionalAuth":{}}"#),
+        source.replace(r#""type":"operation""#, r#""type":"operation","traits":{"smithy.api#auth":[]}"#),
+        source.replace(r#""SecretString":{"target":"Secret"}"#, r#""SecretString":{"target":"Secret","traits":{"smithy.api#jsonName":"Other"}}"#),
+    ] {
+        let shapes = std.json.Value.parse(bad)?
+        assert (try emit_aws_json(shapes, op)) is .Err(Invalid { .. })
+    }
+}
+
+test "AWS JSON 1.1 KMS enum requires reviewed names and sizes" {
+    let source = r##"{"type":"enum","members":{
+        "HMAC_SHA_256":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"HMAC_SHA_256"}}
+    }}"##
+    let shape = data_shape(std.json.Value.parse(source)?, "MacAlgorithm")?
+    assert rpc_mac_enum(shape)?.contains(r#".HMAC_SHA_256 => ("HMAC_SHA_256", 32)"#)
+    for mutation in [source.replace("256", "512"), source.replace("256", "128"), source.replace(r#":"HMAC_SHA_256""#, r#":"OTHER""#)] {
+        let changed = data_shape(std.json.Value.parse(mutation)?, "MacAlgorithm")?
+        assert (try rpc_mac_enum(changed)) is .Err(Invalid { .. })
+    }
+}

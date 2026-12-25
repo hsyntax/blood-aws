@@ -1,0 +1,204 @@
+namespace sample
+
+priv struct StorageFixture {
+    bucket: str
+    id: str
+    key: str
+    account: str
+}
+
+// The launcher checks exclusive ownership before each phase. Only touch
+// this run's two keys, both inside the role's reserved namespace.
+pub fn storage_probe(phase: str, id: str, account: str) needs { aws.Transport } fails { aws.Error } {
+    let invalid = aws.Error.Config { detail: "invalid extended storage fixture" }
+    if id.len() != 32 || account.len() != 12 { fail invalid }
+    for c in id.chars() { if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { fail invalid } }
+    for c in account.chars() { if c < '0' || c > '9' { fail invalid } }
+    let last = if id.ends_with("0") { "1" } else { "0" }
+    let key = "${id[0..31].clone()}$last"
+    let fixture = StorageFixture { bucket: "blood-aws-it-$id", id: id.clone(), key, account: account.clone() }
+    provide { s3.Live(), dynamodb.Live() } {
+        match phase {
+            "s3-extended" => check_storage(fixture)?,
+            "clean-s3-extended" => clean_storage(fixture)?,
+            "dynamodb-extended" => check_transactions(fixture.bucket, id)?,
+            _ => fail invalid,
+        }
+    }
+}
+
+// Only an authoritative NoSuchKey means absent. Require a single quoted
+// ETag, the exact run bytes and an unversioned object before any overwrite.
+priv fn owned_etag(f: StorageFixture, key: str) -> Option<str> needs { s3.Client } fails { aws.Error } {
+    let obj = s3.Client.get_object(s3.GetObjectInput {
+        bucket: f.bucket.clone(), key: key.clone(), max_response_bytes: 4096,
+    }) catch {
+        aws.Error.Service { status: 404, code: "NoSuchKey", .. } => return .None,
+        _ => ?,
+    }
+    let invalid = aws.Error.InvalidResponse { detail: "unexpected storage fixture" }
+    let tag = obj.etag ?? fail invalid
+    if obj.version_id.is_some() || obj.body != std.bytes.of_str(f.id) || tag.len() < 3 ||
+        !tag.starts_with("\"") || !tag.ends_with("\"") || tag[1..(tag.len() - 1)].contains("\"") { fail invalid }
+    .Some(tag)
+}
+
+priv fn uploads(f: StorageFixture) -> Vec<s3.MultipartUpload> needs { s3.Client } fails { aws.Error } {
+    let page = s3.Client.list_multipart_uploads(s3.ListMultipartUploadsInput {
+        bucket: f.bucket.clone(), prefix: .Some(f.key.clone()), expected_bucket_owner: .Some(f.account.clone()),
+    })?
+    if page.is_truncated { fail aws.Error.InvalidResponse { detail: "unexpected storage upload page" } }
+    page.uploads
+}
+
+priv fn clean_storage(f: StorageFixture) needs { s3.Client, aws.Transport } fails { aws.Error } {
+    if owned_etag(f, f.key)? is .Some(tag) {
+        // The generated single/batch deletes cannot pin an existing object.
+        let deleted = aws.Transport.send(aws.Request {
+            service_name: "s3", method: "DELETE", path: "/${f.bucket}/${f.key}",
+            headers: [aws.Header { name: "if-match", value: tag },
+                aws.Header { name: "x-amz-expected-bucket-owner", value: f.account.clone() }],
+        })?
+        if deleted.status != 204 || owned_etag(f, f.key)?.is_some() {
+            fail aws.Error.InvalidResponse { detail: "extended storage cleanup failed" }
+        }
+    }
+    // A lost Create/Complete response can leave an upload we cannot prove
+    // belongs to us. Never infer an upload ID from a listing and abort it.
+    if !uploads(f)?.is_empty() {
+        fail aws.Error.InvalidResponse { detail: "unresolved storage upload" }
+    }
+}
+
+priv fn check_storage(f: StorageFixture) needs { s3.Client } fails { aws.Error } {
+    let invalid = aws.Error.InvalidResponse { detail: "extended storage mismatch" }
+    let original = owned_etag(f, f.id)? ?? fail invalid
+    let head = s3.Client.head_object(s3.HeadObjectInput {
+        bucket: f.bucket.clone(), key: f.id.clone(), if_match: .Some(original.clone()), expected_bucket_owner: .Some(f.account.clone()),
+    })?
+    if head.etag != .Some(original.clone()) || head.content_length != .Some(f.id.len()) || head.version_id.is_some() { fail invalid }
+    let page = s3.Client.list_object_versions(s3.ListObjectVersionsInput {
+        bucket: f.bucket.clone(), prefix: .Some(f.id.clone()), expected_bucket_owner: .Some(f.account.clone()),
+    })?
+    if page.is_truncated || !page.delete_markers.is_empty() || page.versions.len() != 1 { fail invalid }
+    let v = page.versions[0]
+    if !v.is_latest || v.version_id != "null" || v.key != f.id || v.etag != original || v.size != f.id.len() { fail invalid }
+
+    // Idempotent absence cases only. These calls depend on the launcher's
+    // fresh unversioned bucket and the absence of concurrent writers.
+    if owned_etag(f, f.key)?.is_some() { fail invalid }
+    let single = s3.Client.delete_object(s3.DeleteObjectInput { bucket: f.bucket.clone(), key: f.key.clone() })?
+    if single.version_id.is_some() || single.delete_marker == .Some(true) || owned_etag(f, f.key)?.is_some() { fail invalid }
+    let batch = s3.Client.delete_objects(s3.DeleteObjectsInput { bucket: f.bucket.clone(), keys: [f.key.clone()], quiet: false })?
+    if !batch.errors.is_empty() || batch.deleted != [f.key.clone()] { fail invalid }
+
+    let source = s3.CopySource { bucket: f.bucket.clone(), key: f.id.clone() }
+    let copy = s3.Client.copy_object(s3.CopyObjectInput {
+        bucket: f.bucket.clone(), key: f.key.clone(), copy_source: source.clone(),
+        copy_source_if_match: .Some(original.clone()), if_none_match: .Some("*"),
+        expected_bucket_owner: .Some(f.account.clone()), expected_source_bucket_owner: .Some(f.account.clone()),
+    })?
+    if copy.version_id.is_some() || copy.copy_source_version_id.is_some() || owned_etag(f, f.key)? != .Some(copy.etag.clone()) { fail invalid }
+
+    let start = s3.CreateMultipartUploadInput { bucket: f.bucket.clone(), key: f.key.clone(), expected_bucket_owner: .Some(f.account.clone()) }
+    let first = s3.Client.create_multipart_upload(start)?
+    let part = try s3.Client.upload_part_copy(s3.UploadPartCopyInput {
+        bucket: f.bucket.clone(), key: f.key.clone(), upload_id: first.upload_id.clone(), part_number: 1,
+        copy_source: source, copy_source_if_match: .Some(original),
+        expected_bucket_owner: .Some(f.account.clone()), expected_source_bucket_owner: .Some(f.account.clone()),
+    })
+    abort_probe(f, first.upload_id)?
+    let copied = match part { .Ok(value) => value, .Err(e) => fail e }
+    if copied.etag.is_empty() || copied.copy_source_version_id.is_some() { fail invalid }
+
+    let second = s3.Client.create_multipart_upload(start)?
+    let tag = match try prepare_part(f, second.upload_id) {
+        .Ok(value) => value,
+        .Err(e) => {
+            abort_probe(f, second.upload_id)?
+            fail e
+        },
+    }
+    // A lost completion may already have committed. Never retry or abort it.
+    let done = s3.Client.complete_multipart_upload(s3.CompleteMultipartUploadInput {
+        bucket: f.bucket.clone(), key: f.key.clone(), upload_id: second.upload_id, if_match: .Some(copy.etag),
+        expected_bucket_owner: .Some(f.account.clone()), parts: [s3.CompletedPart { part_number: 1, etag: tag }],
+    })?
+    if done.version_id.is_some() || owned_etag(f, f.key)? != .Some(done.etag) { fail invalid }
+}
+
+priv fn abort_probe(f: StorageFixture, upload: str) needs { s3.Client } fails { aws.Error } {
+    let _ = s3.Client.abort_multipart_upload(s3.AbortMultipartUploadInput {
+        bucket: f.bucket.clone(), key: f.key.clone(), upload_id: upload.clone(), expected_bucket_owner: .Some(f.account.clone()),
+    })?
+}
+
+priv fn prepare_part(f: StorageFixture, upload: str) -> str needs { s3.Client } fails { aws.Error } {
+    let invalid = aws.Error.InvalidResponse { detail: "unexpected multipart receipt" }
+    let listed = uploads(f)?
+    if listed.len() != 1 || listed[0].key != f.key || listed[0].upload_id != upload { fail invalid }
+    let part = s3.Client.upload_part(s3.UploadPartInput {
+        bucket: f.bucket.clone(), key: f.key.clone(), upload_id: upload.clone(), part_number: 1,
+        body: std.bytes.of_str(f.id), expected_bucket_owner: .Some(f.account.clone()),
+    })?
+    let page = s3.Client.list_parts(s3.ListPartsInput {
+        bucket: f.bucket.clone(), key: f.key.clone(), upload_id: upload.clone(), expected_bucket_owner: .Some(f.account.clone()),
+    })?
+    if page.is_truncated || page.parts.len() != 1 || page.parts[0].part_number != 1 ||
+        page.parts[0].size != f.id.len() || page.parts[0].etag != part.etag { fail invalid }
+    part.etag
+}
+
+priv fn check_transactions(table: str, id: str) needs { dynamodb.Client } fails { aws.Error } {
+    let invalid = aws.Error.InvalidResponse { detail: "unexpected DynamoDB fixture state" }
+    let key = Map.new<str, dynamodb.AttributeValue>()
+    key.insert("pk", .S(id.clone()))
+    let get = dynamodb.GetItemInput { table_name: table.clone(), key: key.clone(), consistent_read: true }
+    if dynamodb.Client.get_item(get)?.item.is_some() { fail invalid }
+
+    // BatchWriteItem cannot express a condition. Only run in the freshly
+    // provisioned exclusive table, after a strongly consistent absence check.
+    let row = key.clone()
+    row.insert("probe", .S("π + /"))
+    let writes = Map.new<str, Vec<dynamodb.WriteRequest>>()
+    writes.insert(table.clone(), [.Put { item: row.clone() }])
+    let written = dynamodb.Client.batch_write_item(dynamodb.BatchWriteItemInput { request_items: writes })?
+    if !written.unprocessed_items.is_empty() { fail invalid }
+    let reads = Map.new<str, dynamodb.KeysAndAttributes>()
+    reads.insert(table.clone(), dynamodb.KeysAndAttributes { keys: [key.clone()], consistent_read: true })
+    let read = dynamodb.Client.batch_get_item(dynamodb.BatchGetItemInput { request_items: reads })?
+    if !read.unprocessed_keys.is_empty() || read.responses.len() != 1 || read.responses.lookup(table) != .Some([row.clone()]) { fail invalid }
+
+    let values = Map.new<str, dynamodb.AttributeValue>()
+    values.insert(":old", .S("π + /"))
+    values.insert(":new", .B([0, 255, 1]))
+    let updated = dynamodb.Client.update_item(dynamodb.UpdateItemInput {
+        table_name: table.clone(), key: key.clone(), condition_expression: .Some("probe = :old"),
+        update_expression: .Some("SET probe = :new"), expression_attribute_values: values, return_values: .Some(.AllNew),
+    })?
+    row.insert("probe", .B([0, 255, 1]))
+    if updated.attributes != .Some(row.clone()) { fail invalid }
+    let bindings = Map.new<str, dynamodb.AttributeValue>()
+    bindings.insert(":pk", .S(id.clone()))
+    let query = dynamodb.Client.query(dynamodb.QueryInput {
+        table_name: table.clone(), key_condition_expression: .Some("pk = :pk"), expression_attribute_values: bindings,
+        consistent_read: true,
+    })?
+    if query.count != 1 || query.items != [row.clone()] || query.last_evaluated_key.is_some() { fail invalid }
+    let scan = dynamodb.Client.scan(dynamodb.ScanInput {
+        table_name: table.clone(), consistent_read: true, filter_expression: .Some("attribute_not_exists(probe)"),
+    })?
+    if scan.scanned_count != 1 || scan.count != 0 || !scan.items.is_empty() || scan.last_evaluated_key.is_some() { fail invalid }
+    let txn = dynamodb.Client.transact_get_items(dynamodb.TransactGetItemsInput {
+        transact_items: [dynamodb.TransactGetItem { table_name: table.clone(), key: key.clone() }],
+    })?
+    if txn.responses.len() != 1 || txn.responses[0].item != .Some(row) { fail invalid }
+    let guard = Map.new<str, dynamodb.AttributeValue>()
+    guard.insert(":expected", .B([0, 255, 1]))
+    let _ = dynamodb.Client.transact_write_items(dynamodb.TransactWriteItemsInput {
+        client_request_token: .Some(id.clone()), transact_items: [.Delete(dynamodb.TransactDelete {
+            table_name: table.clone(), key, condition_expression: .Some("probe = :expected"), expression_attribute_values: guard,
+        })],
+    })?
+    if dynamodb.Client.get_item(get)?.item.is_some() { fail invalid }
+}

@@ -1,10 +1,11 @@
 namespace aws.curl
 
 pub shareable extern service Raw {
+    priv fn version_num() -> u64 = "blood_aws_curl_version";
     priv fn open() -> u64 = "blood_aws_open";
     priv fn close(handle: u64) = "blood_aws_close";
     priv fn body(handle: u64, mut out: [u8]) = "blood_aws_body";
-    priv fn perform(handle: u64, url: std.ffi.CStr, method: std.ffi.CStr, scope: std.ffi.CStr,
+    priv fn perform(handle: u64, url: std.ffi.CStr, target: std.ffi.CStr, method: std.ffi.CStr, scope: std.ffi.CStr,
         key: std.ffi.CStr, secret: std.ffi.CStr, fields: [u8], payload: [u8],
         timeout_ms: u64, limit: u64, mut headers: [u8],
         mut header_len: u64, mut body_len: u64, mut status: u64) -> u64 = "blood_aws_perform";
@@ -54,7 +55,17 @@ priv fn cstr(s: str) -> std.ffi.CStr needs { std.mem.Arena } fails { aws.Error }
     std.ffi.CStr.from_str(s) ?? fail aws.Error.Config { detail: "NUL in libcurl parameter" }
 }
 
-priv fn exchange(pool: Mutex<Vec<u64>>, url: str, scope: str, req: aws.Request, creds: aws.Credentials,
+// libcurl before 8.14 signs the escaped path literally. For Lambda,
+// supply its signer with the canonical path and send the original target
+// via CURLOPT_REQUEST_TARGET. Query escapes must stay unchanged.
+priv fn legacy_lambda_target(target: str) -> str {
+    let end = target.find("?") ?? target.len()
+    let path = target[0..end].clone().replace("%", "%25")
+    path.push(target[end..target.len()].clone())
+    path
+}
+
+priv fn exchange(pool: Mutex<Vec<u64>>, origin: str, target: str, scope: str, req: aws.Request, creds: aws.Credentials,
     deadline_ns: u64) -> aws.runtime.AttemptOutcome needs { Raw, std.sys.Clock } fails { aws.Error } {
     let idle = take_idle(pool)
     let handle = if idle == 0 { Raw.open() } else { idle }
@@ -80,9 +91,18 @@ priv fn exchange(pool: Mutex<Vec<u64>>, url: str, scope: str, req: aws.Request, 
     let header_len: u64 = 0
     let body_len: u64 = 0
     let status: u64 = 0
+    let signing_url = origin.clone()
+    let wire_target = ""
+    if !scope.is_empty() && req.service_name == "lambda" && target.contains("%") && Raw.version_num() < 0x080e00 {
+        let canonical = legacy_lambda_target(target)
+        signing_url.push(canonical)
+        if canonical != target { wire_target = target.clone() }
+    } else {
+        signing_url.push(target)
+    }
     let left = aws.runtime.remaining_timeout_ms(std.sys.Clock.now(), deadline_ns) ?? fail aws.Error.Transport { detail: "request timed out" }
     let rc = provide { std.mem.Arena } {
-        Raw.perform(handle, cstr(url)?, cstr(req.method)?, cstr(scope)?, cstr(creds.access_key)?,
+        Raw.perform(handle, cstr(signing_url)?, cstr(wire_target)?, cstr(req.method)?, cstr(scope)?, cstr(creds.access_key)?,
             cstr(creds.secret_key)?, fields.view_of(), req.body.view_of(), left, req.max_response_bytes,
             mut heads.slice_mut(0, 65536), mut header_len, mut body_len, mut status)
     }
@@ -111,9 +131,8 @@ pub layer Signed: aws.runtime.Attempt needs { Raw, std.sys.Clock } {
 
     fn execute(cfg: aws.Config, endpoint: aws.Endpoint, req: aws.Request, creds: aws.Credentials,
         deadline_ns: u64) -> aws.runtime.AttemptOutcome {
-        let url = "${endpoint.origin}${aws.request_target(req)}"
         let scope = if req.auth == .StsWebIdentity { "" } else { "aws:amz:${cfg.r#region}:${req.service_name}" }
-        exchange(pool, url, scope, req, creds, deadline_ns) catch {
+        exchange(pool, endpoint.origin, aws.request_target(req), scope, req, creds, deadline_ns) catch {
             err => aws.runtime.AttemptOutcome.FatalError { error: err },
         }
     }
@@ -121,7 +140,7 @@ pub layer Signed: aws.runtime.Attempt needs { Raw, std.sys.Clock } {
 
 priv fn metadata(pool: Mutex<Vec<u64>>, url: str, req: aws.Request) -> str needs { Raw, std.sys.Clock } fails { aws.Error } {
     let deadline = std.u64.saturating_add(std.sys.Clock.now(), 3_000_000_000)
-    let result = exchange(pool, url, "", req, aws.Credentials { access_key: "", secret_key: "" }, deadline) ?? fail aws.Error.Credentials { detail: "metadata connection failed" }
+    let result = exchange(pool, url, "", "", req, aws.Credentials { access_key: "", secret_key: "" }, deadline) ?? fail aws.Error.Credentials { detail: "metadata connection failed" }
     let .Done { response } = move result else { fail aws.Error.Credentials { detail: "metadata unavailable" } }
     if response.status != 200 { fail aws.Error.Credentials { detail: "metadata HTTP ${response.status}" } }
     std.text.from_utf8(response.body) ?? fail aws.Error.Credentials { detail: "invalid metadata encoding" }

@@ -4,8 +4,8 @@
 
 Consumers use the committed Blood files. The [generator](../codegen) is an
 independent Blood workspace, so it can build before any SDK files exist.
-It has no package dependencies. Generation reads local files and needs no
-AWS credentials, Rust toolchain, JVM or network access.
+Its only package dependency is Blood's `verify` for tests. Generation reads
+local files and needs no AWS credentials, Rust toolchain, JVM or network access.
 
 ## Regenerate and check
 
@@ -13,6 +13,7 @@ Run these commands from the repository root. The generator writes to the
 local checkout even when Blood Boiler compiles it remotely.
 
 ```sh
+(cd codegen && blood pkg fetch)
 make generate
 make generate SERVICE=s3
 make check-generated
@@ -46,8 +47,10 @@ of a trait grants permission to retry. `event_stream` flags a reachable
 streaming union, including through recursive shapes. A streaming blob such as
 an S3 object does not set it.
 
-The five pinned services currently contain 1,160 reachable operations.
-The SDK exposes 33 of them. Inventory can inspect a new service pin with
+The eight pinned services currently contain 1,313 reachable operations.
+The SDK exposes 79 of them. Run [`./target/codegen --coverage`](coverage.md)
+to see which remaining operations pass the generator’s individual checks
+and which traits or shapes prevent generation. Inventory can inspect a new service pin with
 `operations: []` before its endpoint, signing name or protocol emitter is
 supported. Generation and `--check` still require reviewed bindings.
 
@@ -84,16 +87,25 @@ UploadPartCopy can read a changing source. The [runtime model](../aws/runtime/id
 drives the actual clients and checks the requests seen by the backend.
 A missing operation fixture fails verification.
 
+The [projection model](../codegen/projection_model_tests.blood) also feeds
+synthetic Smithy changes through service discovery, selection and generation
+for CreateSecret and GenerateMac. It checks byte-for-byte stability for
+reordered and unselected optional members and requires rejection of changes
+outside the reviewed contract. Run it with `make models` or `make check-generated`.
+
 | Protocol | Selected operations | Generated behavior |
 | --- | --- | --- |
 | [AWS JSON 1.0](../codegen/dynamodb_core.blood) | [All ten supported DynamoDB operations](../aws/dynamodb/generated) | Ordered structures, JSON readers and writers, batch and transaction limits, pagination checks and [BatchGetItem](../codegen/dynamodb.blood) |
+| [AWS JSON 1.1](../codegen/aws_json.blood) | [Secrets Manager](services/secretsmanager.md) and [KMS](services/kms.md) | JSON target headers, explicit or generated version tokens, sensitive fields, binary payloads and MAC lengths |
 | [REST XML](../codegen/s3.blood) | [All 15 supported S3 operations](../aws/s3/generated) | Labels, queries, headers, payloads, XML fields, expected status and [original object API bindings](../codegen/s3_core.blood) |
-| [EC2 Query](../codegen/ec2_query.blood) | [DescribeInstances, RunInstances and TerminateInstances](../aws/ec2/generated) | Numbered form fields, launch templates, network overrides, XML paths, pagination and token-aware retries |
-| [REST JSON](../codegen/rest_json.blood) | [Lambda Invoke and ListFunctions](../aws/lambda/generated) | URI labels, query parameters, header enums, raw byte payloads, JSON records and markers |
+| [EC2 Query](../codegen/ec2_query.blood) | [Instance and security group operations](../aws/ec2/generated) | Numbered form fields, nested ingress rules, instance tags, launch templates, XML paths, pagination and token-aware retries |
+| [REST JSON](../codegen/rest_json.blood) | [39 Lambda operations](../aws/lambda/generated) | [GET bindings](../codegen/get_bindings.blood), repeated query parameters, header enums, raw byte payloads, JSON records, maps and markers |
 | [AWS Query](../codegen/sts.blood) | [STS](services/sts.md) | GetCallerIdentity and both role exchanges, authentication traits, form parameters, nested credentials and timestamps |
+| [AWS Query](../codegen/ses.blood) | [SES v1](services/ses.md) | Numbered recipients, text and charset fields, strict response envelope and modeled wire error codes |
 
-Each operation exposes a reviewed subset of the model. A new optional field
-in a model update does not expand the public API automatically. The
+The 37 Lambda reads described below expose every supported member of
+their request and response shapes. Review their generated API diff on model
+updates. Other operations expose a reviewed subset of their model. The
 [EC2 projection](../codegen/ec2.blood) maps a single count to both launch
 bounds and generates [instance and state-change decoding](../codegen/ec2_xml.blood).
 The model omits EC2 errors, so the generator preserves the reviewed codes
@@ -102,6 +114,27 @@ keeps function failures in successful invocation results and generates
 classifiers for modeled service failures. Shared Blood code handles endpoint
 routing, credentials, signing, transport, retries, nested DynamoDB values and
 actions, bounded XML parsing, range validation and transfers.
+
+## Control plane bindings
+
+The generator checks all 160 endpoint examples in the KMS, Secrets Manager
+and SES models. It also checks the standard regional host and custom
+override for each supported partition. SES uses `email` in the hostname
+and `ses` in the signing scope. These clients expose standard HTTPS and
+explicit overrides. Lambda’s FIPS and dual-stack options remain specific
+to Lambda.
+
+The [AWS JSON 1.1 emitter](../codegen/aws_json.blood) validates the selected
+members, wire types, modeled bounds and sensitivity traits before generating
+each client. The [shared runtime](../aws/jsonrpc) handles the target header,
+bounded JSON responses and redacted service errors. KMS verifies the
+algorithm and decoded byte count. The Secrets Manager layer requires
+`std.sys.Random` to supply a version token when the caller omits one.
+
+The [EC2 ingress emitter](../codegen/ec2_ingress.blood) validates nested
+numbered query bindings and keeps all four ingress source collections
+visible to the caller. The reader rejects unknown permission children so
+a new source category cannot appear to be an empty rule.
 
 ## Generated XML response decoders
 
@@ -155,7 +188,7 @@ all nine previously handwritten DynamoDB operations and five S3 operations.
 Its expectations were verified against the original clients at
 [`0530799`](https://github.com/hsyntax/blood-aws/commit/0530799de4098c6cb3e4f80daee863e9e162a6a6).
 The [EC2 and Lambda parity test](../aws/runtime/compute_parity_tests.blood)
-pins the five remaining operations against the handwritten
+pins the three EC2 operations, Invoke and ListFunctions against the handwritten
 [v0.2.0 clients](https://github.com/hsyntax/blood-aws/tree/v0.2.0/aws).
 Run `make parity` to compare the current clients with those fixed expectations
 and the independent [AWS SDK for Go v2 fixtures](../aws/interop). CI uses the
@@ -219,24 +252,62 @@ independent of code generation.
    SDK, mock and both signed transports. A model change alone cannot enable
    an operation or alter the application's backend.
 
+## Generating Lambda reads
+
+The 37 [Lambda reads](services/lambda.md) added after v0.2.0 share one path through the
+[service model](../codegen/service_model.blood). The [read checks](../codegen/read_plan.blood)
+require a reviewed read-only policy and a modeled read-only GET. Generation
+fails for unsupported operation traits, authentication changes, conflicting
+bindings, invalid pagination members or an unsupported success status.
+
+The [type emitter](../codegen/public_types.blood) walks the selected shapes
+and shares definitions in [read_types.blood](../aws/lambda/generated/read_types.blood).
+Inputs use closed enums. Unknown output enum values preserve their
+original string or integer in `.Unknown`. Enum-keyed maps also preserve
+future keys. A decoder rejects duplicate map keys and duplicate entries
+in lists marked `uniqueItems`.
+Required members become direct fields, including nested records. Decoders
+reject missing and null required values. Optional collections distinguish
+an omitted field from an empty collection. A member-specific map length
+limit applies only at that use site. Boolean and integer output defaults
+must match the target and its bounds. A null member default cancels the
+target default, preserving absence separately from explicit false or zero.
+The [scalar decoders](../aws/lambda/scalars.blood) preserve epoch seconds
+as exact signed nanoseconds in `std.time.Timestamp`. They reject excess
+precision and overflow. Counters stay unsigned unless the modeled range
+explicitly allows negative values. Doubles require finite modeled bounds.
+The decoders check JSON types, duplicate keys, lengths and numeric bounds.
+They skip unknown fields and do not check output string patterns.
+Unsupported recursive, sparse and streaming shapes stop generation.
+
+The [GET emitter](../codegen/get_bindings.blood) validates required path
+labels and constrained query values before sending. It binds each label
+once, separates fixed query pairs from the path and leaves escaping to the
+signer. The required layer version explicitly clears its target’s zero default.
+Alias patterns use equivalent expressions without lookahead. Changes to
+these modeled patterns require review. Lambda’s event source mapping UUID
+has a modeled width of 36 and an additional hexadecimal format check.
+A slash inside a resource or durable execution ARN is
+data in a single path segment. The signer encodes it as `%2F`.
+Optional boolean queries preserve explicit false. Defaulted queries omit
+the modeled default. Date-time filters use UTC and reject precision finer
+than a millisecond to prevent silent truncation.
+The Invoke and ListFunctions projections retain their original wire behavior.
+
+During generation and `--check`, the [endpoint evaluator](../codegen/endpoint_rules.blood)
+checks the regional rules against all 71 [Lambda model cases](../models/lambda.json).
+The [endpoint generator](../codegen/endpoint_runtime.blood) also checks every
+supported option combination against reviewed HTTPS templates. It emits
+[partition suffixes and runtime tests](../aws/core/generated) as part of
+Lambda generation. The [resolver](../aws/core/lambda_endpoints.blood) applies
+those suffixes when choosing the standard, FIPS or dual-stack host. Custom
+origins must pass the existing endpoint validation. Global endpoints and
+signing overrides remain outside this resolver’s scope.
+
 ## Expanding coverage in parallel
 
-The current front end produces a [service model](../codegen/service_model.blood).
-Operation traits are still JSON values. Existing protocol emitters still
-select fields and implement individual operations. Use the following work
-split to replace them incrementally.
-
-| Independent work | First cases | Completion check |
-| --- | --- | --- |
-| Public type generation | Lambda nested records and lists, DynamoDB recursive unions, sensitive STS credentials | Compile generated consumers. Reject invalid variant combinations and prevent secret-bearing types from deriving `Show`. |
-| REST JSON bindings | Lambda GetFunctionConcurrency for a path label, ListTags for a map, ListLayers for pagination, Invoke for a raw payload | Compare request targets, headers, bodies, typed responses and malformed responses with independent fixtures. |
-| Endpoint resolution | Ordinary regional calls, differing signing names, global endpoints and overrides | Run model endpoint cases. Reject unsupported authentication before credentials or network I/O. |
-| Verification | Protocol vectors, independent Go fixtures, lost-response and pagination cases | Detect mutations in the emitted bytes and replay behavior without reading expected values from the emitter. |
-
-Agree on the public names and binding representation before integrating
-the first two pieces. Keep endpoint resolution independent of serialization.
-One integration change should connect the generated types, operations and
-fixtures to the service client, regenerate the selected sources and run
-the [verification suite](verification.md). Start with an additional Lambda
-read and retain the existing Invoke and ListFunctions behavior checks.
-Treat event streams as a separate transport capability.
+Use the [coverage report](coverage.md) to separate operations awaiting review
+from work on data shapes, HTTP bindings and service endpoints. Keep an independent set of [Go fixtures](../aws/interop) and [replay tests](verification.md)
+for each new operation. Integrate the reviewed selection and regenerate once
+the types, bindings and fixtures agree. Event streams require a separate
+transport capability.

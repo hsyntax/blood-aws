@@ -1,0 +1,39 @@
+namespace lambda
+
+test "property: execution history uses the modeled event ID default and checks explicit values" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let id = 1 + t.pick(2147483647)
+    assert decode_event(std.json.Value.parse("{}")?)?.event_id == 1
+    assert decode_event(std.json.Value.parse(r#"{"EventId":null}"#)?)?.event_id == 1
+    assert decode_event(std.json.Value.parse("{\"EventId\":$id}")?)?.event_id == id
+    for bad in ["0", "-1", "2147483648", "false", r#""1""#] {
+        let event = std.json.Value.parse("{\"EventId\":$bad}")?
+        assert (try decode_event(event)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+}
+
+test "durable stop jobs default DryRun to false and reject mistyped flags" {
+    for body in ["{}", r#"{"DryRun":null}"#, r#"{"DryRun":false}"#] {
+        assert !decode_stop_durable_executions_by_function_details(std.json.Value.parse(body)?)?.dry_run
+    }
+    assert decode_stop_durable_executions_by_function_details(std.json.Value.parse(r#"{"DryRun":true}"#)?)?.dry_run
+    for body in [r#"{"DryRun":"false"}"#, r#"{"DryRun":0}"#, r#"{"DryRun":true,"DryRun":false}"#] {
+        let stop = std.json.Value.parse(body)?
+        assert (try decode_stop_durable_executions_by_function_details(stop)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+}
+
+test "PropagateTags limits explicit tags to 40 without changing the shared tags decoder" {
+    let tags: Map<str, str> = Map.new()
+    assert decode_propagate_tags(std.json.Value.parse("{}")?)?.explicit_tags.is_none()
+    assert decode_propagate_tags(std.json.Value.parse(r#"{"ExplicitTags":{}}"#)?)?.explicit_tags == .Some(tags.clone())
+    for i in 0..40 { tags.insert("k$i", "v") }
+    let valid = std.json.Value.parse("{\"ExplicitTags\":${std.json.encode(tags)}}")?
+    assert decode_propagate_tags(valid)?.explicit_tags == .Some(tags.clone())
+    tags.insert("extra", "v")
+    for body in ["{\"ExplicitTags\":${std.json.encode(tags)}}", r#"{"ExplicitTags":[]}"#, r#"{"ExplicitTags":{"k":"v","k":"w"}}"#] {
+        let invalid = std.json.Value.parse(body)?
+        assert (try decode_propagate_tags(invalid)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+    assert decode_tags(std.json.Value.parse(std.json.encode(tags))?)?.len() == 41
+}

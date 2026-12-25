@@ -9,7 +9,7 @@ priv struct ReplayCase {
 }
 
 priv fn submit_operation(operation: str, deletion: Option<bool>)
-    needs { ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client } fails { aws.Error } {
+    needs { ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client, secretsmanager.Client, kms.Client, ses.Client } fails { aws.Error } {
     match operation {
         "RunInstances" | "RunInstances:tokenized" => {
             let token: Option<str> = if operation == "RunInstances:tokenized" { .Some("a+b") } else { .None }
@@ -17,11 +17,215 @@ priv fn submit_operation(operation: str, deletion: Option<bool>)
                 launch_template_id: "lt-abc", client_token: token, delete_on_termination: deletion,
             })?
         },
+        "DescribeSecurityGroups" => {
+            let _ = ec2.Client.describe_security_groups(ec2.DescribeSecurityGroupsInput { group_ids: ["sg-123"] })?
+        },
+        "AuthorizeSecurityGroupIngress" => {
+            let _ = ec2.Client.authorize_security_group_ingress(ec2.AuthorizeSecurityGroupIngressInput {
+                group_id: "sg-123", ip_permissions: [ssh_rule()],
+            })?
+        },
+        "RevokeSecurityGroupIngress" => {
+            let _ = ec2.Client.revoke_security_group_ingress(ec2.RevokeSecurityGroupIngressInput {
+                group_id: "sg-123", ip_protocol: "tcp", from_port: 22, to_port: 22, cidr_ip: "192.0.2.1/32",
+            })?
+        },
+        "UpdateSecurityGroupRuleDescriptionsIngress" => {
+            let _ = ec2.Client.update_security_group_rule_descriptions_ingress(ec2.UpdateSecurityGroupRuleDescriptionsIngressInput {
+                group_id: "sg-123", ip_permissions: [ssh_rule()],
+            })?
+        },
+        "CreateSecret" => { let _ = secretsmanager.Client.create_secret(test_secret())? },
+        "GetSecretValue" => { let _ = secretsmanager.Client.get_secret_value(secretsmanager.GetSecretValueInput { secret_id: "boiler" })? },
+        "DeleteSecret" => {
+            let _ = secretsmanager.Client.delete_secret(secretsmanager.DeleteSecretInput { secret_id: "boiler", force_delete_without_recovery: true })?
+        },
+        "GenerateMac" => { let _ = kms.Client.generate_mac(test_mac())? },
+        "SendEmail" => { let _ = ses.Client.send_email(test_email())? },
         "DescribeInstances" => {
             let _ = ec2.Client.describe_instances(ec2.DescribeInstancesInput {})?
         },
         "TerminateInstances" => {
             let _ = ec2.Client.terminate_instances(ec2.TerminateInstancesInput { instance_ids: ["i-abc"] })?
+        },
+        "GetDurableExecutionJob" => {
+            let _ = lambda.Client.get_durable_execution_job(lambda.GetDurableExecutionJobInput {
+                function_name: "sample", job_id: "job-42",
+            })?
+        },
+        "ListDurableExecutionJobs" => {
+            let _ = lambda.Client.list_durable_execution_jobs(lambda.ListDurableExecutionJobsInput {
+                function_name: "sample", qualifier: .Some("7"), dry_run: .Some(false),
+                job_statuses: .Some([.COMPLETED, .FAILED]), job_type: .Some(.STOP_DURABLE_EXECUTIONS_BY_FUNCTION),
+                marker: .Some("a+/="), max_items: 5,
+            })?
+        },
+        "GetCapacityProvider" => {
+            let _ = lambda.Client.get_capacity_provider(lambda.GetCapacityProviderInput {
+                capacity_provider_name: "workers",
+            })?
+        },
+        "GetDurableExecution" => {
+            let _ = lambda.Client.get_durable_execution(lambda.GetDurableExecutionInput {
+                durable_execution_arn: "arn:aws:lambda:us-east-2:123456789012:function:sample:7/durable-execution/checkout/run-42",
+                include_execution_data: false,
+            })?
+        },
+        "GetDurableExecutionHistory" => {
+            let _ = lambda.Client.get_durable_execution_history(lambda.GetDurableExecutionHistoryInput {
+                durable_execution_arn: "arn:aws:lambda:us-east-2:123456789012:function:sample:7/durable-execution/checkout/run-42",
+                include_execution_data: .Some(false), reverse_order: .Some(true),
+                marker: .Some("a+/="), max_items: 5,
+            })?
+        },
+        "GetDurableExecutionState" => {
+            let _ = lambda.Client.get_durable_execution_state(lambda.GetDurableExecutionStateInput {
+                durable_execution_arn: "arn:aws:lambda:us-east-2:123456789012:function:sample:7/durable-execution/checkout/run-42",
+                checkpoint_token: "YSsvPQ==",
+                marker: .Some("a+/="), max_items: 5,
+            })?
+        },
+        "GetEventSourceMapping" => {
+            let _ = lambda.Client.get_event_source_mapping(lambda.GetEventSourceMappingInput {
+                uuid: "00112233-4455-6677-8899-aabbccddeeff",
+            })?
+        },
+        "ListCapacityProviders" => {
+            let _ = lambda.Client.list_capacity_providers(lambda.ListCapacityProvidersInput {
+                state: .Some(.Active),
+                marker: .Some("a+/="), max_items: .Some(5),
+            })?
+        },
+        "ListDurableExecutionsByFunction" => {
+            let _ = lambda.Client.list_durable_executions_by_function(lambda.ListDurableExecutionsByFunctionInput {
+                function_name: "team.sample", qualifier: .Some("7"), durable_execution_name: .Some("checkout"),
+                statuses: .Some([.RUNNING, .SUCCEEDED]), reverse_order: .Some(false),
+                started_after: .Some(std.time.Timestamp { ns: 1700000000123000000 }),
+                marker: .Some("a+/="), max_items: 5,
+            })?
+        },
+        "ListEventSourceMappings" => {
+            let _ = lambda.Client.list_event_source_mappings(lambda.ListEventSourceMappingsInput {
+                function_name: .Some("team.sample"),
+                event_source_arn: .Some("arn:aws:kinesis:us-east-2:123456789012:stream/events"),
+                marker: .Some("a+/="), max_items: .Some(5),
+            })?
+        },
+        "ListVersionsByFunction" => {
+            let _ = lambda.Client.list_versions_by_function(lambda.ListVersionsByFunctionInput {
+                function_name: "team.sample",
+                marker: .Some("a+/="), max_items: .Some(5),
+            })?
+        },
+        "GetCodeSigningConfig" => {
+            let _ = lambda.Client.get_code_signing_config(lambda.GetCodeSigningConfigInput {
+                code_signing_config_arn: "arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0",
+            })?
+        },
+        "GetFunctionCodeSigningConfig" => {
+            let _ = lambda.Client.get_function_code_signing_config(lambda.GetFunctionCodeSigningConfigInput {
+                function_name: "arn:aws:lambda:us-east-2:123456789012:function:sample",
+            })?
+        },
+        "GetFunctionRecursionConfig" => {
+            let _ = lambda.Client.get_function_recursion_config(lambda.GetFunctionRecursionConfigInput {
+                function_name: "sample",
+            })?
+        },
+        "GetFunctionScalingConfig" => {
+            let _ = lambda.Client.get_function_scaling_config(lambda.GetFunctionScalingConfigInput {
+                function_name: "sample", qualifier: r"$LATEST.PUBLISHED",
+            })?
+        },
+        "GetPolicy" => {
+            let _ = lambda.Client.get_policy(lambda.GetPolicyInput {
+                function_name: "team.sample", qualifier: .Some(r"$LATEST"),
+            })?
+        },
+        "GetProvisionedConcurrencyConfig" => {
+            let _ = lambda.Client.get_provisioned_concurrency_config(lambda.GetProvisionedConcurrencyConfigInput {
+                function_name: "arn:aws:lambda:us-east-2:123456789012:function:sample", qualifier: "live",
+            })?
+        },
+        "GetResourcePolicy" => {
+            let _ = lambda.Client.get_resource_policy(lambda.GetResourcePolicyInput {
+                resource_arn: "arn:aws:lambda:us-east-2:123456789012:runtime/python/3.12",
+            })?
+        },
+        "GetRuntimeManagementConfig" => {
+            let _ = lambda.Client.get_runtime_management_config(lambda.GetRuntimeManagementConfigInput {
+                function_name: "sample", qualifier: .Some("7"),
+            })?
+        },
+        "ListCodeSigningConfigs" => {
+            let _ = lambda.Client.list_code_signing_configs(lambda.ListCodeSigningConfigsInput {
+                marker: .Some("a+/="), max_items: .Some(5),
+            })?
+        },
+        "ListFunctionVersionsByCapacityProvider" => {
+            let _ = lambda.Client.list_function_versions_by_capacity_provider(lambda.ListFunctionVersionsByCapacityProviderInput {
+                capacity_provider_name: "arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers", marker: .Some("a+/="), max_items: .Some(5),
+            })?
+        },
+        "ListFunctionsByCodeSigningConfig" => {
+            let _ = lambda.Client.list_functions_by_code_signing_config(lambda.ListFunctionsByCodeSigningConfigInput {
+                code_signing_config_arn: "arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0", marker: .Some("a+/="), max_items: .Some(5),
+            })?
+        },
+        "ListProvisionedConcurrencyConfigs" => {
+            let _ = lambda.Client.list_provisioned_concurrency_configs(lambda.ListProvisionedConcurrencyConfigsInput {
+                function_name: "sample", marker: .Some("a+/="), max_items: .Some(5),
+            })?
+        },
+        "GetFunctionEventInvokeConfig" => {
+            let _ = lambda.Client.get_function_event_invoke_config(lambda.GetFunctionEventInvokeConfigInput {
+                function_name: "sample", qualifier: .Some("live"),
+            })?
+        },
+        "ListFunctionEventInvokeConfigs" => {
+            let _ = lambda.Client.list_function_event_invoke_configs(lambda.ListFunctionEventInvokeConfigsInput {
+                function_name: "sample", marker: .Some("a+/="), max_items: .Some(5),
+            })?
+        },
+        "GetAlias" => {
+            let _ = lambda.Client.get_alias(lambda.GetAliasInput {
+                function_name: "sample", name: "beta",
+            })?
+        },
+        "ListAliases" => {
+            let _ = lambda.Client.list_aliases(lambda.ListAliasesInput {
+                function_name: "sample", function_version: .Some("8"), marker: .Some("a+/="), max_items: .Some(5),
+            })?
+        },
+        "GetAccountSettings" => {
+            let _ = lambda.Client.get_account_settings(lambda.GetAccountSettingsInput {})?
+        },
+        "GetFunctionUrlConfig" => {
+            let _ = lambda.Client.get_function_url_config(lambda.GetFunctionUrlConfigInput { function_name: "handler", qualifier: .Some("live") })?
+        },
+        "GetLayerVersion" => {
+            let _ = lambda.Client.get_layer_version(lambda.GetLayerVersionInput { layer_name: "tools", version_number: 9 })?
+        },
+        "GetLayerVersionByArn" => {
+            let _ = lambda.Client.get_layer_version_by_arn(lambda.GetLayerVersionByArnInput { arn: "arn:aws:lambda:us-east-2:123456789012:layer:tools:9" })?
+        },
+        "GetLayerVersionPolicy" => {
+            let _ = lambda.Client.get_layer_version_policy(lambda.GetLayerVersionPolicyInput { layer_name: "tools", version_number: 9 })?
+        },
+        "ListFunctionUrlConfigs" => {
+            let _ = lambda.Client.list_function_url_configs(lambda.ListFunctionUrlConfigsInput { function_name: "handler" })?
+        },
+        "ListLayerVersions" => {
+            let _ = lambda.Client.list_layer_versions(lambda.ListLayerVersionsInput { layer_name: "tools" })?
+        },
+        "GetFunctionConcurrency" => {
+            let _ = lambda.Client.get_function_concurrency(lambda.GetFunctionConcurrencyInput { function_name: "handler" })?
+        },
+        "ListTags" => {
+            let _ = lambda.Client.list_tags(lambda.ListTagsInput { resource: "arn:aws:lambda:us-east-2:123456789012:function:sample" })?
+        },
+        "ListLayers" => {
+            let _ = lambda.Client.list_layers(lambda.ListLayersInput {})?
         },
         "ListFunctions" => {
             let _ = lambda.Client.list_functions(lambda.ListFunctionsInput {})?
@@ -107,8 +311,39 @@ priv fn successful_reply(operation: str) -> aws.Response {
     let body = match operation {
         "RunInstances" | "RunInstances:tokenized" => "<RunInstancesResponse><instancesSet><item><instanceId>i-abc</instanceId></item></instancesSet></RunInstancesResponse>",
         "DescribeInstances" => "<DescribeInstancesResponse/>",
+        "DescribeSecurityGroups" => "<DescribeSecurityGroupsResponse><securityGroupInfo><item><groupId>sg-123</groupId><ipPermissions/></item></securityGroupInfo></DescribeSecurityGroupsResponse>",
+        "AuthorizeSecurityGroupIngress" | "RevokeSecurityGroupIngress" | "UpdateSecurityGroupRuleDescriptionsIngress" =>
+            "<${operation}Response><return>true</return></${operation}Response>",
+        "CreateSecret" => r#"{"ARN":"arn:aws:secretsmanager:us-east-2:123456789012:secret:boiler-abcdef","Name":"boiler","VersionId":"12345678-1234-4321-8321-123456789012"}"#,
+        "GetSecretValue" => r#"{"ARN":"arn:aws:secretsmanager:us-east-2:123456789012:secret:boiler-abcdef","SecretString":"fake","VersionId":"12345678-1234-4321-8321-123456789012"}"#,
+        "DeleteSecret" => "{}",
+        "GenerateMac" => r#"{"KeyId":"key","MacAlgorithm":"HMAC_SHA_256","Mac":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}"#,
+        "SendEmail" => "<SendEmailResponse><SendEmailResult><MessageId>mid</MessageId></SendEmailResult></SendEmailResponse>",
         "TerminateInstances" => "<TerminateInstancesResponse/>",
         "ListFunctions" => r#"{"Functions":[]}"#,
+        "GetDurableExecutionJob" => r#"{"JobId":"job-42","JobStatus":"COMPLETED","JobType":"StopDurableExecutionsByFunction","StartTimestamp":1700000000.125}"#,
+        "ListDurableExecutionJobs" => r#"{"Jobs":[]}"#,
+        "GetCapacityProvider" => r#"{"CapacityProvider":{"CapacityProviderArn":"arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers","State":"Active","VpcConfig":{"SubnetIds":["subnet-01234567"],"SecurityGroupIds":[]},"PermissionsConfig":{"CapacityProviderOperatorRoleArn":"arn:aws:iam::123456789012:role/operator"}}}"#,
+        "GetDurableExecution" => r#"{"DurableExecutionArn":"arn:aws:lambda:us-east-2:123456789012:function:sample:7/durable-execution/checkout/run-42","DurableExecutionName":"checkout","FunctionArn":"arn:aws:lambda:us-east-2:123456789012:function:sample:7","StartTimestamp":1700000000.125,"Status":"RUNNING"}"#,
+        "GetDurableExecutionHistory" => r#"{"Events":[]}"#,
+        "GetDurableExecutionState" => r#"{"Operations":[]}"#,
+        "ListCapacityProviders" => r#"{"CapacityProviders":[]}"#,
+        "GetEventSourceMapping" | "ListDurableExecutionsByFunction" | "ListEventSourceMappings" | "ListVersionsByFunction" => "{}",
+        "GetCodeSigningConfig" => r#"{"CodeSigningConfig":{"CodeSigningConfigId":"csc-0123456789abcdef0","CodeSigningConfigArn":"arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0","AllowedPublishers":{"SigningProfileVersionArns":["arn:aws:signer:us-east-2:123456789012:/signing-profiles/signer/abc"]},"CodeSigningPolicies":{"UntrustedArtifactOnDeployment":"Enforce"},"LastModified":"2025-01-01T00:00:00Z"}}"#,
+        "GetFunctionCodeSigningConfig" => r#"{"FunctionName":"sample","CodeSigningConfigArn":"arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0"}"#,
+        "ListFunctionVersionsByCapacityProvider" => r#"{"CapacityProviderArn":"arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers","FunctionVersions":[]}"#,
+        "GetFunctionRecursionConfig" | "GetFunctionScalingConfig" | "GetPolicy" |
+        "GetProvisionedConcurrencyConfig" | "GetResourcePolicy" | "GetRuntimeManagementConfig" |
+        "ListCodeSigningConfigs" | "ListFunctionsByCodeSigningConfig" | "ListProvisionedConcurrencyConfigs" |
+        "GetFunctionEventInvokeConfig" | "ListFunctionEventInvokeConfigs" | "GetAlias" |
+        "ListAliases" => "{}",
+        "GetAccountSettings" | "GetLayerVersion" | "GetLayerVersionByArn" | "GetLayerVersionPolicy" => "{}",
+        "GetFunctionUrlConfig" => r#"{"FunctionUrl":"https://1234567890abcdef.lambda-url.us-east-2.on.aws/","FunctionArn":"arn:aws:lambda:us-east-2:123456789012:function:handler","AuthType":"AWS_IAM","CreationTime":"2025-03-22T10:00:00Z","LastModifiedTime":"2025-03-22T11:00:00Z"}"#,
+        "ListFunctionUrlConfigs" => r#"{"FunctionUrlConfigs":[]}"#,
+        "ListLayerVersions" => r#"{"LayerVersions":[]}"#,
+        "GetFunctionConcurrency" => r#"{"ReservedConcurrentExecutions":0}"#,
+        "ListTags" => r#"{"Tags":{}}"#,
+        "ListLayers" => r#"{"Layers":[]}"#,
         "BatchGetItem" => "{}",
         "AssumeRole" | "AssumeRoleWithWebIdentity" => {
             "<${operation}Response><${operation}Result><Credentials><AccessKeyId>ASIAEXAMPLE12345</AccessKeyId><SecretAccessKey>secret</SecretAccessKey><SessionToken>session</SessionToken><Expiration>2035-01-01T00:00:00Z</Expiration></Credentials></${operation}Result></${operation}Response>"
@@ -132,7 +367,7 @@ priv fn successful_reply(operation: str) -> aws.Response {
 }
 
 priv fn replay_operation(m: ReplayCase, events: Vec<str>, last: str) -> str
-    needs { Recorded, aws.Captured, ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client } {
+    needs { Recorded, aws.Captured, ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client, secretsmanager.Client, kms.Client, ses.Client } {
     let result = try submit_operation(m.operation, m.delete_on_termination)
     let log = Recorded.log()
     if !log.fault.is_empty() { return log.fault.clone() }
@@ -170,7 +405,7 @@ priv fn replay_operation(m: ReplayCase, events: Vec<str>, last: str) -> str
     }
     for req in log.sent {
         if (req.auth == .StsWebIdentity) != web { return "wrong authentication mode" }
-        if req.retryable != m.safe || req.service_name != first.service_name || req.method != first.method || req.path != first.path
+        if req.retryable != m.safe || req.service_name != first.service_name || req.method != first.method || req.path != first.path || req.path_segments != first.path_segments
             || req.query != first.query || req.headers != first.headers || req.body != first.body {
             return "changed request on retry"
         }
@@ -212,7 +447,7 @@ impl verify.Model<ReplayTrace, str> for ReplayCase {
 test "model: idempotency of generated operations and ambiguous writes across all clients" {
     let cases: Vec<ReplayCase> = []
     for generated in [s3_replay_cases(), sts_replay_cases(), dynamodb_replay_cases(),
-                      ec2_replay_cases(), lambda_replay_cases()] {
+                      ec2_replay_cases(), lambda_replay_cases(), kms_replay_cases(), secretsmanager_replay_cases(), ses_replay_cases()] {
         assert !generated.is_empty()
         for item in generated {
             cases.push(item.clone())
@@ -237,7 +472,7 @@ test "model: idempotency of generated operations and ambiguous writes across all
         for i in 0..space.states_len() {
             if space.get_cloned(i) is .Some(s) && s.terminal {
                 let fault = provide { Scenario(s.events, successful_reply(op)), Live(scenario_config(3)), aws.Capture,
-                    ec2.Live(), lambda.Live(), s3.Live(), dynamodb.Live(), sts.Live() } {
+                    ec2.Live(), lambda.Live(), s3.Live(), dynamodb.Live(), sts.Live(), secretsmanager.Live(), kms.Live(), ses.Live() } {
                     replay_operation(model, s.events, s.events[s.events.len() - 1])
                 }
                 if !fault.is_empty() { std.test.fail_msg("$op ($deletion): $fault") }

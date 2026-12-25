@@ -1,0 +1,12 @@
+namespace kms
+
+test "GenerateMac retains errors matching key identifiers and suppresses reflected message bytes" {
+    let disabled = aws.mock.text(400, r#"{"__type":"DisabledException"}"#)
+    let reflected = aws.mock.text(400, r#"{"code":"AP8B"}"#)
+    provide { aws.mock.Backend([disabled, reflected]), Live() } {
+        let input = GenerateMacInput { key_id: "DisabledException", message: [0, 255, 1], mac_algorithm: .HMAC_SHA_256 }
+        let result = try Client.generate_mac(input)
+        assert result is .Err(e) && GenerateMacError.classify(e) == .Some(.DisabledException)
+        assert (try Client.generate_mac(input)) is .Err(.Service { code: "Unknown", .. })
+    }
+}

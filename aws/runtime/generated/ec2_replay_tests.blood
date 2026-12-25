@@ -3,9 +3,13 @@ namespace aws.runtime
 
 priv fn ec2_replay_cases() -> Vec<ReplayCase> {
     [
+        ReplayCase { operation: "AuthorizeSecurityGroupIngress", safe: false },
         ReplayCase { operation: "DescribeInstances", safe: true },
+        ReplayCase { operation: "DescribeSecurityGroups", safe: true },
+        ReplayCase { operation: "RevokeSecurityGroupIngress", safe: false },
         ReplayCase { operation: "RunInstances", safe: false },
         ReplayCase { operation: "RunInstances:tokenized", safe: true },
         ReplayCase { operation: "TerminateInstances", safe: true },
+        ReplayCase { operation: "UpdateSecurityGroupRuleDescriptionsIngress", safe: false },
     ]
 }

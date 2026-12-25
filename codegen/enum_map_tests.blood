@@ -1,0 +1,29 @@
+namespace codegen
+
+test "REST JSON enum map keys reuse the typed output decoder and preserve constraints" {
+    let source = r##"{
+        "a#In":{"type":"structure","members":{"InputMode":{"target":"a#Mode"}}},
+        "a#Out":{"type":"structure","members":{"Mode":{"target":"a#Mode"},"ByMode":{"target":"a#ByMode"}}},
+        "a#ByMode":{"type":"map","key":{"target":"a#Mode"},"value":{"target":"smithy.api#String"},"traits":{"smithy.api#length":{"max":4}}},
+        "a#Mode":{"type":"enum","traits":{"smithy.api#length":{"min":1,"max":8}},"members":{
+            "Known":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"known"}}
+        }}
+    }"##
+    let code = sample_public_source(source)?
+    assert code.contains("pub by_mode: Option<Map<ModeOutput, str>>")
+    assert code.contains("@derive(Eq, Hash)\npub enum ModeOutput")
+    assert code.contains("pub input_mode: Option<Mode> = .None")
+    assert code.split("pub enum ModeOutput").len() == 2
+    assert code.contains("json_length(keys.len(), 0, 4)?")
+    assert code.contains("json_text_length(raw, 1, 8)?")
+    assert code.contains("let key = decode_mode_output(std.json.Value.Str")
+    assert code.contains("if out.contains(key)")
+    assert code.contains("out.insert(move key, json_text(")
+    for bad in [
+        source.replace(r#""key":{"target":"a#Mode"}"#, r#""key":{"target":"smithy.api#Integer"}"#),
+        source.replace(r#""InputMode":{"target":"a#Mode"}"#, r#""ByMode":{"target":"a#ByMode"}"#),
+        source.replace(r#""min":1"#, r#""min":9"#),
+    ] {
+        assert (try sample_public_source(bad)) is .Err(Invalid { .. })
+    }
+}

@@ -1,0 +1,267 @@
+namespace sample
+
+// Fixture values are private. Do not include function names, checkpoint
+// tokens, presigned layer URLs or policy documents in probe diagnostics.
+priv fn lambda_fixture(key: str) -> str needs { std.sys.Env } fails { aws.Error } {
+    let value = required("SDK_FIXTURE_LAMBDA_$key")?
+    if value.trim() != value || value.contains("\n") || value.contains("\r") {
+        fail aws.Error.Config { detail: "invalid Lambda fixture" }
+    }
+    if key == "FUNCTION" || key == "CAPACITY_PROVIDER" || key == "LAYER" {
+        if value.contains(":") || value.contains("/") {
+            fail aws.Error.Config { detail: "expected an unqualified Lambda fixture name" }
+        }
+    }
+    value
+}
+
+priv fn lambda_version() -> u64 needs { std.sys.Env } fails { aws.Error } {
+    let version = lambda_fixture("VERSION")?
+    let invalid = aws.Error.Config { detail: "invalid Lambda layer version" }
+    let n = std.num.parse_u64(version) ?? fail invalid
+    if n == 0 || "$n" != version { fail invalid }
+    n
+}
+
+priv fn lambda_check(ok: bool) fails { aws.Error } {
+    if !ok { fail aws.Error.InvalidResponse { detail: "Lambda fixture mismatch" } }
+}
+
+priv fn lambda_policy(doc: Option<str>) fails { aws.Error } {
+    let invalid = aws.Error.InvalidResponse { detail: "expected a Lambda resource policy" }
+    let json = std.json.Value.parse(doc ?? fail invalid) ?? fail invalid
+    let .Some(statements) = json.get_view("Statement") else { fail invalid }
+    if !statements.is_array() && !statements.is_object() { fail invalid }
+}
+
+priv fn lambda_function_arn(arn: Option<str>, name: str) fails { aws.Error } {
+    let value = arn ?? fail aws.Error.InvalidResponse { detail: "missing Lambda function ARN" }
+    let parts = value.split(":")
+    lambda_check((parts.len() == 7 || parts.len() == 8) && parts[0] == "arn" && parts[2] == "lambda" &&
+        parts[5] == "function" && parts[6] == name && !name.is_empty())?
+}
+
+priv fn lambda_page<T>(items: Option<Vec<T>>) fails { aws.Error } {
+    let .Some(page) = items else { fail aws.Error.InvalidResponse { detail: "missing Lambda list" } }
+    lambda_check(page.len() <= 1)?
+}
+
+// Only the deployed test alias can execute. Bind the synthetic payload and
+// function namespace to the launcher's run so stale replies cannot pass.
+priv fn lambda_echo(name: str, expected: str) -> Vec<u8> needs { lambda.Client, std.sys.Env } fails { aws.Error } {
+    let run = required("SDK_DISPOSABLE_RUN")?
+    validate_run(run)?
+    let qualifier = lambda_fixture("QUALIFIER")?
+    if expected != name || name != "blood-aws-it-${run[0..12]}-echo" || qualifier != "probe" {
+        fail aws.Error.Config { detail: "expected deployed Lambda echo fixture" }
+    }
+    let payload = std.bytes.of_str("\"echo-$run\"")
+    let result = lambda.Client.invoke(lambda.InvokeInput {
+        function_name: name.clone(), qualifier: .Some(qualifier), invocation_type: .RequestResponse,
+        payload: payload.clone(),
+    })?
+    lambda_check(result.status_code == 200 && result.function_error.is_none() &&
+        result.executed_version is .Some(version) && !version.is_empty() && version != r"$LATEST" &&
+        result.payload == payload)?
+    result.payload
+}
+
+/// Only an actual, validated echo invocation returns a receipt.
+pub fn lambda_probe(operation: str) -> Option<Vec<u8>> needs { aws.Transport, std.sys.Env } fails { aws.Error } {
+    provide { lambda.Live() } {
+        match operation {
+            "GetAccountSettings" => {
+                let result = lambda.Client.get_account_settings(lambda.GetAccountSettingsInput {})?
+                lambda_check(result.account_limit.is_some() && result.account_usage.is_some())?
+            },
+            "GetAlias" => {
+                let input = lambda.GetAliasInput { function_name: lambda_fixture("FUNCTION")?, name: lambda_fixture("ALIAS")? }
+                let result = lambda.Client.get_alias(input)?
+                lambda_check(result.name == .Some(input.name.clone()) && result.function_version.is_some())?
+                lambda_function_arn(result.alias_arn, input.function_name)?
+                lambda_check(result.alias_arn is .Some(arn) && arn.ends_with(":${input.name}"))?
+            },
+            "GetCapacityProvider" => {
+                let input = lambda.GetCapacityProviderInput { capacity_provider_name: lambda_fixture("CAPACITY_PROVIDER")? }
+                let result = lambda.Client.get_capacity_provider(input)?
+                lambda_check(result.capacity_provider.capacity_provider_arn.ends_with(":capacity-provider:${input.capacity_provider_name}"))?
+            },
+            "GetCodeSigningConfig" => {
+                let input = lambda.GetCodeSigningConfigInput { code_signing_config_arn: lambda_fixture("SIGNING_ARN")? }
+                let result = lambda.Client.get_code_signing_config(input)?
+                lambda_check(result.code_signing_config.code_signing_config_arn == input.code_signing_config_arn)?
+            },
+            "GetDurableExecution" => {
+                let input = lambda.GetDurableExecutionInput { durable_execution_arn: lambda_fixture("EXECUTION_ARN")?, include_execution_data: false }
+                let result = lambda.Client.get_durable_execution(input)?
+                lambda_check(result.durable_execution_arn == input.durable_execution_arn && result.execution_data_included != .Some(true))?
+            },
+            "GetDurableExecutionHistory" => {
+                let result = lambda.Client.get_durable_execution_history(lambda.GetDurableExecutionHistoryInput {
+                    durable_execution_arn: lambda_fixture("EXECUTION_ARN")?, include_execution_data: .Some(false), max_items: 1,
+                })?
+                lambda_check(result.events.len() <= 1)?
+            },
+            "GetDurableExecutionJob" => {
+                let input = lambda.GetDurableExecutionJobInput { function_name: lambda_fixture("FUNCTION")?, job_id: lambda_fixture("JOB_ID")? }
+                lambda_check(lambda.Client.get_durable_execution_job(input)?.job_id == input.job_id)?
+            },
+            "GetDurableExecutionState" => {
+                let result = lambda.Client.get_durable_execution_state(lambda.GetDurableExecutionStateInput {
+                    durable_execution_arn: lambda_fixture("EXECUTION_ARN")?, checkpoint_token: lambda_fixture("CHECKPOINT_TOKEN")?, max_items: 1,
+                })?
+                lambda_check(result.operations.len() <= 1)?
+            },
+            "GetEventSourceMapping" => {
+                let input = lambda.GetEventSourceMappingInput { uuid: lambda_fixture("MAPPING_UUID")? }
+                lambda_check(lambda.Client.get_event_source_mapping(input)?.uuid == .Some(input.uuid.clone()))?
+            },
+            "GetFunctionCodeSigningConfig" => {
+                let input = lambda.GetFunctionCodeSigningConfigInput { function_name: lambda_fixture("FUNCTION")? }
+                let result = lambda.Client.get_function_code_signing_config(input)?
+                lambda_check(result.function_name == input.function_name && result.code_signing_config_arn.contains(":code-signing-config:"))?
+            },
+            "GetFunctionConcurrency" => {
+                let input = lambda.GetFunctionConcurrencyInput { function_name: lambda_fixture("FUNCTION")? }
+                lambda_check(lambda.Client.get_function_concurrency(input)?.reserved_concurrent_executions.is_some())?
+            },
+            "GetFunctionEventInvokeConfig" => {
+                let input = lambda.GetFunctionEventInvokeConfigInput { function_name: lambda_fixture("FUNCTION")? }
+                lambda_function_arn(lambda.Client.get_function_event_invoke_config(input)?.function_arn, input.function_name)?
+            },
+            "GetFunctionRecursionConfig" => {
+                let input = lambda.GetFunctionRecursionConfigInput { function_name: lambda_fixture("FUNCTION")? }
+                lambda_check(lambda.Client.get_function_recursion_config(input)?.recursive_loop.is_some())?
+            },
+            "GetFunctionScalingConfig" => {
+                let input = lambda.GetFunctionScalingConfigInput {
+                    function_name: lambda_fixture("FUNCTION")?, qualifier: lambda_fixture("QUALIFIER")?,
+                }
+                lambda_function_arn(lambda.Client.get_function_scaling_config(input)?.function_arn, input.function_name)?
+            },
+            "GetFunctionUrlConfig" => {
+                let input = lambda.GetFunctionUrlConfigInput { function_name: lambda_fixture("FUNCTION")? }
+                let result = lambda.Client.get_function_url_config(input)?
+                lambda_function_arn(.Some(result.function_arn.clone()), input.function_name)?
+                lambda_check(result.function_url.starts_with("https://"))?
+            },
+            "GetLayerVersion" => {
+                let input = lambda.GetLayerVersionInput { layer_name: lambda_fixture("LAYER")?, version_number: lambda_version()? }
+                let result = lambda.Client.get_layer_version(input)?
+                lambda_check(result.version == input.version_number && result.layer_version_arn is .Some(arn) &&
+                    arn.ends_with(":layer:${input.layer_name}:${input.version_number}"))?
+            },
+            "GetLayerVersionByArn" => {
+                let input = lambda.GetLayerVersionByArnInput { arn: lambda_fixture("LAYER_VERSION_ARN")? }
+                let result = lambda.Client.get_layer_version_by_arn(input)?
+                lambda_check(result.layer_version_arn == .Some(input.arn.clone()) && input.arn.ends_with(":${result.version}"))?
+            },
+            "GetLayerVersionPolicy" => {
+                let input = lambda.GetLayerVersionPolicyInput { layer_name: lambda_fixture("LAYER")?, version_number: lambda_version()? }
+                lambda_policy(lambda.Client.get_layer_version_policy(input)?.policy)?
+            },
+            "GetPolicy" => {
+                let input = lambda.GetPolicyInput { function_name: lambda_fixture("FUNCTION")? }
+                lambda_policy(lambda.Client.get_policy(input)?.policy)?
+            },
+            "GetProvisionedConcurrencyConfig" => {
+                let input = lambda.GetProvisionedConcurrencyConfigInput {
+                    function_name: lambda_fixture("FUNCTION")?, qualifier: lambda_fixture("QUALIFIER")?,
+                }
+                let result = lambda.Client.get_provisioned_concurrency_config(input)?
+                lambda_check(result.status.is_some() && result.requested_provisioned_concurrent_executions.is_some())?
+            },
+            "GetResourcePolicy" => {
+                let input = lambda.GetResourcePolicyInput { resource_arn: lambda_fixture("RESOURCE_ARN")? }
+                lambda_policy(lambda.Client.get_resource_policy(input)?.policy)?
+            },
+            "GetRuntimeManagementConfig" => {
+                let input = lambda.GetRuntimeManagementConfigInput { function_name: lambda_fixture("FUNCTION")? }
+                let result = lambda.Client.get_runtime_management_config(input)?
+                lambda_function_arn(result.function_arn, input.function_name)?
+                lambda_check(result.update_runtime_on.is_some())?
+            },
+            "Invoke" => {
+                let name = lambda_fixture("FUNCTION")?
+                let result = lambda.Client.invoke(lambda.InvokeInput {
+                    function_name: name.clone(), invocation_type: .DryRun,
+                })?
+                lambda_check(result.status_code == 204 && result.function_error.is_none() && result.payload.is_empty())?
+                if std.sys.Env.var("SDK_FIXTURE_LAMBDA_ECHO") is .Some(expected) {
+                    return .Some(lambda_echo(name, expected)?)
+                }
+            },
+            "ListAliases" => {
+                let input = lambda.ListAliasesInput { function_name: lambda_fixture("FUNCTION")?, max_items: .Some(1) }
+                lambda_page(lambda.Client.list_aliases(input)?.aliases)?
+            },
+            "ListCapacityProviders" => {
+                let input = lambda.ListCapacityProvidersInput { max_items: .Some(1) }
+                lambda_check(lambda.Client.list_capacity_providers(input)?.capacity_providers.len() <= 1)?
+            },
+            "ListCodeSigningConfigs" => {
+                let input = lambda.ListCodeSigningConfigsInput { max_items: .Some(1) }
+                lambda_page(lambda.Client.list_code_signing_configs(input)?.code_signing_configs)?
+            },
+            "ListDurableExecutionJobs" => {
+                let input = lambda.ListDurableExecutionJobsInput { function_name: lambda_fixture("FUNCTION")?, max_items: 1 }
+                lambda_check(lambda.Client.list_durable_execution_jobs(input)?.jobs.len() <= 1)?
+            },
+            "ListDurableExecutionsByFunction" => {
+                let input = lambda.ListDurableExecutionsByFunctionInput { function_name: lambda_fixture("FUNCTION")?, max_items: 1 }
+                lambda_page(lambda.Client.list_durable_executions_by_function(input)?.durable_executions)?
+            },
+            "ListEventSourceMappings" => {
+                let input = lambda.ListEventSourceMappingsInput { max_items: .Some(1) }
+                lambda_page(lambda.Client.list_event_source_mappings(input)?.event_source_mappings)?
+            },
+            "ListFunctionEventInvokeConfigs" => {
+                let input = lambda.ListFunctionEventInvokeConfigsInput { function_name: lambda_fixture("FUNCTION")?, max_items: .Some(1) }
+                lambda_page(lambda.Client.list_function_event_invoke_configs(input)?.function_event_invoke_configs)?
+            },
+            "ListFunctionUrlConfigs" => {
+                let input = lambda.ListFunctionUrlConfigsInput { function_name: lambda_fixture("FUNCTION")?, max_items: .Some(1) }
+                lambda_check(lambda.Client.list_function_url_configs(input)?.function_url_configs.len() <= 1)?
+            },
+            "ListFunctionVersionsByCapacityProvider" => {
+                let input = lambda.ListFunctionVersionsByCapacityProviderInput {
+                    capacity_provider_name: lambda_fixture("CAPACITY_PROVIDER")?, max_items: .Some(1),
+                }
+                let result = lambda.Client.list_function_versions_by_capacity_provider(input)?
+                lambda_check(result.capacity_provider_arn.ends_with(":capacity-provider:${input.capacity_provider_name}") && result.function_versions.len() <= 1)?
+            },
+            "ListFunctions" => {
+                let input = lambda.ListFunctionsInput { max_items: .Some(1) }
+                let result = lambda.Client.list_functions(input)?
+                lambda_check(result.functions.len() <= 1)?
+                for item in result.functions { lambda_function_arn(.Some(item.function_arn.clone()), item.function_name)? }
+            },
+            "ListFunctionsByCodeSigningConfig" => {
+                let input = lambda.ListFunctionsByCodeSigningConfigInput { code_signing_config_arn: lambda_fixture("SIGNING_ARN")?, max_items: .Some(1) }
+                lambda_page(lambda.Client.list_functions_by_code_signing_config(input)?.function_arns)?
+            },
+            "ListLayerVersions" => {
+                let input = lambda.ListLayerVersionsInput { layer_name: lambda_fixture("LAYER")?, max_items: .Some(1) }
+                lambda_page(lambda.Client.list_layer_versions(input)?.layer_versions)?
+            },
+            "ListLayers" => {
+                let input = lambda.ListLayersInput { max_items: .Some(1) }
+                lambda_page(lambda.Client.list_layers(input)?.layers)?
+            },
+            "ListProvisionedConcurrencyConfigs" => {
+                let input = lambda.ListProvisionedConcurrencyConfigsInput { function_name: lambda_fixture("FUNCTION")?, max_items: .Some(1) }
+                lambda_page(lambda.Client.list_provisioned_concurrency_configs(input)?.provisioned_concurrency_configs)?
+            },
+            "ListTags" => {
+                let input = lambda.ListTagsInput { resource: lambda_fixture("RESOURCE_ARN")? }
+                lambda_check(lambda.Client.list_tags(input)?.tags.is_some())?
+            },
+            "ListVersionsByFunction" => {
+                let input = lambda.ListVersionsByFunctionInput { function_name: lambda_fixture("FUNCTION")?, max_items: .Some(1) }
+                lambda_page(lambda.Client.list_versions_by_function(input)?.versions)?
+            },
+            _ => fail aws.Error.Config { detail: "unknown Lambda probe" },
+        }
+    }
+    .None
+}

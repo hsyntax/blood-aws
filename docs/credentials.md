@@ -56,7 +56,7 @@ can export temporary credentials from an AWS CLI profile.
 
 ## Refreshing STS roles
 
-[Install the optional `aws.roles` package](installation.md) from the checkout.
+[Install the optional `aws.roles` package](installation.md) from the beta tag.
 Choose a source explicitly for each role. Bind `sts.Live()` to the **base**
 transport first. The inner transport then resolves the new session without
 calling itself. Bind application clients inside that inner scope.
@@ -64,7 +64,7 @@ calling itself. Bind application clients inside that inner scope.
 ### AssumeRole
 
 This example uses curl and the ordinary credential chain to sign the
-[AssumeRole](services/sts.md#temporary-credentials-checkout) exchange. The
+[AssumeRole](services/sts.md#temporary-credentials) exchange. The
 application receives only the role transport. Reuse this scope across calls.
 
 ```blood

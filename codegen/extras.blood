@@ -28,6 +28,11 @@ priv fn emit_errors(shapes: std.json.Value, op: Operation) -> str fails { Invali
     if op.service == "ec2" {
         if !names.is_empty() { fail Invalid { detail: "review newly modeled EC2 errors on ${op.name}" } }
         names = match op.name {
+            "DescribeSecurityGroups" => ["InvalidGroup.NotFound", "InvalidGroupId.Malformed"],
+            "AuthorizeSecurityGroupIngress" => ["InvalidGroup.NotFound", "InvalidGroupId.Malformed",
+                "InvalidPermission.Duplicate", "InvalidPermission.Malformed", "RulesPerSecurityGroupLimitExceeded"],
+            "RevokeSecurityGroupIngress" | "UpdateSecurityGroupRuleDescriptionsIngress" =>
+                ["InvalidGroup.NotFound", "InvalidGroupId.Malformed", "InvalidPermission.NotFound", "InvalidPermission.Malformed"],
             "DescribeInstances" => ["InvalidInstanceID.Malformed", "InvalidInstanceID.NotFound"],
             "TerminateInstances" => ["IncorrectInstanceState", "InvalidInstanceID.Malformed", "InvalidInstanceID.NotFound"],
             "RunInstances" => ["IdempotentParameterMismatch", "InsufficientInstanceCapacity", "VcpuLimitExceeded"],
@@ -103,15 +108,17 @@ priv fn emit_cursor(op: Operation, shape: std.json.Value) -> str fails { Invalid
     let output = "${op.name}Output"
     let code = "\n/// Build the next request without performing I/O. Preserves filters and page size.\n"
     code.push("pub fn $input.next_page(input: $input, page: $output) -> Option<$input> fails { aws.Error } {\n")
-    if (op.service == "lambda" && op.name == "ListFunctions") || (op.service == "ec2" && op.name == "DescribeInstances") {
+    let rest_page = op.service == "lambda" && !op.pagination.is_null()
+    if rest_page || (op.service == "lambda" && op.name == "ListFunctions") || (op.service == "ec2" && (op.name == "DescribeInstances" || op.name == "DescribeSecurityGroups")) {
         let page = field(field(shape, "traits")?, "smithy.api#paginated")?
         let start = page_trait(op, page, "inputToken")?
         let end = page_trait(op, page, "outputToken")?
         let size = page_trait(op, page, "pageSize")?
         let items = page_trait(op, page, "items")?
         let lambda = op.service == "lambda"
-        if (lambda && (start != "Marker" || end != "NextMarker" || size != "MaxItems" || items != "Functions")) ||
-            (!lambda && (start != "NextToken" || end != "NextToken" || size != "MaxResults" || items != "Reservations")) {
+        let ec2_items = if op.name == "DescribeSecurityGroups" { "SecurityGroups" } else { "Reservations" }
+        if (lambda && op.name == "ListFunctions" && (start != "Marker" || end != "NextMarker" || size != "MaxItems" || items != "Functions")) ||
+            (op.service == "ec2" && (start != "NextToken" || end != "NextToken" || size != "MaxResults" || items != ec2_items)) {
             fail Invalid { detail: "unsupported ${op.name} pagination" }
         }
         let from = snake(start)
@@ -150,9 +157,11 @@ priv fn emit_cursor(op: Operation, shape: std.json.Value) -> str fails { Invalid
 // Independent of the encoder's retry bit. Smithy does not annotate every
 // AWS operation, so record reviewed exceptions for specific wire semantics.
 priv fn replay_safe(op: Operation, traits: std.json.Value) -> bool {
+    if op.service == "ses" || op.service == "kms" { return false }
+    if op.service == "secretsmanager" { return op.name == "GetSecretValue" }
     if op.service == "sts" { return op.name == "GetCallerIdentity" }
     if op.service == "ec2" {
-        return op.name == "DescribeInstances" || op.name == "TerminateInstances"
+        return op.name == "DescribeInstances" || op.name == "DescribeSecurityGroups" || op.name == "TerminateInstances"
     }
     if op.service == "s3" {
         match op.name {

@@ -3,15 +3,163 @@ namespace lambda
 
 /// Typed operations over a single transport. Each method performs one logical request.
 pub shareable service Client {
+    fn get_account_settings(input: GetAccountSettingsInput) -> GetAccountSettingsOutput fails { aws.Error }
+    fn get_alias(input: GetAliasInput) -> GetAliasOutput fails { aws.Error }
+    fn get_capacity_provider(input: GetCapacityProviderInput) -> GetCapacityProviderOutput fails { aws.Error }
+    fn get_code_signing_config(input: GetCodeSigningConfigInput) -> GetCodeSigningConfigOutput fails { aws.Error }
+    fn get_durable_execution(input: GetDurableExecutionInput) -> GetDurableExecutionOutput fails { aws.Error }
+    fn get_durable_execution_history(input: GetDurableExecutionHistoryInput) -> GetDurableExecutionHistoryOutput fails { aws.Error }
+    fn get_durable_execution_job(input: GetDurableExecutionJobInput) -> GetDurableExecutionJobOutput fails { aws.Error }
+    fn get_durable_execution_state(input: GetDurableExecutionStateInput) -> GetDurableExecutionStateOutput fails { aws.Error }
+    fn get_event_source_mapping(input: GetEventSourceMappingInput) -> GetEventSourceMappingOutput fails { aws.Error }
+    fn get_function_code_signing_config(input: GetFunctionCodeSigningConfigInput) -> GetFunctionCodeSigningConfigOutput fails { aws.Error }
+    fn get_function_concurrency(input: GetFunctionConcurrencyInput) -> GetFunctionConcurrencyOutput fails { aws.Error }
+    fn get_function_event_invoke_config(input: GetFunctionEventInvokeConfigInput) -> GetFunctionEventInvokeConfigOutput fails { aws.Error }
+    fn get_function_recursion_config(input: GetFunctionRecursionConfigInput) -> GetFunctionRecursionConfigOutput fails { aws.Error }
+    fn get_function_scaling_config(input: GetFunctionScalingConfigInput) -> GetFunctionScalingConfigOutput fails { aws.Error }
+    fn get_function_url_config(input: GetFunctionUrlConfigInput) -> GetFunctionUrlConfigOutput fails { aws.Error }
+    fn get_layer_version(input: GetLayerVersionInput) -> GetLayerVersionOutput fails { aws.Error }
+    fn get_layer_version_by_arn(input: GetLayerVersionByArnInput) -> GetLayerVersionByArnOutput fails { aws.Error }
+    fn get_layer_version_policy(input: GetLayerVersionPolicyInput) -> GetLayerVersionPolicyOutput fails { aws.Error }
+    fn get_policy(input: GetPolicyInput) -> GetPolicyOutput fails { aws.Error }
+    fn get_provisioned_concurrency_config(input: GetProvisionedConcurrencyConfigInput) -> GetProvisionedConcurrencyConfigOutput fails { aws.Error }
+    fn get_resource_policy(input: GetResourcePolicyInput) -> GetResourcePolicyOutput fails { aws.Error }
+    fn get_runtime_management_config(input: GetRuntimeManagementConfigInput) -> GetRuntimeManagementConfigOutput fails { aws.Error }
     fn invoke(input: InvokeInput) -> InvokeOutput fails { aws.Error }
+    fn list_aliases(input: ListAliasesInput) -> ListAliasesOutput fails { aws.Error }
+    fn list_capacity_providers(input: ListCapacityProvidersInput) -> ListCapacityProvidersOutput fails { aws.Error }
+    fn list_code_signing_configs(input: ListCodeSigningConfigsInput) -> ListCodeSigningConfigsOutput fails { aws.Error }
+    fn list_durable_execution_jobs(input: ListDurableExecutionJobsInput) -> ListDurableExecutionJobsOutput fails { aws.Error }
+    fn list_durable_executions_by_function(input: ListDurableExecutionsByFunctionInput) -> ListDurableExecutionsByFunctionOutput fails { aws.Error }
+    fn list_event_source_mappings(input: ListEventSourceMappingsInput) -> ListEventSourceMappingsOutput fails { aws.Error }
+    fn list_function_event_invoke_configs(input: ListFunctionEventInvokeConfigsInput) -> ListFunctionEventInvokeConfigsOutput fails { aws.Error }
+    fn list_function_url_configs(input: ListFunctionUrlConfigsInput) -> ListFunctionUrlConfigsOutput fails { aws.Error }
+    fn list_function_versions_by_capacity_provider(input: ListFunctionVersionsByCapacityProviderInput) -> ListFunctionVersionsByCapacityProviderOutput fails { aws.Error }
     fn list_functions(input: ListFunctionsInput) -> ListFunctionsOutput fails { aws.Error }
+    fn list_functions_by_code_signing_config(input: ListFunctionsByCodeSigningConfigInput) -> ListFunctionsByCodeSigningConfigOutput fails { aws.Error }
+    fn list_layer_versions(input: ListLayerVersionsInput) -> ListLayerVersionsOutput fails { aws.Error }
+    fn list_layers(input: ListLayersInput) -> ListLayersOutput fails { aws.Error }
+    fn list_provisioned_concurrency_configs(input: ListProvisionedConcurrencyConfigsInput) -> ListProvisionedConcurrencyConfigsOutput fails { aws.Error }
+    fn list_tags(input: ListTagsInput) -> ListTagsOutput fails { aws.Error }
+    fn list_versions_by_function(input: ListVersionsByFunctionInput) -> ListVersionsByFunctionOutput fails { aws.Error }
 }
 
 pub layer Live(): Client needs { aws.Transport } {
+    fn get_account_settings(input: GetAccountSettingsInput) -> GetAccountSettingsOutput fails { aws.Error } {
+        op_get_account_settings(input)?
+    }
+    fn get_alias(input: GetAliasInput) -> GetAliasOutput fails { aws.Error } {
+        op_get_alias(input)?
+    }
+    fn get_capacity_provider(input: GetCapacityProviderInput) -> GetCapacityProviderOutput fails { aws.Error } {
+        op_get_capacity_provider(input)?
+    }
+    fn get_code_signing_config(input: GetCodeSigningConfigInput) -> GetCodeSigningConfigOutput fails { aws.Error } {
+        op_get_code_signing_config(input)?
+    }
+    fn get_durable_execution(input: GetDurableExecutionInput) -> GetDurableExecutionOutput fails { aws.Error } {
+        op_get_durable_execution(input)?
+    }
+    fn get_durable_execution_history(input: GetDurableExecutionHistoryInput) -> GetDurableExecutionHistoryOutput fails { aws.Error } {
+        op_get_durable_execution_history(input)?
+    }
+    fn get_durable_execution_job(input: GetDurableExecutionJobInput) -> GetDurableExecutionJobOutput fails { aws.Error } {
+        op_get_durable_execution_job(input)?
+    }
+    fn get_durable_execution_state(input: GetDurableExecutionStateInput) -> GetDurableExecutionStateOutput fails { aws.Error } {
+        op_get_durable_execution_state(input)?
+    }
+    fn get_event_source_mapping(input: GetEventSourceMappingInput) -> GetEventSourceMappingOutput fails { aws.Error } {
+        op_get_event_source_mapping(input)?
+    }
+    fn get_function_code_signing_config(input: GetFunctionCodeSigningConfigInput) -> GetFunctionCodeSigningConfigOutput fails { aws.Error } {
+        op_get_function_code_signing_config(input)?
+    }
+    fn get_function_concurrency(input: GetFunctionConcurrencyInput) -> GetFunctionConcurrencyOutput fails { aws.Error } {
+        op_get_function_concurrency(input)?
+    }
+    fn get_function_event_invoke_config(input: GetFunctionEventInvokeConfigInput) -> GetFunctionEventInvokeConfigOutput fails { aws.Error } {
+        op_get_function_event_invoke_config(input)?
+    }
+    fn get_function_recursion_config(input: GetFunctionRecursionConfigInput) -> GetFunctionRecursionConfigOutput fails { aws.Error } {
+        op_get_function_recursion_config(input)?
+    }
+    fn get_function_scaling_config(input: GetFunctionScalingConfigInput) -> GetFunctionScalingConfigOutput fails { aws.Error } {
+        op_get_function_scaling_config(input)?
+    }
+    fn get_function_url_config(input: GetFunctionUrlConfigInput) -> GetFunctionUrlConfigOutput fails { aws.Error } {
+        op_get_function_url_config(input)?
+    }
+    fn get_layer_version(input: GetLayerVersionInput) -> GetLayerVersionOutput fails { aws.Error } {
+        op_get_layer_version(input)?
+    }
+    fn get_layer_version_by_arn(input: GetLayerVersionByArnInput) -> GetLayerVersionByArnOutput fails { aws.Error } {
+        op_get_layer_version_by_arn(input)?
+    }
+    fn get_layer_version_policy(input: GetLayerVersionPolicyInput) -> GetLayerVersionPolicyOutput fails { aws.Error } {
+        op_get_layer_version_policy(input)?
+    }
+    fn get_policy(input: GetPolicyInput) -> GetPolicyOutput fails { aws.Error } {
+        op_get_policy(input)?
+    }
+    fn get_provisioned_concurrency_config(input: GetProvisionedConcurrencyConfigInput) -> GetProvisionedConcurrencyConfigOutput fails { aws.Error } {
+        op_get_provisioned_concurrency_config(input)?
+    }
+    fn get_resource_policy(input: GetResourcePolicyInput) -> GetResourcePolicyOutput fails { aws.Error } {
+        op_get_resource_policy(input)?
+    }
+    fn get_runtime_management_config(input: GetRuntimeManagementConfigInput) -> GetRuntimeManagementConfigOutput fails { aws.Error } {
+        op_get_runtime_management_config(input)?
+    }
     fn invoke(input: InvokeInput) -> InvokeOutput fails { aws.Error } {
         op_invoke(input)?
     }
+    fn list_aliases(input: ListAliasesInput) -> ListAliasesOutput fails { aws.Error } {
+        op_list_aliases(input)?
+    }
+    fn list_capacity_providers(input: ListCapacityProvidersInput) -> ListCapacityProvidersOutput fails { aws.Error } {
+        op_list_capacity_providers(input)?
+    }
+    fn list_code_signing_configs(input: ListCodeSigningConfigsInput) -> ListCodeSigningConfigsOutput fails { aws.Error } {
+        op_list_code_signing_configs(input)?
+    }
+    fn list_durable_execution_jobs(input: ListDurableExecutionJobsInput) -> ListDurableExecutionJobsOutput fails { aws.Error } {
+        op_list_durable_execution_jobs(input)?
+    }
+    fn list_durable_executions_by_function(input: ListDurableExecutionsByFunctionInput) -> ListDurableExecutionsByFunctionOutput fails { aws.Error } {
+        op_list_durable_executions_by_function(input)?
+    }
+    fn list_event_source_mappings(input: ListEventSourceMappingsInput) -> ListEventSourceMappingsOutput fails { aws.Error } {
+        op_list_event_source_mappings(input)?
+    }
+    fn list_function_event_invoke_configs(input: ListFunctionEventInvokeConfigsInput) -> ListFunctionEventInvokeConfigsOutput fails { aws.Error } {
+        op_list_function_event_invoke_configs(input)?
+    }
+    fn list_function_url_configs(input: ListFunctionUrlConfigsInput) -> ListFunctionUrlConfigsOutput fails { aws.Error } {
+        op_list_function_url_configs(input)?
+    }
+    fn list_function_versions_by_capacity_provider(input: ListFunctionVersionsByCapacityProviderInput) -> ListFunctionVersionsByCapacityProviderOutput fails { aws.Error } {
+        op_list_function_versions_by_capacity_provider(input)?
+    }
     fn list_functions(input: ListFunctionsInput) -> ListFunctionsOutput fails { aws.Error } {
         op_list_functions(input)?
+    }
+    fn list_functions_by_code_signing_config(input: ListFunctionsByCodeSigningConfigInput) -> ListFunctionsByCodeSigningConfigOutput fails { aws.Error } {
+        op_list_functions_by_code_signing_config(input)?
+    }
+    fn list_layer_versions(input: ListLayerVersionsInput) -> ListLayerVersionsOutput fails { aws.Error } {
+        op_list_layer_versions(input)?
+    }
+    fn list_layers(input: ListLayersInput) -> ListLayersOutput fails { aws.Error } {
+        op_list_layers(input)?
+    }
+    fn list_provisioned_concurrency_configs(input: ListProvisionedConcurrencyConfigsInput) -> ListProvisionedConcurrencyConfigsOutput fails { aws.Error } {
+        op_list_provisioned_concurrency_configs(input)?
+    }
+    fn list_tags(input: ListTagsInput) -> ListTagsOutput fails { aws.Error } {
+        op_list_tags(input)?
+    }
+    fn list_versions_by_function(input: ListVersionsByFunctionInput) -> ListVersionsByFunctionOutput fails { aws.Error } {
+        op_list_versions_by_function(input)?
     }
 }

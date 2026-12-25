@@ -1,0 +1,218 @@
+namespace ec2
+
+// The history is the order of the direct children in one permission or
+// acknowledgement. Explore every prefix too, including an empty container.
+priv struct IngressFields {
+    names: Vec<str>
+    limit: u64
+    distinct: bool
+}
+
+impl verify.Named<str> for IngressFields {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+impl verify.Model<Vec<str>, str> for IngressFields {
+    fn init(_m: Self, mut out: Vec<Vec<str>>) { out.push([]) }
+
+    fn actions(m: Self, fields: Vec<str>, mut out: Vec<str>) {
+        if fields.len() == m.limit { return }
+        for name in m.names {
+            if !m.distinct || !fields.contains(name) { out.push(name.clone()) }
+        }
+    }
+
+    fn step(_m: Self, fields: Vec<str>, a: str) -> Option<Vec<str>> {
+        let next = fields.clone()
+        next.push(a.clone())
+        .Some(move next)
+    }
+}
+
+priv fn source_xml(fields: Vec<str>) -> str {
+    let xml = ""
+    for name in fields {
+        let rows = match name {
+            "ipRanges" => "<item><cidrIp>192.0.2.1/32</cidrIp></item><item><cidrIp>192.0.2.2/32</cidrIp><description>a&amp;b</description></item>",
+            "ipv6Ranges" => "<item><cidrIpv6>2001:db8::/64</cidrIpv6></item>",
+            "groups" => "<item><groupId>sg-other</groupId></item>",
+            _ => "<item><prefixListId>pl-1</prefixListId></item>",
+        }
+        xml.push("<$name>$rows</$name>")
+    }
+    xml
+}
+
+priv fn check_rule(xml: str, expected: Option<IpPermissionOutput>) needs { std.test.Asserts } {
+    let page = group_page("<item>$xml</item>", "")
+    provide { aws.mock.Backend([aws.mock.text(200, page)]), Live() } {
+        let result = try Client.describe_security_groups(DescribeSecurityGroupsInput { group_ids: ["sg-123"] })
+        if expected is .Some(permission) {
+            let group = SecurityGroup { group_id: "sg-123", ip_permissions: [permission.clone()] }
+            if !(result is .Ok(out) && out.security_groups == [group]) {
+                std.test.fail_msg("EC2 lost or changed a permission in $xml")
+            }
+        } else if !(result is .Err(.InvalidResponse { .. })) {
+            std.test.fail_msg("EC2 expected InvalidResponse for $xml")
+        }
+    }
+}
+
+test "model: EC2 ingress preserves all source families or rejects the permission" {
+    let model = IngressFields {
+        names: ["ipRanges", "ipv6Ranges", "groups", "prefixListIds"], limit: 4, distinct: true,
+    }
+    let graph = verify.spec<IngressFields, Vec<str>, str>(model).explore(.{ name: "EC2 ingress sources" })
+    // A TCP/UDP range is ordered. ICMP type and code are independent, and
+    // ICMPv6 and all-protocol permissions can omit both fields.
+    let ports: Vec<(str, Option<i64>, Option<i64>, bool)> = [
+        ("tcp", .Some(0), .Some(65535), true), ("udp", .Some(53), .Some(53), true),
+        ("6", .Some(22), .Some(22), true), ("17", .Some(1), .Some(53), true),
+        ("-1", .None, .None, true), ("icmpv6", .None, .None, true),
+        ("icmp", .Some(8), .Some(0), true), ("1", .Some(-1), .Some(-1), true),
+        ("58", .Some(128), .Some(-1), true), ("58", .None, .None, true),
+        ("icmp", .Some(255), .Some(255), true), ("icmpv6", .Some(0), .Some(255), true),
+        ("tcp", .Some(443), .Some(22), false), ("udp", .Some(-1), .Some(53), false),
+        ("tcp", .None, .Some(80), false), ("udp", .Some(53), .None, false),
+        ("6", .None, .None, false), ("17", .Some(53), .Some(1), false),
+        ("tcp", .Some(1), .Some(65536), false), ("icmp", .Some(-2), .Some(-1), false),
+        ("icmp", .Some(-1), .Some(0), false), ("icmpv6", .Some(-1), .Some(0), false),
+        ("1", .Some(-1), .Some(0), false), ("58", .Some(-1), .Some(0), false),
+        ("icmp", .None, .None, false), ("1", .None, .None, false),
+        ("icmp", .Some(8), .None, false), ("1", .None, .Some(0), false),
+        ("icmpv6", .None, .Some(-1), false), ("58", .Some(128), .None, false),
+        ("icmp", .Some(65535), .Some(0), false), ("1", .Some(8), .Some(256), false),
+        ("icmpv6", .Some(256), .Some(-1), false), ("58", .Some(128), .Some(65535), false),
+    ]
+    let full = 0u64
+    let accepted = 0u64
+    let rejected = 0u64
+    for i in 0..graph.states_len() {
+        let fields = graph.get_cloned(i) ?? continue
+        if fields.len() == 4 { full += 1 }
+        let sources = source_xml(fields)
+        for (protocol, first, last, valid) in ports {
+            let xml = "<ipProtocol>$protocol</ipProtocol>"
+            if first is .Some(n) { xml.push("<fromPort>$n</fromPort>") }
+            if last is .Some(n) { xml.push("<toPort>$n</toPort>") }
+            xml.push(sources)
+            if !valid || fields.is_empty() {
+                check_rule(xml, .None)
+                rejected += 1
+                continue
+            }
+            let expected = IpPermissionOutput { ip_protocol: protocol.clone(), from_port: first, to_port: last }
+            if fields.contains("ipRanges") {
+                expected.ip_ranges = [IpRange { cidr_ip: "192.0.2.1/32" }, IpRange { cidr_ip: "192.0.2.2/32", description: .Some("a&b") }]
+            }
+            if fields.contains("ipv6Ranges") { expected.ipv6_ranges = [Ipv6Range { cidr_ipv6: "2001:db8::/64" }] }
+            if fields.contains("groups") { expected.user_id_group_pairs = [UserIdGroupPair { group_id: "sg-other" }] }
+            if fields.contains("prefixListIds") { expected.prefix_list_ids = [PrefixListId { prefix_list_id: "pl-1" }] }
+            check_rule(xml, .Some(move expected))
+            accepted += 1
+        }
+        // Damage one source even when its siblings would still grant access.
+        if fields.is_empty() { continue }
+        let tag = fields[0]
+        for broken in [
+            "<$tag/>$sources", "<newSources/>$sources",
+            sources.replace("<$tag>", "<$tag xmlns='urn:other'>"),
+            sources.replace("<$tag>", "<$tag><item/>"),
+            sources.replace("<$tag>", "<$tag><item xmlns='urn:other'/>"),
+            sources.replace("<$tag>", "<$tag><unexpected/>"),
+        ] {
+            check_rule("<ipProtocol>-1</ipProtocol>$broken", .None)
+            rejected += 1
+        }
+    }
+    // Empty plus every ordered subset of the four source families.
+    assert graph.states_len() == 65 && full == 24
+    assert accepted == 64 * 12 && rejected == 65 * 22 + 12 + 64 * 6
+}
+
+priv fn submit_ingress_change(action: str) needs { Client } fails { aws.Error } {
+    let cidr = "192.0.2.1/32"
+    match action {
+        "AuthorizeSecurityGroupIngress" => {
+            let _ = Client.authorize_security_group_ingress(AuthorizeSecurityGroupIngressInput {
+                group_id: "sg-123", ip_permissions: [ssh_rule(cidr)],
+            })?
+        },
+        "UpdateSecurityGroupRuleDescriptionsIngress" => {
+            let _ = Client.update_security_group_rule_descriptions_ingress(UpdateSecurityGroupRuleDescriptionsIngressInput {
+                group_id: "sg-123", ip_permissions: [ssh_rule(cidr)],
+            })?
+        },
+        _ => {
+            let _ = Client.revoke_security_group_ingress(RevokeSecurityGroupIngressInput {
+                group_id: "sg-123", ip_protocol: "tcp", from_port: 22, to_port: 22, cidr_ip: cidr,
+            })?
+        },
+    }
+}
+
+test "model: EC2 ingress writes require a direct acknowledgement and no unmatched revocations" {
+    let model = IngressFields { names: ["true", "false", "empty", "foreign", "nested"], limit: 2, distinct: false }
+    let graph = verify.spec<IngressFields, Vec<str>, str>(model).explore(.{ name: "EC2 ingress acknowledgements" })
+    assert graph.states_len() == 1 + 5 + 25
+    for action in ["AuthorizeSecurityGroupIngress", "UpdateSecurityGroupRuleDescriptionsIngress", "RevokeSecurityGroupIngress"] {
+        let root = "${action}Response"
+        // Only Revoke reports unmatched permissions. An empty set is harmless.
+        let sets: Vec<(str, bool)> = [("", true)]
+        if action == "RevokeSecurityGroupIngress" {
+            sets.push(("<unknownIpPermissionSet/>", true))
+            sets.push(("<unknownIpPermissionSet><item/></unknownIpPermissionSet>", false))
+            sets.push(("<unknownIpPermissionSet><other/></unknownIpPermissionSet>", false))
+            sets.push(("<unknownIpPermissionSet><item xmlns='urn:other'/></unknownIpPermissionSet>", false))
+            sets.push(("<unknownIpPermissionSet/><unknownIpPermissionSet/>", false))
+        }
+        let confirmed = 0u64
+        let rejected = 0u64
+        for i in 0..graph.states_len() {
+            let fields = graph.get_cloned(i) ?? continue
+            let xml = ""
+            let direct = 0u64
+            for field in fields {
+                match field {
+                    "foreign" => xml.push("<return xmlns='urn:other'>true</return>"),
+                    "nested" => xml.push("<extension><return>true</return></extension>"),
+                    _ => {
+                        direct += 1
+                        if field == "empty" { xml.push("<return/>") } else { xml.push("<return>$field</return>") }
+                    },
+                }
+            }
+            for (set, matched) in sets {
+                let reply = "<$root>$xml$set</$root>"
+                provide { aws.mock.Backend([aws.mock.text(200, reply)]), Live() } {
+                    let result = try submit_ingress_change(action)
+                    if matched && direct == 1 && fields.contains("true") {
+                        if !result.is_ok() { std.test.fail_msg("EC2 expected confirmation for $reply") }
+                        confirmed += 1
+                    } else {
+                        if !(result is .Err(.InvalidResponse { .. })) {
+                            std.test.fail_msg("EC2 expected InvalidResponse for $reply")
+                        }
+                        rejected += 1
+                    }
+                    let sent = aws.mock.Recorder.requests()
+                    assert sent.len() == 1 && !sent[0].retryable
+                }
+            }
+        }
+        // Exactly one true, alone or beside a foreign or nested return in either order.
+        assert confirmed == (if action == "RevokeSecurityGroupIngress" { 10 } else { 5 })
+        assert confirmed + rejected == graph.states_len() * sets.len()
+
+        // An ambiguous dispatch never confirms a change, even if the HTTP
+        // error carries a syntactically successful envelope.
+        let lost = aws.Error.Transport { detail: "lost response" }
+        let busy = aws.mock.text(503, "<$root><return>true</return></$root>")
+        provide { aws.mock.Backend([.Err(lost), busy]), Live() } {
+            assert (try submit_ingress_change(action)) is .Err(.Transport { detail: "lost response" })
+            assert (try submit_ingress_change(action)) is .Err(.Service { status: 503, .. })
+            let sent = aws.mock.Recorder.requests()
+            assert sent.len() == 2 && !sent[0].retryable && !sent[1].retryable
+        }
+    }
+}

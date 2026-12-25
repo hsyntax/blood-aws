@@ -1,0 +1,76 @@
+namespace kms
+
+priv const MAC_BASE64: str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+
+priv fn sample_mac() -> GenerateMacInput {
+    GenerateMacInput { key_id: "alias/otp", message: [0, 255, 1], mac_algorithm: .HMAC_SHA_256 }
+}
+
+priv fn mac_reply(algorithm: str, encoded: str) -> str {
+    "{\"KeyId\":\"test-key\",\"MacAlgorithm\":\"$algorithm\",\"Mac\":\"$encoded\"}"
+}
+
+test "GenerateMac serializes bytes, decodes the returned MAC and avoids automatic replay" {
+    provide { aws.mock.Backend([aws.mock.text(200, mac_reply("HMAC_SHA_256", MAC_BASE64))]), Live() } {
+        let out = Client.generate_mac(sample_mac())?
+        assert out.key_id == "test-key" && out.mac_algorithm == .HMAC_SHA_256
+        assert out.mac.len() == 32
+        for i in 0..32 { assert out.mac[i] == i.to_u8() }
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 1 && sent[0].service_name == "kms" && !sent[0].retryable
+        assert aws.header_value(sent[0].headers.view_of(), "x-amz-target") == .Some("TrentService.GenerateMac")
+        assert std.text.from_utf8(sent[0].body)? == r#"{"KeyId":"alias/otp","MacAlgorithm":"HMAC_SHA_256","Message":"AP8B"}"#
+    }
+}
+
+test "GenerateMac rejects malformed, noncanonical or incorrectly sized base64 and mismatched algorithms" {
+    let reply = mac_reply("HMAC_SHA_256", MAC_BASE64)
+    for bad in ["{}", reply.replace(MAC_BASE64, "QQ=="), reply.replace("HMAC_SHA_256", "HMAC_SHA_512"),
+        reply.replace("HMAC_SHA_256", "Future"), reply.replace("Hh8=", "Hh9="), reply.replace("Hh8=", "Hh8A"),
+        reply.replace("Hh8=", "Hh8"), reply.replace("AAECA", "AAE!A"), reply.replace("test-key", ""),
+        reply.replace(r#""test-key""#, r#""test-key","KeyId":"duplicate""#)] {
+        provide { aws.mock.Backend([aws.mock.text(200, bad)]), Live() } {
+            assert (try Client.generate_mac(sample_mac())) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+}
+
+test "GenerateMac validates key and message before dispatch and redacts service messages" {
+    let failure = aws.mock.text(400, r#"{"__type":"com.amazonaws.kms#DisabledException","message":"unsafe message"}"#)
+    provide { aws.mock.Backend([failure]), Live() } {
+        let input = sample_mac()
+        input.key_id = ""
+        assert (try Client.generate_mac(input)) is .Err(aws.Error.Config { .. })
+        input.key_id = "alias/otp"
+        input.message = []
+        assert (try Client.generate_mac(input)) is .Err(aws.Error.Config { .. })
+        for _ in 0..4097 { input.message.push(0) }
+        assert (try Client.generate_mac(input)) is .Err(aws.Error.Config { .. })
+        let result = try Client.generate_mac(sample_mac())
+        assert result is .Err(err) && GenerateMacError.classify(err) == .Some(.DisabledException) &&
+            err is .Service { message, .. } && !message.contains("unsafe")
+        assert aws.mock.Recorder.requests().len() == 1
+    }
+}
+
+test "property: GenerateMac preserves binary inputs and checks each algorithm's output length" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let cases: Vec<(MacAlgorithm, str, u64)> = [
+        (.HMAC_SHA_224, "HMAC_SHA_224", 28), (.HMAC_SHA_256, "HMAC_SHA_256", 32),
+        (.HMAC_SHA_384, "HMAC_SHA_384", 48), (.HMAC_SHA_512, "HMAC_SHA_512", 64),
+    ]
+    let (algorithm, wire, size) = cases[t.pick(cases.len())]
+    let input: Vec<u8> = []
+    let expected: Vec<u8> = []
+    for _ in 0..(1 + t.pick(4096)) { input.push(t.pick(256).to_u8()) }
+    for _ in 0..size { expected.push(t.pick(256).to_u8()) }
+    let encoded = std.enc.base64_str(expected.view_of(), std.enc.Base64.Standard)
+    provide { aws.mock.Backend([aws.mock.text(200, mac_reply(wire, encoded))]), Live() } {
+        let out = Client.generate_mac(GenerateMacInput { key_id: "alias/otp", mac_algorithm: algorithm, message: input.clone() })?
+        assert out.mac_algorithm == algorithm && out.mac == expected
+        let sent = aws.mock.Recorder.requests()
+        let doc = std.json.Value.parse_bytes(sent[0].body.view_of())?
+        let binary = std.bytes.of_str(aws.jsonrpc.text(doc, "Message", 1, 5464)?)
+        assert std.enc.base64_decode_vec_with(binary.view_of(), std.enc.Base64.Standard, std.enc.Base64Mode.Strict)? == input
+    }
+}

@@ -1,0 +1,106 @@
+namespace lambda
+
+test "property: layer version paths and fixed ARN queries escape exactly once" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let n = 1 + t.pick(1_000_000)
+    let suffix = t.pick(10000)
+    let name = "arn:aws:lambda:us-east-2:123456789012:layer:tools-$suffix"
+    let escaped = "arn%3Aaws%3Alambda%3Aus-east-2%3A123456789012%3Alayer%3Atools-$suffix"
+    let body = "{\"Version\":$n}"
+    provide { aws.mock.Backend([aws.mock.text(200, body), aws.mock.text(200, body), aws.mock.text(200, "{}")]), Live() } {
+        let version = Client.get_layer_version(GetLayerVersionInput { layer_name: name.clone(), version_number: n })?
+        let by_arn = Client.get_layer_version_by_arn(GetLayerVersionByArnInput { arn: "$name:$n" })?
+        let _ = Client.get_layer_version_policy(GetLayerVersionPolicyInput { layer_name: name.clone(), version_number: n })?
+        assert version.version == n && by_arn.version == n
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 3
+        assert aws.request_target(sent[0]) == "/2018-10-31/layers/$escaped/versions/$n"
+        assert aws.request_target(sent[1]) == "/2018-10-31/layers?Arn=$escaped%3A$n&find=LayerVersion"
+        assert aws.request_target(sent[2]) == "/2018-10-31/layers/$escaped/versions/$n/policy"
+    }
+}
+
+test "layer reads reject invalid identifiers, version bounds and page limits before dispatch" {
+    provide { aws.mock.Backend([aws.mock.text(200, "{}")]), Live() } {
+        for n in [0u64, 9223372036854775808, std.u64.MAX] {
+            assert (try Client.get_layer_version(GetLayerVersionInput { layer_name: "tools", version_number: n })) is .Err(aws.Error.Config { .. })
+            assert (try Client.get_layer_version_policy(GetLayerVersionPolicyInput { layer_name: "tools", version_number: n })) is .Err(aws.Error.Config { .. })
+        }
+        for arn in ["", "tools", "arn:aws:lambda:us-east-2:123456789012:layer:tools", "arn:aws:lambda:us-east-2:123456789012:layer:tools:9&find=other"] {
+            assert (try Client.get_layer_version_by_arn(GetLayerVersionByArnInput { arn: arn.clone() })) is .Err(aws.Error.Config { .. })
+        }
+        for name in ["", "..", "x/y", "tools:9", "x?y"] {
+            assert (try Client.list_layer_versions(ListLayerVersionsInput { layer_name: name.clone() })) is .Err(aws.Error.Config { .. })
+        }
+        for n in [0u64, 51] {
+            assert (try Client.list_layer_versions(ListLayerVersionsInput { layer_name: "tools", max_items: .Some(n) })) is .Err(aws.Error.Config { .. })
+            assert (try Client.list_function_url_configs(ListFunctionUrlConfigsInput { function_name: "demo", max_items: .Some(n) })) is .Err(aws.Error.Config { .. })
+        }
+        let _ = Client.get_layer_version(GetLayerVersionInput { layer_name: "tools", version_number: 9223372036854775807 })?
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 1 && sent[0].path.ends_with("/versions/9223372036854775807")
+    }
+}
+
+test "account limits preserve optional zero, defaulted counts and signed wire widths" {
+    let body = r#"{"AccountLimit":{"UnreservedConcurrentExecutions":0},"AccountUsage":{"TotalCodeSize":9223372036854775807}}"#
+    provide { aws.mock.Backend([aws.mock.text(200, body)]), Live() } {
+        let out = Client.get_account_settings(GetAccountSettingsInput {})?
+        let .Some(limit) = out.account_limit else { std.test.fail_msg("missing limit"); return }
+        let .Some(usage) = out.account_usage else { std.test.fail_msg("missing usage"); return }
+        assert limit.unreserved_concurrent_executions == .Some(0) && limit.concurrent_executions == 0
+        assert usage.total_code_size == 9223372036854775807 && usage.function_count == 0
+    }
+    for bad in [r#"{"AccountLimit":{"ConcurrentExecutions":2147483648}}"#, r#"{"AccountUsage":{"TotalCodeSize":9223372036854775808}}"#,
+        r#"{"AccountUsage":{"FunctionCount":-1}}"#, r#"{"AccountLimit":[]}"#] {
+        provide { aws.mock.Backend([aws.mock.text(200, bad)]), Live() } {
+            assert (try Client.get_account_settings(GetAccountSettingsInput {})) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+}
+
+priv fn url_record() -> str {
+    r#"{"FunctionUrl":"https://1234567890abcdef.lambda-url.us-east-2.on.aws/","FunctionArn":"arn:aws:lambda:us-east-2:123456789012:function:demo","CreationTime":"today","LastModifiedTime":"today","AuthType":"FUTURE","Cors":{"AllowCredentials":true}}"#
+}
+
+test "property: function URLs permit numeric names and mixed aliases but reject numeric qualifiers" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let digits = t.pick(100000)
+    let body = url_record()
+    provide { aws.mock.Backend([aws.mock.text(200, body), aws.mock.text(200, body)]), Live() } {
+        for alias in ["", "$digits", "a/b", "x&k=y", "a:b"] {
+            assert (try Client.get_function_url_config(GetFunctionUrlConfigInput { function_name: "demo", qualifier: .Some(alias.clone()) })) is .Err(aws.Error.Config { .. })
+        }
+        assert (try Client.get_function_url_config(GetFunctionUrlConfigInput { function_name: "demo:$digits" })) is .Err(aws.Error.Config { .. })
+        let out = Client.get_function_url_config(GetFunctionUrlConfigInput { function_name: "$digits", qualifier: .Some("${digits}test") })?
+        assert out.auth_type == .Unknown("FUTURE")
+        let .Some(cors) = out.cors else { std.test.fail_msg("expected CORS"); return }
+        assert cors.allow_credentials == .Some(true)
+        let _ = Client.get_function_url_config(GetFunctionUrlConfigInput { function_name: "demo:${digits}test" })?
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 2
+        assert aws.request_target(sent[0]) == "/2021-10-31/functions/$digits/url?Qualifier=${digits}test"
+        assert aws.request_target(sent[1]) == "/2021-10-31/functions/demo%3A${digits}test/url"
+    }
+}
+
+test "URL responses require all fields and reject malformed nested CORS settings" {
+    let good = url_record()
+    let bad: Vec<str> = [good.replace(r#""FUTURE""#, "null"), good.replace("true", r#""false""#),
+        good.replace(r#""AllowCredentials":true"#, r#""MaxAge":86401"#)]
+    for key in ["FunctionUrl", "FunctionArn", "AuthType", "CreationTime", "LastModifiedTime"] {
+        bad.push(good.replace("\"$key\"", "\"Missing\""))
+    }
+    for body in bad {
+        let list = "{\"FunctionUrlConfigs\":[$body]}"
+        provide { aws.mock.Backend([aws.mock.text(200, body), aws.mock.text(200, list)]), Live() } {
+            assert (try Client.get_function_url_config(GetFunctionUrlConfigInput { function_name: "demo" })) is .Err(aws.Error.InvalidResponse { .. })
+            assert (try Client.list_function_url_configs(ListFunctionUrlConfigsInput { function_name: "demo" })) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+    for page in ["{}", r#"{"FunctionUrlConfigs":null}"#, r#"{"FunctionUrlConfigs":[null]}"#] {
+        provide { aws.mock.Backend([aws.mock.text(200, page)]), Live() } {
+            assert (try Client.list_function_url_configs(ListFunctionUrlConfigsInput { function_name: "demo" })) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+}

@@ -1,3 +1,11 @@
 .blood/
 target/
 __pycache__/
+
+# Terraform state, local deployment inputs and saved plans
+.terraform/
+*.tfstate*
+*.tfvars
+*.tfvars.json
+*.tfplan
+crash.log

@@ -76,3 +76,48 @@ test "EC2 launch rejects a lost token guarantee before emitting a replayable req
     let shapes = std.json.Value.parse(model)?
     assert (try ec2_run(shapes, op)) is .Err(Invalid { detail: "RunInstances lost ClientToken idempotency" })
 }
+
+test "EC2 ingress derives query names and requires a modeled boolean acknowledgement" {
+    let model = r##"{
+        "In":{"type":"structure","members":{
+            "GroupId":{"target":"Text","traits":{"aws.protocols#ec2QueryName":"Group"}},
+            "IpProtocol":{"target":"Text"},"FromPort":{"target":"Port"},"ToPort":{"target":"Port"},
+            "CidrIp":{"target":"Text","traits":{"smithy.api#xmlName":"source"}}
+        }},
+        "Out":{"type":"structure","members":{
+            "Return":{"target":"Flag","traits":{"smithy.api#xmlName":"ok"}},
+            "UnknownIpPermissions":{"target":"Missing","traits":{"smithy.api#xmlName":"unknown"}}
+        }},
+        "Missing":{"type":"list","member":{"target":"Rule","traits":{"smithy.api#xmlName":"row"}}},
+        "Rule":{"type":"structure"},"Text":{"type":"string"},"Port":{"type":"integer"},"Flag":{"type":"boolean"}
+    }"##
+    let op = Operation { id: "com.amazonaws.ec2#RevokeSecurityGroupIngress", name: "RevokeSecurityGroupIngress",
+        service: "ec2", protocol: "ec2Query", version: "2016-11-15", method: "POST", uri: "/", input: "In", output: "Out" }
+    let src = emit_ec2(std.json.Value.parse(model)?, op)?
+    assert src.contains("param(mut params, \"Group\", input.group_id)")
+    assert src.contains("param(mut params, \"Source\", input.cidr_ip)")
+    assert src.contains("doc.required_text(root, \"ok\")")
+    assert src.contains("checked_rows(doc, root, \"unknown\", \"row\", false)")
+    for drift in [model.replace("boolean", "string"), model.replace("integer", "long"),
+        model.replace("xmlName", "xmlAttribute"), model.replace("UnknownIpPermissions", "Unrecognized")] {
+        assert (try emit_ec2(std.json.Value.parse(drift)?, op)) is .Err(Invalid { .. })
+    }
+}
+
+test "EC2 ingress rejects new unreviewed permission sources and colliding names" {
+    let model = r##"{
+        "Rule":{"type":"structure","members":{
+            "IpProtocol":{"target":"Text"},"FromPort":{"target":"Port"},"ToPort":{"target":"Port"},
+            "IpRanges":{"target":"Rows"},"Ipv6Ranges":{"target":"Rows"},"PrefixListIds":{"target":"Rows"},
+            "UserIdGroupPairs":{"target":"Rows","traits":{"aws.protocols#ec2QueryName":"Groups"}}
+        }},
+        "Rows":{"type":"list","member":{"target":"Source"}},
+        "Source":{"type":"structure"},"Text":{"type":"string"},"Port":{"type":"integer"}
+    }"##
+    let fields = permission_fields(std.json.Value.parse(model)?, "Rule")?
+    assert fields[5].query == "Groups"
+    for drift in [model.replace("\"Groups\"", "\"IpRanges\""), model.replace("\"Ipv6Ranges\"", "\"FutureSource\""),
+        model.replace("\"IpRanges\":", "\"NewRanges\":{\"target\":\"Rows\"},\"IpRanges\":")] {
+        assert (try permission_fields(std.json.Value.parse(drift)?, "Rule")) is .Err(Invalid { .. })
+    }
+}

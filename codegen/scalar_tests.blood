@@ -1,0 +1,83 @@
+namespace codegen
+
+test "REST JSON decodes exact epoch seconds, signed retries and bounded map weights" {
+    let source = r##"{
+        "a#In":{"type":"structure"},
+        "a#Out":{"type":"structure","members":{
+            "Modified":{"target":"a#Date"},
+            "Retries":{"target":"a#Retries"},
+            "Weights":{"target":"a#Weights"}
+        }},
+        "a#Date":{"type":"timestamp"},
+        "a#Retries":{"type":"integer","traits":{"smithy.api#range":{"min":-1,"max":10000}}},
+        "a#Weights":{"type":"map","key":{"target":"smithy.api#String"},"value":{"target":"a#Weight"}},
+        "a#Weight":{"type":"double","traits":{"smithy.api#range":{"min":0.0,"max":1.0},"smithy.api#default":0}}
+    }"##
+    let code = sample_public_source(source)?
+    assert code.contains("pub modified: Option<std.time.Timestamp>")
+    assert code.contains("result.modified = .Some(json_epoch(v)?)")
+    assert code.contains("pub retries: Option<i64>")
+    assert code.contains("result.retries = .Some(json_int(v, -1, 10000)?)")
+    assert code.contains("pub weights: Option<Map<str, f64>>")
+    assert code.contains("json_double(values.get(i), 0.0, 1.0)?")
+    for bad in [
+        source.replace("-1", "-2147483649"),
+        source.replace("10000", "2147483648"),
+        source.replace("10000", "-2"),
+        source.replace("1.0", "-1.0"),
+        source.replace("1.0", "1e400"),
+        source.replace(r#","max":1.0"#, ""),
+        source.replace(r#""type":"timestamp""#, r##""type":"timestamp","traits":{"smithy.api#timestampFormat":"date-time"}"##),
+        source.replace(r#""target":"a#Date""#, r##""target":"a#Date","traits":{"smithy.api#timestampFormat":"http-date"}"##),
+    ] {
+        assert (try sample_public_source(bad)) is .Err(Invalid { .. })
+    }
+}
+
+test "REST JSON intEnum accepts only modeled inputs and preserves unknown output integers" {
+    let source = r##"{
+        "a#In":{"type":"structure","members":{"Size":{"target":"a#Memory"}}},
+        "a#Out":{"type":"structure","members":{"Size":{"target":"a#Memory"}}},
+        "a#Memory":{"type":"intEnum","members":{
+            "Auto":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":-1}},
+            "MEMORY_3":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":3}}
+        }}
+    }"##
+    let code = sample_public_source(source)?
+    assert code.contains("pub size: Option<Memory>") && code.contains("pub size: Option<MemoryOutput>")
+    assert code.contains("memory_wire(value: Memory) -> i64")
+    assert code.contains(".Auto => -1,") && code.contains(".MEMORY_3 => 3,")
+    assert code.contains("json_int(doc, -2147483648, 2147483647)?")
+    assert code.contains("if number == 3 { return .MEMORY_3 }")
+    assert code.split("Unknown(i64)").len() == 2 && code.contains(".Unknown(number)")
+    for bad in [
+        source.replace("-1", "3"),
+        source.replace("-1", "2147483648"),
+        source.replace("-1", "0.1"),
+        source.replace("-1", r#""3""#),
+        source.replace("Auto", "Unknown"),
+    ] {
+        assert (try sample_public_source(bad)) is .Err(Invalid { .. })
+    }
+}
+
+test "REST JSON query declarations share modeled defaults and null overrides with the encoder" {
+    let source = r##"{
+        "a#In":{"type":"structure","members":{
+            "IncludeData":{"target":"smithy.api#Boolean","traits":{"smithy.api#httpQuery":"Include","smithy.api#default":true}},
+            "DryRun":{"target":"a#Flag","traits":{"smithy.api#httpQuery":"DryRun","smithy.api#default":null}},
+            "Limit":{"target":"a#Limit","traits":{"smithy.api#httpQuery":"Limit","smithy.api#default":100}},
+            "Start":{"target":"smithy.api#Timestamp","traits":{"smithy.api#httpQuery":"Start"}}
+        }},
+        "a#Flag":{"type":"boolean","traits":{"smithy.api#default":false}},
+        "a#Limit":{"type":"integer","traits":{"smithy.api#default":100,"smithy.api#range":{"min":1,"max":1000}}},
+        "a#Out":{"type":"structure"}
+    }"##
+    let code = sample_public_source(source)?
+    assert code.contains("pub include_data: bool = true")
+    assert code.contains("pub dry_run: Option<bool> = .None")
+    assert code.contains("pub limit: u64 = 100")
+    assert code.contains("pub start: Option<std.time.Timestamp> = .None")
+    assert (try sample_public_source(source.replace("default\":100,", "default\":99,"))) is .Err(Invalid { .. })
+    assert (try sample_public_source(source.replace("default\":null", "default\":true"))) is .Err(Invalid { .. })
+}

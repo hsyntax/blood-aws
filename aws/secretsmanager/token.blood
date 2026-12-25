@@ -1,0 +1,12 @@
+namespace secretsmanager
+
+// CreateSecret needs a unique version identifier even when the caller
+// supplies only a name and a string. Fail before I/O if entropy is unavailable.
+priv fn new_version_token() -> str needs { std.sys.Random } fails { aws.Error } {
+    let bytes = std.sys.Random.bytes(16) ?? fail aws.Error.Config { detail: "no randomness for secret version" }
+    if bytes.len() != 16 { fail aws.Error.Config { detail: "invalid secret version randomness" } }
+    bytes[6] = 64 + bytes[6] % 16
+    bytes[8] = 128 + bytes[8] % 64
+    let hex = std.text.to_hex(bytes)
+    "${hex[0..8].clone()}-${hex[8..12].clone()}-${hex[12..16].clone()}-${hex[16..20].clone()}-${hex[20..32].clone()}"
+}

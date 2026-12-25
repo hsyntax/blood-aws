@@ -1,0 +1,66 @@
+namespace codegen
+
+// Only an explicitly negative range opts into signed values. Existing
+// nonnegative and unbounded counters keep their unsigned public contract.
+priv fn signed_integer_bounds(shape: DataShape) -> Option<(i64, i64)> fails { Invalid } {
+    if shape.traits.get_view("smithy.api#range") is .Some(bounds) &&
+        bounds.get_view("min") is .Some(lo) && lo.as_i64() is .Some(min) && min < 0 {
+        let wire_min = if shape.kind == .Integer { -2147483648i64 } else { std.i64.MIN }
+        let wire_max = if shape.kind == .Integer { 2147483647i64 } else { std.i64.MAX }
+        let max = wire_max
+        if bounds.get_view("max") is .Some(hi) {
+            max = hi.as_i64() ?? fail Invalid { detail: "invalid signed maximum" }
+        }
+        if min < wire_min || max > wire_max || min > max { fail Invalid { detail: "invalid signed range" } }
+        return .Some((min, max))
+    }
+    .None
+}
+
+priv fn signed_literal(n: i64) -> str {
+    if n == std.i64.MIN { "std.i64.MIN" } else { "$n" }
+}
+
+priv fn public_integer(shape: DataShape) -> PublicType fails { Invalid } {
+    if signed_integer_bounds(shape)? is .Some((min, max)) {
+        PublicType { ty: "i64", decoder: "json_int", decoder_args: ", ${signed_literal(min)}, ${signed_literal(max)}", copy_words: .Some(1) }
+    } else {
+        PublicType { ty: "u64", decoder: "json_uint", copy_words: .Some(1), bounds: .Some(public_bounds(shape)?) }
+    }
+}
+
+priv fn double_literal(value: f64) -> str {
+    let text = std.json.encode(value)
+    if !text.contains(".") && !text.contains("e") && !text.contains("E") { text.push(".0") }
+    text
+}
+
+priv fn public_double(shape: DataShape) -> PublicType fails { Invalid } {
+    let bounds = field(shape.traits, "smithy.api#range")?
+    let min = field(bounds, "min")?.as_f64() ?? fail Invalid { detail: "invalid double minimum" }
+    let max = field(bounds, "max")?.as_f64() ?? fail Invalid { detail: "invalid double maximum" }
+    if min > max { fail Invalid { detail: "reversed double bounds" } }
+    PublicType {
+        ty: "f64", decoder: "json_double", copy_words: .Some(1),
+        decoder_args: ", ${double_literal(min)}, ${double_literal(max)}",
+    }
+}
+
+priv fn public_timestamp(shape: DataShape) -> PublicType fails { Invalid } {
+    if shape.traits.get_view("smithy.api#timestampFormat").is_some() || shape.traits.get_view("smithy.api#range").is_some() {
+        fail Invalid { detail: "unsupported timestamp format or range" }
+    }
+    PublicType { ty: "std.time.Timestamp", decoder: "json_epoch", copy_words: .Some(1) }
+}
+
+priv fn enum_literal(m: Member, numeric: bool) -> str fails { Invalid } {
+    if numeric {
+        let n = field(m.traits, "smithy.api#enumValue")?.as_i64() ?? fail Invalid { detail: "expected integer enum value" }
+        if n < -2147483648 || n > 2147483647 { fail Invalid { detail: "integer enum value out of range" } }
+        return "$n"
+    }
+    let wire = string_field(m.traits, "smithy.api#enumValue")?
+    // Only permit the literal alphabet used by these REST enums.
+    let _ = rest_wire_name(wire.replace(".", "-").replace("_", "-"))?
+    "\"$wire\""
+}

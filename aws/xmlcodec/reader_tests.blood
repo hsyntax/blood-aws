@@ -67,3 +67,12 @@ test "XML reader caps tokens and accumulated scalar bytes across CDATA" {
         assert (try read_xml(raw, limits)) is .Err(.InvalidResponse { .. })
     }
 }
+
+test "closed XML records reject unknown, foreign and mixed-content children" {
+    let doc = read_xml("<r><source/><source/></r>", Limits {})?
+    doc.only_children(0, ["source"])?
+    for raw in ["<r><source/><unknown/></r>", "<r><source xmlns='other'/></r>", "<r>text</r>"] {
+        let other = read_xml(raw, Limits {})?
+        assert (try other.only_children(0, ["source"])) is .Err(.InvalidResponse { .. })
+    }
+}

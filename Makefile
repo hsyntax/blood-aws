@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := test
-.PHONY: integration-build generator generate check-generated test parity models properties check build verify interop loopback install-test install-release-test bench
+.PHONY: conformance-build conformance-check integration-build generator generate check-generated test parity models properties check build verify interop loopback install-test install-release-test install-beta-test bench
 
 generator:
 	mkdir -p target
@@ -11,11 +11,15 @@ generate: generator
 check-generated: generator
 	./target/codegen --check
 	sh tests/codegen.sh
-	cd codegen && blood test && blood check && blood lint .
+	cd codegen && blood test && blood check && blood lint *.blood
 
-test:
+test: conformance-check
 	python3 tests/test_integration.py
 	blood test
+
+conformance-check:
+	python3 tests/conformance.py
+	python3 tests/test_conformance.py
 
 parity:
 	blood test -k 'protocol parity'
@@ -31,6 +35,7 @@ properties:
 
 models:
 	blood test -k 'model:'
+	cd codegen && blood test -k 'model:'
 
 check:
 	blood check
@@ -52,6 +57,9 @@ loopback: build
 install-release-test:
 	sh tests/install.sh --release
 
+install-beta-test:
+	sh tests/install.sh --beta
+
 bench: build
 	python3 tests/loopback.py --bench 500 --rounds 5
 
@@ -62,6 +70,7 @@ verify: check-generated test check interop loopback install-test
 
 # Build only. No Make target runs the real AWS probes.
 integration-build:
-	mkdir -p target
-	blood build integration_curl.main -o target/integration-curl
-	blood build integration_native.main -o target/integration-experimental-native
+	python3 tests/conformance_build.py --integration-only
+
+conformance-build:
+	python3 tests/conformance_build.py

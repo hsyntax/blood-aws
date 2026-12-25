@@ -49,6 +49,9 @@ def verify(request, body, service, access="TESTONLY", secret="test-secret", toke
 # The first read must be retried. Invoke must reach the server only once.
 IDENTITY = b"<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>arn:aws:iam::123456789012:user/test</Arn><Account>123456789012</Account><UserId>test</UserId></GetCallerIdentityResult></GetCallerIdentityResponse>"
 LIST = ("GET", "/2015-03-31/functions/?MaxItems=1", "lambda")
+SECRET = {"ARN": "arn:aws:secretsmanager:us-east-1:123456789012:secret:boiler-abcdef",
+          "VersionId": "12345678-1234-4321-8321-123456789012"}
+INGRESS = ["AuthorizeSecurityGroupIngress", "UpdateSecurityGroupRuleDescriptionsIngress", "RevokeSecurityGroupIngress"]
 CASES = [
     ("POST", "/", "dynamodb", 503, b"{}", {}),
     ("POST", "/", "dynamodb", 200, b"{}", {}),
@@ -58,8 +61,23 @@ CASES = [
     ("GET", "/bucket/a//../a%20%2B%25/b", "s3", 200, b"hello", {}),
     ("PUT", "/bucket/a", "s3", 200, b"", {"ETag": "test"}),
     ("POST", "/", "ec2", 200, b"<DescribeInstancesResponse/>", {}),
+    ("POST", "/", "ec2", 200, b"<DescribeSecurityGroupsResponse><securityGroupInfo><item><groupId>sg-123</groupId>"
+     b"<ipPermissions/></item></securityGroupInfo></DescribeSecurityGroupsResponse>", {}),
+    *(("POST", "/", "ec2", 200, f"<{op}Response><return>true</return></{op}Response>".encode(), {}) for op in INGRESS),
+    ("POST", "/", "secretsmanager", 200, json.dumps({**SECRET, "Name": "boiler"}).encode(), {}),
+    ("POST", "/", "secretsmanager", 200, json.dumps({**SECRET, "SecretString": "fake"}).encode(), {}),
+    ("POST", "/", "secretsmanager", 200, b'{}', {}),
+    ("POST", "/", "kms", 200, b'{"KeyId":"key","MacAlgorithm":"HMAC_SHA_256","Mac":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}', {}),
+    ("POST", "/", "ses", 503, b"", {}),
     (*LIST, 200, b'{"Functions":[],"NextMarker":"x/y+z"}', {}),
     ("GET", "/2015-03-31/functions/?Marker=x%2Fy%2Bz&MaxItems=1", "lambda", 200, b'{"Functions":[]}', {}),
+    ("GET", "/2026-07-09/resource-policy/arn%3Aaws%3Alambda%3Aus-east-1%3A123456789012%3Aruntime%2Fpython%2F3.12",
+     "lambda", 200, b'{"Policy":"{}"}', {}),
+    ("GET", "/2015-03-31/functions/arn%3Aaws%3Alambda%3Aus-east-1%3A123456789012%3Afunction%3Ahandler/policy?Qualifier=%24LATEST",
+     "lambda", 200, b'{"RevisionId":"rev"}', {}),
+    ("GET", "/2025-12-01/durable-executions/arn%3Aaws%3Alambda%3Aus-east-1%3A123456789012%3Afunction%3Ahandler%3A7"
+     "%2Fdurable-execution%2Fcheckout%2Frun-42/state?CheckpointToken=a%2B%2F%3D&Marker=more%2B%2F%3D&MaxItems=5",
+     "lambda", 200, b'{"Operations":[],"NextMarker":"next"}', {}),
     ("POST", "/2015-03-31/functions/handler/invocations", "lambda",
      503, b'{"__type":"ServiceException"}', {}),
     ("GET", "/redirect", "s3", 307, b"", {"Location": "/must-not-follow"}),
@@ -136,7 +154,34 @@ class Peer(BaseHTTPRequestHandler):
                 if service == "sts":
                     assert body == b"Action=GetCallerIdentity&Version=2011-06-15"
                 if service == "ec2":
-                    assert body == b"Action=DescribeInstances&Version=2016-11-15&MaxResults=5"
+                    fields = parse_qs(body.decode(), strict_parsing=True)
+                    action = fields["Action"][0]
+                    assert fields["Version"] == ["2016-11-15"]
+                    if action == "DescribeInstances":
+                        assert fields["MaxResults"] == ["5"]
+                    elif action == "DescribeSecurityGroups":
+                        assert fields["GroupId.1"] == ["sg-123"]
+                    else:
+                        assert action in INGRESS and fields["GroupId"] == ["sg-123"]
+                        if action == "RevokeSecurityGroupIngress":
+                            assert fields["CidrIp"] == ["192.0.2.1/32"]
+                        else:
+                            expiry = "boiler-123" if action == INGRESS[0] else "boiler-456"
+                            assert fields["IpPermissions.1.IpRanges.1.Description"] == [expiry]
+                if service in ("secretsmanager", "kms"):
+                    assert self.headers["Content-Type"] == "application/x-amz-json-1.1"
+                    expected = {
+                        "secretsmanager.CreateSecret": {"Name": "boiler", "SecretString": "fake", "ClientRequestToken": SECRET["VersionId"]},
+                        "secretsmanager.GetSecretValue": {"SecretId": SECRET["ARN"]},
+                        "secretsmanager.DeleteSecret": {"SecretId": SECRET["ARN"], "ForceDeleteWithoutRecovery": True},
+                        "TrentService.GenerateMac": {"KeyId": "alias/otp", "Message": "AP8B", "MacAlgorithm": "HMAC_SHA_256"},
+                    }
+                    assert json.loads(body) == expected[self.headers["X-Amz-Target"]]
+                if service == "ses":
+                    fields = parse_qs(body.decode(), strict_parsing=True)
+                    assert fields["Action"] == ["SendEmail"] and fields["Version"] == ["2010-12-01"]
+                    assert fields["Destination.ToAddresses.member.1"] == ["to+test@example.com"]
+                    assert fields["Message.Body.Text.Data"] == ["Code: 123"]
                 if method == "PUT":
                     assert body == bytes([0, 255, 1])
             assert (self.command, self.path) == (method, target), (self.command, self.path, target)

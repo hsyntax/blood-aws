@@ -31,18 +31,22 @@ def invoke(label, cmd, env, timeout):
                                 timeout=timeout, start_new_session=True, check=True)
     except subprocess.TimeoutExpired:
         raise Failed(f"{label} timed out") from None
-    except (OSError, subprocess.CalledProcessError):
+    except (OSError, subprocess.CalledProcessError) as exc:
+        if (label == "ses" and isinstance(exc, subprocess.CalledProcessError)
+                and b"SES MessageRejected" in (exc.stderr or b"").splitlines()):
+            raise CommandFailed("SES MessageRejected") from None
         raise CommandFailed(f"{label} failed") from None
     return result.stdout
 
 
 class Run:
-    def __init__(self, region, account, backend, env):
+    def __init__(self, region, account, backend, env, namespace=""):
         self.region, self.account, self.backend = region, account, backend
+        self.probe_dir = ROOT / "target"
         self.env = dict(env, AWS_REGION=region, AWS_DEFAULT_REGION=region,
                         AWS_CONFIG_FILE=os.devnull, AWS_SHARED_CREDENTIALS_FILE=os.devnull,
                         AWS_EC2_METADATA_DISABLED="true", AWS_MAX_ATTEMPTS="1", AWS_PAGER="")
-        self.id = secrets.token_hex(16)
+        self.id = namespace + secrets.token_hex(16 - len(namespace) // 2)
         self.name = f"blood-aws-it-{self.id}"
         self.tag = {"Key": "BloodAwsRun", "Value": secrets.token_hex(16)}
         self.arn = f"arn:aws:dynamodb:{region}:{account}:table/{self.name}"
@@ -73,13 +77,16 @@ class Run:
             raise Failed(f"invalid {action} reply")
         return doc
 
+    def probe_environment(self, phase):
+        return dict(self.env, SDK_DISPOSABLE_RUN=self.id, SDK_DISPOSABLE_ACCOUNT=self.account,
+                    SDK_DISPOSABLE_BACKEND=self.backend, SDK_DISPOSABLE_PHASE=phase)
+
     def sdk(self, phase):
         self.checkpoint()
-        env = dict(self.env, SDK_DISPOSABLE_RUN=self.id, SDK_DISPOSABLE_ACCOUNT=self.account,
-                   SDK_DISPOSABLE_BACKEND=self.backend, SDK_DISPOSABLE_PHASE=phase)
+        env = self.probe_environment(phase)
         if phase == "s3":
             self.object_attempted = True
-        invoke(f"SDK {phase}", [ROOT / "target" / f"integration-{self.backend}"], env, 60)
+        invoke(f"SDK {phase}", [self.probe_dir / f"integration-{self.backend}"], env, 60)
 
     def check_bucket(self):
         result = self.aws("s3api", "get-bucket-tagging", "--bucket", self.name,
@@ -172,9 +179,12 @@ def main(argv=None):
                         help="allow billable writes and cleanup")
     parser.add_argument("--region", required=True)
     parser.add_argument("--account-id", required=True, help="expected 12-digit test account")
+    parser.add_argument("--namespace", default="", help="12 hex digits reserved for a restricted test role")
     parser.add_argument("--experimental-native", action="store_true",
                         help="opt into unaudited native TLS and cryptography")
     args = parser.parse_args(argv)
+    if args.namespace and not re.fullmatch(r"[0-9a-f]{12}", args.namespace):
+        parser.error("expected 12 lowercase hex digits for the test namespace")
     if not re.fullmatch(r"[0-9]{12}", args.account_id):
         parser.error("expected a 12-digit account ID")
     # In us-east-1 S3 can return 200 for an already owned bucket and reset its ACL.
@@ -189,7 +199,7 @@ def main(argv=None):
     if not shutil.which("aws"):
         parser.error("install AWS CLI v2 with CreateBucket tagging support")
     env["PATH"] = os.environ.get("PATH", os.defpath)
-    run = Run(args.region, args.account_id, backend, env)
+    run = Run(args.region, args.account_id, backend, env, args.namespace)
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, run.cancel)
     try:

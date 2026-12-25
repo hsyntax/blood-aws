@@ -7,6 +7,7 @@ on:
   merge_group:
   push:
     branches: [main]
+    tags: ['v*-beta.*']
 
 permissions:
   contents: read
@@ -35,6 +36,10 @@ jobs:
         run: make models
       - name: Run the full offline SDK suite
         run: make test
+      - name: Compile live probes and test the reference client offline
+        run: |
+          make conformance-build
+          cd aws/interop && go test -mod=readonly ./cmd/live
       - name: Check types and lint
         run: make check
       - name: Verify curl and native signatures and role exchanges on loopback
@@ -43,6 +48,11 @@ jobs:
         run: make install-test
       - name: Install fresh consumers from the published SDK
         run: make install-release-test
+      - name: Install fresh consumers from the beta tag
+        if: github.ref_type == 'tag'
+        run: |
+          grep -F "version: \"${GITHUB_REF_NAME#v}\"" aws/core/package.blood
+          make install-beta-test
 
   properties:
     name: Nightly Blood properties

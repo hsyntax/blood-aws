@@ -18,6 +18,9 @@ EXPECTED_FILES = (
     "ec2_protocol_vectors.json",
     "lambda_protocol_vectors.json",
     "sts_protocol_vectors.json",
+    "secretsmanager_protocol_vectors.json",
+    "kms_protocol_vectors.json",
+    "ses_protocol_vectors.json",
 )
 
 
