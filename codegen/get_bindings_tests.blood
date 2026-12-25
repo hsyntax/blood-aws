@@ -25,7 +25,7 @@ test "REST JSON GET emits constrained labels and rejects unsupported methods, st
     assert code.contains("label.len() < 2 || label.len() > 81")
     assert code.contains(r#"regex.Matcher.compile(r"^[a-z]+$""#)
     assert code.contains("priv const FETCH_LABEL_PATTERN: Option<regex.Matcher>")
-    assert code.contains("let .Some(rule) = FETCH_LABEL_PATTERN else { fail aws.Error.Config")
+    assert code.contains("let .Some(rule_label) = FETCH_LABEL_PATTERN else { fail aws.Error.Config")
     assert code.contains("decode_fetch_output(doc)?")
     assert code.contains("retryable: input.replay_policy().allows_retry()")
     for changed in [
@@ -84,4 +84,74 @@ test "REST JSON GET binds repeated enum queries, page bounds and inherited optio
         let bad = get_graph(changed)?
         assert (try emit_rest_json_get(bad, op)) is .Err(Invalid { .. })
     }
+}
+
+test "REST JSON GET places each path label once and validates a required layer version" {
+    let source = r##"{
+        "In":{"type":"structure","members":{
+            "LayerName":{"target":"smithy.api#String","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}},
+            "VersionNumber":{"target":"com.amazonaws.lambda#LayerVersionNumber","traits":{
+                "smithy.api#httpLabel":{},"smithy.api#required":{},"smithy.api#default":null}}
+        }},
+        "com.amazonaws.lambda#LayerVersionNumber":{"type":"long","traits":{"smithy.api#default":0}},
+        "Out":{"type":"structure"}
+    }"##
+    let graph = get_graph(source)?
+    let op = get_example()
+    op.uri = "/layers/{LayerName}/versions/{VersionNumber}"
+    let code = emit_rest_json_get(graph, op)?
+    assert code.contains(r#"path: "/layers/$label/versions/$label_version_number""#)
+    assert code.contains("label_version_number == 0 || label_version_number > 9223372036854775807")
+    for bad in [
+        source.replace("default\":null", "default\":0"),
+        source.replace("default\":0", "default\":1"),
+        source.replace("LayerVersionNumber", "DifferentLong"),
+        source.replace("smithy.api#required", "smithy.api#optional"),
+    ] {
+        assert (try emit_rest_json_get(get_graph(bad)?, op)) is .Err(Invalid { .. })
+    }
+    for bad in ["/{LayerName}", "/{LayerName}/{LayerName}", "/{LayerName}/{VersionNumber+}", "/{LayerName}/x{VersionNumber}"] {
+        op.uri = bad.clone()
+        assert (try emit_rest_json_get(graph, op)) is .Err(Invalid { .. })
+    }
+}
+
+test "REST JSON GET separates static query literals from required and optional constrained inputs" {
+    let graph = get_graph(r##"{
+        "In":{"type":"structure","members":{
+            "Arn":{"target":"Key","traits":{"smithy.api#required":{},"smithy.api#httpQuery":"Arn"}},
+            "Alias":{"target":"Key","traits":{"smithy.api#httpQuery":"Alias"}}
+        }},
+        "Key":{"type":"string","traits":{"smithy.api#length":{"min":1,"max":128},"smithy.api#pattern":"^[a-z]+$"}},
+        "Out":{"type":"structure"}
+    }"##)?
+    let op = get_example()
+    op.uri = "/layers?find=LayerVersion"
+    let code = emit_rest_json_get(graph, op)?
+    assert code.contains(r#"path: "/layers""#)
+    assert code.contains(r#"name: "find", value: "LayerVersion""#)
+    assert code.contains("let query_arn = input.arn") && code.contains("query_arn.len() > 128")
+    assert code.contains(r#"name: "Arn", value: query_arn.clone()"#)
+    assert code.contains("if input.alias is .Some(v)") && code.contains("v.len() > 128")
+    assert code.contains("FETCH_QUERY_ARN_PATTERN") && code.contains("FETCH_QUERY_ALIAS_PATTERN")
+    for bad in ["/layers?find", "/layers?find=", "/layers?find=value&find=other", "/layers?Arn=literal",
+        "/layers?find=a=b", r"/layers?foo=$arg", "/layers?find=a%20b", "/layers?find=a?b=c"] {
+        op.uri = bad.clone()
+        assert (try emit_rest_json_get(graph, op)) is .Err(Invalid { .. })
+    }
+    let empty = get_graph(r#"{"In":{"type":"structure"},"Out":{"type":"structure"}}"#)?
+    op.uri = "/account-settings"
+    assert emit_rest_json_get(empty, op)?.contains(r#"path: "/account-settings""#)
+}
+
+test "REST JSON GET translates only reviewed Lambda URL alias assertions" {
+    let name = "com.amazonaws.lambda#FunctionUrlFunctionName"
+    let qualifier = "com.amazonaws.lambda#FunctionUrlQualifier"
+    let pattern = r"^(arn:(aws[a-zA-Z-]*)?:lambda:)?((eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:)?(\d{12}:)?(function:)?([a-zA-Z0-9-_]{1,64})(:((?!\d+$)[0-9a-zA-Z-_]+))?$"
+    let alias = r"^((?!^\d+$)^[0-9a-zA-Z-_]+$)$"
+    assert get_pattern(name, pattern)?.ends_with(r"(:([0-9]*[a-zA-Z_-][0-9a-zA-Z_-]*))?$")
+    assert get_pattern(qualifier, alias)? == r"^[0-9]*[a-zA-Z_-][0-9a-zA-Z_-]*$"
+    assert (try get_pattern(name, pattern.replace("64", "65"))) is .Err(Invalid { .. })
+    assert (try get_pattern(qualifier, "^[0-9]+$")) is .Err(Invalid { .. })
+    assert (try get_pattern("other#Name", alias)) is .Err(Invalid { .. })
 }

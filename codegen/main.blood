@@ -113,6 +113,11 @@ priv fn run() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Invalid, 
                 if defaults.get_view(trait_name).is_some() { fail Invalid { detail: "unsupported Lambda service trait $trait_name" } }
             }
             let _ = verify_endpoint_rules(defaults)?
+            let (routes, tests) = emit_lambda_endpoints(defaults)?
+            let core = "aws/core/generated"
+            dirs.push(core.clone())
+            output.insert("$core/lambda_endpoints.blood", routes)
+            output.insert("$core/lambda_endpoints_tests.blood", tests)
         }
         if !model.unions.is_empty() {
             output.insert("$dir/unions.blood", emit_unions(pin.service, model.unions)?)

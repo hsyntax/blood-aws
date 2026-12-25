@@ -99,6 +99,19 @@ test -f aws/lambda/generated/get_function_concurrency.blood
 test -f aws/lambda/generated/list_tags.blood
 test -f aws/lambda/generated/list_layers.blood
 test -f aws/lambda/generated/read_types.blood
+for operation in get_account_settings get_function_url_config get_layer_version get_layer_version_by_arn \
+    get_layer_version_policy list_function_url_configs list_layer_versions; do
+    test -f "aws/lambda/generated/$operation.blood"
+done
+test -f aws/core/generated/lambda_endpoints_tests.blood
+routes=aws/core/generated/lambda_endpoints.blood
+echo '// changed' >>"$routes"
+expect_failure --check lambda
+grep -q "$routes needs regeneration" report
+"$generator" sts
+grep -q '// changed' "$routes"
+"$generator" lambda
+"$generator" --check lambda
 
 # Simulate a reviewed digest update. Unsupported semantics must fail even
 # with a valid checksum and before a single source file can be written.
@@ -119,6 +132,8 @@ for change, expected in [
     ("write", "expected reviewed read-only GET"),
     ("pagination", "invalid page member"),
     ("endpoint", "endpoint conformance failure at test index 0"),
+    ("redirect", "unsupported Lambda endpoint template"),
+    ("missing_pages", "missing ListFunctionUrlConfigs pagination"),
 ]:
     model = json.loads(Path("models/lambda.json").read_text())
     service = model["shapes"][pin["shape"]]["traits"]
@@ -131,6 +146,12 @@ for change, expected in [
         operation["smithy.api#http"]["method"] = "POST"
     elif change == "pagination":
         operation["smithy.api#paginated"]["items"] = "NextMarker"
+    elif change == "redirect":
+        # A coordinated change can pass the model's own endpoint cases.
+        for key in ["smithy.rules#endpointRuleSet", "smithy.rules#endpointTests"]:
+            service[key] = json.loads(json.dumps(service[key]).replace("https://lambda.", "https://redirect."))
+    elif change == "missing_pages":
+        del model["shapes"]["com.amazonaws.lambda#ListFunctionUrlConfigs"]["traits"]["smithy.api#paginated"]
     else:
         case = service["smithy.rules#endpointTests"]["testCases"][0]
         case["expect"]["endpoint"]["url"] = "https://example.invalid"

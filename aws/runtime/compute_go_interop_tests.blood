@@ -115,7 +115,8 @@ test "EC2 Query matches AWS Go SDK v2 filters, launch tokens, state changes and 
 
 test "Lambda REST JSON matches AWS Go SDK v2 markers, binary payloads and service errors" {
     let fixtures = provide { std.sys.Host } { compute_fixtures("lambda")? }
-    let expected: Vec<str> = ["list", "concurrency", "tags", "layers", "invoke", "invoke_error"]
+    let expected: Vec<str> = ["list", "concurrency", "tags", "layers", "account", "version",
+        "version_arn", "version_policy", "versions", "url", "urls", "invoke", "invoke_error"]
     assert fixtures.cases.len() == expected.len()
     let seen = Set.new<str>()
     for c in fixtures.cases {
@@ -124,7 +125,49 @@ test "Lambda REST JSON matches AWS Go SDK v2 markers, binary payloads and servic
         let want = c.decoded
         provide { aws.mock.Backend([compute_reply(c)?]), lambda.Live() } {
             let arn = "arn:aws:lambda:us-east-2:123456789012:function:sample"
-            if name == "concurrency" {
+            if name == "account" {
+                let out = lambda.Client.get_account_settings(lambda.GetAccountSettingsInput {})?
+                let .Some(limit) = out.account_limit else { std.test.fail_msg("missing account limit"); return }
+                let .Some(usage) = out.account_usage else { std.test.fail_msg("missing account usage"); return }
+                assert "${limit.concurrent_executions}" == want.get("limit")?
+                assert limit.unreserved_concurrent_executions == .Some(0) && want.get("unreserved")? == "0"
+                assert "${usage.function_count}" == want.get("functions")? && "${usage.total_code_size}" == want.get("size")?
+            } else if name == "version" {
+                let out = lambda.Client.get_layer_version(lambda.GetLayerVersionInput {
+                    layer_name: "arn:aws:lambda:us-east-2:123456789012:layer:tools", version_number: 9,
+                })?
+                let .Some(content) = out.content else { std.test.fail_msg("missing layer content"); return }
+                assert "${out.version}" == want.get("version")? && content.location == want.lookup("location")
+                assert "${content.code_size}" == want.get("size")?
+            } else if name == "version_arn" {
+                let out = lambda.Client.get_layer_version_by_arn(lambda.GetLayerVersionByArnInput {
+                    arn: "arn:aws:lambda:us-east-2:123456789012:layer:tools:9",
+                })?
+                assert "${out.version}" == want.get("version")? && out.layer_version_arn == want.lookup("arn")
+            } else if name == "version_policy" {
+                let out = lambda.Client.get_layer_version_policy(lambda.GetLayerVersionPolicyInput { layer_name: "tools", version_number: 9 })?
+                assert out.policy == want.lookup("policy") && out.revision_id == want.lookup("revision")
+            } else if name == "versions" {
+                let out = lambda.Client.list_layer_versions(lambda.ListLayerVersionsInput {
+                    layer_name: "tools", compatible_architecture: .Some(.Arm64), compatible_runtime: .Some(.Python312),
+                    marker: .Some("a+/="), max_items: .Some(5),
+                })?
+                let .Some(items) = out.layer_versions else { std.test.fail_msg("missing layer versions"); return }
+                assert items.len() == 1 && "${items[0].version}" == want.get("version")? && out.next_marker == want.lookup("next")
+            } else if name == "url" {
+                let out = lambda.Client.get_function_url_config(lambda.GetFunctionUrlConfigInput { function_name: arn, qualifier: .Some("live") })?
+                assert out.function_url == want.get("url")? && out.auth_type == .AWS_IAM && want.get("auth")? == "AWS_IAM"
+                assert out.invoke_mode == .Some(.BUFFERED) && want.get("mode")? == "BUFFERED"
+                let .Some(cors) = out.cors else { std.test.fail_msg("missing CORS settings"); return }
+                assert cors.allow_credentials == .Some(false) && want.get("credentials")? == "false"
+                assert cors.max_age == .Some(120) && want.get("age")? == "120"
+            } else if name == "urls" {
+                let out = lambda.Client.list_function_url_configs(lambda.ListFunctionUrlConfigsInput {
+                    function_name: "sample", marker: .Some("a+/="), max_items: .Some(5),
+                })?
+                assert out.function_url_configs.len() == 1 && out.next_marker == want.lookup("next")
+                assert out.function_url_configs[0].function_arn == want.get("arn")?
+            } else if name == "concurrency" {
                 let out = lambda.Client.get_function_concurrency(lambda.GetFunctionConcurrencyInput { function_name: arn })?
                 let .Some(n) = out.reserved_concurrent_executions else { assert false; return }
                 assert "$n" == want.get("reserved")?

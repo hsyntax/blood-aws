@@ -33,3 +33,7 @@ priv fn json_uint(doc: std.json.Value, minimum: u64, maximum: u64) -> u64 fails 
     if value < minimum || value > maximum { fail aws.Error.InvalidResponse { detail: "integer out of range" } }
     value
 }
+
+priv fn json_bool(doc: std.json.Value) -> bool fails { aws.Error } {
+    doc.as_bool() ?? fail aws.Error.InvalidResponse { detail: "expected JSON boolean" }
+}

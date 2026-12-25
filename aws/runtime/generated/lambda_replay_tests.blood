@@ -3,11 +3,18 @@ namespace aws.runtime
 
 priv fn lambda_replay_cases() -> Vec<ReplayCase> {
     [
+        ReplayCase { operation: "GetAccountSettings", safe: true },
         ReplayCase { operation: "GetFunctionConcurrency", safe: true },
+        ReplayCase { operation: "GetFunctionUrlConfig", safe: true },
+        ReplayCase { operation: "GetLayerVersion", safe: true },
+        ReplayCase { operation: "GetLayerVersionByArn", safe: true },
+        ReplayCase { operation: "GetLayerVersionPolicy", safe: true },
         ReplayCase { operation: "Invoke", safe: false },
         ReplayCase { operation: "Invoke:Event", safe: false },
         ReplayCase { operation: "Invoke:DryRun", safe: true },
+        ReplayCase { operation: "ListFunctionUrlConfigs", safe: true },
         ReplayCase { operation: "ListFunctions", safe: true },
+        ReplayCase { operation: "ListLayerVersions", safe: true },
         ReplayCase { operation: "ListLayers", safe: true },
         ReplayCase { operation: "ListTags", safe: true },
     ]

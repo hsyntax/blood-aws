@@ -42,3 +42,13 @@ test "installed Lambda reads validate labels and preserve new layer states" {
         assert rows[0].state == .Some(.Unknown("Future"))
     }
 }
+
+test "installed Lambda resolves regional variants and reads layer versions" {
+    let cfg = aws.Config.default_for_region("us-west-2")?
+    cfg.lambda_dual_stack = true
+    assert aws.resolve_endpoint(cfg, "lambda")?.host_header == "lambda.us-west-2.api.aws"
+    provide { aws.mock.Backend([aws.mock.text(200, r#"{"Version":9}"#)]), lambda.Live() } {
+        let version = lambda.Client.get_layer_version(lambda.GetLayerVersionInput { layer_name: "tools", version_number: 9 })?
+        assert version.version == 9
+    }
+}

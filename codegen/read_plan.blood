@@ -19,7 +19,11 @@ priv fn validate_read(graph: ShapeGraph, op: Operation, shape: std.json.Value) f
         fail Invalid { detail: "expected reviewed read-only GET ${op.id}" }
     }
     if traits.get_view("smithy.api#paginated").is_none() {
-        if op.id == "com.amazonaws.lambda#ListLayers" { fail Invalid { detail: "missing ListLayers pagination" } }
+        match op.id {
+            "com.amazonaws.lambda#ListLayers" | "com.amazonaws.lambda#ListLayerVersions" |
+            "com.amazonaws.lambda#ListFunctionUrlConfigs" => fail Invalid { detail: "missing ${op.name} pagination" },
+            _ => {},
+        }
         return
     }
     if !op.pagination.is_object() { fail Invalid { detail: "invalid pagination on ${op.id}" } }

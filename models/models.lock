@@ -39,9 +39,16 @@
       "protocol": "restJson1",
       "sha256": "75228807ee5eaa1396208280f79e2c433ac0398797b153bef7e560e2e41dc8a7",
       "operations": [
+        "GetAccountSettings",
         "GetFunctionConcurrency",
+        "GetFunctionUrlConfig",
+        "GetLayerVersion",
+        "GetLayerVersionByArn",
+        "GetLayerVersionPolicy",
         "Invoke",
+        "ListFunctionUrlConfigs",
         "ListFunctions",
+        "ListLayerVersions",
         "ListLayers",
         "ListTags"
       ]

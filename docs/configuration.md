@@ -7,8 +7,9 @@
 `aws.runtime.from_env()` reads `AWS_REGION` first and then
 `AWS_DEFAULT_REGION`. For explicit configuration, use
 `aws.Config.default_for_region("us-west-2")?`. Both use regional HTTPS
-origins in the standard AWS partition. Pass raw keys and query values so the
-signer encodes them exactly once.
+origins. The checkout resolves Lambda using the region’s partition. Other
+services retain their standard AWS partition defaults.
+Pass raw keys and query values so the signer encodes them exactly once.
 
 | Service | Endpoint override |
 | --- | --- |
@@ -24,6 +25,27 @@ disable redirects. Cleartext HTTP is restricted to explicit loopback hosts
 and the restricted metadata origins. The native default reactor blocks HTTP
 and private IPs. The [native loopback example](../examples/native/main.blood)
 uses an explicit reactor configuration and synthetic keys.
+
+### Lambda routing (checkout)
+
+`lambda_endpoint` now holds only an explicit override. Its default is empty.
+Call `aws.resolve_endpoint(cfg, "lambda")?` to inspect the effective origin.
+The Lambda client selects a regional endpoint at dispatch, including the
+partition suffix for China, GovCloud, sovereign and isolated regions.
+
+```blood
+let cfg = aws.Config.default_for_region("us-west-2")?
+cfg.lambda_fips = true
+cfg.lambda_dual_stack = true
+let ep = aws.resolve_endpoint(cfg, "lambda")?
+assert ep.origin == "https://lambda-fips.us-west-2.api.aws"
+```
+
+These settings select the hostname. They do not change the signing region,
+the SigV4 service name or the TLS implementation. An explicit Lambda override
+cannot be combined with either option. The runtime rejects an unsupported
+regional partition before credential lookup. A custom origin still needs a
+valid signing region.
 
 ## Timeouts and retries
 

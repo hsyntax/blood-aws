@@ -17,7 +17,7 @@
 
 **v0.2.0** supports 31 operations across five services. The checkout adds
 [two STS role operations](docs/services/sts.md#temporary-credentials-checkout)
-and [three Lambda reads](docs/services/lambda.md#read-function-settings-and-tags-checkout).
+and [ten Lambda reads](docs/services/lambda.md#read-function-settings-and-tags-checkout).
 Use the same typed calls with libcurl, pure Blood or a scripted mock. Install only the
 service clients and backend your application needs.
 
@@ -95,10 +95,10 @@ typed errors, pagination and replay policies.
 | [DynamoDB](docs/services/dynamodb.md) | 10 | Items, queries, scans, batch reads and writes, transactions |
 | [S3](docs/services/s3.md) | 15 | Objects, versions, metadata, copies, multipart transfers and bulk deletes |
 | [EC2](docs/services/ec2.md) | 3 | Describe, launch and terminate instances |
-| [Lambda](docs/services/lambda.md) | 5 | Invoke and list functions, read concurrency and tags, list layers |
+| [Lambda](docs/services/lambda.md) | 12 | Invoke and list functions, inspect account limits, URLs, concurrency, tags, layers and versions |
 | [STS](docs/services/sts.md) | 3 | GetCallerIdentity, AssumeRole and AssumeRoleWithWebIdentity |
 
-The [Blood Smithy generator](docs/codegen.md) produces all 36 checkout operation
+The [Blood Smithy generator](docs/codegen.md) produces all 43 checkout operation
 bindings across the five services. Generated Blood sources
 ship with the SDK, so applications can build without running the generator.
 
@@ -117,7 +117,7 @@ ship with the SDK, so applications can build without running the generator.
 - **Response metadata (checkout).** Use [`aws.Capture` or a diagnostic hook](docs/client-api.md#response-metadata)
   to read HTTP status, AWS request IDs, S3 extended IDs and server time
   on successful calls and service errors across all five clients.
-- **Pagination.** All nine paginated operations offer
+- **Pagination.** All eleven paginated operations offer
   [`input.next_page(page)?`](docs/client-api.md#pagination). The helper keeps
   filters and page size, rejects an immediately repeated cursor and returns
   `.None` at the end.

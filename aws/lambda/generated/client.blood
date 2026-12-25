@@ -3,22 +3,50 @@ namespace lambda
 
 /// Typed operations over a single transport. Each method performs one logical request.
 pub shareable service Client {
+    fn get_account_settings(input: GetAccountSettingsInput) -> GetAccountSettingsOutput fails { aws.Error }
     fn get_function_concurrency(input: GetFunctionConcurrencyInput) -> GetFunctionConcurrencyOutput fails { aws.Error }
+    fn get_function_url_config(input: GetFunctionUrlConfigInput) -> GetFunctionUrlConfigOutput fails { aws.Error }
+    fn get_layer_version(input: GetLayerVersionInput) -> GetLayerVersionOutput fails { aws.Error }
+    fn get_layer_version_by_arn(input: GetLayerVersionByArnInput) -> GetLayerVersionByArnOutput fails { aws.Error }
+    fn get_layer_version_policy(input: GetLayerVersionPolicyInput) -> GetLayerVersionPolicyOutput fails { aws.Error }
     fn invoke(input: InvokeInput) -> InvokeOutput fails { aws.Error }
+    fn list_function_url_configs(input: ListFunctionUrlConfigsInput) -> ListFunctionUrlConfigsOutput fails { aws.Error }
     fn list_functions(input: ListFunctionsInput) -> ListFunctionsOutput fails { aws.Error }
+    fn list_layer_versions(input: ListLayerVersionsInput) -> ListLayerVersionsOutput fails { aws.Error }
     fn list_layers(input: ListLayersInput) -> ListLayersOutput fails { aws.Error }
     fn list_tags(input: ListTagsInput) -> ListTagsOutput fails { aws.Error }
 }
 
 pub layer Live(): Client needs { aws.Transport } {
+    fn get_account_settings(input: GetAccountSettingsInput) -> GetAccountSettingsOutput fails { aws.Error } {
+        op_get_account_settings(input)?
+    }
     fn get_function_concurrency(input: GetFunctionConcurrencyInput) -> GetFunctionConcurrencyOutput fails { aws.Error } {
         op_get_function_concurrency(input)?
+    }
+    fn get_function_url_config(input: GetFunctionUrlConfigInput) -> GetFunctionUrlConfigOutput fails { aws.Error } {
+        op_get_function_url_config(input)?
+    }
+    fn get_layer_version(input: GetLayerVersionInput) -> GetLayerVersionOutput fails { aws.Error } {
+        op_get_layer_version(input)?
+    }
+    fn get_layer_version_by_arn(input: GetLayerVersionByArnInput) -> GetLayerVersionByArnOutput fails { aws.Error } {
+        op_get_layer_version_by_arn(input)?
+    }
+    fn get_layer_version_policy(input: GetLayerVersionPolicyInput) -> GetLayerVersionPolicyOutput fails { aws.Error } {
+        op_get_layer_version_policy(input)?
     }
     fn invoke(input: InvokeInput) -> InvokeOutput fails { aws.Error } {
         op_invoke(input)?
     }
+    fn list_function_url_configs(input: ListFunctionUrlConfigsInput) -> ListFunctionUrlConfigsOutput fails { aws.Error } {
+        op_list_function_url_configs(input)?
+    }
     fn list_functions(input: ListFunctionsInput) -> ListFunctionsOutput fails { aws.Error } {
         op_list_functions(input)?
+    }
+    fn list_layer_versions(input: ListLayerVersionsInput) -> ListLayerVersionsOutput fails { aws.Error } {
+        op_list_layer_versions(input)?
     }
     fn list_layers(input: ListLayersInput) -> ListLayersOutput fails { aws.Error } {
         op_list_layers(input)?

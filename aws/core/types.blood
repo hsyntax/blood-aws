@@ -43,7 +43,10 @@ pub struct Config {
     pub s3_endpoint: str = ""
     pub dynamodb_endpoint: str = ""
     pub ec2_endpoint: str = ""
+    /// An explicit override excludes both regional Lambda endpoint options.
     pub lambda_endpoint: str = ""
+    pub lambda_fips: bool = false
+    pub lambda_dual_stack: bool = false
     pub sts_endpoint: str = ""
     pub max_attempts: u64 = 3
     pub timeout_ms: u64 = 30000

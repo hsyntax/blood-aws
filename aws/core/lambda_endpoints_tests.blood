@@ -1,0 +1,40 @@
+namespace aws
+
+test "Lambda resolves endpoint options without changing the signing region or other services" {
+    let cfg = Config.default_for_region("cn-north-1")?
+    assert default_endpoint("lambda", cfg.r#region)? == "https://lambda.cn-north-1.amazonaws.com.cn"
+    cfg.lambda_fips = true
+    cfg.lambda_dual_stack = true
+    let resolved = resolve_endpoint(cfg, "lambda")?
+    assert resolved.host_header == "lambda-fips.cn-north-1.api.amazonwebservices.com.cn"
+    assert resolved.scheme == .Https && !resolved.loopback
+    assert cfg.r#region == "cn-north-1"
+    assert resolve_endpoint(cfg, "s3")?.origin == cfg.s3_endpoint
+    assert resolve_endpoint(cfg, "sts")?.origin == cfg.sts_endpoint
+    cfg.r#region = "eusc-de-east-1"
+    assert resolve_endpoint(cfg, "lambda")?.origin == "https://lambda-fips.eusc-de-east-1.api.amazonwebservices.eu"
+}
+
+test "Lambda rejects malformed regions, invalid origins and conflicting overrides" {
+    let cfg = Config { r#region: "us-west-2", lambda_endpoint: "http://127.0.0.1:8080" }
+    assert resolve_endpoint(cfg, "lambda")?.loopback
+    for fips in [true, false] {
+        cfg.lambda_fips = fips
+        cfg.lambda_dual_stack = !fips
+        assert (try validate_config(cfg)) is .Err(Error.Config { .. })
+        assert (try resolve_endpoint(cfg, "lambda")) is .Err(Error.Config { .. })
+    }
+    cfg.lambda_dual_stack = false
+    for origin in ["http://example.org", "https://example.org/path", "https://name@example.org"] {
+        cfg.lambda_endpoint = origin.clone()
+        assert (try resolve_endpoint(cfg, "lambda")) is .Err(Error.Config { .. })
+    }
+    cfg.lambda_endpoint = "https://example.org"
+    cfg.r#region = ""
+    assert (try resolve_endpoint(cfg, "lambda")) is .Err(Error.Config { .. })
+    cfg.lambda_endpoint = ""
+    for name in ["us-east", "us-east-X", "us-east1-1", "us-east-a", "unknown-east-1", "us-isoz-east-1", "us-east-1.example"] {
+        cfg.r#region = name.clone()
+        assert (try resolve_endpoint(cfg, "lambda")) is .Err(Error.Config { .. })
+    }
+}

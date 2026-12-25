@@ -9,8 +9,12 @@ priv fn replay_policy(id: str) -> ReplayRule fails { Invalid } {
     match id {
         "com.amazonaws.ec2#RunInstances" => .WithClientToken,
         "com.amazonaws.lambda#Invoke" => .DryRunOnly,
-        "com.amazonaws.lambda#GetFunctionConcurrency" | "com.amazonaws.lambda#ListLayers" | "com.amazonaws.lambda#ListTags" |
-        "com.amazonaws.lambda#ListFunctions" | "com.amazonaws.ec2#DescribeInstances" |
+        "com.amazonaws.lambda#GetAccountSettings" | "com.amazonaws.lambda#GetFunctionConcurrency" |
+        "com.amazonaws.lambda#GetFunctionUrlConfig" | "com.amazonaws.lambda#GetLayerVersion" |
+        "com.amazonaws.lambda#GetLayerVersionByArn" | "com.amazonaws.lambda#GetLayerVersionPolicy" |
+        "com.amazonaws.lambda#ListFunctions" | "com.amazonaws.lambda#ListFunctionUrlConfigs" |
+        "com.amazonaws.lambda#ListLayers" | "com.amazonaws.lambda#ListLayerVersions" | "com.amazonaws.lambda#ListTags" |
+        "com.amazonaws.ec2#DescribeInstances" |
         "com.amazonaws.sts#GetCallerIdentity" | "com.amazonaws.dynamodb#GetItem" | "com.amazonaws.dynamodb#BatchGetItem" |
         "com.amazonaws.dynamodb#Query" | "com.amazonaws.dynamodb#Scan" | "com.amazonaws.dynamodb#TransactGetItems" |
         "com.amazonaws.s3#GetObject" | "com.amazonaws.s3#HeadObject" | "com.amazonaws.s3#ListObjectsV2" | "com.amazonaws.s3#ListObjectVersions" |

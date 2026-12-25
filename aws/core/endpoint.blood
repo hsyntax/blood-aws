@@ -275,19 +275,25 @@ pub fn parse_endpoint(raw: str) -> Endpoint fails { Error } {
 pub fn default_endpoint(service_name: str, r#region: str) -> str fails { Error } {
     if !is_valid_region(r#region) { fail Error.Config { detail: "invalid AWS region" } }
     match service_name {
-        "s3" | "dynamodb" | "ec2" | "lambda" | "sts" => "https://$service_name.${r#region}.amazonaws.com",
+        "lambda" => lambda_regional_origin(r#region, false, false)?,
+        "s3" | "dynamodb" | "ec2" | "sts" => "https://$service_name.${r#region}.amazonaws.com",
         _ => fail Error.Config { detail: "unsupported AWS service" },
     }
 }
 
 pub fn resolve_endpoint(cfg: Config, service_name: str) -> Endpoint fails { Error } {
+    if service_name == "lambda" {
+        // Signing always needs a region, even when the model permits an override alone.
+        if !is_valid_region(cfg.r#region) { fail Error.Config { detail: "invalid AWS region" } }
+        return lambda_endpoint(cfg.r#region, cfg.lambda_endpoint, cfg.lambda_fips, cfg.lambda_dual_stack)?
+    }
     let origin = default_endpoint(service_name, cfg.r#region)?
     let custom = match service_name {
         "s3" => cfg.s3_endpoint.clone(),
         "dynamodb" => cfg.dynamodb_endpoint.clone(),
         "ec2" => cfg.ec2_endpoint.clone(),
         "sts" => cfg.sts_endpoint.clone(),
-        _ => cfg.lambda_endpoint.clone(),
+        _ => fail Error.Config { detail: "unsupported AWS service" },
     }
     parse_endpoint(if custom.is_empty() { origin } else { custom })?
 }
@@ -303,6 +309,7 @@ pub fn validate_config(cfg: Config) fails { Error } {
     if cfg.timeout_ms == 0u64 {
         fail Error.Config { detail: "timeout_ms must be greater than 0" }
     }
+    validate_lambda_options(cfg.lambda_endpoint, cfg.lambda_fips, cfg.lambda_dual_stack)?
     for origin in [cfg.s3_endpoint.clone(), cfg.dynamodb_endpoint.clone(), cfg.ec2_endpoint.clone(), cfg.lambda_endpoint.clone(), cfg.sts_endpoint.clone()] {
         if !origin.is_empty() { let _ = parse_endpoint(origin)? }
     }

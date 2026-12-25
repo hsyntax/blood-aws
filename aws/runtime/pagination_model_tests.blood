@@ -41,13 +41,15 @@ impl verify.Model<CursorState, str> for CursorModel {
 priv fn page_reply(api: str, token: str) -> Result<aws.Response, aws.Error> {
     let more = !token.is_empty()
     let body = match api {
-        "layers" => {
+        "layers" | "versions" | "urls" | "lambda" => {
+            let items = match api {
+                "layers" => "Layers",
+                "versions" => "LayerVersions",
+                "urls" => "FunctionUrlConfigs",
+                _ => "Functions",
+            }
             let field = if more { ",\"NextMarker\":\"$token\"" } else { "" }
-            "{\"Layers\":[]$field}"
-        },
-        "lambda" => {
-            let field = if more { ",\"NextMarker\":\"$token\"" } else { "" }
-            "{\"Functions\":[]$field}"
+            "{\"$items\":[]$field}"
         },
         "ec2" => "<DescribeInstancesResponse><nextToken>$token</nextToken></DescribeInstancesResponse>",
         _ => {
@@ -61,6 +63,26 @@ priv fn page_reply(api: str, token: str) -> Result<aws.Response, aws.Error> {
 priv fn fetch_cursor(api: str, token: Option<str>) -> Option<str>
     needs { lambda.Client, ec2.Client, s3.Client } fails { aws.Error } {
     match api {
+        "versions" => {
+            let input = lambda.ListLayerVersionsInput { layer_name: "tools", marker: token.clone(),
+                max_items: .Some(5), compatible_architecture: .Some(.Arm64), compatible_runtime: .Some(.Python312) }
+            let page = lambda.Client.list_layer_versions(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            if next.layer_name != input.layer_name || next.max_items != input.max_items ||
+                next.compatible_architecture != input.compatible_architecture || next.compatible_runtime != input.compatible_runtime {
+                fail aws.Error.Config { detail: "lost Lambda layer version filters" }
+            }
+            next.marker
+        },
+        "urls" => {
+            let input = lambda.ListFunctionUrlConfigsInput { function_name: "handler", marker: token.clone(), max_items: .Some(5) }
+            let page = lambda.Client.list_function_url_configs(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            if next.function_name != input.function_name || next.max_items != input.max_items {
+                fail aws.Error.Config { detail: "lost Lambda function or page size" }
+            }
+            next.marker
+        },
         "layers" => {
             let input = lambda.ListLayersInput {
                 marker: token.clone(), max_items: .Some(5), states: .Some([.Active, .Pending]),
@@ -146,7 +168,7 @@ test "model: S3, Lambda and EC2 preserve opaque cursors and reject immediate rep
         if s.outcome.is_empty() { continue }
         let n = s.tokens.len()
         if n == 2 { outcomes.push(s.outcome.clone()) }
-        for api in ["s3", "ec2", "lambda", "layers"] {
+        for api in ["s3", "ec2", "lambda", "layers", "versions", "urls"] {
             let replies: Vec<Result<aws.Response, aws.Error>> = []
             for token in s.tokens { replies.push(page_reply(api, token)) }
             match s.outcome {
