@@ -10,6 +10,10 @@ S3, DynamoDB, EC2, Lambda and STS, use [the smoke test](verification.md#opt-in-r
 
 ## Run
 
+For a deployment with a restricted role and a reserved storage namespace,
+use the [Terraform setup and role launcher](../infra/warptech/README.md).
+The generic instructions below assume a dedicated test account.
+
 1. Follow the [verification setup](verification.md) for Blood and libcurl.
    Use Python 3 on Linux and an AWS CLI v2 release that supports
    [Tags in CreateBucketConfiguration](https://docs.aws.amazon.com/cli/latest/reference/s3api/create-bucket.html).
