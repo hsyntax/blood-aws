@@ -6,7 +6,7 @@ Run these commands from the directory containing your application's
 `package.blood`. Blood fetches the packages directly from the public GitHub
 repository. Use the same release for every package.
 
-Use [Blood 0.0.21](verification.md) with its matching standard library.
+Use [Blood 0.0.23](verification.md) with its matching standard library.
 These instructions install **v0.3.0-beta.1**. Review the
 [migration guide](client-api.md#upgrading-from-v020) if upgrading from
 v0.2.0. For the stable release, use the

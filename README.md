@@ -31,7 +31,7 @@ remains v0.2.0.
 
 ## Quickstart
 
-Use [Blood 0.0.21](docs/verification.md). From the SDK checkout,
+Use [Blood 0.0.23](docs/verification.md). From the SDK checkout,
 list Lambda functions using a scripted response. The demo needs no AWS
 credentials and makes no AWS calls.
 
