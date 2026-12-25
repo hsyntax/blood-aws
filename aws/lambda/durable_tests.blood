@@ -58,6 +58,42 @@ test "durable reads validate ARNs, filters and checkpoint tokens before transpor
     }
 }
 
+test "durable job reads reject aliases and mismatched versions before transport" {
+    let partial = "123456789012:function:sample"
+    let arn = "arn:aws:lambda:us-east-2:$partial"
+    let max_name = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    provide { aws.mock.Backend([]), Live() } {
+        for name in ["sample:live", "$partial:live", "$arn:live", "${max_name}x", "${max_name}x:7",
+            "us-east-2:function:sample", "123456789012:sample:7"] {
+            assert (try Client.get_durable_execution_job(GetDurableExecutionJobInput {
+                function_name: name.clone(), job_id: "job-42",
+            })) is .Err(aws.Error.Config { .. })
+            assert (try Client.list_durable_execution_jobs(ListDurableExecutionJobsInput {
+                function_name: name.clone(),
+            })) is .Err(aws.Error.Config { .. })
+        }
+        for (name, version) in [("sample", "live"), ("sample:7", "8"), ("$partial:7", r"$LATEST"),
+            ("$arn:7", r"$LATEST.PUBLISHED"), (r"sample:$LATEST", r"$LATEST.PUBLISHED")] {
+            assert (try Client.list_durable_execution_jobs(ListDurableExecutionJobsInput {
+                function_name: name.clone(), qualifier: .Some(version.clone()),
+            })) is .Err(aws.Error.Config { .. })
+        }
+        assert aws.mock.Recorder.requests().is_empty()
+    }
+    for (name, version) in [(max_name, "7"), (partial, r"$LATEST"), (arn, r"$LATEST.PUBLISHED")] {
+        let job = r#"{"JobId":"job-42","JobStatus":"COMPLETED","JobType":"StopDurableExecutionsByFunction","StartTimestamp":1}"#
+        provide { aws.mock.Backend([aws.mock.text(200, job), aws.mock.text(200, r#"{"Jobs":[]}"#)]), Live() } {
+            let _ = Client.get_durable_execution_job(GetDurableExecutionJobInput {
+                function_name: "$name:$version", job_id: "job-42",
+            })?
+            let _ = Client.list_durable_execution_jobs(ListDurableExecutionJobsInput {
+                function_name: "$name:$version", qualifier: .Some(version.clone()),
+            })?
+            assert aws.mock.Recorder.requests().len() == 2
+        }
+    }
+}
+
 test "durable job filters distinguish absence from false, omit modeled defaults and reject duplicates" {
     let empty = aws.mock.text(200, r#"{"Jobs":[]}"#)
     provide { aws.mock.Backend([empty.clone(), empty]), Live() } {

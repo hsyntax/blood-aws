@@ -50,6 +50,31 @@ test "REST JSON GET emits constrained labels and rejects unsupported methods, st
     assert (try emit_rest_json_get(graph, op)) is .Err(Invalid { .. })
 }
 
+test "durable job refinements require the reviewed label and qualifier bindings" {
+    let source = r##"{
+        "In":{"type":"structure","members":{
+            "FunctionName":{"target":"com.amazonaws.lambda#NamespacedFunctionName","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}},
+            "Qualifier":{"target":"com.amazonaws.lambda#NumericLatestPublishedOrAliasQualifier","traits":{"smithy.api#httpQuery":"Qualifier"}}
+        }},
+        "com.amazonaws.lambda#NamespacedFunctionName":{"type":"string"},
+        "com.amazonaws.lambda#NumericLatestPublishedOrAliasQualifier":{"type":"string"},
+        "Out":{"type":"structure"}
+    }"##
+    let op = get_example()
+    op.uri = "/functions/{FunctionName}/jobs"
+    op.id = "com.amazonaws.lambda#ListDurableExecutionJobs"
+    let graph = get_graph(source)?
+    assert emit_rest_json_get(graph, op)?.contains("check_job_function(input.function_name, input.qualifier)?")
+    for bad in [source.replace("NamespacedFunctionName", "Other"), source.replace("OrAliasQualifier", "Other"),
+        source.replace(r##""smithy.api#httpQuery":"Qualifier""##, r##""smithy.api#httpQuery":"Alias""##)] {
+        assert (try emit_rest_json_get(get_graph(bad)?, op)) is .Err(Invalid { .. })
+    }
+    op.id = "com.amazonaws.lambda#GetDurableExecutionJob"
+    assert (try emit_rest_json_get(graph, op)) is .Err(Invalid { .. })
+    op.id = "com.amazonaws.lambda#ListDurableExecutionsByFunction"
+    assert !emit_rest_json_get(graph, op)?.contains("check_job_function")
+}
+
 test "REST JSON GET binds repeated enum queries, page bounds and inherited optional tokens" {
     let source = r##"{
         "In":{"type":"structure","members":{

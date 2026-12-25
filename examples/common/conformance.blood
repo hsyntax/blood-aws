@@ -120,7 +120,11 @@ priv fn conformance_phase(phase: str, id: str, account: str)
             let digest = inventory_digest(phase, account)?
             std.sys.Stdio.write_out("$digest\n") ?? fail aws.Error.Config { detail: "cannot report inventory" }
         },
-        "lambda" => lambda_probe(required("SDK_FIXTURE_OPERATION")?)?,
+        "lambda" => {
+            if lambda_probe(required("SDK_FIXTURE_OPERATION")?)? is .Some(receipt) {
+                std.sys.Stdio.write_out(receipt.view_of()) ?? fail aws.Error.Config { detail: "cannot report Lambda echo" }
+            }
+        },
         "AssumeRole" | "AssumeRoleWithWebIdentity" => check_role(phase, account, id)?,
         "launch" | "terminate" => lifecycle(phase, id)?,
         "secretsmanager" | "ingress" | "ses" | "kms" => control_probe(phase, id, account)?,

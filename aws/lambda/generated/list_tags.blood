@@ -14,6 +14,7 @@ priv fn op_list_tags(input: ListTagsInput) -> ListTagsOutput needs { aws.Transpo
     if label.len() < 1 || label.len() > 10000 { fail aws.Error.Config { detail: "invalid Resource" } }
     let .Some(rule_label) = LIST_TAGS_LABEL_PATTERN else { fail aws.Error.Config { detail: "unsupported input pattern" } }
     if !rule_label.matches(label) { fail aws.Error.Config { detail: "invalid Resource" } }
+    if label.contains(":function:") && label.split(":").len() != 7 { fail aws.Error.Config { detail: "expected unqualified function ARN" } }
     let resp = aws.Transport.send(aws.Request {
         service_name: "lambda", method: "GET", path: "/2017-03-31/tags/$label",
         query, retryable: input.replay_policy().allows_retry(),

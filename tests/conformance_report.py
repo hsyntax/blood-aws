@@ -1,6 +1,7 @@
 """Summarize explicit live reports for a single revision, region and backend."""
 import argparse
 import json
+import re
 from pathlib import Path
 
 from conformance import Failed, SCENARIOS, registry, selected, unique
@@ -13,8 +14,12 @@ def summarize(reports):
     echo = False
     for report in reports:
         current = {k: report[k] for k in ("commit", "dirty", "region", "backend")}
+        # Historical reports can be viewed together, but have no verified echo or build.
+        current["build_id"] = report.get("build_id")
+        if current["build_id"] is not None and not re.fullmatch("[0-9a-f]{64}", current["build_id"]):
+            raise Failed("invalid build ID")
         if context and context != current:
-            raise Failed("reports must share a revision, dirty flag, region and backend")
+            raise Failed("reports must share a build, revision, dirty flag, region and backend")
         context = current
         scenario = report["scenario"]
         results = report["results"]
@@ -28,7 +33,8 @@ def summarize(reports):
             if status == "pass":
                 if statuses[shape] != "fail":
                     statuses[shape] = "pass"
-                if shape == "com.amazonaws.lambda#Invoke" and report.get("echo") is True:
+                if (shape == "com.amazonaws.lambda#Invoke" and current["build_id"]
+                        and report.get("echo_verified") is True):
                     echo = True
             elif status == "fail" or status.startswith("fail: "):
                 # Never let a successful retry silently bury a failed run.

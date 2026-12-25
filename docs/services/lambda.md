@@ -29,7 +29,8 @@ priv fn count_functions() -> u64 needs { lambda.Client } fails { aws.Error } {
 Pass a function name or ARN to `get_function_concurrency`. Its
 `reserved_concurrent_executions` field distinguishes an absent setting
 (`.None`) from an explicit limit of zero (`.Some(0)`). Use a resource ARN
-for `list_tags`. The client checks both labels before sending the request.
+for `list_tags`. For functions, use the unqualified ARN without a version
+or alias. The client checks both labels before sending the request.
 
 ```blood
 priv fn read_tags(arn: str) -> Option<Map<str, str>> needs { lambda.Client } fails { aws.Error } {
@@ -103,7 +104,10 @@ aligned to milliseconds. Timestamps in responses preserve nanoseconds.
 `get_durable_execution_job` requires a function name and job ID.
 `list_durable_execution_jobs` accepts distinct job statuses. Omit `dry_run`
 to leave the filter unset or pass `.Some(false)` for non-dry-run jobs.
-Both operations only read job information.
+Both job operations accept unqualified names, partial ARNs and full ARNs.
+An optional version must be numeric, `$LATEST` or `$LATEST.PUBLISHED`.
+The client rejects aliases and a separate qualifier that conflicts with
+the version in the function name. Both operations only read job information.
 
 ## Capacity, versions and event sources
 

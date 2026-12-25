@@ -42,6 +42,7 @@ def invoke(label, cmd, env, timeout):
 class Run:
     def __init__(self, region, account, backend, env, namespace=""):
         self.region, self.account, self.backend = region, account, backend
+        self.probe_dir = ROOT / "target"
         self.env = dict(env, AWS_REGION=region, AWS_DEFAULT_REGION=region,
                         AWS_CONFIG_FILE=os.devnull, AWS_SHARED_CREDENTIALS_FILE=os.devnull,
                         AWS_EC2_METADATA_DISABLED="true", AWS_MAX_ATTEMPTS="1", AWS_PAGER="")
@@ -85,7 +86,7 @@ class Run:
         env = self.probe_environment(phase)
         if phase == "s3":
             self.object_attempted = True
-        invoke(f"SDK {phase}", [ROOT / "target" / f"integration-{self.backend}"], env, 60)
+        invoke(f"SDK {phase}", [self.probe_dir / f"integration-{self.backend}"], env, 60)
 
     def check_bucket(self):
         result = self.aws("s3api", "get-bucket-tagging", "--bucket", self.name,

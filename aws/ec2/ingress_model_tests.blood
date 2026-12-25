@@ -70,13 +70,19 @@ test "model: EC2 ingress preserves all source families or rejects the permission
         ("6", .Some(22), .Some(22), true), ("17", .Some(1), .Some(53), true),
         ("-1", .None, .None, true), ("icmpv6", .None, .None, true),
         ("icmp", .Some(8), .Some(0), true), ("1", .Some(-1), .Some(-1), true),
-        ("58", .Some(128), .Some(-1), true),
+        ("58", .Some(128), .Some(-1), true), ("58", .None, .None, true),
+        ("icmp", .Some(255), .Some(255), true), ("icmpv6", .Some(0), .Some(255), true),
         ("tcp", .Some(443), .Some(22), false), ("udp", .Some(-1), .Some(53), false),
         ("tcp", .None, .Some(80), false), ("udp", .Some(53), .None, false),
         ("6", .None, .None, false), ("17", .Some(53), .Some(1), false),
         ("tcp", .Some(1), .Some(65536), false), ("icmp", .Some(-2), .Some(-1), false),
         ("icmp", .Some(-1), .Some(0), false), ("icmpv6", .Some(-1), .Some(0), false),
         ("1", .Some(-1), .Some(0), false), ("58", .Some(-1), .Some(0), false),
+        ("icmp", .None, .None, false), ("1", .None, .None, false),
+        ("icmp", .Some(8), .None, false), ("1", .None, .Some(0), false),
+        ("icmpv6", .None, .Some(-1), false), ("58", .Some(128), .None, false),
+        ("icmp", .Some(65535), .Some(0), false), ("1", .Some(8), .Some(256), false),
+        ("icmpv6", .Some(256), .Some(-1), false), ("58", .Some(128), .Some(65535), false),
     ]
     let full = 0u64
     let accepted = 0u64
@@ -121,7 +127,7 @@ test "model: EC2 ingress preserves all source families or rejects the permission
     }
     // Empty plus every ordered subset of the four source families.
     assert graph.states_len() == 65 && full == 24
-    assert accepted == 64 * 9 && rejected == 65 * 12 + 9 + 64 * 6
+    assert accepted == 64 * 12 && rejected == 65 * 22 + 12 + 64 * 6
 }
 
 priv fn submit_ingress_change(action: str) needs { Client } fails { aws.Error } {

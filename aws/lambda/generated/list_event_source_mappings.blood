@@ -18,6 +18,7 @@ priv fn op_list_event_source_mappings(input: ListEventSourceMappingsInput) -> Li
     }
     if input.function_name is .Some(v) {
         if v.len() < 1 || v.len() > 256 { fail aws.Error.Config { detail: "invalid FunctionName" } }
+        check_bare_function_name(v)?
         let .Some(rule_v) = LIST_EVENT_SOURCE_MAPPINGS_QUERY_FUNCTION_NAME_PATTERN else { fail aws.Error.Config { detail: "unsupported input pattern" } }
         if !rule_v.matches(v) { fail aws.Error.Config { detail: "invalid FunctionName" } }
         query.push(aws.Header { name: "FunctionName", value: v.clone() })

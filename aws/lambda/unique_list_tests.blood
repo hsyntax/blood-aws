@@ -1,0 +1,11 @@
+namespace lambda
+
+test "unique numeric enum lists can track known and unknown decoded values" {
+    let seen = Set.new<AcceleratorMemoryGBOutput>()
+    for value in ["3", "123", "124"] {
+        let item = decode_accelerator_memory_gb_output(std.json.Value.parse(value)?)?
+        assert seen.insert(item)
+        assert !seen.insert(item)
+    }
+    assert seen.contains(.MEMORY_3) && seen.contains(.Unknown(123)) && seen.contains(.Unknown(124))
+}

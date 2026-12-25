@@ -48,7 +48,7 @@ priv fn lambda_page<T>(items: Option<Vec<T>>) fails { aws.Error } {
 
 // Only the deployed test alias can execute. Bind the synthetic payload and
 // function namespace to the launcher's run so stale replies cannot pass.
-priv fn lambda_echo(name: str, expected: str) needs { lambda.Client, std.sys.Env } fails { aws.Error } {
+priv fn lambda_echo(name: str, expected: str) -> Vec<u8> needs { lambda.Client, std.sys.Env } fails { aws.Error } {
     let run = required("SDK_DISPOSABLE_RUN")?
     validate_run(run)?
     let qualifier = lambda_fixture("QUALIFIER")?
@@ -63,10 +63,11 @@ priv fn lambda_echo(name: str, expected: str) needs { lambda.Client, std.sys.Env
     lambda_check(result.status_code == 200 && result.function_error.is_none() &&
         result.executed_version is .Some(version) && !version.is_empty() && version != r"$LATEST" &&
         result.payload == payload)?
+    result.payload
 }
 
-/// Limit each list to one item. Invoke defaults to a permission-only DryRun.
-pub fn lambda_probe(operation: str) needs { aws.Transport, std.sys.Env } fails { aws.Error } {
+/// Only an actual, validated echo invocation returns a receipt.
+pub fn lambda_probe(operation: str) -> Option<Vec<u8>> needs { aws.Transport, std.sys.Env } fails { aws.Error } {
     provide { lambda.Live() } {
         match operation {
             "GetAccountSettings" => {
@@ -187,7 +188,7 @@ pub fn lambda_probe(operation: str) needs { aws.Transport, std.sys.Env } fails {
                 })?
                 lambda_check(result.status_code == 204 && result.function_error.is_none() && result.payload.is_empty())?
                 if std.sys.Env.var("SDK_FIXTURE_LAMBDA_ECHO") is .Some(expected) {
-                    lambda_echo(name, expected)?
+                    return .Some(lambda_echo(name, expected)?)
                 }
             },
             "ListAliases" => {
@@ -262,4 +263,5 @@ pub fn lambda_probe(operation: str) needs { aws.Transport, std.sys.Env } fails {
             _ => fail aws.Error.Config { detail: "unknown Lambda probe" },
         }
     }
+    .None
 }

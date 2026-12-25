@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import Mock, call, patch
 
 import conformance as c
+import conformance_build as build
 from conformance_report import summarize
 
 ACCOUNT = "123456789012"
@@ -107,17 +108,30 @@ class Conformance(unittest.TestCase):
     def test_managed_fixtures_ignore_environment_and_isolate_echo(self):
         fixtures = {k: "fixture" for row in self.rows.values() if row[0] == "lambda" for k in row[1:]}
         for echo in (True, False):
-            run = Mock(cancelled=False)
+            run = Mock(cancelled=False, id="a" * 32, echo_verified=False)
+            run.blood.side_effect = lambda phase, **kw: f'"echo-{run.id}"'.encode() if "LAMBDA_ECHO" in kw else b""
             results = {}
             with patch.dict(os.environ, SDK_FIXTURE_LAMBDA_FUNCTION="foreign", SDK_FIXTURE_LAMBDA_ECHO="foreign"):
                 c.execute(run, "lambda", self.rows, results, managed=fixtures, echo=echo)
             self.assertEqual(run.blood.call_count, 29)
+            self.assertEqual(run.echo_verified, echo)
+            self.assertEqual(results["com.amazonaws.lambda#Invoke"], "pass")
             self.assertEqual(sum(s.startswith("skip: advanced") for s in results.values()), 9)
             for request in run.blood.call_args_list:
                 self.assertNotIn("foreign", str(request))
                 self.assertEqual("LAMBDA_ECHO" in request.kwargs, echo and request.kwargs["OPERATION"] == "Invoke")
         with patch.dict(os.environ, SDK_FIXTURE_SES_SOURCE="foreign"), self.assertRaises(c.Failed):
             c.execute(run, "ses", self.rows, {}, managed={})
+
+    def test_echo_requires_exact_receipt_from_this_run(self):
+        for receipt in (b"", b'"echo-other"', b'"echo-' + b"a" * 32 + b'"\n'):
+            run = Mock(cancelled=False, id="a" * 32, echo_verified=False)
+            run.blood.return_value = receipt
+            results = {}
+            c.execute(run, "lambda", self.rows, results, echo=True,
+                      managed={"LAMBDA_FUNCTION": "sample", "LAMBDA_QUALIFIER": "probe"})
+            self.assertEqual(results["com.amazonaws.lambda#Invoke"], "fail")
+            self.assertFalse(run.echo_verified)
 
     def test_curl_override_stays_with_blood(self):
         with tempfile.TemporaryDirectory() as directory, redirect_stderr(StringIO()):
@@ -196,12 +210,91 @@ class Conformance(unittest.TestCase):
             run.blood.assert_not_called()
             delete.assert_called_once()
 
+    def secret_fixture(self):
+        run = self.run_fixture
+        arn = f"arn:aws:secretsmanager:{REGION}:{ACCOUNT}:secret:{run.name}-Abc123"
+        info = dict(Name=run.name, ARN=arn, VersionIdsToStages={run.id: ["AWSCURRENT"]})
+        saved = dict(Name=run.name, ARN=arn, VersionId=run.id, VersionStages=["AWSCURRENT"],
+                     SecretString=run.name + " π")
+        return info, saved
+
+    def test_secret_timeout_recovers_exact_version_once_and_preserves_failure(self):
+        run = self.run_fixture
+        info, saved = self.secret_fixture()
+        arn = info["ARN"]
+        run.inventory = Mock()
+
+        def timeout(phase):
+            self.assertEqual(phase, "secretsmanager")
+            run.cancel()
+            raise c.Failed("probe timed out")
+
+        run.blood = Mock(side_effect=timeout)
+        run.aws = Mock(side_effect=[c.Failed("not yet visible"), dict(info, VersionIdsToStages={}),
+                                    info, c.Failed("read timeout"), info, saved, c.Failed("lost deletion")])
+        run.reference = Mock()
+        results = {}
+        with patch.object(c.time, "sleep"), self.assertRaisesRegex(c.Failed, "probe timed out"):
+            c.execute(run, "secretsmanager", self.rows, results)
+        self.assertTrue(run.cleaning)
+        self.assertNotIn("com.amazonaws.secretsmanager#CreateSecret", results)
+        run.blood.assert_called_once_with("secretsmanager")
+        describe = call("secretsmanager", "describe-secret", "--secret-id", run.name)
+        pinned = call("secretsmanager", "describe-secret", "--secret-id", arn)
+        read = call("secretsmanager", "get-secret-value", "--secret-id", arn,
+                    "--version-id", run.id, "--version-stage", "AWSCURRENT")
+        delete = call("secretsmanager", "delete-secret", "--secret-id", arn, "--force-delete-without-recovery")
+        self.assertEqual(run.aws.call_args_list, [describe, describe, pinned, read, pinned, read, delete])
+        run.reference.assert_called_once_with("secretsmanager")
+
+    def test_secret_recovery_refuses_ambiguous_or_foreign_secrets(self):
+        run = self.run_fixture
+        info, saved = self.secret_fixture()
+        other = info["ARN"][:-6] + "Xyz789"
+        run.blood = Mock(side_effect=c.Failed("probe failed"))
+        run.reference = Mock()
+        for replies in ([dict(info, Name="foreign")], [dict(info, ARN=info["ARN"].replace(ACCOUNT, "123"))],
+                        [dict(info, ARN=info["ARN"] + "x")], [dict(info, VersionIdsToStages={"other": ["AWSCURRENT"]})],
+                        [dict(info, VersionIdsToStages={run.id: ["AWSCURRENT"], "other": ["AWSPREVIOUS"]})],
+                        [dict(info, VersionIdsToStages={}), dict(info, ARN=other)],
+                        [info, dict(saved, ARN=other)], [info, dict(saved, VersionId="other")],
+                        [info, dict(saved, VersionStages=["AWSPREVIOUS"])], [info, dict(saved, SecretBinary="other")],
+                        [info, dict(saved, SecretString="private")]):
+            run.aws = Mock(side_effect=replies)
+            with patch.object(c.time, "sleep"), redirect_stderr(StringIO()) as err, \
+                    self.assertRaisesRegex(c.Failed, "probe failed"):
+                run.secret()
+            self.assertIn("cleanup unconfirmed", err.getvalue())
+            self.assertNotIn("private", err.getvalue())
+            self.assertFalse(any(req.args[1] == "delete-secret" for req in run.aws.call_args_list))
+        run.reference.assert_not_called()
+
+    def test_secret_cleanup_checks_absence_without_replaying_deletion(self):
+        info, _ = self.secret_fixture()
+        for failed, deleted, denied in [(False, False, False), (True, True, False), (True, False, False),
+                                        (True, False, True)]:
+            run = self.run_fixture
+            run.blood = Mock(side_effect=c.Failed("lost") if failed else None)
+            run.aws = Mock(return_value=dict(info, DeletedDate="pending"),
+                           side_effect=None if deleted else c.Failed("lookup failed"))
+            run.reference = Mock(side_effect=c.Failed("denied") if denied else None)
+            with patch.object(c.time, "sleep"), redirect_stderr(StringIO()) as err:
+                if failed:
+                    with self.assertRaisesRegex(c.Failed, "lost"):
+                        run.secret()
+                else:
+                    run.secret()
+                    run.aws.assert_not_called()
+            self.assertEqual("cleanup unconfirmed" in err.getvalue(), denied)
+            self.assertTrue(all(req.args[1] == "describe-secret" for req in run.aws.call_args_list))
+            run.reference.assert_called_once_with("secretsmanager")
+
     def test_group_ownership_and_cleanup_after_lost_grant(self):
         for fault in ("lost", "foreign", "attached", "other rule"):
             run = c.Live(REGION, ACCOUNT, "curl", {})
             row = dict(GroupName=run.name, OwnerId=ACCOUNT, VpcId=VPC, Tags=[run.tag], GroupId=GROUP, IpPermissions=[])
             deleted = []
-            def aws(service, op, *args):
+            def aws(service, op, *args, **kwargs):
                 if op == "describe-vpcs":
                     return {"Vpcs": [dict(OwnerId=ACCOUNT, IsDefault=False, Tags=[dict(Key="BloodAwsTest", Value="true")])]}
                 if op == "create-security-group":
@@ -218,9 +311,23 @@ class Conformance(unittest.TestCase):
                 deleted.append(args[-1])
             run.aws = aws
             run.blood = Mock(side_effect=c.Failed("lost"))
-            with self.assertRaises(c.Failed):
+            with patch.object(c.time, "sleep"), self.assertRaises(c.Failed):
                 run.ingress(VPC)
             self.assertEqual(deleted, [GROUP] if fault == "lost" else [])
+
+    def test_lost_group_create_retries_missing_tags_and_pins_first_id(self):
+        for changed in (False, True):
+            run = c.Live(REGION, ACCOUNT, "curl", {})
+            vpc = dict(OwnerId=ACCOUNT, IsDefault=False, Tags=[dict(Key="BloodAwsTest", Value="true")])
+            row = dict(GroupName=run.name, OwnerId=ACCOUNT, VpcId=VPC, GroupId=GROUP, IpPermissions=[])
+            complete = dict(row, Tags=[run.tag], GroupId="sg-87654321" if changed else GROUP)
+            run.aws = Mock(side_effect=[{"Vpcs": [vpc]}, c.Failed("lost create"), c.Failed("timeout"),
+                                        {"SecurityGroups": []}, {"SecurityGroups": [row]},
+                                        {"SecurityGroups": [complete]}, {"NetworkInterfaces": []}, {}])
+            with patch.object(c.time, "sleep"), self.assertRaisesRegex(c.Failed, "mismatch" if changed else "lost create"):
+                run.ingress(VPC)
+            deletes = [req for req in run.aws.call_args_list if req.args[1] == "delete-security-group"]
+            self.assertEqual(deletes, [] if changed else [call("ec2", "delete-security-group", "--group-id", GROUP)])
 
     def test_managed_ingress_always_verifies_deletion(self):
         for fail in (False, True):
@@ -331,17 +438,45 @@ class Conformance(unittest.TestCase):
                       DefaultForAz=False, MapPublicIpOnLaunch=False)
         instance = dict(InstanceId=instance_id, ClientToken=run.id, SubnetId=fixtures["SUBNET_ID"],
                         VpcId=VPC, ImageId=fixtures["AMI_ID"], InstanceType="t3.nano", Tags=tags)
+
+        def page(row):
+            return {"Reservations": [dict(OwnerId=ACCOUNT, Instances=[row])]}
+
         run.aws = Mock(side_effect=[{"Subnets": [subnet]}, {"LaunchTemplateVersions": [template]},
-                                    {"Reservations": [dict(OwnerId=ACCOUNT, Instances=[instance])]}, {}])
+                                    c.Failed("transient"), {"Reservations": []}, page({"InstanceId": instance_id}),
+                                    page(dict(instance, Tags=[])),
+                                    page(dict(instance, Tags=tags[:1])), page(instance), {}])
         run.blood = Mock()
         run.reference = Mock(side_effect=[c.Failed("comparison"), None])
         with patch.object(c.ec2_fixture, "check_template"), patch.object(c.ec2_fixture, "check_network"), \
                 patch.object(c.ec2_fixture, "check_empty") as empty, patch.object(c.ec2_fixture, "dry_run"), \
-                self.assertRaisesRegex(c.Failed, "comparison"):
+                patch.object(c.time, "sleep"), self.assertRaisesRegex(c.Failed, "comparison"):
             run.instances(fixtures, managed=True)
         self.assertEqual(run.blood.call_args_list, [call("launch", **fixtures), call("terminate", INSTANCE_ID=instance_id)])
         run.reference.assert_called_with("instance-terminated", INSTANCE_ID=instance_id)
         empty.assert_called_with(run, fixtures, after=True)
+
+    def test_managed_lookup_rejects_conflicting_observations(self):
+        run = self.run_fixture
+        fixtures = dict(SUBNET_ID="subnet-12345678", AMI_ID="ami-abc", VPC_ID=VPC)
+        tags = [dict(Key="BloodAwsTest", Value="true"), dict(Key="Namespace", Value=run.id[:12])]
+        instance = dict(InstanceId="i-0123456789abcdef0", ClientToken=run.id, SubnetId=fixtures["SUBNET_ID"],
+                        VpcId=VPC, ImageId=fixtures["AMI_ID"], InstanceType="t3.nano", Tags=tags)
+
+        def page(**changes):
+            return {"Reservations": [dict(OwnerId=ACCOUNT, Instances=[dict(instance, **changes)])]}
+
+        for conflict in (dict(page(), NextToken="more"), page(InstanceId="i-11111111111111111"),
+                         page(Tags=tags + tags), page(Tags=[tags[0], dict(Key="Namespace", Value="other")]),
+                         page(VpcId="other"), page(ImageId="other"), page(InstanceType="t3.large")):
+            run.aws = Mock(side_effect=[page(Tags=[]), conflict, page()])
+            with patch.object(c.time, "sleep"), self.assertRaises(c.Failed):
+                run.find_instance(fixtures, True)
+            self.assertEqual(run.aws.call_count, 2)
+        run.aws = Mock(return_value=page(Tags=[]))
+        with patch.object(c.time, "sleep"), self.assertRaisesRegex(c.Failed, "unconfirmed launch"):
+            run.find_instance(fixtures, True)
+        self.assertEqual(run.aws.call_count, 8)
 
     def test_termination_failure_reconciles_same_instance_without_masking_failure(self):
         for state in ("running", "shutting-down", "terminated", "different"):
@@ -370,7 +505,7 @@ class Conformance(unittest.TestCase):
             template["LaunchTemplateData"]["UserData"] = "data" if fault == "script" else ""
             instance = dict(SubnetId="other" if fault == "subnet" else subnet["SubnetId"],
                             InstanceId="i-123", ClientToken="other" if fault == "token" else run.id,
-                            Tags=[] if fault == "tag" else tags)
+                            Tags=[dict(Key="BloodAwsTest", Value="false")] if fault == "tag" else tags)
             reply = dict(OwnerId="other" if fault == "account" else ACCOUNT,
                          Instances=[instance] * (2 if fault == "multiple" else 1))
             run.aws = Mock(side_effect=[{"Subnets": [subnet]}, {"LaunchTemplateVersions": [template]}, {"Reservations": [reply]}, {}])
@@ -384,21 +519,59 @@ class Conformance(unittest.TestCase):
         invoke = "com.amazonaws.lambda#Invoke"
         results = dict.fromkeys(self.rows, "skip: scenario not selected")
         results[identity] = "pass"
-        report = dict(commit="abc", dirty=False, region=REGION, backend="curl", scenario="inventory", results=results)
-        echo = dict(report, scenario="lambda", echo=True, results={**results, invoke: "pass"})
+        report = dict(commit="abc", dirty=False, region=REGION, backend="curl", build_id="a" * 64,
+                      scenario="inventory", results=results)
+        echo = dict(report, scenario="lambda", echo_verified=True, results={**results, invoke: "pass"})
         summary = summarize([report, echo])
         self.assertEqual(summary["counts"]["pass"], 2)
         self.assertTrue(summary["echo_passed"])
+        legacy = dict(echo, echo=True)
+        del legacy["build_id"], legacy["echo_verified"]
+        self.assertFalse(summarize([legacy])["echo_passed"])
         failed = dict(report, results={**results, identity: "fail"})
         self.assertEqual(summarize([failed, report])["counts"]["fail"], 1)
-        for other in (dict(report, region="us-east-2"), dict(echo, scenario="inventory"), dict(report, results={})):
+        for other in (dict(report, region="us-east-2"), dict(echo, scenario="inventory"), dict(report, results={}),
+                      legacy, dict(report, build_id="b" * 64)):
             with self.assertRaises(c.Failed):
                 summarize([report, other])
+
+    def test_build_provenance_precedes_credentials_and_pins_run_binaries(self):
+        def compile_probe(cmd, *, cwd, check):
+            output = cwd / cmd[cmd.index("-o") + 1]
+            output.write_bytes(b"fresh " + output.name.encode())
+            output.chmod(0o700)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for path in ("package.lock", "workspace.blood", "models/models.lock", "aws/core/client.blood",
+                         "tests/conformance.json", "tests/conformance.py", "tests/integration.py",
+                         "tests/ec2_fixture.py", "tests/conformance_build.py", "aws/interop/cmd/live/main.go"):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).touch()
+            with patch.object(build.subprocess, "run", side_effect=compile_probe):
+                build.build(root)
+            snapshot = root / "snapshot"
+            snapshot.mkdir()
+            self.assertRegex(build.verified_build(root, "curl", snapshot), "^[a-f0-9]{64}$")
+            for path in ("aws/core/client.blood", "aws/interop/cmd/live/main.go", "target/live-oracle",
+                         "target/integration-curl", "target/" + build.MANIFEST):
+                original = (root / path).read_bytes()
+                (root / path).write_bytes(b"stale")
+                with self.subTest(path=path), patch.object(c, "ROOT", root), patch.object(c, "session") as session, \
+                        patch.object(c, "registry", return_value=self.rows), \
+                        patch.object(c.subprocess, "check_output", side_effect=["abc", b""]), self.assertRaises(c.Failed):
+                    c.main(ARGS)
+                session.assert_not_called()
+                self.assertEqual((snapshot / "integration-curl").read_bytes(), b"fresh integration-curl")
+                (root / path).write_bytes(original)
+            with patch.object(build.subprocess, "run", side_effect=compile_probe), \
+                    patch.object(build, "sources", side_effect=["before", "after"]), self.assertRaises(c.Failed):
+                build.build(root)
 
     def test_report_is_sanitized_and_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(c, "ROOT", Path(tmp)), \
                 patch.object(c, "registry", return_value=self.rows), patch.object(c, "session", return_value={}), \
-                patch.object(c.os, "access", return_value=True), patch.object(c.signal, "signal"), \
+                patch.object(c, "verified_build", return_value="a" * 64), patch.object(c.signal, "signal"), \
                 patch.object(c.subprocess, "check_output", side_effect=["abc", b""]), \
                 patch.object(c.Live, "inventory"), patch.object(c.Live, "execute", side_effect=c.Failed("cleanup failed")), \
                 redirect_stderr(StringIO()), redirect_stdout(StringIO()):

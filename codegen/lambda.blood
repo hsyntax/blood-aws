@@ -13,6 +13,7 @@ priv fn lambda_invoke(shapes: std.json.Value, op: Operation, mut src: RestJsonSo
                 let _ = json_binding(shapes, m, "string", "httpLabel")?
                 src.input.push("    pub $key: str\n")
                 src.prepare.push("    let label = input.$key\n")
+                src.prepare.push("    check_bare_function_name(label)?\n")
                 src.prepare.push(r##"    if label.is_empty() || label.contains("/") || label == "." || label == ".." {
         fail aws.Error.Config { detail: "invalid Lambda function name" }
     }

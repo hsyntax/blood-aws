@@ -82,7 +82,7 @@ priv fn ingress_port(doc: aws.xmlcodec.Document, node: u64, name: str) -> Option
 }
 
 // TCP and UDP use an inclusive range. ICMP uses independent type and
-// code fields, and an all-protocol rule can omit both fields.
+// code bytes with -1 as a wildcard. ICMPv6 can omit the entire pair.
 priv fn check_ingress_ports(rule: IpPermissionOutput) fails { aws.Error } {
     match rule.ip_protocol {
         "tcp" | "udp" | "6" | "17" => {
@@ -92,9 +92,12 @@ priv fn check_ingress_ports(rule: IpPermissionOutput) fails { aws.Error } {
             if first < 0 || first > last { fail invalid }
         },
         "icmp" | "icmpv6" | "1" | "58" => {
-            if rule.from_port == .Some(-1) && rule.to_port != .Some(-1) {
-                fail aws.Error.InvalidResponse { detail: "expected all ICMP codes for all types" }
-            }
+            let v6 = rule.ip_protocol == "icmpv6" || rule.ip_protocol == "58"
+            if v6 && rule.from_port.is_none() && rule.to_port.is_none() { return }
+            let invalid = aws.Error.InvalidResponse { detail: "invalid ICMP ingress type or code" }
+            let kind = rule.from_port ?? fail invalid
+            let code = rule.to_port ?? fail invalid
+            if kind > 255 || code > 255 || (kind == -1 && code != -1) { fail invalid }
         },
         _ => {},
     }

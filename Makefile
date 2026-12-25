@@ -70,9 +70,7 @@ verify: check-generated test check interop loopback install-test
 
 # Build only. No Make target runs the real AWS probes.
 integration-build:
-	mkdir -p target
-	blood build integration_curl.main -o target/integration-curl
-	blood build integration_native.main -o target/integration-experimental-native
+	python3 tests/conformance_build.py --integration-only
 
-conformance-build: integration-build
-	cd aws/interop && go build -mod=readonly -o ../../target/live-oracle ./cmd/live
+conformance-build:
+	python3 tests/conformance_build.py

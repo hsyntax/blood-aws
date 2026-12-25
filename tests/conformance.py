@@ -7,8 +7,10 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
+from conformance_build import ORACLE, verified_build
 import ec2_fixture
 from integration import Run, Failed, ROOT, invoke
 
@@ -23,7 +25,6 @@ FIXTURES = {
 }
 SCENARIOS = set(FIXTURES) | {"lambda"}
 WRITES = {"storage", "storage-extended", "secretsmanager", "ses", "instances", "ingress"}
-ORACLE = ROOT / "target/live-oracle"
 
 
 def unique(pairs):
@@ -158,6 +159,7 @@ def session(args):
 
 
 class Live(Run):
+    echo_verified = False
     curl_lib_dir = None
     extended = False
     extended_attempted = False
@@ -172,14 +174,14 @@ class Live(Run):
         self.checkpoint()
         env = dict(self.probe_environment(phase), SDK_CONFORMANCE="1")
         env.update({"SDK_FIXTURE_" + key: value for key, value in fixtures.items()})
-        return invoke(phase, [ROOT / "target" / f"integration-{self.backend}"], env, 60)
+        return invoke(phase, [self.probe_dir / f"integration-{self.backend}"], env, 60)
 
     def reference(self, op, payload=b"", **fixtures):
         self.checkpoint()
         env = super().probe_environment(op)
         env.update({"SDK_FIXTURE_" + key: value for key, value in fixtures.items()})
         try:
-            return subprocess.run([ORACLE, op], input=payload, capture_output=True, check=True,
+            return subprocess.run([self.probe_dir / ORACLE, op], input=payload, capture_output=True, check=True,
                                   env=env, timeout=60, start_new_session=True).stdout
         except (subprocess.SubprocessError, OSError):
             raise Failed(f"Go reference failed for {op}") from None
@@ -217,19 +219,112 @@ class Live(Run):
             self.blood("clean-s3-extended")
         super().delete_bucket()
 
+    def secret(self):
+        self.checkpoint()
+        try:
+            self.blood("secretsmanager")
+        except Failed:
+            # A timeout can kill the probe after a committed create. Only the
+            # launcher survives to check ownership and clean up in that case.
+            self.cleaning = True
+            try:
+                self.recover_secret()
+            except Failed:
+                print("Secret cleanup unconfirmed. Reconcile the run manually before teardown.", file=sys.stderr)
+            raise
+        self.cleaning = True
+        self.reference("secretsmanager")
+
+    def recover_secret(self):
+        prefix = f"arn:aws:secretsmanager:{self.region}:{self.account}:secret:{self.name}-"
+        arn = None
+        for attempt in range(6):
+            if attempt:
+                time.sleep(3)
+            # A new secret or its initial version may not be visible yet.
+            # Retry reads only, pinning the first full ARN across attempts.
+            try:
+                info = self.aws("secretsmanager", "describe-secret", "--secret-id", arn or self.name)
+            except Failed:
+                continue
+            candidate = info.get("ARN")
+            if (info.get("Name") != self.name or not isinstance(candidate, str)
+                    or not re.fullmatch(re.escape(prefix) + r"[A-Za-z0-9]{6}", candidate)
+                    or (arn and arn != candidate)):
+                raise Failed("unverified secret identity")
+            arn = candidate
+            if info.get("DeletedDate") is not None:
+                break
+            versions = info.get("VersionIdsToStages")
+            if not versions:
+                continue
+            if versions != {self.id: ["AWSCURRENT"]}:
+                raise Failed("unexpected secret versions")
+            try:
+                saved = self.aws("secretsmanager", "get-secret-value", "--secret-id", arn,
+                                 "--version-id", self.id, "--version-stage", "AWSCURRENT")
+            except Failed:
+                continue
+            if (saved.get("ARN") != arn or saved.get("Name") != self.name or saved.get("VersionId") != self.id
+                    or saved.get("VersionStages") != ["AWSCURRENT"] or "SecretBinary" in saved
+                    or saved.get("SecretString") != self.name + " π"):
+                raise Failed("unverified test secret")
+            try:
+                self.aws("secretsmanager", "delete-secret", "--secret-id", arn, "--force-delete-without-recovery")
+            except Failed:
+                # The delete may have committed. Let Go check without replaying it.
+                pass
+            break
+        # Go distinguishes absence or pending deletion from permission errors.
+        self.reference("secretsmanager")
+
+    def ec2_observations(self, action, *filters):
+        # Only read operations can be retried while ownership propagates.
+        deadline = time.monotonic() + 60
+        for attempt in range(8):
+            if attempt:
+                time.sleep(3)
+            self.checkpoint()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                page = self.aws("ec2", action, "--filters", *filters, timeout=min(15, remaining))
+            except Failed:
+                continue
+            if page.get("NextToken"):
+                raise Failed("incomplete EC2 ownership lookup")
+            yield page
+
     def group(self, vpc, group, cleanup):
-        groups = self.aws("ec2", "describe-security-groups", "--filters",
-                          f"Name=vpc-id,Values={vpc}", f"Name=group-name,Values={self.name}")["SecurityGroups"]
-        if len(groups) != 1:
+        for page in self.ec2_observations("describe-security-groups", f"Name=vpc-id,Values={vpc}",
+                                          f"Name=group-name,Values={self.name}"):
+            groups = page["SecurityGroups"]
+            if not groups:
+                continue
+            if len(groups) != 1:
+                raise Failed("ambiguous disposable group")
+            row = groups[0]
+            if (row["OwnerId"] != self.account or row["VpcId"] != vpc or row["GroupName"] != self.name
+                    or (group is not None and row["GroupId"] != group)):
+                raise Failed("group ownership mismatch")
+            group = row["GroupId"]
+            if not re.fullmatch(r"sg-(?:[0-9a-f]{8}|[0-9a-f]{17})", group):
+                raise Failed("invalid disposable group")
+            if not row.get("Tags"):
+                continue
+            if row["Tags"] != [self.tag]:
+                raise Failed("group ownership mismatch")
+            try:
+                interfaces = self.aws("ec2", "describe-network-interfaces", "--filters",
+                                      f"Name=group-id,Values={group}")
+            except Failed:
+                continue
+            if interfaces["NetworkInterfaces"] != [] or interfaces.get("NextToken"):
+                raise Failed("cannot confirm group is unattached")
+            break
+        else:
             raise Failed("cannot identify disposable group")
-        row = groups[0]
-        if (row["OwnerId"] != self.account or row["VpcId"] != vpc or row["GroupName"] != self.name or
-                row.get("Tags") != [self.tag] or (group and row["GroupId"] != group)):
-            raise Failed("group ownership mismatch")
-        group = row["GroupId"]
-        if self.aws("ec2", "describe-network-interfaces", "--filters",
-                    f"Name=group-id,Values={group}")["NetworkInterfaces"]:
-            raise Failed("group is attached")
         rules = row["IpPermissions"]
         if rules:
             if not cleanup or len(rules) != 1 or not any(rules[0] == {
@@ -317,26 +412,45 @@ class Live(Run):
                 self.terminate(instance_id, fixtures, managed)
 
     def find_instance(self, fixtures, managed):
-        for attempt in range(8):
-            if attempt:
-                time.sleep(3)
-            reservations = self.aws("ec2", "describe-instances", "--filters",
-                                    f"Name=client-token,Values={self.id}")["Reservations"]
-            if reservations:
-                break
-        if (len(reservations) != 1 or reservations[0]["OwnerId"] != self.account
-                or len(reservations[0]["Instances"]) != 1):
-            raise Failed("unconfirmed launch, reconcile by client token")
-        instance = reservations[0]["Instances"][0]
-        if (instance["ClientToken"] != self.id or instance["SubnetId"] != fixtures["SUBNET_ID"]
-                or {"Key": "BloodAwsTest", "Value": "true"} not in instance.get("Tags", [])):
-            raise Failed("unverified instance")
-        if managed and (not ec2_fixture.tagged(instance, self.id[:12])
-                        or instance["VpcId"] != fixtures["VPC_ID"]
-                        or instance["ImageId"] != fixtures["AMI_ID"] or instance["InstanceType"] != "t3.nano"
-                        or not re.fullmatch(r"i-[a-f0-9]{17}", instance["InstanceId"])):
-            raise Failed("unexpected instance ownership, reconcile by client token")
-        return instance
+        expected = dict(ClientToken=self.id, SubnetId=fixtures["SUBNET_ID"])
+        tags = {"BloodAwsTest": "true"}
+        if managed:
+            expected.update(VpcId=fixtures["VPC_ID"], ImageId=fixtures["AMI_ID"], InstanceType="t3.nano")
+            tags["Namespace"] = self.id[:12]
+        # EC2 can publish the reservation, instance and ownership tags at
+        # different times. Retry incomplete observations, never a conflict.
+        for page in self.ec2_observations("describe-instances", f"Name=client-token,Values={self.id}"):
+            reservations = page.get("Reservations", [])
+            if len(reservations) > 1:
+                raise Failed("ambiguous launch, reconcile by client token")
+            if not reservations:
+                continue
+            reservation = reservations[0]
+            owner = reservation.get("OwnerId")
+            instances = reservation.get("Instances", [])
+            if (owner is not None and owner != self.account) or len(instances) > 1:
+                raise Failed("unverified instance reservation")
+            if not instances:
+                continue
+            instance = instances[0]
+            if "InstanceId" in instance:
+                # A later response must identify the same instance.
+                expected.setdefault("InstanceId", instance["InstanceId"])
+            if any(key in instance and instance[key] != value for key, value in expected.items()):
+                raise Failed("unverified instance")
+            observed = {}
+            for tag in instance.get("Tags", []):
+                key = tag["Key"]
+                if key in tags:
+                    if key in observed or tag.get("Value") != tags[key]:
+                        raise Failed("unexpected instance ownership")
+                    observed[key] = tag["Value"]
+            if owner is None or not instance.get("InstanceId") or expected.keys() - instance.keys() or observed != tags:
+                continue
+            if managed and not re.fullmatch(r"i-[a-f0-9]{17}", instance["InstanceId"]):
+                raise Failed("unexpected instance identity")
+            return instance
+        raise Failed("unconfirmed launch, reconcile by client token")
 
     def terminate(self, instance_id, fixtures, managed):
         try:
@@ -453,7 +567,11 @@ def execute(run, scenario, rows, results, *, managed=None, echo=False):
                 if scenario == "inventory":
                     run.inventory(operation)
                 else:
-                    run.blood("lambda", OPERATION=operation, **fixtures)
+                    receipt = run.blood("lambda", OPERATION=operation, **fixtures)
+                    if operation == "Invoke" and echo:
+                        if receipt != f'"echo-{run.id}"'.encode():
+                            raise Failed("missing or incorrect Lambda echo receipt")
+                        run.echo_verified = True
                 results[shape] = "pass"
             except Failed:
                 results[shape] = "fail"
@@ -477,10 +595,10 @@ def execute(run, scenario, rows, results, *, managed=None, echo=False):
     elif scenario == "kms":
         mac = run.blood("kms", **fixtures)
         run.reference("kms", mac, **fixtures)
-    elif scenario in ("secretsmanager", "ses"):
+    elif scenario == "secretsmanager":
+        run.secret()
+    elif scenario == "ses":
         run.blood(scenario, **fixtures)
-        if scenario == "secretsmanager":
-            run.reference("secretsmanager")
     else:
         run.blood(next(iter(pending)).split("#")[1], **fixtures)
     if run.cancelled:
@@ -496,14 +614,20 @@ def main(argv):
         print(f"Registered {len(rows)} operations in {len(SCENARIOS)} live scenarios. No AWS calls.")
         return 0
     backend = "experimental-native" if args.experimental_native else "curl"
-    if not all(os.access(binary, os.X_OK) for binary in [ORACLE, ROOT / "target" / f"integration-{backend}"]):
-        raise Failed("run make conformance-build first")
+    (ROOT / "target").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as directory:
+        return run_live(args, rows, backend, Path(directory))
+
+
+def run_live(args, rows, backend, directory):
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT))
+    build_id = verified_build(ROOT, backend, directory)
     run = Live(args.region, args.account_id, backend, session(args), args.namespace or "")
+    run.probe_dir = directory
     run.curl_lib_dir = args.curl_lib_dir
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, run.cancel)
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT))
     results = {shape: "skip: scenario not selected" for shape in rows}
     report = ROOT / "target" / f"conformance-{args.scenario}-{run.id}.json"
     print(f"{args.scenario} run {run.id} in {args.region} using {backend}", flush=True)
@@ -522,7 +646,8 @@ def main(argv):
         return 1
     finally:
         report.write_text(json.dumps(dict(commit=revision, dirty=dirty, region=args.region, backend=backend,
-                                          scenario=args.scenario, echo=args.echo, results=results), indent=2) + "\n")
+                                          build_id=build_id, scenario=args.scenario, echo_verified=run.echo_verified,
+                                          results=results), indent=2) + "\n")
         print(f"{sum(status == 'pass' for status in results.values())}/{len(rows)} operations passed this run. {report}")
     return int(run.cancelled or any(status.startswith("fail") for status in results.values()))
 

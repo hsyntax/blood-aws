@@ -9,7 +9,12 @@ test "REST JSON unique enum lists check decoded values and reject unsupported el
     }"##
     let code = sample_public_source(source)?
     assert code.contains("Set.new<StateOutput>()")
+    assert code.contains("seen.insert(item.clone())")
     assert code.contains("duplicate States item")
+    let numeric = sample_public_source(source.replace(r#""enum""#, r#""intEnum""#).replace(r#""ready""#, "1"))?
+    assert numeric.contains("@derive(Copy, Eq, Hash)\npub enum StateOutput")
+    assert numeric.contains("Set.new<StateOutput>()") && numeric.contains("duplicate States item")
+    assert numeric.contains("seen.insert(item)")
     assert (try sample_public_source(source.replace("{}", "true"))) is .Err(Invalid { .. })
     assert (try sample_public_source(source.replace(r##""target":"a#State""##, r##""target":"smithy.api#String""##))) is .Err(Invalid { .. })
 }

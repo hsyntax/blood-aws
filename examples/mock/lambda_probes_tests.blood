@@ -63,7 +63,7 @@ test "Lambda probes exercise all selected operations without executing code" {
             assert seen.insert(operation.clone())
             let status: u16 = if operation == "Invoke" { 204 } else { 200 }
             provide { aws.mock.Backend([aws.mock.text(status, body)]) } {
-                if (try sample.lambda_probe(operation)).is_err() { std.test.fail_msg("Lambda probe failed for $operation") }
+                if !((try sample.lambda_probe(operation)) is .Ok(.None)) { std.test.fail_msg("Lambda probe failed for $operation") }
                 let sent = aws.mock.Recorder.requests()
                 assert sent.len() == 1 && sent[0].service_name == "lambda"
                 let request = sent[0]
@@ -134,15 +134,18 @@ test "Lambda probes execute only the opted-in deployed echo alias and check the 
     }
     for (body, version, failure) in [(payload.clone(), "1", false), ("wrong", "1", false),
         (payload.clone(), r"$LATEST", false), (payload.clone(), "1", true)] {
-        let env = std.sys.EnvMap.empty().set("SDK_DISPOSABLE_RUN", RUN)?
+        let env = live_env("lambda")?.set("SDK_FIXTURE_OPERATION", "Invoke")?
             .set("SDK_FIXTURE_LAMBDA_FUNCTION", name)?.set("SDK_FIXTURE_LAMBDA_QUALIFIER", "probe")?
             .set("SDK_FIXTURE_LAMBDA_ECHO", name)?
         let reply = aws.Response { status: 200, body: std.bytes.of_str(body) }
         reply.headers.push(aws.Header { name: "x-amz-executed-version", value: version.clone() })
         if failure { reply.headers.push(aws.Header { name: "x-amz-function-error", value: "Unhandled" }) }
-        provide { std.sys.Env.Fixed(move env), aws.mock.Backend([aws.mock.text(204, ""), .Ok(move reply)]) } {
-            let result = try sample.lambda_probe("Invoke")
+        provide { std.sys.Env.Fixed(move env), std.sys.Random.Fixed, std.sys.Stdio.Capture,
+            aws.mock.Backend([aws.mock.text(204, ""), .Ok(move reply)]) } {
+            let result = try sample.disposable()
             assert result.is_ok() == (body == payload && version == "1" && !failure)
+            let receipt = std.sys.Stdio.Capture.stdout_text()?
+            if result.is_ok() { assert receipt == payload } else { assert receipt.is_empty() }
             let sent = aws.mock.Recorder.requests()
             assert sent.len() == 2 && sent[1].body == std.bytes.of_str(payload) && !sent[1].retryable
             assert aws.header_value(sent[1].headers.view_of(), "x-amz-invocation-type") == .Some("RequestResponse")

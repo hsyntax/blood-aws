@@ -92,6 +92,9 @@ priv fn get_string_checks(shape: DataShape, m: Member, symbol: str, variable: st
     if shape.traits.get_view("smithy.api#length").is_some() {
         out.push("$indent${get_bounds(shape, "length", m.name, "$variable.len()")?}")
     }
+    if m.target == "com.amazonaws.lambda#FunctionName" || m.target == "com.amazonaws.lambda#NamespacedFunctionName" {
+        out.push("${indent}check_bare_function_name($variable)?\n")
+    }
     // Lambda models event source UUIDs only by width. Keep their canonical
     // hexadecimal form explicit and require review if the model changes.
     let uuid = m.target == "com.amazonaws.lambda#UUIDString"
@@ -280,6 +283,32 @@ priv fn get_cursor(graph: ShapeGraph, shape: DataShape, name: str) -> str fails 
     fail Invalid { detail: "expected optional string page token $name" }
 }
 
+// The two job operations disallow aliases even though their shared Lambda
+// shapes allow them. Pin the bindings used by the cross-field validator.
+priv fn durable_job_checks(op: Operation, input: DataShape) -> str fails { Invalid } {
+    let list = match op.id {
+        "com.amazonaws.lambda#GetDurableExecutionJob" => false,
+        "com.amazonaws.lambda#ListDurableExecutionJobs" => true,
+        _ => return "",
+    }
+    let function = false
+    let qualifier = false
+    for m in input.members {
+        if m.name == "FunctionName" {
+            function = m.required && m.target == "com.amazonaws.lambda#NamespacedFunctionName" &&
+                m.traits.get_view("smithy.api#httpLabel").is_some()
+        }
+        if m.name == "Qualifier" {
+            if !list { fail Invalid { detail: "unexpected job qualifier on ${op.id}" } }
+            qualifier = !m.required && m.target == "com.amazonaws.lambda#NumericLatestPublishedOrAliasQualifier" &&
+                rest_binding(m.traits, "httpQuery")? == "Qualifier"
+        }
+    }
+    if !function || qualifier != list { fail Invalid { detail: "unexpected durable job bindings on ${op.id}" } }
+    let version = if list { "input.qualifier" } else { ".None" }
+    "    check_job_function(input.function_name, $version)?\n"
+}
+
 priv fn emit_rest_json_get(graph: ShapeGraph, op: Operation) -> str fails { Invalid } {
     if op.protocol != "restJson1" || op.method != "GET" || op.status != 200 ||
         !valid_name(op.name) || !valid_name(op.service) || op.uri.contains("//") {
@@ -311,6 +340,17 @@ priv fn emit_rest_json_get(graph: ShapeGraph, op: Operation) -> str fails { Inva
             if !wires.insert(wire.clone()) { fail Invalid { detail: "duplicate GET query binding $wire" } }
             out.push(get_query(graph, shape, m, wire, method, mut declarations)?)
         }
+    }
+    out.push(durable_job_checks(op, input)?)
+    // TaggableResource also matches versions and aliases. ListTags only
+    // accepts the unqualified function ARN.
+    if op.id == "com.amazonaws.lambda#ListTags" {
+        if input.members.len() != 1 || input.members[0].name != "Resource" ||
+            input.members[0].target != "com.amazonaws.lambda#TaggableResource" ||
+            input.members[0].traits.get_view("smithy.api#httpLabel").is_none() {
+            fail Invalid { detail: "unexpected ListTags binding" }
+        }
+        out.push("    if label.contains(\":function:\") && label.split(\":\").len() != 7 { fail aws.Error.Config { detail: \"expected unqualified function ARN\" } }\n")
     }
     let path = get_path(uri[0], segmented, mut labels)?
     out.push("    let resp = aws.Transport.send(aws.Request {\n        service_name: \"${op.service}\", method: \"GET\", $path,\n")

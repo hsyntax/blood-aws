@@ -15,6 +15,7 @@ priv fn op_get_durable_execution_job(input: GetDurableExecutionJobInput) -> GetD
         fail aws.Error.Config { detail: "invalid path label" }
     }
     if label.len() < 1 || label.len() > 256 { fail aws.Error.Config { detail: "invalid FunctionName" } }
+    check_bare_function_name(label)?
     let .Some(rule_label) = GET_DURABLE_EXECUTION_JOB_LABEL_PATTERN else { fail aws.Error.Config { detail: "unsupported input pattern" } }
     if !rule_label.matches(label) { fail aws.Error.Config { detail: "invalid FunctionName" } }
     let query_job_id = input.job_id
@@ -22,6 +23,7 @@ priv fn op_get_durable_execution_job(input: GetDurableExecutionJobInput) -> GetD
     let .Some(rule_query_job_id) = GET_DURABLE_EXECUTION_JOB_QUERY_JOB_ID_PATTERN else { fail aws.Error.Config { detail: "unsupported input pattern" } }
     if !rule_query_job_id.matches(query_job_id) { fail aws.Error.Config { detail: "invalid JobId" } }
     query.push(aws.Header { name: "JobId", value: query_job_id.clone() })
+    check_job_function(input.function_name, .None)?
     let resp = aws.Transport.send(aws.Request {
         service_name: "lambda", method: "GET", path: "/2025-12-01/functions/$label/durable-execution-jobs/job",
         query, retryable: input.replay_policy().allows_retry(),

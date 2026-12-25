@@ -12,6 +12,7 @@ priv fn op_get_function_concurrency(input: GetFunctionConcurrencyInput) -> GetFu
         fail aws.Error.Config { detail: "invalid path label" }
     }
     if label.len() < 1 || label.len() > 140 { fail aws.Error.Config { detail: "invalid FunctionName" } }
+    check_bare_function_name(label)?
     let .Some(rule_label) = GET_FUNCTION_CONCURRENCY_LABEL_PATTERN else { fail aws.Error.Config { detail: "unsupported input pattern" } }
     if !rule_label.matches(label) { fail aws.Error.Config { detail: "invalid FunctionName" } }
     let resp = aws.Transport.send(aws.Request {

@@ -55,7 +55,11 @@ simulated failures. The build compiles both Blood backends and the AWS SDK
 for Go v2 reference client. Use the Go version in [go.mod](../aws/interop/go.mod).
 CI also runs the Blood mock tests. These steps need no AWS credentials.
 Build trusted source before resolving credentials or exporting private fixtures.
-Rebuild after changing the probes.
+The build records source and executable digests in `target/probe-build.json`.
+Before acquiring a session the launcher verifies the current sources and
+copies the selected Blood binary and Go client into a private run directory.
+Rebuild with `make conformance-build` if sources or executables change.
+These checks detect accidental drift. Use a trusted checkout and build directory.
 
 ## Restricted Warp Tech run
 
@@ -150,19 +154,28 @@ The launcher cannot enforce cost limits or inspect the contents of an image.
 ## Reports and failure recovery
 
 Use `python3 tests/conformance_report.py <report1.json> <report2.json> ...`
-to combine explicit reports for one revision, dirty flag, region and backend.
-It counts each operation once, flags real echo execution and preserves
+to combine explicit reports for one build ID, revision, dirty flag, region and backend.
+The launcher credits a real Lambda echo only after receiving the exact
+run-specific payload from the probe. Older reports without a build ID can
+be summarized separately and cannot establish echo execution.
+The summary counts each operation once and preserves
 failures even if another report passed. Select the successful reruns explicitly
 when reporting coverage after a fix. Dirty runs can contain different local edits.
 
 Each started scenario writes `target/conformance-<scenario>-<run>.json`
-with the checkout revision, dirty flag, backend, region and one result per
+with the build ID, checkout revision, dirty flag, backend, region and one result per
 Smithy operation. The report excludes credentials, fixture values, inventory
 and raw responses. Keep run IDs local. They identify the disposable resources.
 Inventory and Lambda record individual results. Multi-step scenarios mark the
 group incomplete if any step or cleanup fails. Count unique passing IDs across
 runs because GetCallerIdentity is repeated. Go verifies the specific comparisons
 above. Other probes assert modeled responses, expected errors or state changes.
+
+If an instance lookup fails or tags are delayed, the launcher retries the
+read for a bounded time. Conflicting ownership or multiple matches stop
+automatic termination. If the secret probe fails, the launcher checks the
+exact ARN, sole current version and synthetic contents before attempting
+deletion. Cleanup cannot turn a failed probe into a passing result.
 
 On failure, check for remaining resources before retrying or tearing down the
 role. A timeout can hide a successful create. Use the printed run ID to find

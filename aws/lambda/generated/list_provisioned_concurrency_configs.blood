@@ -13,6 +13,7 @@ priv fn op_list_provisioned_concurrency_configs(input: ListProvisionedConcurrenc
         fail aws.Error.Config { detail: "invalid path label" }
     }
     if label.len() < 1 || label.len() > 140 { fail aws.Error.Config { detail: "invalid FunctionName" } }
+    check_bare_function_name(label)?
     let .Some(rule_label) = LIST_PROVISIONED_CONCURRENCY_CONFIGS_LABEL_PATTERN else { fail aws.Error.Config { detail: "unsupported input pattern" } }
     if !rule_label.matches(label) { fail aws.Error.Config { detail: "invalid FunctionName" } }
     if input.marker is .Some(v) {

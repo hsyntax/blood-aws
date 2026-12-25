@@ -30,6 +30,7 @@ pub struct InvokeOutput {
 priv fn op_invoke(input: InvokeInput) -> InvokeOutput needs { aws.Transport } fails { aws.Error } {
     let query: Vec<aws.Header> = []
     let label = input.function_name
+    check_bare_function_name(label)?
     if label.is_empty() || label.contains("/") || label == "." || label == ".." {
         fail aws.Error.Config { detail: "invalid Lambda function name" }
     }

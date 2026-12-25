@@ -1,0 +1,36 @@
+namespace lambda
+
+priv fn job_digits(value: str) -> bool {
+    if value.is_empty() { return false }
+    for c in value.chars() {
+        if c < '0' || c > '9' { return false }
+    }
+    true
+}
+
+priv fn job_version(value: str) -> bool {
+    value == r"$LATEST" || value == r"$LATEST.PUBLISHED" || job_digits(value)
+}
+
+// The generated checks validate the shared Lambda patterns first. Job
+// operations allow only a version suffix on a name, partial ARN or full ARN.
+priv fn check_job_function(function_name: str, qualifier: Option<str>) fails { aws.Error } {
+    let invalid = aws.Error.Config { detail: "invalid durable job function or version" }
+    let parts = function_name.split(":")
+    let name = match parts.len() {
+        1 | 2 => 0u64,
+        3 | 4 if parts[1] == "function" => 2u64,
+        7 | 8 if parts[0] == "arn" && parts[1].starts_with("aws") && parts[2] == "lambda" &&
+            parts[5] == "function" => 6u64,
+        _ => fail invalid,
+    }
+    if name != 0 {
+        let account = parts[name - 2]
+        if account.len() != 12 || !job_digits(account) { fail invalid }
+    }
+    if qualifier is .Some(q) && !job_version(q) { fail invalid }
+    if parts.len() == name + 2 {
+        let version = parts[name + 1]
+        if !job_version(version) || (qualifier is .Some(q) && q != version) { fail invalid }
+    }
+}

@@ -56,7 +56,10 @@ priv fn public_bounds(shape: DataShape) -> JsonBounds fails { Invalid } {
 
 priv fn public_enum(shape: DataShape, ty: str, output: bool, mut src: PublicSource) -> PublicType fails { Invalid } {
     let numeric = shape.kind == .IntEnum
-    let decl = if output && !numeric { "@derive(Eq, Hash)" } else { "@derive(Copy, Eq)" }
+    // Both output kinds can be elements of a uniqueItems set.
+    let decl = if !output { "@derive(Copy, Eq)" }
+        else if numeric { "@derive(Copy, Eq, Hash)" }
+        else { "@derive(Eq, Hash)" }
     src.code.push("\n$decl\npub enum $ty {\n")
     let decoder = "decode_${snake(ty)}"
     let wire_type = if numeric { "i64" } else { "str" }
@@ -147,7 +150,8 @@ priv fn public_collection(graph: ShapeGraph, shape: DataShape, name: str, output
                 fail Invalid { detail: "unsupported uniqueItems on $name" }
             }
             src.code.push("    let seen = Set.new<${inner.ty}>()\n    for i in 0..items.len() {\n        let item = $value\n")
-            src.code.push("        if !seen.insert(item.clone()) { fail aws.Error.InvalidResponse { detail: \"duplicate $name item\" } }\n")
+            let key = if item.kind == .IntEnum { "item" } else { "item.clone()" }
+            src.code.push("        if !seen.insert($key) { fail aws.Error.InvalidResponse { detail: \"duplicate $name item\" } }\n")
             src.code.push("        out.push(move item)\n    }\n    out\n}\n")
         } else {
             src.code.push("    for i in 0..items.len() { out.push($value) }\n    out\n}\n")

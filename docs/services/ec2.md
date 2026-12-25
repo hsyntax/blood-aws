@@ -59,7 +59,8 @@ rows fail decoding. An empty `ipPermissions` element means no ingress.
 
 TCP and UDP rules, including protocol numbers 6 and 17, require both ports
 in ascending order or equal, within 0–65535. For ICMP and ICMPv6, the
-fields are a type and a code. A type of `-1` requires a code of `-1`.
+fields are a type and a code. Each must be `-1` or within 0–255, and
+a type of `-1` requires a code of `-1`. ICMP requires both fields.
 All-protocol and ICMPv6 rules can omit both fields.
 
 ## Change ingress

@@ -4639,7 +4639,7 @@ pub struct ListVersionsByFunctionInput {
     pub max_items: Option<u64> = .None
 }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, Hash)
 pub enum AcceleratorMemoryGBOutput {
     MEMORY_12
     MEMORY_16
