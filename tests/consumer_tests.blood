@@ -52,3 +52,17 @@ test "installed Lambda resolves regional variants and reads layer versions" {
         assert version.version == 9
     }
 }
+
+test "installed Lambda reads preserve alias routing weights and event timestamps" {
+    let alias = aws.mock.text(200, r#"{"RoutingConfig":{"AdditionalVersionWeights":{"9":0.25}}}"#)
+    let event = aws.mock.text(200, r#"{"LastModified":1700000000.125}"#)
+    provide { aws.mock.Backend([alias, event]), lambda.Live() } {
+        let out = lambda.Client.get_alias(lambda.GetAliasInput { function_name: "sample", name: "live" })?
+        let .Some(config) = out.routing_config else { std.test.fail_msg("missing config"); return }
+        let .Some(weights) = config.additional_version_weights else { std.test.fail_msg("missing weights"); return }
+        assert weights.lookup("9") == .Some(0.25)
+        let settings = lambda.Client.get_function_event_invoke_config(lambda.GetFunctionEventInvokeConfigInput { function_name: "sample" })?
+        let .Some(modified) = settings.last_modified else { std.test.fail_msg("missing timestamp"); return }
+        assert modified.ns == 1700000000125000000
+    }
+}

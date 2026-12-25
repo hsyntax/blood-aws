@@ -270,7 +270,7 @@ test "aws.sign reproduces exact AWS Go SDK v2 signatures on captured service req
         ("s3_protocol_vectors.json", "s3", 10),
         ("dynamodb_protocol_vectors.json", "dynamodb", 13),
         ("ec2_protocol_vectors.json", "ec2", 5),
-        ("lambda_protocol_vectors.json", "lambda", 13),
+        ("lambda_protocol_vectors.json", "lambda", 29),
     ]
     for spec in fixture_specs {
         let (filename, service_name, expected) = spec
@@ -328,6 +328,13 @@ test "aws.sign reproduces exact AWS Go SDK v2 signatures on captured service req
                         query: interop_parse_raw_query(raw_query)?,
                         headers: move input_headers,
                         body: move body,
+                    }
+                    // Split before decoding so a slash inside a Lambda ARN stays
+                    // part of its label when reconstructing the signing input.
+                    if service_name == "lambda" && escaped_path.contains("%2F") {
+                        req.path = "/"
+                        let parts = escaped_path.split("/")
+                        for j in 1..parts.len() { req.path_segments.push(interop_percent_decode(parts[j])?) }
                     }
                     let signed: SignedRequest = sign(req, host, r#region, creds, unix_seconds)?
                     std.test.assert_eq("$name: target", signed.target, want_target)

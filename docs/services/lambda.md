@@ -3,7 +3,7 @@
 # Lambda
 
 Provide `lambda.Live()` over `aws.Transport`. The v0.2.0 release supports
-`list_functions` and `invoke`. The checkout provides ten additional reads and
+`list_functions` and `invoke`. The checkout provides 26 additional reads and
 [partition-aware Lambda endpoints](../configuration.md#lambda-routing-checkout).
 
 ## List functions
@@ -37,6 +37,57 @@ priv fn read_tags(arn: str) -> Option<Map<str, str>> needs { lambda.Client } fai
     result.tags
 }
 ```
+
+## Aliases, scaling and event settings (checkout)
+
+Alias names must contain a non-digit. An alias can route a fraction of
+invocations to a second version. The SDK checks the weight is in `[0, 1]`.
+
+```blood
+priv fn weight(version: str) -> Option<f64> needs { lambda.Client } fails { aws.Error } {
+    let alias = lambda.Client.get_alias(lambda.GetAliasInput {
+        function_name: "demo", name: "live",
+    })?
+    let .Some(routing) = alias.routing_config else { return .None }
+    let .Some(weights) = routing.additional_version_weights else { return .None }
+    weights.lookup(version)
+}
+```
+
+Use `get_function_event_invoke_config` for asynchronous retry settings.
+Its optional `last_modified` is a `std.time.Timestamp` with nanosecond
+precision. `get_function_recursion_config` and `get_runtime_management_config`
+expose the function’s recursion and runtime update policies.
+
+`get_function_scaling_config` requires a numeric version or
+`r"$LATEST.PUBLISHED"`. It returns separate requested and applied settings.
+`get_provisioned_concurrency_config` requires a qualifier and preserves a
+reported count of zero.
+
+## Policies and code signing (checkout)
+
+Use `get_policy` for a function and `get_resource_policy` for a resource
+ARN. Pass the raw ARN, including slashes in a runtime name. The signer
+escapes each slash inside the ARN once. Both calls return the policy
+document as an optional string along with its optional revision ID.
+
+`get_function_code_signing_config` returns the attached configuration ARN.
+Pass that ARN to `get_code_signing_config` to read the allowed publishers
+and the policy for untrusted artifacts.
+
+## Configuration pages (checkout)
+
+Call `input.next_page(page)?` to preserve the function, version, filters
+and page size. The marker is opaque.
+
+| Operation | Required input | Optional page size |
+| --- | --- | --- |
+| `list_aliases` | Function name | 1–10,000 |
+| `list_code_signing_configs` | None | 1–10,000 |
+| `list_functions_by_code_signing_config` | Code signing configuration ARN | 1–10,000 |
+| `list_function_event_invoke_configs` | Function name | 1–50 |
+| `list_function_versions_by_capacity_provider` | Capacity provider name or ARN | 1–50 |
+| `list_provisioned_concurrency_configs` | Function name | 1–50 |
 
 ## Account usage and function URLs (checkout)
 

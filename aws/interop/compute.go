@@ -236,6 +236,10 @@ func buildComputeCases() (map[string]*ProtocolFixtureFile, error) {
 	}
 	record("lambda", "ListFunctionUrlConfigs", "urls", map[string]any{"arn": aws.ToString(urls.FunctionUrlConfigs[0].FunctionArn), "next": aws.ToString(urls.NextMarker)})
 
+	if err := lambdaReadCases(ctx, functions, mock, record); err != nil {
+		return nil, err
+	}
+
 	invoke := &lambda.InvokeInput{FunctionName: aws.String("sample"), Qualifier: aws.String("v1"), InvocationType: lambdatypes.InvocationTypeRequestResponse, LogType: lambdatypes.LogTypeTail, Payload: []byte{0, 255, 1}}
 	mock.resp = makeMockResp(200, []HeaderPair{{"X-Amz-Function-Error", "Handled"}, {"X-Amz-Executed-Version", "7"}, {"X-Amz-Log-Result", "bG9n"}}, []byte{255, 0, 1})
 	called, err := functions.Invoke(ctx, invoke)

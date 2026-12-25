@@ -1,0 +1,57 @@
+namespace lambda
+
+test "REST JSON epoch seconds preserve nanoseconds and reject lossy or overflowing values" {
+    for (text, ns) in [
+        ("0", 0i64), ("-0.000000001", -1), ("1730000000.123456789", 1730000000123456789),
+        ("1E-9", 1), ("-3.125e+2", -312500000000), ("0.0100000000000", 10000000),
+        ("9223372036.854775807", std.i64.MAX), ("-9223372036.8547758080", std.i64.MIN),
+    ] {
+        assert json_epoch(std.json.Value.parse(text)?)?.ns == ns
+    }
+    for text in ["null", "false", r#""1.5""#, "9223372036.854775808", "-9223372036.854775809",
+        "1e9999999999999999999", "-1e-10", "0.1234567891", "1700000000.0000000001"] {
+        let value = std.json.Value.parse(text)?
+        assert (try json_epoch(value)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+}
+
+test "REST JSON accepts the retry sentinel and finite weights only within bounds" {
+    assert json_int(std.json.Value.parse("-1")?, -1, 10000)? == -1
+    assert json_int(std.json.Value.parse("10000")?, -1, 10000)? == 10000
+    for text in ["-2", "10001", "0.5", "1e1", r#""-1""#, "false"] {
+        let value = std.json.Value.parse(text)?
+        assert (try json_int(value, -1, 10000)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+    for text in ["0", "0.125", "1e-2", "1"] {
+        let value = std.json.Value.parse(text)?
+        assert json_double(value, 0.0, 1.0)? == std.num.parse_f64(text)?
+    }
+    for text in ["-0.1", "1.01", "1e400", r#""NaN""#, r#""Infinity""#, "null"] {
+        let value = std.json.Value.parse(text)?
+        assert (try json_double(value, 0.0, 1.0)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+}
+
+test "REST JSON alias routing weights decode as bounded doubles with unique keys" {
+    let doc = std.json.Value.parse(r#"{"RoutingConfig":{"AdditionalVersionWeights":{"42":0.125}}}"#)?
+    let alias = decode_get_alias_output(doc)?
+    assert alias.routing_config is .Some(config) && config.additional_version_weights is .Some(weights) &&
+        weights.get("42")? == 0.125
+    for bad in [r#"{"42":-0.1}"#, r#"{"42":1.1}"#, r#"{"42":"0.125"}"#, r#"{"42":null}"#,
+        r#"{"42":1e500}"#, r#"{"":0.1}"#, r#"{"42":0.1,"42":0.5}"#] {
+        let value = std.json.Value.parse("{\"RoutingConfig\":{\"AdditionalVersionWeights\":$bad}}")?
+        assert (try decode_get_alias_output(value)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+}
+
+test "REST JSON function event config preserves fractional timestamps and unsigned retries" {
+    let doc = std.json.Value.parse(r#"{"LastModified":1730000000.123456789,"MaximumRetryAttempts":0}"#)?
+    let config = decode_get_function_event_invoke_config_output(doc)?
+    assert config.last_modified == .Some(std.time.Timestamp { ns: 1730000000123456789 })
+    assert config.maximum_retry_attempts == .Some(0)
+    for bad in [r#"{"LastModified":"1730000000.1"}"#, r#"{"LastModified":false}"#,
+        r#"{"LastModified":1e-10}"#, r#"{"MaximumRetryAttempts":-1}"#, r#"{"MaximumRetryAttempts":3}"#] {
+        let value = std.json.Value.parse(bad)?
+        assert (try decode_get_function_event_invoke_config_output(value)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+}

@@ -23,6 +23,86 @@ priv fn submit_operation(operation: str, deletion: Option<bool>)
         "TerminateInstances" => {
             let _ = ec2.Client.terminate_instances(ec2.TerminateInstancesInput { instance_ids: ["i-abc"] })?
         },
+        "GetCodeSigningConfig" => {
+            let _ = lambda.Client.get_code_signing_config(lambda.GetCodeSigningConfigInput {
+                code_signing_config_arn: "arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0",
+            })?
+        },
+        "GetFunctionCodeSigningConfig" => {
+            let _ = lambda.Client.get_function_code_signing_config(lambda.GetFunctionCodeSigningConfigInput {
+                function_name: "arn:aws:lambda:us-east-2:123456789012:function:sample",
+            })?
+        },
+        "GetFunctionRecursionConfig" => {
+            let _ = lambda.Client.get_function_recursion_config(lambda.GetFunctionRecursionConfigInput {
+                function_name: "sample",
+            })?
+        },
+        "GetFunctionScalingConfig" => {
+            let _ = lambda.Client.get_function_scaling_config(lambda.GetFunctionScalingConfigInput {
+                function_name: "sample", qualifier: r"$LATEST.PUBLISHED",
+            })?
+        },
+        "GetPolicy" => {
+            let _ = lambda.Client.get_policy(lambda.GetPolicyInput {
+                function_name: "team.sample", qualifier: .Some(r"$LATEST"),
+            })?
+        },
+        "GetProvisionedConcurrencyConfig" => {
+            let _ = lambda.Client.get_provisioned_concurrency_config(lambda.GetProvisionedConcurrencyConfigInput {
+                function_name: "arn:aws:lambda:us-east-2:123456789012:function:sample", qualifier: "live",
+            })?
+        },
+        "GetResourcePolicy" => {
+            let _ = lambda.Client.get_resource_policy(lambda.GetResourcePolicyInput {
+                resource_arn: "arn:aws:lambda:us-east-2:123456789012:runtime/python/3.12",
+            })?
+        },
+        "GetRuntimeManagementConfig" => {
+            let _ = lambda.Client.get_runtime_management_config(lambda.GetRuntimeManagementConfigInput {
+                function_name: "sample", qualifier: .Some("7"),
+            })?
+        },
+        "ListCodeSigningConfigs" => {
+            let _ = lambda.Client.list_code_signing_configs(lambda.ListCodeSigningConfigsInput {
+                marker: .Some("a+/="), max_items: .Some(5),
+            })?
+        },
+        "ListFunctionVersionsByCapacityProvider" => {
+            let _ = lambda.Client.list_function_versions_by_capacity_provider(lambda.ListFunctionVersionsByCapacityProviderInput {
+                capacity_provider_name: "arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers", marker: .Some("a+/="), max_items: .Some(5),
+            })?
+        },
+        "ListFunctionsByCodeSigningConfig" => {
+            let _ = lambda.Client.list_functions_by_code_signing_config(lambda.ListFunctionsByCodeSigningConfigInput {
+                code_signing_config_arn: "arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0", marker: .Some("a+/="), max_items: .Some(5),
+            })?
+        },
+        "ListProvisionedConcurrencyConfigs" => {
+            let _ = lambda.Client.list_provisioned_concurrency_configs(lambda.ListProvisionedConcurrencyConfigsInput {
+                function_name: "sample", marker: .Some("a+/="), max_items: .Some(5),
+            })?
+        },
+        "GetFunctionEventInvokeConfig" => {
+            let _ = lambda.Client.get_function_event_invoke_config(lambda.GetFunctionEventInvokeConfigInput {
+                function_name: "sample", qualifier: .Some("live"),
+            })?
+        },
+        "ListFunctionEventInvokeConfigs" => {
+            let _ = lambda.Client.list_function_event_invoke_configs(lambda.ListFunctionEventInvokeConfigsInput {
+                function_name: "sample", marker: .Some("a+/="), max_items: .Some(5),
+            })?
+        },
+        "GetAlias" => {
+            let _ = lambda.Client.get_alias(lambda.GetAliasInput {
+                function_name: "sample", name: "beta",
+            })?
+        },
+        "ListAliases" => {
+            let _ = lambda.Client.list_aliases(lambda.ListAliasesInput {
+                function_name: "sample", function_version: .Some("8"), marker: .Some("a+/="), max_items: .Some(5),
+            })?
+        },
         "GetAccountSettings" => {
             let _ = lambda.Client.get_account_settings(lambda.GetAccountSettingsInput {})?
         },
@@ -139,6 +219,14 @@ priv fn successful_reply(operation: str) -> aws.Response {
         "DescribeInstances" => "<DescribeInstancesResponse/>",
         "TerminateInstances" => "<TerminateInstancesResponse/>",
         "ListFunctions" => r#"{"Functions":[]}"#,
+        "GetCodeSigningConfig" => r#"{"CodeSigningConfig":{"CodeSigningConfigId":"csc-0123456789abcdef0","CodeSigningConfigArn":"arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0","AllowedPublishers":{"SigningProfileVersionArns":["arn:aws:signer:us-east-2:123456789012:/signing-profiles/signer/abc"]},"CodeSigningPolicies":{"UntrustedArtifactOnDeployment":"Enforce"},"LastModified":"2025-01-01T00:00:00Z"}}"#,
+        "GetFunctionCodeSigningConfig" => r#"{"FunctionName":"sample","CodeSigningConfigArn":"arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0"}"#,
+        "ListFunctionVersionsByCapacityProvider" => r#"{"CapacityProviderArn":"arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers","FunctionVersions":[]}"#,
+        "GetFunctionRecursionConfig" | "GetFunctionScalingConfig" | "GetPolicy" |
+        "GetProvisionedConcurrencyConfig" | "GetResourcePolicy" | "GetRuntimeManagementConfig" |
+        "ListCodeSigningConfigs" | "ListFunctionsByCodeSigningConfig" | "ListProvisionedConcurrencyConfigs" |
+        "GetFunctionEventInvokeConfig" | "ListFunctionEventInvokeConfigs" | "GetAlias" |
+        "ListAliases" => "{}",
         "GetAccountSettings" | "GetLayerVersion" | "GetLayerVersionByArn" | "GetLayerVersionPolicy" => "{}",
         "GetFunctionUrlConfig" => r#"{"FunctionUrl":"https://1234567890abcdef.lambda-url.us-east-2.on.aws/","FunctionArn":"arn:aws:lambda:us-east-2:123456789012:function:handler","AuthType":"AWS_IAM","CreationTime":"2025-03-22T10:00:00Z","LastModifiedTime":"2025-03-22T11:00:00Z"}"#,
         "ListFunctionUrlConfigs" => r#"{"FunctionUrlConfigs":[]}"#,
@@ -207,7 +295,7 @@ priv fn replay_operation(m: ReplayCase, events: Vec<str>, last: str) -> str
     }
     for req in log.sent {
         if (req.auth == .StsWebIdentity) != web { return "wrong authentication mode" }
-        if req.retryable != m.safe || req.service_name != first.service_name || req.method != first.method || req.path != first.path
+        if req.retryable != m.safe || req.service_name != first.service_name || req.method != first.method || req.path != first.path || req.path_segments != first.path_segments
             || req.query != first.query || req.headers != first.headers || req.body != first.body {
             return "changed request on retry"
         }

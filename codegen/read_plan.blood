@@ -3,6 +3,12 @@ namespace codegen
 // New GET bindings are ordinary signed reads. Refuse operations that need
 // different authentication, endpoints or unimplemented wire semantics.
 priv fn validate_read(graph: ShapeGraph, op: Operation, shape: std.json.Value) fails { Invalid } {
+    if replay_policy(op.id)? != .ReadOnly { fail Invalid { detail: "expected reviewed read-only GET ${op.id}" } }
+    validate_read_binding(graph, op, shape)?
+}
+
+// The report probes wire compatibility separately from replay review.
+priv fn validate_read_binding(graph: ShapeGraph, op: Operation, shape: std.json.Value) fails { Invalid } {
     let traits = field(shape, "traits")?
     let .Object { keys, .. } = traits else { fail Invalid { detail: "invalid traits on ${op.id}" } }
     for i in 0..keys.len() {
@@ -15,11 +21,17 @@ priv fn validate_read(graph: ShapeGraph, op: Operation, shape: std.json.Value) f
         }
     }
     let marker = field(traits, "smithy.api#readonly")?
-    if op.method != "GET" || replay_policy(op.id)? != .ReadOnly || !marker.is_object() || marker.len() != 0 {
-        fail Invalid { detail: "expected reviewed read-only GET ${op.id}" }
+    if op.method != "GET" || !marker.is_object() || marker.len() != 0 {
+        fail Invalid { detail: "expected read-only GET ${op.id}" }
     }
     if traits.get_view("smithy.api#paginated").is_none() {
         match op.id {
+            "com.amazonaws.lambda#ListAliases" |
+            "com.amazonaws.lambda#ListCodeSigningConfigs" |
+            "com.amazonaws.lambda#ListFunctionEventInvokeConfigs" |
+            "com.amazonaws.lambda#ListFunctionVersionsByCapacityProvider" |
+            "com.amazonaws.lambda#ListFunctionsByCodeSigningConfig" |
+            "com.amazonaws.lambda#ListProvisionedConcurrencyConfigs" |
             "com.amazonaws.lambda#ListLayers" | "com.amazonaws.lambda#ListLayerVersions" |
             "com.amazonaws.lambda#ListFunctionUrlConfigs" => fail Invalid { detail: "missing ${op.name} pagination" },
             _ => {},

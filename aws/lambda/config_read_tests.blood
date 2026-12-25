@@ -1,0 +1,85 @@
+namespace lambda
+
+test "property: resource policy treats an ARN as one path label and rejects ambiguous runtime names" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let n = t.pick(10000)
+    let base = "arn:aws:lambda:us-east-2:123456789012:runtime"
+    provide { aws.mock.Backend([aws.mock.text(200, "{}")]), Live() } {
+        for suffix in ["/./x", "/../x", "//x", "/x/", "/a%2Fb", "/a?b"] {
+            assert (try Client.get_resource_policy(GetResourcePolicyInput {
+                resource_arn: "$base$suffix",
+            })) is .Err(aws.Error.Config { .. })
+        }
+        let _ = Client.get_resource_policy(GetResourcePolicyInput { resource_arn: "$base/python/3.$n" })?
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 1
+        assert aws.request_target(sent[0]) == "/2026-07-09/resource-policy/arn%3Aaws%3Alambda%3Aus-east-2%3A123456789012%3Aruntime%2Fpython%2F3.$n"
+    }
+}
+
+test "Lambda checks complete alias, qualifier and capacity provider patterns before dispatch" {
+    provide { aws.mock.Backend([]), Live() } {
+        for value in ["", "9", "a/b", "live?x", "x&k=y"] {
+            assert (try Client.get_alias(GetAliasInput { function_name: "demo", name: value.clone() })) is .Err(aws.Error.Config { .. })
+        }
+        for value in ["", "live", r"$LATEST", "7&x=y"] {
+            assert (try Client.get_function_scaling_config(GetFunctionScalingConfigInput {
+                function_name: "demo", qualifier: value.clone(),
+            })) is .Err(aws.Error.Config { .. })
+        }
+        for value in [r"$LATEST?x", r"$LATEST.PUBLISHED&x", "?live", "bad&x=y", "/7", "abc/def"] {
+            assert (try Client.get_policy(GetPolicyInput { function_name: "demo", qualifier: .Some(value.clone()) })) is .Err(aws.Error.Config { .. })
+        }
+        for value in ["?workers", "workers?x", "x&workers", "workers/test", "arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers&x"] {
+            assert (try Client.list_function_versions_by_capacity_provider(ListFunctionVersionsByCapacityProviderInput {
+                capacity_provider_name: value.clone(),
+            })) is .Err(aws.Error.Config { .. })
+        }
+        assert aws.mock.Recorder.requests().is_empty()
+    }
+}
+
+test "Lambda configuration reads enforce both modeled page size ranges before dispatch" {
+    let arn = "arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0"
+    provide { aws.mock.Backend([]), Live() } {
+        for n in [0u64, 10001] {
+            assert (try Client.list_aliases(ListAliasesInput { function_name: "demo", max_items: .Some(n) })) is .Err(aws.Error.Config { .. })
+            assert (try Client.list_code_signing_configs(ListCodeSigningConfigsInput { max_items: .Some(n) })) is .Err(aws.Error.Config { .. })
+            assert (try Client.list_functions_by_code_signing_config(ListFunctionsByCodeSigningConfigInput {
+                code_signing_config_arn: arn.clone(), max_items: .Some(n),
+            })) is .Err(aws.Error.Config { .. })
+        }
+        for n in [0u64, 51] {
+            assert (try Client.list_function_event_invoke_configs(ListFunctionEventInvokeConfigsInput {
+                function_name: "demo", max_items: .Some(n),
+            })) is .Err(aws.Error.Config { .. })
+            assert (try Client.list_function_versions_by_capacity_provider(ListFunctionVersionsByCapacityProviderInput {
+                capacity_provider_name: "workers", max_items: .Some(n),
+            })) is .Err(aws.Error.Config { .. })
+            assert (try Client.list_provisioned_concurrency_configs(ListProvisionedConcurrencyConfigsInput {
+                function_name: "demo", max_items: .Some(n),
+            })) is .Err(aws.Error.Config { .. })
+        }
+        assert aws.mock.Recorder.requests().is_empty()
+    }
+}
+
+test "code signing reads require a complete configuration and a nonempty publisher list" {
+    let arn = "arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0"
+    for body in ["{}", r#"{"CodeSigningConfig":null}"#, r#"{"CodeSigningConfig":{}}"#,
+        r#"{"CodeSigningConfig":{"CodeSigningConfigId":"id","CodeSigningConfigArn":"arn","LastModified":"today","CodeSigningPolicies":{},"AllowedPublishers":{"SigningProfileVersionArns":[]}}}"#] {
+        provide { aws.mock.Backend([aws.mock.text(200, body)]), Live() } {
+            assert (try Client.get_code_signing_config(GetCodeSigningConfigInput {
+                code_signing_config_arn: arn.clone(),
+            })) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+}
+
+test "Lambda policy errors retain future codes and distinguish non-service failures" {
+    let known = aws.Error.Service { status: 404, code: "ResourceNotFoundException", message: "missing" }
+    let unknown = aws.Error.Service { status: 409, code: "FutureConflict", message: "conflict" }
+    assert GetResourcePolicyError.classify(known) == .Some(.ResourceNotFoundException)
+    assert GetResourcePolicyError.classify(unknown) == .Some(.Other("FutureConflict"))
+    assert GetResourcePolicyError.classify(aws.Error.Transport { detail: "lost" }).is_none()
+}

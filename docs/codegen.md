@@ -47,7 +47,9 @@ streaming union, including through recursive shapes. A streaming blob such as
 an S3 object does not set it.
 
 The five pinned services currently contain 1,160 reachable operations.
-The SDK exposes 43 of them. Inventory can inspect a new service pin with
+The SDK exposes 59 of them. Run [`./target/codegen --coverage`](coverage.md)
+to see which remaining operations pass the generator’s individual checks
+and which traits or shapes prevent generation. Inventory can inspect a new service pin with
 `operations: []` before its endpoint, signing name or protocol emitter is
 supported. Generation and `--check` still require reviewed bindings.
 
@@ -89,10 +91,10 @@ A missing operation fixture fails verification.
 | [AWS JSON 1.0](../codegen/dynamodb_core.blood) | [All ten supported DynamoDB operations](../aws/dynamodb/generated) | Ordered structures, JSON readers and writers, batch and transaction limits, pagination checks and [BatchGetItem](../codegen/dynamodb.blood) |
 | [REST XML](../codegen/s3.blood) | [All 15 supported S3 operations](../aws/s3/generated) | Labels, queries, headers, payloads, XML fields, expected status and [original object API bindings](../codegen/s3_core.blood) |
 | [EC2 Query](../codegen/ec2_query.blood) | [DescribeInstances, RunInstances and TerminateInstances](../aws/ec2/generated) | Numbered form fields, launch templates, network overrides, XML paths, pagination and token-aware retries |
-| [REST JSON](../codegen/rest_json.blood) | [Twelve Lambda operations](../aws/lambda/generated) | [GET bindings](../codegen/get_bindings.blood), repeated query parameters, header enums, raw byte payloads, JSON records, maps and markers |
+| [REST JSON](../codegen/rest_json.blood) | [28 Lambda operations](../aws/lambda/generated) | [GET bindings](../codegen/get_bindings.blood), repeated query parameters, header enums, raw byte payloads, JSON records, maps and markers |
 | [AWS Query](../codegen/sts.blood) | [STS](services/sts.md) | GetCallerIdentity and both role exchanges, authentication traits, form parameters, nested credentials and timestamps |
 
-The ten Lambda reads described below expose every supported member of
+The 26 Lambda reads described below expose every supported member of
 their request and response shapes. Review their generated API diff on model
 updates. Other operations expose a reviewed subset of their model. The
 [EC2 projection](../codegen/ec2.blood) maps a single count to both launch
@@ -222,7 +224,7 @@ independent of code generation.
 
 ## Generating Lambda reads
 
-The ten [Lambda reads](services/lambda.md) added after v0.2.0 share one path through the
+The 26 [Lambda reads](services/lambda.md) added after v0.2.0 share one path through the
 [service model](../codegen/service_model.blood). The [read checks](../codegen/read_plan.blood)
 require a reviewed read-only policy and a modeled read-only GET. Generation
 fails for unsupported operation traits, authentication changes, conflicting
@@ -230,20 +232,29 @@ bindings, invalid pagination members or an unsupported success status.
 
 The [type emitter](../codegen/public_types.blood) walks the selected shapes
 and shares definitions in [read_types.blood](../aws/lambda/generated/read_types.blood).
-Inputs use closed enums. Output enums preserve future values in `.Unknown(str)`.
+Inputs use closed enums. Unknown output enum values preserve their
+original string or integer in `.Unknown`.
 Required members become direct fields, including nested records. Decoders
 reject missing and null required values. Optional collections distinguish
 an omitted field from an empty collection. Booleans preserve explicit false.
-The decoders check JSON types, duplicate keys, lengths and nonnegative integer
-bounds. They skip unknown fields and do not check output string patterns.
+The [scalar decoders](../aws/lambda/scalars.blood) preserve epoch seconds
+as exact signed nanoseconds in `std.time.Timestamp`. They reject excess
+precision and overflow. Counters stay unsigned unless the modeled range
+explicitly allows negative values. Doubles require finite modeled bounds.
+The decoders check JSON types, duplicate keys, lengths and numeric bounds.
+They skip unknown fields and do not check output string patterns.
 Unsupported recursive, sparse and streaming shapes stop generation.
 
 The [GET emitter](../codegen/get_bindings.blood) validates required path
 labels and constrained query values before sending. It binds each label
 once, separates fixed query pairs from the path and leaves escaping to the
 signer. The required layer version explicitly clears its target’s zero default.
-The two function URL alias patterns use equivalent expressions without
-lookahead. Any change to those modeled patterns requires review.
+Alias patterns use equivalent expressions without lookahead. Changes to
+these modeled patterns require review. A slash inside a resource ARN is
+data in a single path segment. The signer encodes it as `%2F`.
+Optional boolean queries preserve explicit false. Defaulted queries omit
+the modeled default. Date-time filters use UTC and reject precision finer
+than a millisecond to prevent silent truncation.
 The Invoke and ListFunctions projections retain their original wire behavior.
 
 During generation and `--check`, the [endpoint evaluator](../codegen/endpoint_rules.blood)
@@ -258,9 +269,8 @@ signing overrides remain outside this resolver’s scope.
 
 ## Expanding coverage in parallel
 
-The next independent tasks are support for additional data shapes in the
-type emitter, new HTTP bindings and endpoint resolution for additional
-services. Keep an independent set of [Go fixtures](../aws/interop) and [replay tests](verification.md)
+Use the [coverage report](coverage.md) to separate operations awaiting review
+from work on data shapes, HTTP bindings and service endpoints. Keep an independent set of [Go fixtures](../aws/interop) and [replay tests](verification.md)
 for each new operation. Integrate the reviewed selection and regenerate once
 the types, bindings and fixtures agree. Event streams require a separate
 transport capability.

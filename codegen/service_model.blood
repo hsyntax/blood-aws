@@ -55,8 +55,13 @@ priv fn service_model(shapes: std.json.Value, pin: Pin) -> ServiceModel fails { 
 // also contains unsupported operations for inspection and future lowering.
 priv fn selected_operation(model: ServiceModel, pin: Pin, name: str, defaults: std.json.Value) -> Operation fails { Invalid } {
     let i = model.selected.lookup(name) ?? fail Invalid { detail: "unselected operation $name" }
-    let shape = model.operations[i]
-    if uses_event_stream(shape, model.streams) { fail Invalid { detail: "unsupported event stream in ${shape.id}" } }
+    bind_operation(model.operations[i], model.streams, pin, name, defaults)?
+}
+
+// Coverage can inspect the same binding without changing the selected index.
+priv fn bind_operation(shape: OperationShape, streams: Set<str>, pin: Pin, name: str, defaults: std.json.Value)
+    -> Operation fails { Invalid } {
+    if uses_event_stream(shape, streams) { fail Invalid { detail: "unsupported event stream in ${shape.id}" } }
     let op = Operation {
         id: shape.id.clone(), name: name.clone(), input: shape.input.clone(), output: shape.output.clone(),
         method: "POST", uri: "/", service: pin.service.clone(), errors: shape.errors.clone(),
@@ -67,7 +72,8 @@ priv fn selected_operation(model: ServiceModel, pin: Pin, name: str, defaults: s
     if pin.protocol == "restXml" || pin.protocol == "restJson1" {
         let binding = field(shape.traits, "smithy.api#http")?
         op.method = string_field(binding, "method")?
-        op.status = field(binding, "code")?.as_u64() ?? fail Invalid { detail: "missing HTTP status on ${op.id}" }
+        let status = binding.get_view("code") ?? fail Invalid { detail: "missing HTTP status on ${op.id}" }
+        op.status = status.as_u64() ?? fail Invalid { detail: "invalid HTTP status on ${op.id}" }
         op.uri = string_field(binding, "uri")?
     }
     op

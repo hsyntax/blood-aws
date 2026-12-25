@@ -20,8 +20,16 @@ cmp inventory.json again.json
 "$generator" --inventory lambda >lambda.json
 expect_failure --inventory --check
 expect_failure --inventory missing
+"$generator" --coverage >coverage.json
+"$generator" --coverage >again.json
+cmp coverage.json again.json
+"$generator" --coverage lambda >lambda-coverage.json
+expect_failure --coverage --check
+expect_failure --inventory --coverage
+expect_failure --coverage missing
 test ! -e aws
 python3 - <<'CHECK'
+from collections import Counter
 import hashlib
 import json
 from pathlib import Path
@@ -49,6 +57,41 @@ assert services["dynamodb"]["exclusive_unions"] == [
     "com.amazonaws.dynamodb#WriteRequest", "com.amazonaws.dynamodb#TransactWriteItem",
 ]
 
+coverage = read("coverage.json")
+assert coverage["revision"] == lock["revision"]
+rows = []
+for service in coverage["services"]:
+    inventory = services[service["service"]]["operations"]
+    operations = service["operations"]
+    rows.extend(operations)
+    assert [(o["id"], o["selected"], o["replay"]) for o in operations] == [
+        (o["id"], o["selected"], o["replay"]) for o in inventory
+    ]
+    if service["service"] == "lambda":
+        scoped = read("lambda-coverage.json")
+        assert scoped["services"] == [service] and scoped["summary"] == service["summary"]
+summary = coverage["summary"]
+assert summary["total"] == len(rows) == 1160
+assert summary["selected"] == sum(o["selected"] for o in rows) == 59
+assert summary["unreviewed"] == sum(o["replay"] == "Unreviewed" for o in rows)
+assert summary["candidates"] == sum(o["status"] == "candidate" for o in rows) == 4
+assert summary["blocked"] == sum(o["status"] == "blocked" for o in rows) == 1097
+assert all((o["status"] == "selected") == o["selected"] for o in rows)
+assert all((o["status"] == "blocked") == bool(o["blockers"]) for o in rows)
+assert {o["id"] for o in rows if any(b["code"] == "event_stream" for b in o["blockers"])} == streams
+counts = Counter(code for o in rows for code in {b["code"] for b in o["blockers"]})
+assert {b["code"]: b["count"] for b in summary["blockers"]} == counts
+
+# Technical eligibility must never grant a replay policy.
+candidate = next(o for o in rows if o["status"] == "candidate")
+assert candidate["replay"] == "Unreviewed"
+probe = Path("candidate/models")
+probe.mkdir(parents=True)
+(probe / "lambda.json").write_bytes(Path("models/lambda.json").read_bytes())
+pin = next(p for p in lock["models"] if p["service"] == "lambda")
+pin["operations"].append(candidate["id"].split("#")[1])
+(probe / "models.lock").write_text(json.dumps(lock))
+
 # Adding a model for inventory must not enable a new service in the SDK.
 extra = Path("inspect/models")
 extra.mkdir(parents=True)
@@ -67,8 +110,17 @@ CHECK
     cd inspect
     "$generator" --inventory example-api >example.json
     grep -q 'other#Read' example.json
+    "$generator" --coverage example-api >coverage.json
+    grep -q 'other#Read' coverage.json
     expect_failure example-api
     grep -q 'unsupported service' report
+    test ! -e aws
+)
+
+(
+    cd candidate
+    expect_failure lambda
+    grep -q 'unreviewed replay policy' report
     test ! -e aws
 )
 
@@ -129,7 +181,7 @@ pin = next(p for p in lock["models"] if p["service"] == "lambda")
 for change, expected in [
     ("auth", "unsupported REST JSON read trait"),
     ("signing", "unsupported Lambda service trait"),
-    ("write", "expected reviewed read-only GET"),
+    ("write", "expected read-only GET"),
     ("pagination", "invalid page member"),
     ("endpoint", "endpoint conformance failure at test index 0"),
     ("redirect", "unsupported Lambda endpoint template"),
@@ -204,5 +256,7 @@ echo ' ' >>models/s3.json
 expect_failure
 grep -q 'digest mismatch' report
 expect_failure --inventory
+grep -q 'digest mismatch' report
+expect_failure --coverage
 grep -q 'digest mismatch' report
 echo 'Codegen bootstrap, selective generation, drift and digest checks passed'

@@ -147,7 +147,10 @@ untrusted correlation values. The SDK logs nothing by default.
 
 Call `input.next_page(page)?` on ListObjectsV2, ListObjectVersions,
 ListMultipartUploads, ListParts, Query, Scan, DescribeInstances or ListFunctions.
-The checkout also supports ListLayers, ListLayerVersions and ListFunctionUrlConfigs.
+The checkout also supports ListLayers, ListLayerVersions, ListFunctionUrlConfigs,
+ListAliases, ListCodeSigningConfigs, ListFunctionsByCodeSigningConfig,
+ListFunctionEventInvokeConfigs, ListFunctionVersionsByCapacityProvider and
+ListProvisionedConcurrencyConfigs.
 The helper preserves filters, limits and all cursor components without doing
 I/O. It returns `.None` at the end and rejects an immediately repeated cursor.
 An empty result can still have another page. Set an overall page budget if

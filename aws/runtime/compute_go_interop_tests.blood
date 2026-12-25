@@ -116,7 +116,12 @@ test "EC2 Query matches AWS Go SDK v2 filters, launch tokens, state changes and 
 test "Lambda REST JSON matches AWS Go SDK v2 markers, binary payloads and service errors" {
     let fixtures = provide { std.sys.Host } { compute_fixtures("lambda")? }
     let expected: Vec<str> = ["list", "concurrency", "tags", "layers", "account", "version",
-        "version_arn", "version_policy", "versions", "url", "urls", "invoke", "invoke_error"]
+        "version_arn", "version_policy", "versions", "url", "urls", "invoke", "invoke_error",
+        "GetCodeSigningConfig", "GetFunctionCodeSigningConfig", "GetFunctionRecursionConfig",
+        "GetFunctionScalingConfig", "GetPolicy", "GetProvisionedConcurrencyConfig", "GetResourcePolicy",
+        "GetRuntimeManagementConfig", "ListCodeSigningConfigs", "ListFunctionVersionsByCapacityProvider",
+        "ListFunctionsByCodeSigningConfig", "ListProvisionedConcurrencyConfigs",
+        "GetFunctionEventInvokeConfig", "ListFunctionEventInvokeConfigs", "GetAlias", "ListAliases"]
     assert fixtures.cases.len() == expected.len()
     let seen = Set.new<str>()
     for c in fixtures.cases {
@@ -125,7 +130,115 @@ test "Lambda REST JSON matches AWS Go SDK v2 markers, binary payloads and servic
         let want = c.decoded
         provide { aws.mock.Backend([compute_reply(c)?]), lambda.Live() } {
             let arn = "arn:aws:lambda:us-east-2:123456789012:function:sample"
-            if name == "account" {
+            if name == "GetCodeSigningConfig" {
+                let out = lambda.Client.get_code_signing_config(lambda.GetCodeSigningConfigInput {
+                    code_signing_config_arn: "arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0",
+                })?
+                let config = out.code_signing_config
+                assert config.code_signing_policies.untrusted_artifact_on_deployment == .Some(.Enforce) && want.get("policy")? == "Enforce"
+                assert config.allowed_publishers.signing_profile_version_arns == [want.get("publisher")?]
+            } else if name == "GetFunctionCodeSigningConfig" {
+                let out = lambda.Client.get_function_code_signing_config(lambda.GetFunctionCodeSigningConfigInput {
+                    function_name: "arn:aws:lambda:us-east-2:123456789012:function:sample",
+                })?
+                assert out.code_signing_config_arn == want.get("arn")? && out.function_name == want.get("name")?
+            } else if name == "GetFunctionRecursionConfig" {
+                let out = lambda.Client.get_function_recursion_config(lambda.GetFunctionRecursionConfigInput {
+                    function_name: "sample",
+                })?
+                assert out.recursive_loop == .Some(.Terminate) && want.get("loop")? == "Terminate"
+            } else if name == "GetFunctionScalingConfig" {
+                let out = lambda.Client.get_function_scaling_config(lambda.GetFunctionScalingConfigInput {
+                    function_name: "sample", qualifier: r"$LATEST.PUBLISHED",
+                })?
+                let .Some(applied) = out.applied_function_scaling_config else { std.test.fail_msg("missing out.applied_function_scaling_config"); return }
+                let .Some(requested) = out.requested_function_scaling_config else { std.test.fail_msg("missing out.requested_function_scaling_config"); return }
+                assert applied.min_execution_environments == .Some(0) && want.get("min")? == "0"
+                assert requested.max_execution_environments == .Some(10) && want.get("max")? == "10"
+            } else if name == "GetPolicy" {
+                let out = lambda.Client.get_policy(lambda.GetPolicyInput {
+                    function_name: "team.sample", qualifier: .Some(r"$LATEST"),
+                })?
+                assert out.policy == want.lookup("policy") && out.revision_id == want.lookup("revision")
+            } else if name == "GetProvisionedConcurrencyConfig" {
+                let out = lambda.Client.get_provisioned_concurrency_config(lambda.GetProvisionedConcurrencyConfigInput {
+                    function_name: "arn:aws:lambda:us-east-2:123456789012:function:sample", qualifier: "live",
+                })?
+                assert out.available_provisioned_concurrent_executions == .Some(0) && want.get("available")? == "0"
+                assert out.status == .Some(.IN_PROGRESS) && want.get("status")? == "IN_PROGRESS"
+            } else if name == "GetResourcePolicy" {
+                let out = lambda.Client.get_resource_policy(lambda.GetResourcePolicyInput {
+                    resource_arn: "arn:aws:lambda:us-east-2:123456789012:runtime/python/3.12",
+                })?
+                assert out.policy == want.lookup("policy") && out.revision_id == want.lookup("revision")
+            } else if name == "GetRuntimeManagementConfig" {
+                let out = lambda.Client.get_runtime_management_config(lambda.GetRuntimeManagementConfigInput {
+                    function_name: "sample", qualifier: .Some("7"),
+                })?
+                assert out.function_arn == want.lookup("arn")
+                assert out.update_runtime_on == .Some(.FunctionUpdate) && want.get("update")? == "FunctionUpdate"
+            } else if name == "ListCodeSigningConfigs" {
+                let out = lambda.Client.list_code_signing_configs(lambda.ListCodeSigningConfigsInput {
+                    marker: .Some("a+/="), max_items: .Some(5),
+                })?
+                let .Some(items) = out.code_signing_configs else { std.test.fail_msg("missing out.code_signing_configs"); return }
+                assert items.len() == 1
+                assert items[0].code_signing_config_arn == want.get("arn")?
+                assert out.next_marker == want.lookup("next")
+            } else if name == "ListFunctionVersionsByCapacityProvider" {
+                let out = lambda.Client.list_function_versions_by_capacity_provider(lambda.ListFunctionVersionsByCapacityProviderInput {
+                    capacity_provider_name: "arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers", marker: .Some("a+/="), max_items: .Some(5),
+                })?
+                assert out.function_versions.len() == 1 && out.function_versions[0].function_arn == want.get("arn")?
+                assert out.function_versions[0].state == .Active && want.get("state")? == "Active"
+                assert out.next_marker == want.lookup("next")
+            } else if name == "ListFunctionsByCodeSigningConfig" {
+                let out = lambda.Client.list_functions_by_code_signing_config(lambda.ListFunctionsByCodeSigningConfigInput {
+                    code_signing_config_arn: "arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0", marker: .Some("a+/="), max_items: .Some(5),
+                })?
+                assert out.function_arns == .Some([want.get("arn")?])
+                assert out.next_marker == want.lookup("next")
+            } else if name == "ListProvisionedConcurrencyConfigs" {
+                let out = lambda.Client.list_provisioned_concurrency_configs(lambda.ListProvisionedConcurrencyConfigsInput {
+                    function_name: "sample", marker: .Some("a+/="), max_items: .Some(5),
+                })?
+                let .Some(items) = out.provisioned_concurrency_configs else { std.test.fail_msg("missing out.provisioned_concurrency_configs"); return }
+                assert items.len() == 1
+                assert items[0].status == .Some(.IN_PROGRESS) && want.get("status")? == "IN_PROGRESS"
+                assert out.next_marker == want.lookup("next")
+            } else if name == "GetFunctionEventInvokeConfig" {
+                let out = lambda.Client.get_function_event_invoke_config(lambda.GetFunctionEventInvokeConfigInput {
+                    function_name: "sample", qualifier: .Some("live"),
+                })?
+                let .Some(stamp) = out.last_modified else { std.test.fail_msg("missing out.last_modified"); return }
+                assert "${stamp.ns}" == want.get("ns")?
+                assert out.maximum_retry_attempts == .Some(0) && want.get("retries")? == "0"
+            } else if name == "ListFunctionEventInvokeConfigs" {
+                let out = lambda.Client.list_function_event_invoke_configs(lambda.ListFunctionEventInvokeConfigsInput {
+                    function_name: "sample", marker: .Some("a+/="), max_items: .Some(5),
+                })?
+                let .Some(items) = out.function_event_invoke_configs else { std.test.fail_msg("missing out.function_event_invoke_configs"); return }
+                assert items.len() == 1
+                let .Some(stamp) = items[0].last_modified else { std.test.fail_msg("missing items[0].last_modified"); return }
+                assert "${stamp.ns}" == want.get("ns")?
+                assert out.next_marker == want.lookup("next")
+            } else if name == "GetAlias" {
+                let out = lambda.Client.get_alias(lambda.GetAliasInput {
+                    function_name: "sample", name: "beta",
+                })?
+                let .Some(routing) = out.routing_config else { std.test.fail_msg("missing out.routing_config"); return }
+                let .Some(weights) = routing.additional_version_weights else { std.test.fail_msg("missing routing.additional_version_weights"); return }
+                assert weights.lookup("9") == .Some(0.25) && want.get("weight")? == "0.25"
+                assert out.function_version == want.lookup("version")
+            } else if name == "ListAliases" {
+                let out = lambda.Client.list_aliases(lambda.ListAliasesInput {
+                    function_name: "sample", function_version: .Some("8"), marker: .Some("a+/="), max_items: .Some(5),
+                })?
+                let .Some(items) = out.aliases else { std.test.fail_msg("missing out.aliases"); return }
+                assert items.len() == 1
+                assert items[0].name == want.lookup("name")
+                assert out.next_marker == want.lookup("next")
+            } else if name == "account" {
                 let out = lambda.Client.get_account_settings(lambda.GetAccountSettingsInput {})?
                 let .Some(limit) = out.account_limit else { std.test.fail_msg("missing account limit"); return }
                 let .Some(usage) = out.account_usage else { std.test.fail_msg("missing account usage"); return }

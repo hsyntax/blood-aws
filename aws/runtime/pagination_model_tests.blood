@@ -41,15 +41,27 @@ impl verify.Model<CursorState, str> for CursorModel {
 priv fn page_reply(api: str, token: str) -> Result<aws.Response, aws.Error> {
     let more = !token.is_empty()
     let body = match api {
-        "layers" | "versions" | "urls" | "lambda" => {
+        "layers" | "versions" | "urls" | "lambda" |
+        "ListCodeSigningConfigs" | "ListFunctionVersionsByCapacityProvider" |
+        "ListFunctionsByCodeSigningConfig" | "ListProvisionedConcurrencyConfigs" |
+        "ListFunctionEventInvokeConfigs" | "ListAliases" => {
             let items = match api {
                 "layers" => "Layers",
                 "versions" => "LayerVersions",
+                "ListCodeSigningConfigs" => "CodeSigningConfigs",
+                "ListFunctionVersionsByCapacityProvider" => "FunctionVersions",
+                "ListFunctionsByCodeSigningConfig" => "FunctionArns",
+                "ListProvisionedConcurrencyConfigs" => "ProvisionedConcurrencyConfigs",
+                "ListFunctionEventInvokeConfigs" => "FunctionEventInvokeConfigs",
+                "ListAliases" => "Aliases",
                 "urls" => "FunctionUrlConfigs",
                 _ => "Functions",
             }
             let field = if more { ",\"NextMarker\":\"$token\"" } else { "" }
-            "{\"$items\":[]$field}"
+            let extra = if api == "ListFunctionVersionsByCapacityProvider" {
+                r#","CapacityProviderArn":"arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers""#
+            } else { "" }
+            "{\"$items\":[]$extra$field}"
         },
         "ec2" => "<DescribeInstancesResponse><nextToken>$token</nextToken></DescribeInstancesResponse>",
         _ => {
@@ -63,6 +75,72 @@ priv fn page_reply(api: str, token: str) -> Result<aws.Response, aws.Error> {
 priv fn fetch_cursor(api: str, token: Option<str>) -> Option<str>
     needs { lambda.Client, ec2.Client, s3.Client } fails { aws.Error } {
     match api {
+        "ListCodeSigningConfigs" => {
+            let input = lambda.ListCodeSigningConfigsInput {
+                marker: token.clone(), max_items: .Some(5),
+            }
+            let page = lambda.Client.list_code_signing_configs(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.marker = page.next_marker.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost ListCodeSigningConfigs filters" } }
+            next.marker
+        },
+        "ListFunctionVersionsByCapacityProvider" => {
+            let input = lambda.ListFunctionVersionsByCapacityProviderInput {
+                capacity_provider_name: "arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers", marker: token.clone(), max_items: .Some(5),
+            }
+            let page = lambda.Client.list_function_versions_by_capacity_provider(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.marker = page.next_marker.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost ListFunctionVersionsByCapacityProvider filters" } }
+            next.marker
+        },
+        "ListFunctionsByCodeSigningConfig" => {
+            let input = lambda.ListFunctionsByCodeSigningConfigInput {
+                code_signing_config_arn: "arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0", marker: token.clone(), max_items: .Some(5),
+            }
+            let page = lambda.Client.list_functions_by_code_signing_config(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.marker = page.next_marker.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost ListFunctionsByCodeSigningConfig filters" } }
+            next.marker
+        },
+        "ListProvisionedConcurrencyConfigs" => {
+            let input = lambda.ListProvisionedConcurrencyConfigsInput {
+                function_name: "sample", marker: token.clone(), max_items: .Some(5),
+            }
+            let page = lambda.Client.list_provisioned_concurrency_configs(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.marker = page.next_marker.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost ListProvisionedConcurrencyConfigs filters" } }
+            next.marker
+        },
+        "ListFunctionEventInvokeConfigs" => {
+            let input = lambda.ListFunctionEventInvokeConfigsInput {
+                function_name: "sample", marker: token.clone(), max_items: .Some(5),
+            }
+            let page = lambda.Client.list_function_event_invoke_configs(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.marker = page.next_marker.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost ListFunctionEventInvokeConfigs filters" } }
+            next.marker
+        },
+        "ListAliases" => {
+            let input = lambda.ListAliasesInput {
+                function_name: "sample", function_version: .Some("8"), marker: token.clone(), max_items: .Some(5),
+            }
+            let page = lambda.Client.list_aliases(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.marker = page.next_marker.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost ListAliases filters" } }
+            next.marker
+        },
         "versions" => {
             let input = lambda.ListLayerVersionsInput { layer_name: "tools", marker: token.clone(),
                 max_items: .Some(5), compatible_architecture: .Some(.Arm64), compatible_runtime: .Some(.Python312) }
@@ -168,7 +246,10 @@ test "model: S3, Lambda and EC2 preserve opaque cursors and reject immediate rep
         if s.outcome.is_empty() { continue }
         let n = s.tokens.len()
         if n == 2 { outcomes.push(s.outcome.clone()) }
-        for api in ["s3", "ec2", "lambda", "layers", "versions", "urls"] {
+        for api in ["s3", "ec2", "lambda", "layers", "versions", "urls",
+            "ListCodeSigningConfigs", "ListFunctionVersionsByCapacityProvider",
+            "ListFunctionsByCodeSigningConfig", "ListProvisionedConcurrencyConfigs",
+            "ListFunctionEventInvokeConfigs", "ListAliases"] {
             let replies: Vec<Result<aws.Response, aws.Error>> = []
             for token in s.tokens { replies.push(page_reply(api, token)) }
             match s.outcome {

@@ -17,7 +17,24 @@ priv struct Pin {
 }
 
 @derive(Copy, Eq)
-priv enum Mode { Generate, Check, Inventory }
+priv enum Mode { Generate, Check, Inventory, Coverage }
+
+priv fn Mode.inspect(mode: Mode) -> bool { mode == .Inventory || mode == .Coverage }
+
+priv fn check_service_binding(pin: Pin, traits: std.json.Value) fails { Invalid } {
+    if string_field(field(traits, "aws.auth#sigv4")?, "name")? != pin.service ||
+        string_field(field(traits, "aws.api#service")?, "endpointPrefix")? != pin.service {
+        fail Invalid { detail: "unsupported service, protocol, signing or endpoint change in ${pin.shape}" }
+    }
+}
+
+priv fn lambda_endpoint_sources(defaults: std.json.Value) -> (str, str) fails { Invalid } {
+    for trait_name in ["smithy.api#auth", "smithy.api#optionalAuth", "aws.auth#sigv4a", "smithy.api#endpoint"] {
+        if defaults.get_view(trait_name).is_some() { fail Invalid { detail: "unsupported Lambda service trait $trait_name" } }
+    }
+    let _ = verify_endpoint_rules(defaults)?
+    emit_lambda_endpoints(defaults)?
+}
 
 priv fn validate_model(pin: Pin, source: str, mode: Mode) -> std.json.Value fails { Invalid } {
     if std.enc.hex_32(std.crypto.sha256(source)) != pin.sha256 {
@@ -34,15 +51,16 @@ priv fn validate_model(pin: Pin, source: str, mode: Mode) -> std.json.Value fail
         fail Invalid { detail: "unexpected service version or protocol in ${pin.shape}" }
     }
     // Inspection does not authorize signing or sending to a new endpoint.
-    if mode != .Inventory && (string_field(field(traits, "aws.auth#sigv4")?, "name")? != pin.service ||
-        string_field(field(traits, "aws.api#service")?, "endpointPrefix")? != pin.service) {
-        fail Invalid { detail: "unsupported service, protocol, signing or endpoint change in ${pin.shape}" }
-    }
+    if !mode.inspect() { check_service_binding(pin, traits)? }
     shapes
 }
 
 priv fn generate(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
-    let body = match op.protocol {
+    finish_operation(shapes, op, projection_body(shapes, op)?)?
+}
+
+priv fn projection_body(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
+    match op.protocol {
         "ec2Query" if op.service == "ec2" => emit_ec2(shapes, op)?,
         "restJson1" if op.service == "lambda" => emit_lambda(shapes, op)?,
         "restXml" if op.service == "s3" => match op.name {
@@ -58,7 +76,10 @@ priv fn generate(shapes: std.json.Value, op: Operation) -> str fails { Invalid }
         },
         _ => fail Invalid { detail: "unsupported operation ${op.name} (${op.protocol})" },
     }
-    finish_operation(shapes, op, body)?
+}
+
+priv fn uses_read_emitter(op: Operation) -> bool {
+    op.service == "lambda" && op.protocol == "restJson1" && op.name != "ListFunctions" && op.name != "Invoke"
 }
 
 priv fn finish_operation(shapes: std.json.Value, op: Operation, body: str) -> str fails { Invalid } {
@@ -83,23 +104,25 @@ priv fn run() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Invalid, 
         match arg {
             "--check" if mode == .Generate => mode = .Check,
             "--inventory" if mode == .Generate => mode = .Inventory,
+            "--coverage" if mode == .Generate => mode = .Coverage,
             service if only.is_empty() && valid_service_name(service) => only = arg.clone(),
-            _ => fail Invalid { detail: "usage: codegen [--check|--inventory] [service]" },
+            _ => fail Invalid { detail: "usage: codegen [--check|--inventory|--coverage] [service]" },
         }
     }
     let lock = std.json.decode<Lock>(std.sys.Fs.read_text("models/models.lock")?) ?? fail Invalid { detail: "invalid models.lock" }
     if lock.revision.len() != 40 { fail Invalid { detail: "missing model revision" } }
     let report = Inventory { revision: lock.revision.clone(), services: [] }
+    let coverage = CoverageReport { revision: lock.revision.clone() }
     let output: Map<str, str> = Map.new()
     let cases_dir = "aws/runtime/generated"
     let dirs: Vec<str> = [cases_dir.clone()]
     for pin in lock.models {
         if !only.is_empty() && only != pin.service { continue }
-        if !valid_service_name(pin.service) || (mode != .Inventory && !services.contains(pin.service)) {
+        if !valid_service_name(pin.service) || (!mode.inspect() && !services.contains(pin.service)) {
             fail Invalid { detail: "unsupported service ${pin.service}" }
         }
         let dir = "aws/${pin.service}/generated"
-        if dirs.contains(dir) || (mode != .Inventory && pin.operations.is_empty()) { fail Invalid { detail: "duplicate or empty $dir" } }
+        if dirs.contains(dir) || (!mode.inspect() && pin.operations.is_empty()) { fail Invalid { detail: "duplicate or empty $dir" } }
         dirs.push(dir.clone())
         let shapes = validate_model(pin, std.sys.Fs.read_text("models/${pin.service}.json")?, mode)?
         let model = service_model(shapes, pin)?
@@ -108,12 +131,14 @@ priv fn run() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Invalid, 
             continue
         }
         let defaults = field(field(shapes, pin.shape)?, "traits")?
+        if mode == .Coverage {
+            let result = coverage_service(pin, model, shapes, defaults, services.contains(pin.service))?
+            for row in result.operations { coverage_record(mut coverage.summary, row) }
+            coverage.services.push(move result)
+            continue
+        }
         if pin.service == "lambda" {
-            for trait_name in ["smithy.api#auth", "smithy.api#optionalAuth", "aws.auth#sigv4a", "smithy.api#endpoint"] {
-                if defaults.get_view(trait_name).is_some() { fail Invalid { detail: "unsupported Lambda service trait $trait_name" } }
-            }
-            let _ = verify_endpoint_rules(defaults)?
-            let (routes, tests) = emit_lambda_endpoints(defaults)?
+            let (routes, tests) = lambda_endpoint_sources(defaults)?
             let core = "aws/core/generated"
             dirs.push(core.clone())
             output.insert("$core/lambda_endpoints.blood", routes)
@@ -135,7 +160,7 @@ priv fn run() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Invalid, 
             if output.contains(path) { fail Invalid { detail: "duplicate output $path" } }
             let op = selected_operation(model, pin, name, defaults)?
             // Keep the reviewed Invoke and ListFunctions projections during migration.
-            if op.service == "lambda" && op.protocol == "restJson1" && op.name != "ListFunctions" && op.name != "Invoke" {
+            if uses_read_emitter(op) {
                 validate_read(model.graph, op, field(shapes, op.id)?)?
                 let body = emit_rest_json_get(model.graph, op)?
                 output.insert(path, finish_operation(shapes, op, body)?)
@@ -154,8 +179,9 @@ priv fn run() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Invalid, 
         output.insert("$cases_dir/${pin.service}_replay_tests.blood", move cases)
     }
     if dirs.len() == 1 { fail Invalid { detail: "missing models" } }
-    if mode == .Inventory {
-        std.sys.Stdio.write_out(std.json.encode(report))?
+    if mode.inspect() {
+        let json = if mode == .Coverage { std.json.encode(coverage) } else { std.json.encode(report) }
+        std.sys.Stdio.write_out(json)?
         std.sys.Stdio.write_out("\n")?
         return
     }

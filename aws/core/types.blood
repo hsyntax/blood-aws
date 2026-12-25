@@ -24,6 +24,9 @@ pub struct Request {
     pub service_name: str
     pub method: str
     pub path: str = "/"
+    /// Raw non-greedy Lambda path segments. When supplied, leave path at "/".
+    /// A slash inside one segment is encoded as data.
+    pub path_segments: Vec<str> = []
     pub query: Vec<Header> = []
     pub headers: Vec<Header> = []
     pub body: Vec<u8> = []

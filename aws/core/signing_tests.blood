@@ -364,3 +364,24 @@ test "property: sign is query-order invariant, deterministic, origin-form, and n
         }
     }
 }
+
+test "segmented Lambda targets escape label data once and reject ambiguous paths before signing" {
+    let req = Request { service_name: "lambda", method: "GET", path_segments: ["resource-policy", "runtime/a%2Fb"] }
+    assert request_target(req) == "/resource-policy/runtime%2Fa%252Fb"
+    validate_request(req)?
+    let creds = Credentials { access_key: "test", secret_key: "test" }
+    for bad in ["", ".", ".."] {
+        req.path_segments = ["resource-policy", bad.clone()]
+        assert (try validate_request(req)) is .Err(Error.Config { .. })
+        assert (try sign(req, "lambda.us-east-1.amazonaws.com", "us-east-1", creds, 1700000000)) is .Err(Error.Config { .. })
+    }
+    req.path_segments = ["resource-policy", "runtime/a"]
+    req.path = "/different"
+    assert (try validate_request(req)) is .Err(Error.Config { .. })
+    req.path = "/"
+    req.method = "POST"
+    assert (try validate_request(req)) is .Err(Error.Config { .. })
+    req.method = "GET"
+    req.service_name = "s3"
+    assert (try validate_request(req)) is .Err(Error.Config { .. })
+}

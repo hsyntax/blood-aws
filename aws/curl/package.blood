@@ -7,7 +7,7 @@ Package {
         Dep { name: "aws.runtime", caps: [.Env, .Clock, .Random, .Scheduler] }
     ]
     ffi: Ffi {
-        symbols: ["blood_aws_open", "blood_aws_close", "blood_aws_perform", "blood_aws_body"]
+        symbols: ["blood_aws_curl_version", "blood_aws_open", "blood_aws_close", "blood_aws_perform", "blood_aws_body"]
         common: Link {
             c_sources: ["transport.c"]
             c_flags: ["-std=c11", "-Wall", "-Wextra"]

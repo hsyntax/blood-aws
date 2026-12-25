@@ -1,0 +1,54 @@
+namespace codegen
+
+test "technical GET probes neither select operations nor authorize replay" {
+    let doc = r##"{
+        "demo#Service":{"type":"service","operations":[{"target":"demo#Read"}]},
+        "demo#Read":{"type":"operation","input":{"target":"demo#In"},"output":{"target":"demo#Out"},
+            "traits":{"smithy.api#http":{"method":"GET","uri":"/items","code":200},"smithy.api#readonly":{}}},
+        "demo#In":{"type":"structure"},
+        "demo#Out":{"type":"structure","members":{"Name":{"target":"smithy.api#String"}}}
+    }"##
+    let pin = sample_pin()
+    pin.service = "lambda"
+    pin.operations = []
+    for (source, expected) in [
+        (doc.clone(), ""),
+        (doc.replace("readonly", "optionalAuth"), "read_traits"),
+        (doc.replace("/items", "/items/{Id}"), "get_bindings"),
+        (doc.replace("smithy.api#String", "smithy.api#Blob"), "public_types"),
+    ] {
+        let shapes = std.json.Value.parse(source)?
+        let model = service_model(shapes, pin)?
+        let shape = model.operations[0]
+        let op = bind_operation(shape, model.streams, pin, "Read", .Null)?
+        let issues: Vec<Blocker> = []
+        probe_operation(shapes, model.graph, shape, op, mut issues)?
+        if expected.is_empty() { assert issues.is_empty() }
+        else { assert issues.len() == 1 && issues[0].code == expected }
+        assert (try selected_operation(model, pin, "Read", .Null)) is .Err(Invalid { .. })
+        assert (try validate_read(model.graph, op, field(shapes, op.id)?)) is .Err(Invalid { .. })
+        assert (try emit_replay_policy(op)) is .Err(Invalid { .. })
+    }
+}
+
+test "coverage counts an operation once per blocker and keeps independent reasons" {
+    let shapes = std.json.Value.parse(r##"{
+        "demo#Service":{"type":"service","operations":[{"target":"demo#Read"}]},
+        "demo#Read":{"type":"operation","traits":{
+            "smithy.api#http":{"method":"GET","uri":"/items","code":200},
+            "smithy.api#auth":[],"smithy.api#optionalAuth":{}
+        }}
+    }"##)?
+    let pin = sample_pin()
+    let model = service_model(shapes, pin)?
+    let report = coverage_service(pin, model, shapes, .Null, false)?
+    assert report.summary.total == 1 && report.summary.blocked == 1
+    assert report.summary.selected == 1 && report.summary.unreviewed == 1 && report.summary.candidates == 0
+    assert report.operations[0].status == "blocked" && report.operations[0].id == "demo#Read"
+    assert report.operations[0].blockers.len() == 5
+    assert report.summary.blockers.len() == 4
+    assert report.summary.blockers[0].code == "service"
+    assert report.summary.blockers[1].code == "signing"
+    assert report.summary.blockers[2].code == "projection"
+    assert report.summary.blockers[3].code == "authentication" && report.summary.blockers[3].count == 1
+}

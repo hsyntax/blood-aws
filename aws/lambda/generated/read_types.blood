@@ -71,6 +71,196 @@ priv fn decode_get_account_settings_output(doc: std.json.Value) -> GetAccountSet
 }
 
 @derive(Eq)
+pub struct GetAliasInput {
+    pub function_name: str
+    pub name: str
+}
+
+priv fn decode_additional_version_weights(doc: std.json.Value) -> Map<str, f64> fails { aws.Error } {
+    let .Object { keys, values } = doc else { fail aws.Error.InvalidResponse { detail: "expected AdditionalVersionWeights map" } }
+    json_length(keys.len(), 0, std.u64.MAX)?
+    let out: Map<str, f64> = Map.new()
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        json_text_length(key, 1, 1024)?
+        if out.contains(key) { fail aws.Error.InvalidResponse { detail: "duplicate AdditionalVersionWeights key" } }
+        out.insert(key.clone(), json_double(values.get(i), 0.0, 1.0)?)
+    }
+    out
+}
+
+@derive(Eq)
+pub struct AliasRoutingConfiguration {
+    pub additional_version_weights: Option<Map<str, f64>> = .None
+}
+
+priv fn decode_alias_routing_configuration(doc: std.json.Value) -> AliasRoutingConfiguration fails { aws.Error } {
+    json_record(doc)?
+    let result = AliasRoutingConfiguration {}
+    if doc.get_view("AdditionalVersionWeights") is .Some(v) && !v.is_null() {
+        result.additional_version_weights = .Some(decode_additional_version_weights(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetAliasOutput {
+    pub alias_arn: Option<str> = .None
+    pub description: Option<str> = .None
+    pub function_version: Option<str> = .None
+    pub name: Option<str> = .None
+    pub revision_id: Option<str> = .None
+    pub routing_config: Option<AliasRoutingConfiguration> = .None
+}
+
+priv fn decode_get_alias_output(doc: std.json.Value) -> GetAliasOutput fails { aws.Error } {
+    json_record(doc)?
+    let result = GetAliasOutput {}
+    if doc.get_view("AliasArn") is .Some(v) && !v.is_null() {
+        result.alias_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("Description") is .Some(v) && !v.is_null() {
+        result.description = .Some(json_text(v, 0, 256)?)
+    }
+    if doc.get_view("FunctionVersion") is .Some(v) && !v.is_null() {
+        result.function_version = .Some(json_text(v, 1, 1024)?)
+    }
+    if doc.get_view("Name") is .Some(v) && !v.is_null() {
+        result.name = .Some(json_text(v, 1, 128)?)
+    }
+    if doc.get_view("RevisionId") is .Some(v) && !v.is_null() {
+        result.revision_id = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("RoutingConfig") is .Some(v) && !v.is_null() {
+        result.routing_config = .Some(decode_alias_routing_configuration(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetCodeSigningConfigInput {
+    pub code_signing_config_arn: str
+}
+
+priv fn decode_signing_profile_version_arns(doc: std.json.Value) -> Vec<str> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected SigningProfileVersionArns list" } }
+    json_length(items.len(), 1, 20)?
+    let out: Vec<str> = []
+    for i in 0..items.len() { out.push(json_text(items.get(i), 0, 10000)?) }
+    out
+}
+
+@derive(Eq)
+pub struct AllowedPublishers {
+    pub signing_profile_version_arns: Vec<str>
+}
+
+priv fn decode_allowed_publishers(doc: std.json.Value) -> AllowedPublishers fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_signing_profile_version_arns) = doc.get_view("SigningProfileVersionArns") else { fail aws.Error.InvalidResponse { detail: "missing SigningProfileVersionArns" } }
+    let result = AllowedPublishers {
+        signing_profile_version_arns: decode_signing_profile_version_arns(value_signing_profile_version_arns)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub enum CodeSigningPolicyOutput {
+    Enforce
+    Warn
+    Unknown(str)
+}
+
+priv fn decode_code_signing_policy_output(doc: std.json.Value) -> CodeSigningPolicyOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected CodeSigningPolicyOutput string" }
+    match text {
+        "Enforce" => .Enforce,
+        "Warn" => .Warn,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct CodeSigningPolicies {
+    pub untrusted_artifact_on_deployment: Option<CodeSigningPolicyOutput> = .None
+}
+
+priv fn decode_code_signing_policies(doc: std.json.Value) -> CodeSigningPolicies fails { aws.Error } {
+    json_record(doc)?
+    let result = CodeSigningPolicies {}
+    if doc.get_view("UntrustedArtifactOnDeployment") is .Some(v) && !v.is_null() {
+        result.untrusted_artifact_on_deployment = .Some(decode_code_signing_policy_output(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct CodeSigningConfig {
+    pub allowed_publishers: AllowedPublishers
+    pub code_signing_config_arn: str
+    pub code_signing_config_id: str
+    pub code_signing_policies: CodeSigningPolicies
+    pub description: Option<str> = .None
+    pub last_modified: str
+}
+
+priv fn decode_code_signing_config(doc: std.json.Value) -> CodeSigningConfig fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_allowed_publishers) = doc.get_view("AllowedPublishers") else { fail aws.Error.InvalidResponse { detail: "missing AllowedPublishers" } }
+    let .Some(value_code_signing_config_arn) = doc.get_view("CodeSigningConfigArn") else { fail aws.Error.InvalidResponse { detail: "missing CodeSigningConfigArn" } }
+    let .Some(value_code_signing_config_id) = doc.get_view("CodeSigningConfigId") else { fail aws.Error.InvalidResponse { detail: "missing CodeSigningConfigId" } }
+    let .Some(value_code_signing_policies) = doc.get_view("CodeSigningPolicies") else { fail aws.Error.InvalidResponse { detail: "missing CodeSigningPolicies" } }
+    let .Some(value_last_modified) = doc.get_view("LastModified") else { fail aws.Error.InvalidResponse { detail: "missing LastModified" } }
+    let result = CodeSigningConfig {
+        allowed_publishers: decode_allowed_publishers(value_allowed_publishers)?,
+        code_signing_config_arn: json_text(value_code_signing_config_arn, 0, 200)?,
+        code_signing_config_id: json_text(value_code_signing_config_id, 0, std.u64.MAX)?,
+        code_signing_policies: decode_code_signing_policies(value_code_signing_policies)?,
+        last_modified: json_text(value_last_modified, 0, 100)?,
+    }
+    if doc.get_view("Description") is .Some(v) && !v.is_null() {
+        result.description = .Some(json_text(v, 0, 256)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetCodeSigningConfigOutput {
+    pub code_signing_config: CodeSigningConfig
+}
+
+priv fn decode_get_code_signing_config_output(doc: std.json.Value) -> GetCodeSigningConfigOutput fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_code_signing_config) = doc.get_view("CodeSigningConfig") else { fail aws.Error.InvalidResponse { detail: "missing CodeSigningConfig" } }
+    let result = GetCodeSigningConfigOutput {
+        code_signing_config: decode_code_signing_config(value_code_signing_config)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetFunctionCodeSigningConfigInput {
+    pub function_name: str
+}
+
+@derive(Eq)
+pub struct GetFunctionCodeSigningConfigOutput {
+    pub code_signing_config_arn: str
+    pub function_name: str
+}
+
+priv fn decode_get_function_code_signing_config_output(doc: std.json.Value) -> GetFunctionCodeSigningConfigOutput fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_code_signing_config_arn) = doc.get_view("CodeSigningConfigArn") else { fail aws.Error.InvalidResponse { detail: "missing CodeSigningConfigArn" } }
+    let .Some(value_function_name) = doc.get_view("FunctionName") else { fail aws.Error.InvalidResponse { detail: "missing FunctionName" } }
+    let result = GetFunctionCodeSigningConfigOutput {
+        code_signing_config_arn: json_text(value_code_signing_config_arn, 0, 200)?,
+        function_name: json_text(value_function_name, 1, 140)?,
+    }
+    result
+}
+
+@derive(Eq)
 pub struct GetFunctionConcurrencyInput {
     pub function_name: str
 }
@@ -85,6 +275,169 @@ priv fn decode_get_function_concurrency_output(doc: std.json.Value) -> GetFuncti
     let result = GetFunctionConcurrencyOutput {}
     if doc.get_view("ReservedConcurrentExecutions") is .Some(v) && !v.is_null() {
         result.reserved_concurrent_executions = .Some(json_uint(v, 0, 2147483647)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetFunctionEventInvokeConfigInput {
+    pub function_name: str
+    pub qualifier: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct OnFailure {
+    pub destination: Option<str> = .None
+}
+
+priv fn decode_on_failure(doc: std.json.Value) -> OnFailure fails { aws.Error } {
+    json_record(doc)?
+    let result = OnFailure {}
+    if doc.get_view("Destination") is .Some(v) && !v.is_null() {
+        result.destination = .Some(json_text(v, 0, 350)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct OnSuccess {
+    pub destination: Option<str> = .None
+}
+
+priv fn decode_on_success(doc: std.json.Value) -> OnSuccess fails { aws.Error } {
+    json_record(doc)?
+    let result = OnSuccess {}
+    if doc.get_view("Destination") is .Some(v) && !v.is_null() {
+        result.destination = .Some(json_text(v, 0, 350)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct DestinationConfig {
+    pub on_failure: Option<OnFailure> = .None
+    pub on_success: Option<OnSuccess> = .None
+}
+
+priv fn decode_destination_config(doc: std.json.Value) -> DestinationConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = DestinationConfig {}
+    if doc.get_view("OnFailure") is .Some(v) && !v.is_null() {
+        result.on_failure = .Some(decode_on_failure(v)?)
+    }
+    if doc.get_view("OnSuccess") is .Some(v) && !v.is_null() {
+        result.on_success = .Some(decode_on_success(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetFunctionEventInvokeConfigOutput {
+    pub destination_config: Option<DestinationConfig> = .None
+    pub function_arn: Option<str> = .None
+    pub last_modified: Option<std.time.Timestamp> = .None
+    pub maximum_event_age_in_seconds: Option<u64> = .None
+    pub maximum_retry_attempts: Option<u64> = .None
+}
+
+priv fn decode_get_function_event_invoke_config_output(doc: std.json.Value) -> GetFunctionEventInvokeConfigOutput fails { aws.Error } {
+    json_record(doc)?
+    let result = GetFunctionEventInvokeConfigOutput {}
+    if doc.get_view("DestinationConfig") is .Some(v) && !v.is_null() {
+        result.destination_config = .Some(decode_destination_config(v)?)
+    }
+    if doc.get_view("FunctionArn") is .Some(v) && !v.is_null() {
+        result.function_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("LastModified") is .Some(v) && !v.is_null() {
+        result.last_modified = .Some(json_epoch(v)?)
+    }
+    if doc.get_view("MaximumEventAgeInSeconds") is .Some(v) && !v.is_null() {
+        result.maximum_event_age_in_seconds = .Some(json_uint(v, 60, 21600)?)
+    }
+    if doc.get_view("MaximumRetryAttempts") is .Some(v) && !v.is_null() {
+        result.maximum_retry_attempts = .Some(json_uint(v, 0, 2)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetFunctionRecursionConfigInput {
+    pub function_name: str
+}
+
+@derive(Eq)
+pub enum RecursiveLoopOutput {
+    Allow
+    Terminate
+    Unknown(str)
+}
+
+priv fn decode_recursive_loop_output(doc: std.json.Value) -> RecursiveLoopOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected RecursiveLoopOutput string" }
+    match text {
+        "Allow" => .Allow,
+        "Terminate" => .Terminate,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct GetFunctionRecursionConfigOutput {
+    pub recursive_loop: Option<RecursiveLoopOutput> = .None
+}
+
+priv fn decode_get_function_recursion_config_output(doc: std.json.Value) -> GetFunctionRecursionConfigOutput fails { aws.Error } {
+    json_record(doc)?
+    let result = GetFunctionRecursionConfigOutput {}
+    if doc.get_view("RecursiveLoop") is .Some(v) && !v.is_null() {
+        result.recursive_loop = .Some(decode_recursive_loop_output(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetFunctionScalingConfigInput {
+    pub function_name: str
+    pub qualifier: str
+}
+
+@derive(Copy, Eq)
+pub struct FunctionScalingConfig {
+    pub max_execution_environments: Option<u64> = .None
+    pub min_execution_environments: Option<u64> = .None
+}
+
+priv fn decode_function_scaling_config(doc: std.json.Value) -> FunctionScalingConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = FunctionScalingConfig {}
+    if doc.get_view("MaxExecutionEnvironments") is .Some(v) && !v.is_null() {
+        result.max_execution_environments = .Some(json_uint(v, 0, 15000)?)
+    }
+    if doc.get_view("MinExecutionEnvironments") is .Some(v) && !v.is_null() {
+        result.min_execution_environments = .Some(json_uint(v, 0, 15000)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetFunctionScalingConfigOutput {
+    pub applied_function_scaling_config: Option<FunctionScalingConfig> = .None
+    pub function_arn: Option<str> = .None
+    pub requested_function_scaling_config: Option<FunctionScalingConfig> = .None
+}
+
+priv fn decode_get_function_scaling_config_output(doc: std.json.Value) -> GetFunctionScalingConfigOutput fails { aws.Error } {
+    json_record(doc)?
+    let result = GetFunctionScalingConfigOutput {}
+    if doc.get_view("AppliedFunctionScalingConfig") is .Some(v) && !v.is_null() {
+        result.applied_function_scaling_config = .Some(decode_function_scaling_config(v)?)
+    }
+    if doc.get_view("FunctionArn") is .Some(v) && !v.is_null() {
+        result.function_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("RequestedFunctionScalingConfig") is .Some(v) && !v.is_null() {
+        result.requested_function_scaling_config = .Some(decode_function_scaling_config(v)?)
     }
     result
 }
@@ -551,6 +904,320 @@ priv fn decode_get_layer_version_policy_output(doc: std.json.Value) -> GetLayerV
 }
 
 @derive(Eq)
+pub struct GetPolicyInput {
+    pub function_name: str
+    pub qualifier: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct GetPolicyOutput {
+    pub policy: Option<str> = .None
+    pub revision_id: Option<str> = .None
+}
+
+priv fn decode_get_policy_output(doc: std.json.Value) -> GetPolicyOutput fails { aws.Error } {
+    json_record(doc)?
+    let result = GetPolicyOutput {}
+    if doc.get_view("Policy") is .Some(v) && !v.is_null() {
+        result.policy = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("RevisionId") is .Some(v) && !v.is_null() {
+        result.revision_id = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetProvisionedConcurrencyConfigInput {
+    pub function_name: str
+    pub qualifier: str
+}
+
+@derive(Eq)
+pub enum ProvisionedConcurrencyStatusEnumOutput {
+    FAILED
+    IN_PROGRESS
+    READY
+    Unknown(str)
+}
+
+priv fn decode_provisioned_concurrency_status_enum_output(doc: std.json.Value) -> ProvisionedConcurrencyStatusEnumOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected ProvisionedConcurrencyStatusEnumOutput string" }
+    match text {
+        "FAILED" => .FAILED,
+        "IN_PROGRESS" => .IN_PROGRESS,
+        "READY" => .READY,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct GetProvisionedConcurrencyConfigOutput {
+    pub allocated_provisioned_concurrent_executions: Option<u64> = .None
+    pub available_provisioned_concurrent_executions: Option<u64> = .None
+    pub last_modified: Option<str> = .None
+    pub requested_provisioned_concurrent_executions: Option<u64> = .None
+    pub status: Option<ProvisionedConcurrencyStatusEnumOutput> = .None
+    pub status_reason: Option<str> = .None
+}
+
+priv fn decode_get_provisioned_concurrency_config_output(doc: std.json.Value) -> GetProvisionedConcurrencyConfigOutput fails { aws.Error } {
+    json_record(doc)?
+    let result = GetProvisionedConcurrencyConfigOutput {}
+    if doc.get_view("AllocatedProvisionedConcurrentExecutions") is .Some(v) && !v.is_null() {
+        result.allocated_provisioned_concurrent_executions = .Some(json_uint(v, 0, 2147483647)?)
+    }
+    if doc.get_view("AvailableProvisionedConcurrentExecutions") is .Some(v) && !v.is_null() {
+        result.available_provisioned_concurrent_executions = .Some(json_uint(v, 0, 2147483647)?)
+    }
+    if doc.get_view("LastModified") is .Some(v) && !v.is_null() {
+        result.last_modified = .Some(json_text(v, 0, 100)?)
+    }
+    if doc.get_view("RequestedProvisionedConcurrentExecutions") is .Some(v) && !v.is_null() {
+        result.requested_provisioned_concurrent_executions = .Some(json_uint(v, 1, 2147483647)?)
+    }
+    if doc.get_view("Status") is .Some(v) && !v.is_null() {
+        result.status = .Some(decode_provisioned_concurrency_status_enum_output(v)?)
+    }
+    if doc.get_view("StatusReason") is .Some(v) && !v.is_null() {
+        result.status_reason = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetResourcePolicyInput {
+    pub resource_arn: str
+}
+
+@derive(Eq)
+pub struct GetResourcePolicyOutput {
+    pub policy: Option<str> = .None
+    pub revision_id: Option<str> = .None
+}
+
+priv fn decode_get_resource_policy_output(doc: std.json.Value) -> GetResourcePolicyOutput fails { aws.Error } {
+    json_record(doc)?
+    let result = GetResourcePolicyOutput {}
+    if doc.get_view("Policy") is .Some(v) && !v.is_null() {
+        result.policy = .Some(json_text(v, 1, 20480)?)
+    }
+    if doc.get_view("RevisionId") is .Some(v) && !v.is_null() {
+        result.revision_id = .Some(json_text(v, 36, 36)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetRuntimeManagementConfigInput {
+    pub function_name: str
+    pub qualifier: Option<str> = .None
+}
+
+@derive(Eq)
+pub enum UpdateRuntimeOnOutput {
+    Auto
+    FunctionUpdate
+    Manual
+    Unknown(str)
+}
+
+priv fn decode_update_runtime_on_output(doc: std.json.Value) -> UpdateRuntimeOnOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected UpdateRuntimeOnOutput string" }
+    match text {
+        "Auto" => .Auto,
+        "FunctionUpdate" => .FunctionUpdate,
+        "Manual" => .Manual,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct GetRuntimeManagementConfigOutput {
+    pub function_arn: Option<str> = .None
+    pub runtime_version_arn: Option<str> = .None
+    pub update_runtime_on: Option<UpdateRuntimeOnOutput> = .None
+}
+
+priv fn decode_get_runtime_management_config_output(doc: std.json.Value) -> GetRuntimeManagementConfigOutput fails { aws.Error } {
+    json_record(doc)?
+    let result = GetRuntimeManagementConfigOutput {}
+    if doc.get_view("FunctionArn") is .Some(v) && !v.is_null() {
+        result.function_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("RuntimeVersionArn") is .Some(v) && !v.is_null() {
+        result.runtime_version_arn = .Some(json_text(v, 26, 2048)?)
+    }
+    if doc.get_view("UpdateRuntimeOn") is .Some(v) && !v.is_null() {
+        result.update_runtime_on = .Some(decode_update_runtime_on_output(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ListAliasesInput {
+    pub function_name: str
+    pub function_version: Option<str> = .None
+    pub marker: Option<str> = .None
+    pub max_items: Option<u64> = .None
+}
+
+@derive(Eq)
+pub struct AliasConfiguration {
+    pub alias_arn: Option<str> = .None
+    pub description: Option<str> = .None
+    pub function_version: Option<str> = .None
+    pub name: Option<str> = .None
+    pub revision_id: Option<str> = .None
+    pub routing_config: Option<AliasRoutingConfiguration> = .None
+}
+
+priv fn decode_alias_configuration(doc: std.json.Value) -> AliasConfiguration fails { aws.Error } {
+    json_record(doc)?
+    let result = AliasConfiguration {}
+    if doc.get_view("AliasArn") is .Some(v) && !v.is_null() {
+        result.alias_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("Description") is .Some(v) && !v.is_null() {
+        result.description = .Some(json_text(v, 0, 256)?)
+    }
+    if doc.get_view("FunctionVersion") is .Some(v) && !v.is_null() {
+        result.function_version = .Some(json_text(v, 1, 1024)?)
+    }
+    if doc.get_view("Name") is .Some(v) && !v.is_null() {
+        result.name = .Some(json_text(v, 1, 128)?)
+    }
+    if doc.get_view("RevisionId") is .Some(v) && !v.is_null() {
+        result.revision_id = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("RoutingConfig") is .Some(v) && !v.is_null() {
+        result.routing_config = .Some(decode_alias_routing_configuration(v)?)
+    }
+    result
+}
+
+priv fn decode_alias_list(doc: std.json.Value) -> Vec<AliasConfiguration> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected AliasList list" } }
+    json_length(items.len(), 0, std.u64.MAX)?
+    let out: Vec<AliasConfiguration> = []
+    for i in 0..items.len() { out.push(decode_alias_configuration(items.get(i))?) }
+    out
+}
+
+@derive(Eq)
+pub struct ListAliasesOutput {
+    pub aliases: Option<Vec<AliasConfiguration>> = .None
+    pub next_marker: Option<str> = .None
+}
+
+priv fn decode_list_aliases_output(doc: std.json.Value) -> ListAliasesOutput fails { aws.Error } {
+    json_record(doc)?
+    let result = ListAliasesOutput {}
+    if doc.get_view("Aliases") is .Some(v) && !v.is_null() {
+        result.aliases = .Some(decode_alias_list(v)?)
+    }
+    if doc.get_view("NextMarker") is .Some(v) && !v.is_null() {
+        result.next_marker = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ListCodeSigningConfigsInput {
+    pub marker: Option<str> = .None
+    pub max_items: Option<u64> = .None
+}
+
+priv fn decode_code_signing_config_list(doc: std.json.Value) -> Vec<CodeSigningConfig> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected CodeSigningConfigList list" } }
+    json_length(items.len(), 0, std.u64.MAX)?
+    let out: Vec<CodeSigningConfig> = []
+    for i in 0..items.len() { out.push(decode_code_signing_config(items.get(i))?) }
+    out
+}
+
+@derive(Eq)
+pub struct ListCodeSigningConfigsOutput {
+    pub code_signing_configs: Option<Vec<CodeSigningConfig>> = .None
+    pub next_marker: Option<str> = .None
+}
+
+priv fn decode_list_code_signing_configs_output(doc: std.json.Value) -> ListCodeSigningConfigsOutput fails { aws.Error } {
+    json_record(doc)?
+    let result = ListCodeSigningConfigsOutput {}
+    if doc.get_view("CodeSigningConfigs") is .Some(v) && !v.is_null() {
+        result.code_signing_configs = .Some(decode_code_signing_config_list(v)?)
+    }
+    if doc.get_view("NextMarker") is .Some(v) && !v.is_null() {
+        result.next_marker = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ListFunctionEventInvokeConfigsInput {
+    pub function_name: str
+    pub marker: Option<str> = .None
+    pub max_items: Option<u64> = .None
+}
+
+@derive(Eq)
+pub struct FunctionEventInvokeConfig {
+    pub destination_config: Option<DestinationConfig> = .None
+    pub function_arn: Option<str> = .None
+    pub last_modified: Option<std.time.Timestamp> = .None
+    pub maximum_event_age_in_seconds: Option<u64> = .None
+    pub maximum_retry_attempts: Option<u64> = .None
+}
+
+priv fn decode_function_event_invoke_config(doc: std.json.Value) -> FunctionEventInvokeConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = FunctionEventInvokeConfig {}
+    if doc.get_view("DestinationConfig") is .Some(v) && !v.is_null() {
+        result.destination_config = .Some(decode_destination_config(v)?)
+    }
+    if doc.get_view("FunctionArn") is .Some(v) && !v.is_null() {
+        result.function_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("LastModified") is .Some(v) && !v.is_null() {
+        result.last_modified = .Some(json_epoch(v)?)
+    }
+    if doc.get_view("MaximumEventAgeInSeconds") is .Some(v) && !v.is_null() {
+        result.maximum_event_age_in_seconds = .Some(json_uint(v, 60, 21600)?)
+    }
+    if doc.get_view("MaximumRetryAttempts") is .Some(v) && !v.is_null() {
+        result.maximum_retry_attempts = .Some(json_uint(v, 0, 2)?)
+    }
+    result
+}
+
+priv fn decode_function_event_invoke_config_list(doc: std.json.Value) -> Vec<FunctionEventInvokeConfig> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected FunctionEventInvokeConfigList list" } }
+    json_length(items.len(), 0, std.u64.MAX)?
+    let out: Vec<FunctionEventInvokeConfig> = []
+    for i in 0..items.len() { out.push(decode_function_event_invoke_config(items.get(i))?) }
+    out
+}
+
+@derive(Eq)
+pub struct ListFunctionEventInvokeConfigsOutput {
+    pub function_event_invoke_configs: Option<Vec<FunctionEventInvokeConfig>> = .None
+    pub next_marker: Option<str> = .None
+}
+
+priv fn decode_list_function_event_invoke_configs_output(doc: std.json.Value) -> ListFunctionEventInvokeConfigsOutput fails { aws.Error } {
+    json_record(doc)?
+    let result = ListFunctionEventInvokeConfigsOutput {}
+    if doc.get_view("FunctionEventInvokeConfigs") is .Some(v) && !v.is_null() {
+        result.function_event_invoke_configs = .Some(decode_function_event_invoke_config_list(v)?)
+    }
+    if doc.get_view("NextMarker") is .Some(v) && !v.is_null() {
+        result.next_marker = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+@derive(Eq)
 pub struct ListFunctionUrlConfigsInput {
     pub function_name: str
     pub marker: Option<str> = .None
@@ -610,6 +1277,120 @@ priv fn decode_list_function_url_configs_output(doc: std.json.Value) -> ListFunc
     let .Some(value_function_url_configs) = doc.get_view("FunctionUrlConfigs") else { fail aws.Error.InvalidResponse { detail: "missing FunctionUrlConfigs" } }
     let result = ListFunctionUrlConfigsOutput {
         function_url_configs: decode_function_url_config_list(value_function_url_configs)?,
+    }
+    if doc.get_view("NextMarker") is .Some(v) && !v.is_null() {
+        result.next_marker = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ListFunctionVersionsByCapacityProviderInput {
+    pub capacity_provider_name: str
+    pub marker: Option<str> = .None
+    pub max_items: Option<u64> = .None
+}
+
+@derive(Eq)
+pub enum StateOutput {
+    Active
+    ActiveNonInvocable
+    Deactivated
+    Deactivating
+    Deleting
+    Failed
+    Inactive
+    Pending
+    Unknown(str)
+}
+
+priv fn decode_state_output(doc: std.json.Value) -> StateOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected StateOutput string" }
+    match text {
+        "Active" => .Active,
+        "ActiveNonInvocable" => .ActiveNonInvocable,
+        "Deactivated" => .Deactivated,
+        "Deactivating" => .Deactivating,
+        "Deleting" => .Deleting,
+        "Failed" => .Failed,
+        "Inactive" => .Inactive,
+        "Pending" => .Pending,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct FunctionVersionsByCapacityProviderListItem {
+    pub function_arn: str
+    pub state: StateOutput
+}
+
+priv fn decode_function_versions_by_capacity_provider_list_item(doc: std.json.Value) -> FunctionVersionsByCapacityProviderListItem fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_function_arn) = doc.get_view("FunctionArn") else { fail aws.Error.InvalidResponse { detail: "missing FunctionArn" } }
+    let .Some(value_state) = doc.get_view("State") else { fail aws.Error.InvalidResponse { detail: "missing State" } }
+    let result = FunctionVersionsByCapacityProviderListItem {
+        function_arn: json_text(value_function_arn, 0, 10000)?,
+        state: decode_state_output(value_state)?,
+    }
+    result
+}
+
+priv fn decode_function_versions_by_capacity_provider_list(doc: std.json.Value) -> Vec<FunctionVersionsByCapacityProviderListItem> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected FunctionVersionsByCapacityProviderList list" } }
+    json_length(items.len(), 0, 50)?
+    let out: Vec<FunctionVersionsByCapacityProviderListItem> = []
+    for i in 0..items.len() { out.push(decode_function_versions_by_capacity_provider_list_item(items.get(i))?) }
+    out
+}
+
+@derive(Eq)
+pub struct ListFunctionVersionsByCapacityProviderOutput {
+    pub capacity_provider_arn: str
+    pub function_versions: Vec<FunctionVersionsByCapacityProviderListItem>
+    pub next_marker: Option<str> = .None
+}
+
+priv fn decode_list_function_versions_by_capacity_provider_output(doc: std.json.Value) -> ListFunctionVersionsByCapacityProviderOutput fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_capacity_provider_arn) = doc.get_view("CapacityProviderArn") else { fail aws.Error.InvalidResponse { detail: "missing CapacityProviderArn" } }
+    let .Some(value_function_versions) = doc.get_view("FunctionVersions") else { fail aws.Error.InvalidResponse { detail: "missing FunctionVersions" } }
+    let result = ListFunctionVersionsByCapacityProviderOutput {
+        capacity_provider_arn: json_text(value_capacity_provider_arn, 1, 140)?,
+        function_versions: decode_function_versions_by_capacity_provider_list(value_function_versions)?,
+    }
+    if doc.get_view("NextMarker") is .Some(v) && !v.is_null() {
+        result.next_marker = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ListFunctionsByCodeSigningConfigInput {
+    pub code_signing_config_arn: str
+    pub marker: Option<str> = .None
+    pub max_items: Option<u64> = .None
+}
+
+priv fn decode_function_arn_list(doc: std.json.Value) -> Vec<str> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected FunctionArnList list" } }
+    json_length(items.len(), 0, std.u64.MAX)?
+    let out: Vec<str> = []
+    for i in 0..items.len() { out.push(json_text(items.get(i), 0, 10000)?) }
+    out
+}
+
+@derive(Eq)
+pub struct ListFunctionsByCodeSigningConfigOutput {
+    pub function_arns: Option<Vec<str>> = .None
+    pub next_marker: Option<str> = .None
+}
+
+priv fn decode_list_functions_by_code_signing_config_output(doc: std.json.Value) -> ListFunctionsByCodeSigningConfigOutput fails { aws.Error } {
+    json_record(doc)?
+    let result = ListFunctionsByCodeSigningConfigOutput {}
+    if doc.get_view("FunctionArns") is .Some(v) && !v.is_null() {
+        result.function_arns = .Some(decode_function_arn_list(v)?)
     }
     if doc.get_view("NextMarker") is .Some(v) && !v.is_null() {
         result.next_marker = .Some(json_text(v, 0, std.u64.MAX)?)
@@ -916,6 +1697,77 @@ priv fn decode_list_layers_output(doc: std.json.Value) -> ListLayersOutput fails
     }
     if doc.get_view("NextMarker") is .Some(v) && !v.is_null() {
         result.next_marker = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ListProvisionedConcurrencyConfigsInput {
+    pub function_name: str
+    pub marker: Option<str> = .None
+    pub max_items: Option<u64> = .None
+}
+
+@derive(Eq)
+pub struct ProvisionedConcurrencyConfigListItem {
+    pub allocated_provisioned_concurrent_executions: Option<u64> = .None
+    pub available_provisioned_concurrent_executions: Option<u64> = .None
+    pub function_arn: Option<str> = .None
+    pub last_modified: Option<str> = .None
+    pub requested_provisioned_concurrent_executions: Option<u64> = .None
+    pub status: Option<ProvisionedConcurrencyStatusEnumOutput> = .None
+    pub status_reason: Option<str> = .None
+}
+
+priv fn decode_provisioned_concurrency_config_list_item(doc: std.json.Value) -> ProvisionedConcurrencyConfigListItem fails { aws.Error } {
+    json_record(doc)?
+    let result = ProvisionedConcurrencyConfigListItem {}
+    if doc.get_view("AllocatedProvisionedConcurrentExecutions") is .Some(v) && !v.is_null() {
+        result.allocated_provisioned_concurrent_executions = .Some(json_uint(v, 0, 2147483647)?)
+    }
+    if doc.get_view("AvailableProvisionedConcurrentExecutions") is .Some(v) && !v.is_null() {
+        result.available_provisioned_concurrent_executions = .Some(json_uint(v, 0, 2147483647)?)
+    }
+    if doc.get_view("FunctionArn") is .Some(v) && !v.is_null() {
+        result.function_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("LastModified") is .Some(v) && !v.is_null() {
+        result.last_modified = .Some(json_text(v, 0, 100)?)
+    }
+    if doc.get_view("RequestedProvisionedConcurrentExecutions") is .Some(v) && !v.is_null() {
+        result.requested_provisioned_concurrent_executions = .Some(json_uint(v, 1, 2147483647)?)
+    }
+    if doc.get_view("Status") is .Some(v) && !v.is_null() {
+        result.status = .Some(decode_provisioned_concurrency_status_enum_output(v)?)
+    }
+    if doc.get_view("StatusReason") is .Some(v) && !v.is_null() {
+        result.status_reason = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+priv fn decode_provisioned_concurrency_config_list(doc: std.json.Value) -> Vec<ProvisionedConcurrencyConfigListItem> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected ProvisionedConcurrencyConfigList list" } }
+    json_length(items.len(), 0, std.u64.MAX)?
+    let out: Vec<ProvisionedConcurrencyConfigListItem> = []
+    for i in 0..items.len() { out.push(decode_provisioned_concurrency_config_list_item(items.get(i))?) }
+    out
+}
+
+@derive(Eq)
+pub struct ListProvisionedConcurrencyConfigsOutput {
+    pub next_marker: Option<str> = .None
+    pub provisioned_concurrency_configs: Option<Vec<ProvisionedConcurrencyConfigListItem>> = .None
+}
+
+priv fn decode_list_provisioned_concurrency_configs_output(doc: std.json.Value) -> ListProvisionedConcurrencyConfigsOutput fails { aws.Error } {
+    json_record(doc)?
+    let result = ListProvisionedConcurrencyConfigsOutput {}
+    if doc.get_view("NextMarker") is .Some(v) && !v.is_null() {
+        result.next_marker = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("ProvisionedConcurrencyConfigs") is .Some(v) && !v.is_null() {
+        result.provisioned_concurrency_configs = .Some(decode_provisioned_concurrency_config_list(v)?)
     }
     result
 }

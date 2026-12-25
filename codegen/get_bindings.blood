@@ -8,9 +8,38 @@ priv fn get_binding(m: Member, expected: str) fails { Invalid } {
         }
     }
     if !expected.is_empty() && (m.traits.get_view("smithy.api#jsonName").is_some() ||
-        (expected != "httpLabel" && m.traits.get_view("smithy.api#default").is_some()) || m.traits.get_view("smithy.api#idempotencyToken").is_some()) {
+        m.traits.get_view("smithy.api#idempotencyToken").is_some()) {
         fail Invalid { detail: "unsupported GET member traits on ${m.name}" }
     }
+}
+
+// Keep the public input type and query encoder in agreement. An explicit
+// null cancels the target default and restores presence tracking.
+priv fn get_query_default(shape: DataShape, m: Member) -> Option<str> fails { Invalid } {
+    let target = shape.traits.get_view("smithy.api#default")
+    let invalid = Invalid { detail: "unsupported GET default on ${m.name}" }
+    let .Some(value) = m.traits.get_view("smithy.api#default") else {
+        if target.is_some() { fail invalid }
+        return .None
+    }
+    if m.required { fail invalid }
+    if shape.kind == .Boolean {
+        if target is .Some(base) {
+            let flag = base.as_bool() ?? fail invalid
+            if value.is_null() { return .None }
+            if value.as_bool() != .Some(flag) { fail invalid }
+        }
+        let flag = value.as_bool() ?? fail invalid
+        return .Some("$flag")
+    }
+    if shape.kind == .Integer {
+        let n = value.as_u64() ?? fail invalid
+        if target is .Some(base) && base.as_u64() != .Some(n) { fail invalid }
+        let bounds = public_bounds(shape)?
+        if n < bounds.min || n > bounds.max { fail invalid }
+        return .Some("$n")
+    }
+    fail invalid
 }
 
 priv fn get_bounds(shape: DataShape, trait_name: str, name: str, expr: str) -> str fails { Invalid } {
@@ -22,10 +51,20 @@ priv fn get_bounds(shape: DataShape, trait_name: str, name: str, expr: str) -> s
     "if $lower$expr > $hi { fail aws.Error.Config { detail: \"invalid $name\" } }\n"
 }
 
-// Lambda URL aliases must contain a non-digit. The DFA matcher cannot
-// express multi-character lookahead, so use the equivalent regular language
-// for these two exact Smithy constraints. Keep the numeric function-name case.
+// Lambda aliases must contain a non-digit. Replace unsupported assertions
+// only on the pinned patterns. Matcher.matches checks the entire value even
+// when a model's top-level alternatives are individually unanchored.
 priv fn get_pattern(id: str, pattern: str) -> str fails { Invalid } {
+    if id == "com.amazonaws.lambda#Alias" {
+        if pattern != r"^(?!^[0-9]+$)([a-zA-Z0-9-_]+)$" { fail Invalid { detail: "unexpected alias pattern" } }
+        return r"^[0-9]*[a-zA-Z_-][0-9a-zA-Z_-]*$"
+    }
+    if id == "com.amazonaws.lambda#DurableExecutionArn" {
+        if pattern != r"^arn:([a-zA-Z0-9-]+):lambda:([a-zA-Z0-9-]+):(\d{12}):function:([a-zA-Z0-9_-]+):(\$LATEST(?:\.PUBLISHED)?|[0-9]+)/durable-execution/([a-zA-Z0-9_-]+)/([a-zA-Z0-9_-]+)$" {
+            fail Invalid { detail: "unexpected durable execution ARN pattern" }
+        }
+        return pattern.replace("(?:", "(")
+    }
     if id == "com.amazonaws.lambda#FunctionUrlQualifier" {
         if pattern != r"^((?!^\d+$)^[0-9a-zA-Z-_]+$)$" { fail Invalid { detail: "unexpected qualifier pattern" } }
         return r"^[0-9]*[a-zA-Z_-][0-9a-zA-Z_-]*$"
@@ -54,6 +93,7 @@ priv fn get_string_checks(shape: DataShape, m: Member, symbol: str, variable: st
         out.push("$indent${get_bounds(shape, "length", m.name, "$variable.len()")?}")
     }
     if shape.traits.get_view("smithy.api#pattern").is_some() ||
+        m.target == "com.amazonaws.lambda#Alias" || get_arn_segment(m) ||
         m.target == "com.amazonaws.lambda#FunctionUrlFunctionName" || m.target == "com.amazonaws.lambda#FunctionUrlQualifier" {
         let pattern = get_pattern(m.target, string_field(shape.traits, "smithy.api#pattern")?)?
         let key = "${std.text.ascii_upper_str(symbol)}_PATTERN"
@@ -68,6 +108,12 @@ priv fn get_string_checks(shape: DataShape, m: Member, symbol: str, variable: st
         out.push("${indent}if !$rule.matches($variable) { fail aws.Error.Config { detail: \"invalid ${m.name}\" } }\n")
     }
     out
+}
+
+// These Smithy labels contain slashes as data. Send an array of raw
+// segments so the signer escapes those slashes exactly once.
+priv fn get_arn_segment(m: Member) -> bool {
+    m.target == "com.amazonaws.lambda#PolicyResourceArn" || m.target == "com.amazonaws.lambda#DurableExecutionArn"
 }
 
 priv fn get_label(shape: DataShape, m: Member, method: str, label: str, mut declarations: str) -> str fails { Invalid } {
@@ -92,23 +138,39 @@ priv fn get_label(shape: DataShape, m: Member, method: str, label: str, mut decl
         shape.traits.get_view("smithy.api#default").is_some() {
         fail Invalid { detail: "unsupported string label ${m.name}" }
     }
-    out.push("    if $label.is_empty() || $label.contains(\"/\") || $label == \".\" || $label == \"..\" {\n")
-    out.push("        fail aws.Error.Config { detail: \"invalid path label\" }\n    }\n")
-    out.push(get_string_checks(shape, m, "${method}_$label", label, "    ", mut declarations)?)
+    let checks = get_string_checks(shape, m, "${method}_$label", label, "    ", mut declarations)?
+    if get_arn_segment(m) {
+        out.push(checks)
+        out.push("    for part in $label.split(\"/\") {\n")
+        out.push("        if part.is_empty() || part == \".\" || part == \"..\" { fail aws.Error.Config { detail: \"invalid ARN path label\" } }\n    }\n")
+    } else {
+        out.push("    if $label.is_empty() || $label.contains(\"/\") || $label == \".\" || $label == \"..\" {\n")
+        out.push("        fail aws.Error.Config { detail: \"invalid path label\" }\n    }\n")
+        out.push(checks)
+    }
     out
 }
 
 // All labels must occupy an entire segment and be consumed exactly once.
-priv fn get_path(uri: str, mut labels: Map<str, str>) -> str fails { Invalid } {
-    if !uri.starts_with("/") { fail Invalid { detail: "invalid GET path" } }
+priv fn get_path(uri: str, segmented: bool, mut labels: Map<str, str>) -> str fails { Invalid } {
+    if !uri.starts_with("/") || (segmented && (labels.len() != 1 || uri.ends_with("/"))) {
+        fail Invalid { detail: "invalid GET path" }
+    }
     let path: Vec<str> = []
     for segment in uri.split("/") {
-        if labels.remove(segment) is .Some(variable) { let dollar = r"$"; path.push("$dollar$variable") }
-        else if segment.is_empty() { path.push("") }
-        else { path.push(rest_wire_name(segment)?) }
+        if labels.remove(segment) is .Some(variable) {
+            if segmented { path.push("$variable.clone()") }
+            else { let dollar = r"$"; path.push("$dollar$variable") }
+        } else if segment.is_empty() {
+            if !segmented { path.push("") }
+        } else {
+            let name = rest_wire_name(segment)?
+            path.push(if segmented { "\"$name\"" } else { name })
+        }
     }
     if labels.len() != 0 { fail Invalid { detail: "missing GET path label" } }
-    std.text.join(path, "/")
+    if segmented { return "path_segments: [${std.text.join(path, ", ")}]" }
+    "path: \"${std.text.join(path, "/")}\""
 }
 
 // Static query literals are separate signer inputs, never part of the path.
@@ -133,7 +195,8 @@ priv fn get_enum_wire(target: str, variable: str) -> str fails { Invalid } {
 
 priv fn get_query(graph: ShapeGraph, shape: DataShape, m: Member, wire: str, method: str, mut declarations: str) -> str fails { Invalid } {
     get_binding(m, "httpQuery")?
-    if (m.required && shape.kind != .String) || shape.traits.get_view("smithy.api#default").is_some() {
+    let default_value = get_query_default(shape, m)?
+    if m.required && shape.kind != .String {
         fail Invalid { detail: "unsupported GET query member ${m.name}" }
     }
     let key = snake(m.name)
@@ -145,7 +208,9 @@ priv fn get_query(graph: ShapeGraph, shape: DataShape, m: Member, wire: str, met
         required.push("    query.push(aws.Header { name: \"$wire\", value: $variable.clone() })\n")
         return required
     }
-    let out = "    if input.$key is .Some(v) {\n"
+    let out = if default_value is .Some(value) {
+        "    if input.$key != $value {\n        let v = input.$key\n"
+    } else { "    if input.$key is .Some(v) {\n" }
     let value = match shape.kind {
         .String => {
             out.push(get_string_checks(shape, m, symbol, "v", "        ", mut declarations)?)
@@ -154,6 +219,18 @@ priv fn get_query(graph: ShapeGraph, shape: DataShape, m: Member, wire: str, met
         .Integer => {
             out.push("        ${get_bounds(shape, "range", m.name, "v")?}")
             r#""$v""#
+        },
+        .Boolean => "if v { \"true\" } else { \"false\" }",
+        .Timestamp => {
+            for traits in [shape.traits.clone(), m.traits.clone()] {
+                if traits.get_view("smithy.api#timestampFormat") is .Some(format) && format.as_str() != .Some("date-time") {
+                    fail Invalid { detail: "unsupported query timestamp format on ${m.name}" }
+                }
+            }
+            // The Go serializer sends UTC date-time with at most three fraction
+            // digits. Reject sub-millisecond filters rather than changing them.
+            out.push("        if v.ns % 1_000_000 != 0 { fail aws.Error.Config { detail: \"invalid ${m.name} precision\" } }\n")
+            "std.time.format_rfc3339(v)"
         },
         .Enum => get_enum_wire(m.target, "v")?,
         .List => {
@@ -164,8 +241,16 @@ priv fn get_query(graph: ShapeGraph, shape: DataShape, m: Member, wire: str, met
             let .Some(item) = graph.nodes.get_view(member.target) else { fail Invalid { detail: "missing query element ${member.target}" } }
             if item.kind != .Enum { fail Invalid { detail: "expected enum list for ${m.name}" } }
             out.push("        ${get_bounds(shape, "length", m.name, "v.len()")?}")
-            out.push("        for item in v {\n")
-            get_enum_wire(member.target, "item")?
+            if shape.traits.get_view("smithy.api#uniqueItems") is .Some(unique) {
+                if !unique.is_object() || unique.len() != 0 { fail Invalid { detail: "invalid uniqueItems on ${m.name}" } }
+                out.push("        let seen = Set.new<str>()\n        for item in v {\n")
+                out.push("            let text = ${get_enum_wire(member.target, "item")?}\n")
+                out.push("            if !seen.insert(text.clone()) { fail aws.Error.Config { detail: \"duplicate ${m.name}\" } }\n")
+                "text"
+            } else {
+                out.push("        for item in v {\n")
+                get_enum_wire(member.target, "item")?
+            }
         },
         _ => fail Invalid { detail: "unsupported query type ${m.target}" },
     }
@@ -194,6 +279,7 @@ priv fn emit_rest_json_get(graph: ShapeGraph, op: Operation) -> str fails { Inva
     if input.kind != .Structure || output.kind != .Structure { fail Invalid { detail: "expected GET structures on ${op.id}" } }
     for m in output.members { get_binding(m, "")? }
     let labels = Map.new<str, str>()
+    let segmented = false
     let uri = op.uri.split("?")
     if uri.len() > 2 { fail Invalid { detail: "invalid GET URI ${op.uri}" } }
     let wires = Set.new<str>()
@@ -205,6 +291,7 @@ priv fn emit_rest_json_get(graph: ShapeGraph, op: Operation) -> str fails { Inva
     for m in input.members {
         let .Some(shape) = graph.nodes.get_view(m.target) else { fail Invalid { detail: "missing ${m.target}" } }
         if m.traits.get_view("smithy.api#httpLabel").is_some() {
+            if get_arn_segment(m) { segmented = true }
             let label = if labels.len() == 0 { "label" } else { "label_${snake(m.name)}" }
             labels.insert("{${m.name}}", label.clone())
             out.push(get_label(shape, m, method, label, mut declarations)?)
@@ -214,8 +301,8 @@ priv fn emit_rest_json_get(graph: ShapeGraph, op: Operation) -> str fails { Inva
             out.push(get_query(graph, shape, m, wire, method, mut declarations)?)
         }
     }
-    let path = get_path(uri[0], mut labels)?
-    out.push("    let resp = aws.Transport.send(aws.Request {\n        service_name: \"${op.service}\", method: \"GET\", path: \"$path\",\n")
+    let path = get_path(uri[0], segmented, mut labels)?
+    out.push("    let resp = aws.Transport.send(aws.Request {\n        service_name: \"${op.service}\", method: \"GET\", $path,\n")
     out.push("        query, retryable: input.replay_policy().allows_retry(),\n    })?\n")
     out.push("    if resp.status != 200 { fail service_error(resp) }\n")
     out.push("    let doc = std.json.Value.parse_bytes(resp.body.view_of()) ?? fail aws.Error.InvalidResponse { detail: \"invalid JSON response\" }\n")

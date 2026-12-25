@@ -33,6 +33,19 @@ on each backend. It verifies the source signature, checks that web identity
 sends no AWS signing headers, and validates two signed requests per returned
 session. All six exchanges must share one connection.
 
+## Escaped Lambda paths
+
+The peer checks the request target and signature independently. A slash
+inside a runtime ARN travels as `%2F` and enters the canonical path as
+`%252F`. The function policy case also checks that query escapes keep their
+original encoding.
+
+The [curl backend](../aws/curl/client.blood) checks the linked library at
+runtime. For versions before [curl’s 8.14.0 signing update](https://github.com/curl/curl/pull/17129),
+it supplies the escaped Lambda path separately to the signer and sends the
+original target using `CURLOPT_REQUEST_TARGET`. Both paths use libcurl for
+SigV4. The loopback test covers the installed library without AWS credentials.
+
 ## Conditional S3 copy
 
 After `make loopback`, run `python3 tests/loopback.py --conditional-copy`
