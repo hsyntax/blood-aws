@@ -15,6 +15,10 @@
   <a href="docs/architecture.md">Architecture</a>
 </p>
 
+**On this branch**, live clients can use an existing [IAM Identity Center login](docs/credentials.md#iam-identity-center-sso).
+The two new credential operations bring the total to 81 across ten services.
+Grant the filesystem capability when [installing this checkout](docs/installation.md#using-this-checkout).
+
 **v0.3.0** supports 79 operations across eight services. It adds
 [STS role operations](docs/services/sts.md#temporary-credentials),
 [37 Lambda reads](docs/services/lambda.md#read-function-settings-and-tags),
@@ -102,15 +106,17 @@ typed errors, pagination and replay policies.
 | [SES v1](docs/services/ses.md) | 1 | Send a plain-text email |
 | [Lambda](docs/services/lambda.md) | 39 | Invoke and list functions, inspect durable executions, jobs, event sources, capacity, policies, aliases, URLs, layers and versions |
 | [STS](docs/services/sts.md) | 3 | GetCallerIdentity, AssumeRole and AssumeRoleWithWebIdentity |
+| [IAM Identity Center](docs/credentials.md#iam-identity-center-sso) | 1 | GetRoleCredentials |
+| [IAM Identity Center OIDC](docs/credentials.md#iam-identity-center-sso) | 1 | CreateToken with a refresh token |
 
-The [Blood Smithy generator](docs/codegen.md) produces all 79 operation
-bindings across eight services. Generated Blood sources
+The [Blood Smithy generator](docs/codegen.md) produces all 81 operation
+bindings in this checkout. Generated Blood sources
 ship with the SDK, so applications can build without running the generator.
 
 ## Working with AWS
 
 - **Credentials.** Both live backends check environment credentials (including
-  temporary session tokens and Lambda execution roles), ECS task roles and
+  temporary session tokens and Lambda execution roles), SSO profiles, ECS task roles and
   EC2 instance profiles via IMDSv2, in that order. The optional
   [`aws.roles` package](docs/credentials.md#refreshing-sts-roles) adds explicit
   AssumeRole and web identity layers with shared, on-demand refresh.
@@ -121,7 +127,7 @@ ship with the SDK, so applications can build without running the generator.
   requests to three attempts by default.
 - **Response metadata.** Use [`aws.Capture` or a diagnostic hook](docs/client-api.md#response-metadata)
   to read HTTP status, AWS request IDs, S3 extended IDs and server time
-  on successful calls and service errors across all eight clients.
+  on successful calls and service errors across all clients.
 - **Pagination.** All 25 paginated operations offer
   [`input.next_page(page)?`](docs/client-api.md#pagination). The helper keeps
   filters and page size, rejects an immediately repeated cursor and returns
@@ -144,8 +150,8 @@ Use `make parity` to compare generated requests and responses with the
 original wire contract and AWS SDK for Go fixtures.
 Use the [AWS conformance scenarios](docs/conformance.md) to check selected
 operations against real AWS and compare inventory with the Go SDK.
-Run `make install-test` to exercise fresh consumers of the checkout or
-`make install-release-test` to check the published v0.3.0 tag.
+Run `make install-test` to exercise fresh consumers of the checkout.
+On a release tag, `make install-release-test` verifies installation from GitHub.
 
 [Verification and live tests](docs/verification.md) · [Benchmark chart and methodology](docs/benchmarks.md)
 

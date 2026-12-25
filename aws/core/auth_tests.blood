@@ -28,3 +28,48 @@ test "web identity authentication is restricted to a non-replayed STS token exch
         assert (try validate_request(changed)) is .Err(Error.Config { .. })
     }
 }
+
+test "SSO authentication cannot authorize a different operation or attach additional credentials" {
+    let req = Request {
+        service_name: "sso", auth: .SsoBearer, method: "GET", path: "/federation/credentials",
+        headers: [Header { name: "x-amz-sso_bearer_token", value: "synthetic" }],
+        query: [Header { name: "account_id", value: "123456789012" }, Header { name: "role_name", value: "Dev" }],
+        max_response_bytes: 65536,
+    }
+    validate_request(req)?
+    for field in ["service", "auth", "path", "retry", "cap", "header", "account", "duplicate", "method", "body"] {
+        let changed = req.clone()
+        match field {
+            "service" => changed.service_name = "sts",
+            "auth" => changed.auth = .SigV4,
+            "path" => changed.path = "/federation/roles",
+            "retry" => changed.retryable = true,
+            "cap" => changed.max_response_bytes += 1,
+            "header" => changed.headers.push(Header { name: "cookie", value: "unexpected" }),
+            "account" => changed.query[0].value = "12345678901X",
+            "duplicate" => changed.query[0].name = "role_name",
+            "method" => changed.method = "POST",
+            _ => changed.body = [1],
+        }
+        assert (try validate_request(changed)) is .Err(.Config { .. })
+    }
+}
+
+test "OIDC authentication only permits the refresh grant and pinned regional routing" {
+    let body = r#"{"clientId":"id","clientSecret":"secret","refreshToken":"refresh","grantType":"refresh_token"}"#
+    let req = Request {
+        service_name: "ssooidc", auth: .SsoOidc, method: "POST", path: "/token",
+        headers: [Header { name: "content-type", value: "application/json" }],
+        body: std.bytes.of_str(body), max_response_bytes: 65536,
+    }
+    validate_request(req)?
+    for bad in ["{}", "invalid", body.replace("refresh_token", "authorization_code"),
+        body.replace("{", r#"{"grantType":"other","#), body.replace("clientId", "other")] {
+        req.body = std.bytes.of_str(bad)
+        assert (try validate_request(req)) is .Err(.Config { .. })
+    }
+    let cfg = Config { r#region: "cn-north-1", sts_endpoint: "http://127.0.0.1" }
+    assert resolve_endpoint(cfg, "ssooidc")?.origin == "https://oidc.cn-north-1.amazonaws.com.cn"
+    assert resolve_endpoint(cfg, "sso")?.origin == "https://portal.sso.cn-north-1.amazonaws.com.cn"
+    assert (try default_endpoint("sso", "us-west-1.other.example")) is .Err(.Config { .. })
+}

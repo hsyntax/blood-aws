@@ -59,9 +59,9 @@ priv layer Scenario(events: Vec<str>, success: aws.Response): Recorded, RequestS
     fn execute(_cfg: aws.Config, _endpoint: aws.Endpoint, req: aws.Request, creds: aws.Credentials, deadline_ns: u64) -> AttemptOutcome {
         let (event, index) = Mutex.with(state) { mut s =>
             s.sent.push(req.clone())
-            if req.auth == .StsWebIdentity {
+            if req.auth != .SigV4 {
                 if !creds.access_key.is_empty() || !creds.secret_key.is_empty() || !creds.session_token.is_empty() {
-                    s.fault = "unexpected credentials on web identity request"
+                    s.fault = "unexpected credentials on unsigned request"
                 }
             } else if creds.access_key != "AKIA${s.sent.len()}" { s.fault = "stale credentials" }
             if s.stopped || s.elapsed >= deadline_ns || deadline_ns != 1_000_000_000 { s.fault = "late dispatch" }

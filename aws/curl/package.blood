@@ -4,7 +4,7 @@ Package {
     test_deps: [Dep { name: "verify", source: .Blood }]
     deps: [
         Dep { name: "aws" }
-        Dep { name: "aws.runtime", caps: [.Env, .Clock, .Random, .Scheduler] }
+        Dep { name: "aws.runtime", caps: [.Env, .Clock, .Fs, .Random, .Scheduler] }
     ]
     ffi: Ffi {
         symbols: ["blood_aws_curl_version", "blood_aws_open", "blood_aws_close", "blood_aws_perform", "blood_aws_body"]

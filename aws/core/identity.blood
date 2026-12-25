@@ -1,0 +1,47 @@
+namespace aws
+
+// The auth tag alone never authorizes an unsigned request. Only the reviewed
+// operation shapes may bypass SigV4, even when callers construct a Request.
+priv fn validate_identity_request(req: Request) fails { Error } {
+    if req.retryable || req.headers.len() != 1 || !req.path_segments.is_empty()
+        || req.max_response_bytes == 0 || req.max_response_bytes > 65_536 {
+        fail Error.Config { detail: "invalid Identity Center request" }
+    }
+    let header = req.headers[0]
+    if req.auth == .SsoBearer && req.service_name == "sso" && req.method == "GET"
+        && req.path == "/federation/credentials" && req.body.is_empty()
+        && ascii_eq_ignore_case(header.name, "x-amz-sso_bearer_token") && !header.value.trim().is_empty()
+        && req.query.len() == 2 {
+        // Query names are case-sensitive even though HTTP header names are not.
+        let i = if req.query[0].name == "account_id" { 0u64 } else { 1u64 }
+        let account = req.query[i].value
+        let role = req.query[1 - i]
+        if req.query[i].name == "account_id" && role.name == "role_name"
+            && account.len() == 12 && !role.value.trim().is_empty() {
+            for i in 0..account.len() {
+                if account.byte(i) < '0' || account.byte(i) > '9' { fail Error.Config { detail: "invalid SSO account" } }
+            }
+            return
+        }
+    }
+    if req.auth == .SsoOidc && req.service_name == "ssooidc" && req.method == "POST"
+        && req.path == "/token" && req.query.is_empty() && ascii_eq_ignore_case(header.name, "content-type")
+        && header.value == "application/json" && valid_refresh_body(req.body) {
+        return
+    }
+    fail Error.Config { detail: "invalid Identity Center operation" }
+}
+
+priv fn valid_refresh_body(body: Vec<u8>) -> bool {
+    let raw = std.text.from_utf8(body) ?? return false
+    defer std.text.zeroize(mut raw)
+    let doc = std.json.Value.parse(raw) ?? return false
+    let .Object { keys, .. } = doc else { return false }
+    if keys.len() != 4 { return false }
+    for name in ["grantType", "clientId", "clientSecret", "refreshToken"] {
+        let .Some(field) = doc.get_view(name) else { return false }
+        let .Str { value } = field else { return false }
+        if value.is_empty() || (name == "grantType" && value != "refresh_token") { return false }
+    }
+    true
+}

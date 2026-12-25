@@ -75,6 +75,8 @@
   "com.amazonaws.secretsmanager#DeleteSecret": ["secretsmanager"],
   "com.amazonaws.secretsmanager#GetSecretValue": ["secretsmanager"],
   "com.amazonaws.ses#SendEmail": ["ses", "SES_SOURCE"],
+  "com.amazonaws.sso#GetRoleCredentials": ["synthetic"],
+  "com.amazonaws.ssooidc#CreateToken": ["synthetic"],
   "com.amazonaws.sts#AssumeRole": ["assume-role", "ROLE_ARN"],
   "com.amazonaws.sts#AssumeRoleWithWebIdentity": ["web-identity", "ROLE_ARN", "WEB_IDENTITY_TOKEN"],
   "com.amazonaws.sts#GetCallerIdentity": ["inventory"]

@@ -1,0 +1,70 @@
+namespace aws.runtime
+
+// Exercise the generated classifier and the provider independently. In
+// particular, HTTP 400 alone cannot distinguish a rejection from throttling.
+test "model: SSO renewal classifies rejected grants, throttling and reflected secrets" {
+    let cases = response_cases("OIDC errors", [
+        ["invalid_grant", "invalid_client", "expired_token", "slow_down", "server_error",
+            "access_denied", "invalid_request", "invalid_scope", "unsupported_grant_type",
+            "unauthorized_client", "authorization_pending", "future", "rate limit", "reflected"],
+        ["error", "__type", "code", "Code", "header"],
+    ])
+    let login = 0u64
+    let throttled = 0u64
+    for parts in cases {
+        let wire = parts[0]
+        let code = match wire {
+            "invalid_grant" => "InvalidGrantException",
+            "invalid_client" => "InvalidClientException",
+            "expired_token" => "ExpiredTokenException",
+            "slow_down" => "SlowDownException",
+            "server_error" => "InternalServerException",
+            "access_denied" => "AccessDeniedException",
+            "invalid_request" => "InvalidRequestException",
+            "invalid_scope" => "InvalidScopeException",
+            "unsupported_grant_type" => "UnsupportedGrantTypeException",
+            "unauthorized_client" => "UnauthorizedClientException",
+            "authorization_pending" => "AuthorizationPendingException",
+            _ => "Unknown",
+        }
+        let status: u16 = match wire {
+            "invalid_client" => 401,
+            "server_error" => 500,
+            "rate limit" => 429,
+            _ => 400,
+        }
+        let sent_code = if wire == "reflected" { "old-refresh" }
+            else if parts[1] == "error" || code == "Unknown" { wire.clone() }
+            else { code.clone() }
+        let reply = reflected_response(parts[1], sent_code, "old-refresh synthetic")
+        reply.status = status
+        let expected = match wire {
+            "invalid_grant" | "invalid_client" | "expired_token" => {
+                login += 1
+                login_error()
+            },
+            "slow_down" | "rate limit" => {
+                throttled += 1
+                aws.Error.Credentials { detail: "AWS SSO token renewal throttled, retry later" }
+            },
+            _ => aws.Error.Credentials { detail: "AWS SSO token renewal failed" },
+        }
+        provide {
+            std.sys.MemFs, std.sys.Clock.Test, aws.mock.Backend([.Ok(reply.clone()), .Ok(reply)]),
+            sso.Live(), ssooidc.Live(), SsoSource(test_sso_profile()),
+        } {
+            std.sys.write_text(SSO_CACHE, OLD_LOGIN)?
+            let direct = try ssooidc.Client.create_token(ssooidc.CreateTokenInput {
+                client_id: "id", client_secret: "synthetic", refresh_token: "old-refresh", grant_type: "refresh_token",
+            })
+            let public_error = aws.Error.Service { status, code, message: "Identity Center request failed" }
+            if !(direct is .Err(e) && e == public_error) { std.test.fail_msg("wrong OIDC error for $wire via ${parts[1]}") }
+            let role = try CredentialSource.load()
+            if !(role is .Err(e) && e == expected) { std.test.fail_msg("wrong recovery for $wire via ${parts[1]}") }
+            assert std.sys.Fs.read_text(SSO_CACHE)? == OLD_LOGIN
+            let requests = aws.mock.Recorder.requests()
+            assert requests.len() == 2 && requests[1].auth == .SsoOidc
+        }
+    }
+    assert cases.len() == 70 && login == 15 && throttled == 10
+}

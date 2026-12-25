@@ -90,20 +90,26 @@ priv fn endpoint_predicate(v: std.json.Value, bound: bool) -> EndpointCondition 
             _ => fail Invalid { detail: "invalid isSet parameter" },
         }
     }
-    // Secrets Manager selects some regional hosts by partition name.
+    // Secrets Manager and Identity Center use opposite operand orders for
+    // the same partition-name comparison.
     if name == "stringEquals" && bound && args.len() == 2 {
         let invalid = Invalid { detail: "unsupported partition name expression" }
-        let .Some(expr) = args.at_view(1) else { fail invalid }
+        let .Some(second) = args.at_view(1) else { fail invalid }
+        let (expr, value) = if first.as_str() is .Some(label) {
+            (second.to_owned(), label)
+        } else {
+            (first.to_owned(), second.as_str() ?? fail invalid)
+        }
         endpoint_keys(expr, "fn argv")?
         let attr = field(expr, "argv")?
         let .Some(source) = attr.at_view(0) else { fail invalid }
         let .Some(key) = attr.at_view(1) else { fail invalid }
         if string_field(expr, "fn")? != "getAttr" || attr.len() != 2 ||
             endpoint_ref(source)? != "PartitionResult" || key.as_str() != .Some("name") { fail invalid }
-        return match first.as_str() {
-            .Some("aws") => .Commercial,
-            .Some("aws-cn") => .China,
-            .Some("aws-us-gov") => .GovCloud,
+        return match value {
+            "aws" => .Commercial,
+            "aws-cn" => .China,
+            "aws-us-gov" => .GovCloud,
             _ => fail invalid,
         }
     }

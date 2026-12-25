@@ -1,5 +1,5 @@
 Workspace {
-    members: ["aws/core", "aws/jsonrpc", "aws/kms", "aws/secretsmanager", "aws/ses", "aws/xmlcodec", "aws/sts", "aws/runtime", "aws/roles", "aws/native", "aws/s3", "aws/dynamodb", "aws/ec2", "aws/lambda", "aws/mock", "aws/curl", "examples/*"]
+    members: ["aws/core", "aws/jsonrpc", "aws/kms", "aws/secretsmanager", "aws/ses", "aws/xmlcodec", "aws/sts", "aws/sso", "aws/ssooidc", "aws/runtime", "aws/roles", "aws/native", "aws/s3", "aws/dynamodb", "aws/ec2", "aws/lambda", "aws/mock", "aws/curl", "examples/*"]
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls"], caps: [.Fs] }

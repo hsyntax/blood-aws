@@ -1,0 +1,122 @@
+namespace aws.runtime
+
+priv const SSO_CACHE: str = "/login.json"
+priv const OLD_LOGIN: str = r#"{"accessToken":"old","expiresAt":"1970-01-01T00:00:00UTC","clientId":"id","clientSecret":"synthetic","registrationExpiresAt":"2030-01-01T00:00:00Z","refreshToken":"old-refresh","unknown":{"cli":true}}"#
+priv const NEW_LOGIN: str = r#"{"accessToken":"valid","expiresAt":"2030-01-01T00:00:00Z"}"#
+
+priv fn test_sso_profile() -> SsoProfile {
+    SsoProfile {
+        profile_name: "test", account_id: "012345678901", role_name: "Developer",
+        start_url: "https://example.awsapps.com/start", sso_region: "us-east-1", cache_path: SSO_CACHE,
+    }
+}
+
+priv layer FakeSso(mode: str): sso.Client, ssooidc.Client needs { std.sys.Fs } {
+    fn create_token(input: ssooidc.CreateTokenInput) -> ssooidc.CreateTokenOutput fails { aws.Error } {
+        assert mode == "renew" || mode == "concurrent" || mode == "reject"
+        assert input.grant_type == "refresh_token" && input.refresh_token == "old-refresh"
+        assert input.client_id == "id" && input.client_secret == "synthetic"
+        if mode == "concurrent" {
+            std.sys.write_text(SSO_CACHE, NEW_LOGIN) ?? fail login_error()
+        }
+        if mode == "reject" {
+            fail aws.Error.Service { status: 400, code: "InvalidGrantException", message: "synthetic old-refresh" }
+        }
+        ssooidc.CreateTokenOutput { access_token: "valid", expires_in: 1800, refresh_token: .Some("rotated") }
+    }
+
+    fn get_role_credentials(input: sso.GetRoleCredentialsInput) -> sso.GetRoleCredentialsOutput fails { aws.Error } {
+        assert mode != "reject" && mode != "concurrent" && mode != "invalid"
+        assert input.access_token == "valid" && input.role_name == "Developer" && input.account_id == "012345678901"
+        if mode == "unauthorized" {
+            fail aws.Error.Service { status: 401, code: "echo", message: "synthetic" }
+        }
+        let expiration = match mode {
+            "expired" => 0u64,
+            "overflow" => std.u64.MAX,
+            _ => 900_001u64,
+        }
+        sso.GetRoleCredentialsOutput { role_credentials: sso.RoleCredentials {
+            access_key_id: "ROLEKEY", secret_access_key: "secret",
+            session_token: if mode == "missing" { "" } else { "role-token" }, expiration,
+        } }
+    }
+}
+
+test "SSO credentials: expired access token is renewed once and rotated credentials persist" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, FakeSso("renew"), SsoSource(test_sso_profile()) } {
+        std.sys.write_text(SSO_CACHE, OLD_LOGIN)?
+        let role = CredentialSource.load()?
+        assert role.creds.access_key == "ROLEKEY" && role.creds.session_token == "role-token"
+        assert role.expiration.ns == 900_001_000_000
+        let doc = read_login(test_sso_profile())?
+        assert login_field(doc, "accessToken")? == "valid"
+        assert login_field(doc, "refreshToken")? == "rotated"
+        assert login_field(doc, "clientSecret")? == "synthetic"
+        assert login_time(login_field(doc, "expiresAt")?)?.ns == 1_800_000_000_000
+        assert doc.get_view("unknown").is_some()
+        provide { FakeSso("cached"), SsoSource(test_sso_profile()) } {
+            assert CredentialSource.load()?.creds.session_token == "role-token"
+        }
+    }
+}
+
+test "SSO credentials: preserve concurrent CLI login instead of publishing stale refresh" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, FakeSso("concurrent"), SsoSource(test_sso_profile()) } {
+        std.sys.write_text(SSO_CACHE, OLD_LOGIN)?
+        assert (try CredentialSource.load()) is .Err(.Credentials { .. })
+        assert std.sys.Fs.read_text(SSO_CACHE)? == NEW_LOGIN
+    }
+}
+
+test "SSO credentials: missing, malformed, mismatched or expired login never reaches the portal" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, FakeSso("invalid"), SsoSource(test_sso_profile()) } {
+        assert (try CredentialSource.load()) is .Err(.Credentials { detail }) && detail.contains("aws sso login")
+        for text in [
+            "{", "{}", NEW_LOGIN.replace("\"valid\"", "123"), NEW_LOGIN.replace("valid", ""), NEW_LOGIN.replace("valid", "bad\\nheader"),
+            NEW_LOGIN.replace("{", r#"{"accessToken":"duplicate","#),
+            NEW_LOGIN.replace("{", r#"{"region":"us-east-2","#),
+            NEW_LOGIN.replace("{", r#"{"startUrl":"https://unrelated.invalid","#),
+            NEW_LOGIN.replace("2030", "1969"), OLD_LOGIN.replace("2030", "1969"),
+        ] {
+            std.sys.write_text(SSO_CACHE, text)?
+            let result = try CredentialSource.load()
+            assert result is .Err(.Credentials { detail }) && detail.contains("aws sso login")
+        }
+    }
+}
+
+test "SSO credentials: reject invalid role sessions and sanitize service failures" {
+    for mode in ["expired", "overflow", "missing", "unauthorized", "reject"] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, FakeSso(mode), SsoSource(test_sso_profile()) } {
+            let original = if mode == "reject" { OLD_LOGIN } else { NEW_LOGIN }
+            std.sys.write_text(SSO_CACHE, original)?
+            let result = try CredentialSource.load()
+            assert result is .Err(.Credentials { detail }) && !detail.contains("synthetic") && !detail.contains("old-refresh")
+            if mode == "unauthorized" || mode == "reject" {
+                assert result is .Err(.Credentials { detail }) && detail.contains("aws sso login")
+            }
+            assert std.sys.Fs.read_text(SSO_CACHE)? == original
+        }
+    }
+}
+
+test "SSO credentials: bound the wait while another process owns the CLI cache lock" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, FakeSso("invalid"), SsoSource(test_sso_profile()) } {
+        std.sys.write_text(SSO_CACHE, OLD_LOGIN)?
+        let lock = std.sys.Fs.open("${SSO_CACHE}.lock", .ReadWriteCreateNoFollow)?
+        defer { std.sys.Fs.close(move lock) ?? () }
+        std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+        assert (try CredentialSource.load()) is .Err(.Credentials { detail }) && detail.contains("lock")
+        assert std.sys.Clock.Test.reading() == 1_000_000_000
+        assert std.sys.Fs.read_text(SSO_CACHE)? == OLD_LOGIN
+    }
+}
+
+test "SSO credentials: a renewal without refresh token rotation retains the old value" {
+    let doc = std.json.Value.parse(OLD_LOGIN)?
+    let renewed = ssooidc.CreateTokenOutput { access_token: "valid", expires_in: 1800, refresh_token: .None }
+    let text = updated_login(doc, renewed, std.time.Timestamp { ns: 1_800_000_000_000 })?
+    let parsed = std.json.Value.parse(text)?
+    assert login_field(parsed, "refreshToken")? == "old-refresh"
+}

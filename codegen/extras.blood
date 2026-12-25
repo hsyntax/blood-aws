@@ -157,6 +157,8 @@ priv fn emit_cursor(op: Operation, shape: std.json.Value) -> str fails { Invalid
 // Independent of the encoder's retry bit. Smithy does not annotate every
 // AWS operation, so record reviewed exceptions for specific wire semantics.
 priv fn replay_safe(op: Operation, traits: std.json.Value) -> bool {
+    // Credential exchange is single-shot even for the portal's GET.
+    if op.service == "sso" || op.service == "ssooidc" { return false }
     if op.service == "ses" || op.service == "kms" { return false }
     if op.service == "secretsmanager" { return op.name == "GetSecretValue" }
     if op.service == "sts" { return op.name == "GetCallerIdentity" }

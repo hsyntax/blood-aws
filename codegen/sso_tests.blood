@@ -1,0 +1,21 @@
+namespace codegen
+
+test "Identity Center exchange requires both operation auth traits and forbids implicit replay" {
+    let op = Operation {
+        id: "com.amazonaws.sso#GetRoleCredentials", service: "sso", name: "GetRoleCredentials",
+        method: "GET", uri: "/federation/credentials", status: 200, protocol: "restJson1",
+        version: "2019-06-10", input: "In", output: "Out",
+    }
+    let source = r##"{"com.amazonaws.sso#GetRoleCredentials":{"traits":{"smithy.api#auth":[],"smithy.api#optionalAuth":{}}}}"##
+    assert sso_binding(std.json.Value.parse(source)?, op)?
+    assert !replay_safe(op, .Null) && replay_policy(op.id)? == .Never
+    for bad in [
+        source.replace("[]", "null"),
+        source.replace("[]", r#"["aws.auth#sigv4"]"#),
+        source.replace("optionalAuth", "endpoint"),
+        source.replace("{}", "false"),
+    ] {
+        let shapes = std.json.Value.parse(bad)?
+        assert (try sso_binding(shapes, op)) is .Err(Invalid { .. })
+    }
+}

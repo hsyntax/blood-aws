@@ -1,0 +1,95 @@
+namespace aws.runtime
+
+// Construct the sole valid wire request for each link-local operation. Never
+// accept an origin, a redirect target, or extra headers from the environment.
+priv fn metadata_request(destination: aws.Destination, token: str) -> aws.Request fails { aws.Error } {
+    let req = aws.Request {
+        service_name: "metadata", method: "GET", destination: destination.clone(),
+        auth: .Metadata, max_response_bytes: IMDS_MAX_CRED_BYTES,
+    }
+    match destination {
+        .Regional => fail aws.Error.Config { detail: "expected metadata destination" },
+        .EcsCredentials { id } => {
+            req.path = "$ECS_PREFIX$id"
+            if !valid_ecs_path(req.path) || !token.is_empty() {
+                fail aws.Error.Credentials { detail: "invalid ECS credential request" }
+            }
+            return req
+        },
+        .ImdsToken { ttl_seconds } => {
+            if !token.is_empty() || ttl_seconds == 0 || ttl_seconds > IMDS_TOKEN_TTL_SECONDS {
+                fail aws.Error.Credentials { detail: "invalid IMDSv2 token request" }
+            }
+            req.method = "PUT"
+            req.path = IMDS_TOKEN_PATH
+            req.max_response_bytes = IMDS_MAX_TOKEN_BYTES
+            req.headers.push(aws.Header { name: "x-aws-ec2-metadata-token-ttl-seconds", value: "$ttl_seconds" })
+            return req
+        },
+        .ImdsRoleList => {
+            req.path = IMDS_SECURITY_CREDENTIALS_PREFIX
+            req.max_response_bytes = IMDS_MAX_ROLE_BYTES
+        },
+        .ImdsCredentials { role } => {
+            if !is_valid_imds_role_name(role) { fail aws.Error.Credentials { detail: "invalid IMDS role" } }
+            req.path = "$IMDS_SECURITY_CREDENTIALS_PREFIX$role"
+        },
+    }
+    if token.is_empty() || token.len() > IMDS_MAX_TOKEN_BYTES || !is_valid_secret_header_value(token) {
+        fail aws.Error.Credentials { detail: "invalid IMDSv2 token" }
+    }
+    req.headers.push(aws.Header { name: "x-aws-ec2-metadata-token", value: token.clone() })
+    req
+}
+
+priv fn metadata_endpoint(req: aws.Request) -> aws.Endpoint fails { aws.Error } {
+    let token = aws.header_value(req.headers, "x-aws-ec2-metadata-token") ?? ""
+    defer std.text.zeroize(mut token)
+    let expected = metadata_request(req.destination, token)?
+    defer wipe_metadata_headers(mut expected.headers)
+    if req.auth != .Metadata || req.service_name != expected.service_name || req.retryable
+        || req.method != expected.method || req.path != expected.path || !req.path_segments.is_empty()
+        || !req.body.is_empty() || !req.query.is_empty() || req.headers != expected.headers
+        || req.max_response_bytes != expected.max_response_bytes {
+        fail aws.Error.Credentials { detail: "invalid metadata request" }
+    }
+    let origin = if req.destination is .EcsCredentials { .. } { ECS_BASE_URL } else { IMDS_BASE_URL }
+    let host = origin[7..origin.len()].clone()
+    aws.Endpoint { scheme: .Http, host: host.clone(), port: 80, host_header: host, origin, loopback: false }
+}
+
+/// Backends verify the literal destination again before permitting cleartext HTTP.
+pub fn validate_metadata_attempt(endpoint: aws.Endpoint, req: aws.Request) fails { aws.Error } {
+    if endpoint != metadata_endpoint(req)? { fail aws.Error.Credentials { detail: "invalid metadata origin" } }
+}
+
+priv fn wipe_metadata_headers(mut headers: Vec<aws.Header>) {
+    for h in mut headers { std.text.zeroize(mut h.value) }
+}
+
+priv fn metadata_text(destination: aws.Destination, token: str) -> str needs { aws.Transport } fails { aws.Error } {
+    let request = metadata_request(destination, token)?
+    defer wipe_metadata_headers(mut request.headers)
+    let reply = aws.Transport.send(request) ?? fail aws.Error.Credentials { detail: "metadata request failed" }
+    defer reply.body.zeroize()
+    if reply.status != 200 || reply.body.len() > request.max_response_bytes {
+        fail aws.Error.Credentials { detail: "invalid metadata response (HTTP ${reply.status})" }
+    }
+    std.text.from_utf8(reply.body) ?? fail aws.Error.Credentials { detail: "invalid metadata encoding" }
+}
+
+priv layer MetadataSource(source: RoleSource): CredentialSource needs { aws.Transport } {
+    fn load() -> ExpiringCredentials fails { aws.Error } {
+        if source is .Ecs(path) {
+            let body = metadata_text(.EcsCredentials { id: path[ECS_PREFIX.len()..path.len()].clone() }, "")?
+            defer std.text.zeroize(mut body)
+            return parse_role_credentials_json(body, source)?
+        }
+        let token = metadata_text(.ImdsToken { ttl_seconds: IMDS_TOKEN_TTL_SECONDS }, "")?
+        defer std.text.zeroize(mut token)
+        let role = parse_imds_role_name(metadata_text(.ImdsRoleList, token)?)?
+        let body = metadata_text(.ImdsCredentials { role }, token)?
+        defer std.text.zeroize(mut body)
+        parse_role_credentials_json(body, source)?
+    }
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "sso"
+    version: "0.3.0"
+    deps: [Dep { name: "aws" }]
+    test_deps: [Dep { name: "aws.mock" }]
+}

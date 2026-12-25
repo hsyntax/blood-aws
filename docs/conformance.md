@@ -3,14 +3,15 @@
 # AWS conformance scenarios
 
 The [registry](../tests/conformance.json) assigns every operation selected in
-[models.lock](../models/models.lock) to a scenario. A registration means
-there is a probe. Only a live report records which calls worked with a given
+[models.lock](../models/models.lock) to a scenario. The 79 live probes are separate from the two synthetic
+Identity Center exchanges. The latter use [scripted attempts](../aws/runtime/bootstrap_tests.blood)
+so the live test launcher never sends the operator’s SSO tokens. Only a live report records which calls worked with a given
 backend, region and set of fixtures.
 
 ## Live coverage
 
 The first live run verified 10 operations. Subsequent curl
-runs in `us-west-1` verified **68 of the 79 selected operations** with
+runs in `us-west-1` verified **68 of the 79 live operations** with
 restricted roles. This counts unique operations across successful runs
 on multiple revisions.
 It covers specific requests and responses in one region. The experimental

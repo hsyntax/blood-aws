@@ -46,8 +46,6 @@ jobs:
         run: make loopback
       - name: Install fresh consumers from the checkout
         run: make install-test
-      - name: Install fresh consumers from v0.2.0
-        run: make install-v0.2.0-test
       - name: Install fresh consumers from the release tag
         if: github.ref_type == 'tag'
         run: |
