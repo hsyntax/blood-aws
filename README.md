@@ -15,26 +15,22 @@
   <a href="docs/architecture.md">Architecture</a>
 </p>
 
-**On this branch**, live clients can use an existing [IAM Identity Center login](docs/credentials.md#iam-identity-center-sso).
-The two new credential operations bring the total to 81 across ten services.
-Grant the filesystem capability when [installing this checkout](docs/installation.md#using-this-checkout).
+**v0.4.0** adds [IAM Identity Center (SSO)](docs/credentials.md#iam-identity-center-sso)
+and brings the SDK to 81 typed operations across ten services. Sign in once with
+`aws sso login`. The SDK reads the selected profile, obtains role credentials
+and renews eligible sessions without invoking the CLI.
 
-**v0.3.0** supports 79 operations across eight services. It adds
-[STS role operations](docs/services/sts.md#temporary-credentials),
-[37 Lambda reads](docs/services/lambda.md#read-function-settings-and-tags),
-[EC2 security groups](docs/services/ec2.md), [Secrets Manager](docs/services/secretsmanager.md),
-[KMS](docs/services/kms.md) and [SES v1](docs/services/ses.md).
-Use the same typed calls with libcurl, pure Blood or a scripted mock. Install only the
-service clients and backend your application needs.
+Use [Blood 0.0.23](docs/verification.md). When upgrading, add the `Fs` capability
+to `aws.runtime` and `aws.curl`. See the [migration guide](docs/client-api.md#upgrading-from-v030)
+for changes to custom transports.
 
-Use curl for live requests. We verified 68 of 79 operations
-against AWS in `us-west-1`. See the [live results and limits](docs/conformance.md#live-coverage)
-and [migration guide](docs/client-api.md#upgrading-from-v020) before upgrading.
+Use curl for live requests. The [conformance report](docs/conformance.md#live-coverage)
+covers 68 of 79 live probes in `us-west-1`. The two Identity Center operations
+have separate synthetic tests.
 
 ## Quickstart
 
-Use [Blood 0.0.23](docs/verification.md). From the SDK checkout,
-list Lambda functions using a scripted response. The demo needs no AWS
+From the SDK checkout, list Lambda functions using a scripted response. The demo needs no AWS
 credentials and makes no AWS calls.
 
 ```sh
@@ -78,11 +74,11 @@ Install libcurl development headers with AWS SigV4 support on the build machine.
 Run these commands beside your application's `package.blood`.
 
 ```sh
-sdk=github:hsyntax/blood-aws@v0.3.0
+sdk=github:hsyntax/blood-aws@v0.4.0
 blood pkg add "$sdk" --name aws --path aws/core
 blood pkg add "$sdk" --path aws/lambda
-blood pkg add "$sdk" --name aws.runtime --path aws/runtime --caps Env,Clock,Random,Scheduler
-blood pkg add "$sdk" --name aws.curl --path aws/curl --caps Env,Clock,Random,Scheduler --allow-ffi
+blood pkg add "$sdk" --name aws.runtime --path aws/runtime --caps Env,Clock,Fs,Random,Scheduler
+blood pkg add "$sdk" --name aws.curl --path aws/curl --caps Env,Clock,Fs,Random,Scheduler --allow-ffi
 blood pkg lock
 ```
 
@@ -110,8 +106,8 @@ typed errors, pagination and replay policies.
 | [IAM Identity Center OIDC](docs/credentials.md#iam-identity-center-sso) | 1 | CreateToken with a refresh token |
 
 The [Blood Smithy generator](docs/codegen.md) produces all 81 operation
-bindings in this checkout. Generated Blood sources
-ship with the SDK, so applications can build without running the generator.
+bindings. The SDK ships the generated Blood sources, so applications can
+build without running the generator.
 
 ## Working with AWS
 

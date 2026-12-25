@@ -7,26 +7,20 @@ Run these commands from the directory containing your application's
 repository. Use the same release for every package.
 
 Use [Blood 0.0.23](verification.md) with its matching standard library.
-These instructions install **v0.3.0**. Review the
-[migration guide](client-api.md#upgrading-from-v020) if upgrading from
-v0.2.0.
+These instructions install **v0.4.0**. See the
+[migration guide](client-api.md#upgrading-from-v030) for changes since v0.3.0.
 
-## Using this checkout
-
-The SSO provider is available in this checkout. The release commands below
-target v0.3.0. For an application using the new code, pin all packages to
-the same Git revision containing the changes. Include `Fs` in both
-`aws.runtime` and `aws.curl` grants (`Env,Clock,Fs,Random,Scheduler`).
-The native grant already includes `Fs`. Both live backends bring in
-`sso` and `ssooidc` through the runtime. Add them directly only when calling
-their generated clients. The application wiring stays the same.
+Both live backends require filesystem access to read AWS profiles and renew
+[SSO sessions](credentials.md#iam-identity-center-sso). The runtime includes
+`sso` and `ssooidc` automatically. Add them directly only if your application
+calls their generated clients.
 
 ## 1. Add the core and your service clients
 
 Start with the shared types and transport interface.
 
 ```sh
-sdk=github:hsyntax/blood-aws@v0.3.0
+sdk=github:hsyntax/blood-aws@v0.4.0
 blood pkg add "$sdk" --name aws --path aws/core
 ```
 
@@ -49,9 +43,9 @@ For Secrets Manager, KMS and SES, add the dependencies you need to
 randomness to generate a version token when creating a secret.
 
 ```blood
-Dep { name: "secretsmanager", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0", path: "aws/secretsmanager" }, caps: [.Random] }
-Dep { name: "kms", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0", path: "aws/kms" } }
-Dep { name: "ses", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0", path: "aws/ses" } }
+Dep { name: "secretsmanager", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.4.0", path: "aws/secretsmanager" }, caps: [.Random] }
+Dep { name: "kms", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.4.0", path: "aws/kms" } }
+Dep { name: "ses", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.4.0", path: "aws/ses" } }
 ```
 
 For refreshing role credentials, include `sts` and `aws.runtime` and add
@@ -61,7 +55,7 @@ and your transport.
 ```blood
 Dep {
     name: "aws.roles"
-    source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0", path: "aws/roles" }
+    source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.4.0", path: "aws/roles" }
     caps: [.Env, .Fs, .Clock, .Random, .Scheduler]
 }
 ```
@@ -79,8 +73,8 @@ We verified libcurl 8.21.0 against AWS. The 8.5.0 build we tested signs
 the copy source headers in the wrong order.
 
 ```sh
-blood pkg add "$sdk" --name aws.runtime --path aws/runtime --caps Env,Clock,Random,Scheduler
-blood pkg add "$sdk" --name aws.curl --path aws/curl --caps Env,Clock,Random,Scheduler --allow-ffi
+blood pkg add "$sdk" --name aws.runtime --path aws/runtime --caps Env,Clock,Fs,Random,Scheduler
+blood pkg add "$sdk" --name aws.curl --path aws/curl --caps Env,Clock,Fs,Random,Scheduler --allow-ffi
 ```
 
 ### Offline tests with mock
@@ -100,9 +94,9 @@ Use `aws.runtime` and `aws.native` together. Add the following entries to
 `deps` in `package.blood` in place of the curl installation commands.
 
 ```blood
-Dep { name: "aws.runtime", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0", path: "aws/runtime" },
-    caps: [.Env, .Clock, .Random, .Scheduler] }
-Dep { name: "aws.native", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.3.0", path: "aws/native" },
+Dep { name: "aws.runtime", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.4.0", path: "aws/runtime" },
+    caps: [.Env, .Clock, .Fs, .Random, .Scheduler] }
+Dep { name: "aws.native", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.4.0", path: "aws/native" },
     caps: [.Env, .Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
 ```
 
