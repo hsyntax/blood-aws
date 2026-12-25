@@ -1,0 +1,387 @@
+"""Explicit live scenarios. Without --live this command only validates the registry."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import time
+
+from integration import Run, Failed, ROOT, invoke
+
+REGISTRY = ROOT / "tests/conformance.json"
+# A scenario runs a fixed sequence. Check that each registered operation
+# belongs to that sequence and that every step gets the same fixture inputs.
+FIXTURES = {
+    "inventory": [], "storage": [], "storage-extended": [], "secretsmanager": [],
+    "ingress": ["VPC_ID"], "instances": ["TEMPLATE_ID", "TEMPLATE_VERSION", "SUBNET_ID"],
+    "assume-role": ["ROLE_ARN"], "web-identity": ["ROLE_ARN", "WEB_IDENTITY_TOKEN"],
+    "kms": ["KMS_KEY_ARN"], "ses": ["SES_SOURCE"],
+}
+SCENARIOS = set(FIXTURES) | {"lambda"}
+WRITES = {"storage", "storage-extended", "secretsmanager", "ses", "instances", "ingress"}
+ORACLE = ROOT / "target/live-oracle"
+
+
+def unique(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise Failed("duplicate registry entry")
+        result[key] = value
+    return result
+
+
+def scenario_for(service, op):
+    if op in {"GetCallerIdentity", "DescribeInstances", "ListFunctions"}:
+        return "inventory"
+    if service == "ec2":
+        return "instances" if op in {"RunInstances", "TerminateInstances"} else "ingress"
+    if service == "sts":
+        return {"AssumeRole": "assume-role", "AssumeRoleWithWebIdentity": "web-identity"}.get(op)
+    if service in {"dynamodb", "s3"}:
+        basic = {"PutItem", "GetItem", "DeleteItem", "Scan", "GetObject", "PutObject", "ListObjectsV2"}
+        return "storage" if op in basic else "storage-extended"
+    return service
+
+
+def registry():
+    models = json.loads((ROOT / "models/models.lock").read_text())["models"]
+    selected = {p["shape"].split("#")[0] + "#" + op for p in models for op in p["operations"]}
+    rows = json.loads(REGISTRY.read_text(), object_pairs_hook=unique)
+    if set(rows) != selected:
+        raise Failed(f"registry drift: {sorted(selected ^ set(rows))}")
+    sources = {p.stem: p.read_text() for p in (ROOT / "examples/common").glob("*.blood")}
+    groups = {"storage": ["disposable", "conformance"], "storage-extended": ["storage_probes"],
+              "inventory": ["conformance"], "lambda": ["lambda_probes"], "instances": ["conformance"],
+              "assume-role": ["conformance"], "web-identity": ["conformance"]}
+    for shape, row in rows.items():
+        service, op = shape.split("#")
+        service = service.split(".")[-1]
+        scenario = scenario_for(service, op)
+        method = re.sub(r"(?<!^)(?=[A-Z])", "_", op).lower()
+        source = "\n".join(sources[name] for name in groups.get(scenario, ["control_probes"]))
+        if scenario == "lambda":
+            # Each Lambda operation is dispatched independently. Restrict the
+            # check to that arm so another call cannot hide a missing probe.
+            source = source.partition(f'"{op}" => {{')[2].partition("\n            },")[0]
+            keys = ["LAMBDA_" + k for k in re.findall(r'lambda_fixture\("([A-Z_]+)"\)', source)]
+            if "lambda_version()" in source:
+                keys.append("LAMBDA_VERSION")
+        else:
+            keys = FIXTURES.get(scenario, [])
+        if scenario not in SCENARIOS or row != [scenario, *keys]:
+            raise Failed(f"invalid scenario or fixtures for {shape}")
+        if f"{service}.Client.{method}(" not in source:
+            raise Failed(f"missing Blood call for {shape}")
+    if {row[0] for row in rows.values()} != SCENARIOS:
+        raise Failed("unregistered scenario")
+    return rows
+
+
+def session(args):
+    # Never inherit admin credentials, service endpoints, metadata or proxy configuration.
+    env = dict(HOME=str(Path.home()), PATH=os.environ["PATH"], AWS_REGION=args.region,
+               AWS_EC2_METADATA_DISABLED="true", AWS_IGNORE_CONFIGURED_ENDPOINT_URLS="true")
+    data = invoke("temporary credentials", ["aws", "configure", "export-credentials",
+                  "--profile", args.profile, "--format", "process"], env, 30)
+    try:
+        credentials = json.loads(data)
+        env = dict(PATH=env["PATH"], AWS_REGION=args.region, AWS_CONFIG_FILE=os.devnull,
+                   AWS_SHARED_CREDENTIALS_FILE=os.devnull, AWS_EC2_METADATA_DISABLED="true",
+                   AWS_ACCESS_KEY_ID=credentials["AccessKeyId"], AWS_SECRET_ACCESS_KEY=credentials["SecretAccessKey"],
+                   AWS_SESSION_TOKEN=credentials["SessionToken"])
+        if not env["AWS_SESSION_TOKEN"]:
+            raise Failed("temporary session required")
+        identity = json.loads(invoke("identity", ["aws", "sts", "get-caller-identity", "--output", "json"], env, 20))
+        prefix = f"arn:aws:sts::{args.account_id}:assumed-role/{args.role}/"
+        if not identity["Arn"].startswith(prefix) or (args.warptech and identity["Arn"] != prefix + args.profile):
+            raise Failed("unexpected account or role")
+    except (KeyError, TypeError, ValueError):
+        raise Failed("invalid session") from None
+    return env
+
+
+class Live(Run):
+    extended = False
+    extended_attempted = False
+
+    def environment(self):
+        return dict(self.env, SDK_DISPOSABLE_RUN=self.id, SDK_DISPOSABLE_ACCOUNT=self.account,
+                    SDK_DISPOSABLE_BACKEND=self.backend)
+
+    def blood(self, phase, **fixtures):
+        self.checkpoint()
+        env = dict(self.environment(), SDK_CONFORMANCE="1", SDK_DISPOSABLE_PHASE=phase)
+        env.update({"SDK_FIXTURE_" + key: value for key, value in fixtures.items()})
+        return invoke(phase, [ROOT / "target" / f"integration-{self.backend}"], env, 60)
+
+    def reference(self, op, payload=b"", **fixtures):
+        self.checkpoint()
+        env = self.environment()
+        env.update({"SDK_FIXTURE_" + key: value for key, value in fixtures.items()})
+        try:
+            return subprocess.run([ORACLE, op], input=payload, capture_output=True, check=True,
+                                  env=env, timeout=60, start_new_session=True).stdout
+        except (subprocess.SubprocessError, OSError):
+            raise Failed(f"Go reference failed for {op}") from None
+
+    def inventory(self, operation):
+        digest = self.blood(operation)
+        if not re.fullmatch(rb"[0-9a-f]{64}\n", digest) or digest != self.reference(operation):
+            raise Failed(f"Go comparison failed for {operation}")
+
+    def sdk(self, phase):
+        super().sdk(phase)
+        if phase == "s3":
+            self.reference(phase)
+            if self.extended:
+                self.check_bucket()
+                # Verify listing permission before risking an unrecoverable multipart upload.
+                page = self.aws("s3api", "list-multipart-uploads", "--bucket", self.name,
+                                "--expected-bucket-owner", self.account, "--no-paginate")
+                if page.get("Uploads") or page.get("IsTruncated") is not False:
+                    raise Failed("expected a fresh bucket with no pending uploads")
+                self.extended_attempted = True
+                self.blood("s3-extended")
+        elif phase == "dynamodb":
+            self.reference(phase)
+            self.blood("scan")
+            if self.extended:
+                self.check_table()
+                self.blood("dynamodb-extended")
+
+    def delete_bucket(self):
+        if self.extended_attempted:
+            self.check_bucket()
+            self.blood("clean-s3-extended")
+        super().delete_bucket()
+
+    def group(self, vpc, group, cleanup):
+        groups = self.aws("ec2", "describe-security-groups", "--filters",
+                          f"Name=vpc-id,Values={vpc}", f"Name=group-name,Values={self.name}")["SecurityGroups"]
+        if len(groups) != 1:
+            raise Failed("cannot identify disposable group")
+        row = groups[0]
+        if (row["OwnerId"] != self.account or row["VpcId"] != vpc or row["GroupName"] != self.name or
+                row.get("Tags") != [self.tag] or (group and row["GroupId"] != group)):
+            raise Failed("group ownership mismatch")
+        group = row["GroupId"]
+        if self.aws("ec2", "describe-network-interfaces", "--filters",
+                    f"Name=group-id,Values={group}")["NetworkInterfaces"]:
+            raise Failed("group is attached")
+        rules = row["IpPermissions"]
+        if rules:
+            if not cleanup or len(rules) != 1 or not any(rules[0] == {
+                    "IpProtocol": "tcp", "FromPort": 65535, "ToPort": 65535,
+                    "IpRanges": [{"CidrIp": "192.0.2.1/32", "Description": self.name + suffix}],
+                    "Ipv6Ranges": [], "UserIdGroupPairs": [], "PrefixListIds": [],
+            } for suffix in ("", "-updated")):
+                raise Failed("unexpected group permissions")
+        return group
+
+    def ingress(self, vpc):
+        networks = self.aws("ec2", "describe-vpcs", "--vpc-ids", vpc)["Vpcs"]
+        if (len(networks) != 1 or networks[0]["IsDefault"] or networks[0]["OwnerId"] != self.account
+                or {"Key": "BloodAwsTest", "Value": "true"} not in networks[0].get("Tags", [])):
+            raise Failed("expected a dedicated non-default test VPC")
+        group = None
+        try:
+            row = self.aws("ec2", "create-security-group", "--group-name", self.name, "--vpc-id", vpc,
+                           "--description", self.name, "--tag-specifications",
+                           json.dumps([{"ResourceType": "security-group", "Tags": [self.tag]}]))
+            group = row["GroupId"]
+            if not re.fullmatch(r"sg-(?:[0-9a-f]{8}|[0-9a-f]{17})", group):
+                raise Failed("invalid created group")
+            self.blood("ingress", GROUP_ID=self.group(vpc, group, False))
+        finally:
+            self.cleaning = True
+            owned = self.group(vpc, group, True)
+            self.aws("ec2", "delete-security-group", "--group-id", owned)
+
+    def instances(self, fixtures):
+        template, version = fixtures["TEMPLATE_ID"], fixtures["TEMPLATE_VERSION"]
+        if not re.fullmatch(r"lt-[a-f0-9]+", template) or not re.fullmatch("[1-9][0-9]*", version):
+            raise Failed("expected a pinned launch template")
+        subnet = fixtures["SUBNET_ID"]
+        if not re.fullmatch(r"subnet-(?:[0-9a-f]{8}|[0-9a-f]{17})", subnet):
+            raise Failed("invalid test subnet")
+        networks = self.aws("ec2", "describe-subnets", "--subnet-ids", subnet)["Subnets"]
+        if (len(networks) != 1 or networks[0]["OwnerId"] != self.account or networks[0]["SubnetId"] != subnet
+                or networks[0]["DefaultForAz"] or networks[0]["MapPublicIpOnLaunch"]
+                or {"Key": "BloodAwsTest", "Value": "true"} not in networks[0].get("Tags", [])):
+            raise Failed("expected a dedicated non-default test subnet")
+        # Only use a dedicated operator-provided template with instance tagging.
+        info = self.aws("ec2", "describe-launch-template-versions", "--launch-template-id", template,
+                        "--versions", version)["LaunchTemplateVersions"]
+        if len(info) != 1 or not info[0]["LaunchTemplateName"].startswith("blood-aws-it-"):
+            raise Failed("unverified launch template")
+        data = info[0]["LaunchTemplateData"]
+        if (data.get("DisableApiTermination") or data.get("DisableApiStop")
+                or any(key in data for key in ("IamInstanceProfile", "UserData", "NetworkInterfaces", "InstanceMarketOptions",
+                                               "SecurityGroupIds", "SecurityGroups"))
+                or any(b.get("Ebs", {}).get("DeleteOnTermination") is not True for b in data.get("BlockDeviceMappings", []))
+                or not any(s["ResourceType"] == "instance" and {"Key": "BloodAwsTest", "Value": "true"} in s["Tags"]
+                           for s in data.get("TagSpecifications", []))):
+            raise Failed("unsafe launch template")
+        try:
+            self.blood("launch", **fixtures)
+        finally:
+            self.cleaning = True
+            for attempt in range(8):
+                if attempt:
+                    time.sleep(3)
+                reservations = self.aws("ec2", "describe-instances", "--filters",
+                                        f"Name=client-token,Values={self.id}")["Reservations"]
+                if reservations:
+                    break
+            if len(reservations) != 1 or reservations[0]["OwnerId"] != self.account or len(reservations[0]["Instances"]) != 1:
+                raise Failed("unconfirmed launch, reconcile by client token")
+            instance = reservations[0]["Instances"][0]
+            if (instance["ClientToken"] != self.id or instance["SubnetId"] != subnet
+                    or {"Key": "BloodAwsTest", "Value": "true"} not in instance.get("Tags", [])):
+                raise Failed("unverified instance")
+            self.blood("terminate", INSTANCE_ID=instance["InstanceId"])
+            self.aws("ec2", "wait", "instance-terminated", "--instance-ids", instance["InstanceId"], timeout=300)
+
+
+def configure(argv):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--live", action="store_true")
+    parser.add_argument("--scenario", choices=sorted(SCENARIOS), default="inventory")
+    parser.add_argument("--warptech", action="store_true", help="use only the pinned restricted deployment")
+    for option in ("profile", "region", "account-id", "role", "namespace"):
+        parser.add_argument("--" + option)
+    parser.add_argument("--allow-writes", action="store_true", help="allow billable disposable writes and cleanup")
+    parser.add_argument("--experimental-native", action="store_true", help="use experimental TLS with disposable credentials")
+    args = parser.parse_args(argv)
+    if not args.live:
+        if argv:
+            parser.error("scenario execution requires --live")
+        return args
+    if args.allow_writes != (args.scenario in WRITES):
+        parser.error("only write scenarios require --allow-writes")
+    if args.warptech:
+        if (any((args.profile, args.region, args.account_id, args.role, args.namespace, args.experimental_native))
+                or args.scenario not in ("inventory", "storage")):
+            parser.error("Warp Tech supports only curl inventory and storage in the pinned region")
+        deployment = Path.home() / ".local/state/blood-aws/warptech/deployment.tfvars.json"
+        settings = json.loads(deployment.read_text())
+        args.account_id, args.namespace = settings["account_id"], settings["namespace"]
+        args.profile, args.region, args.role = "blood-aws-test", "us-west-1", "BloodAwsIntegrationTest"
+    elif (not all((args.region, args.account_id, args.role, args.profile))
+          or args.profile in ("warptech", "default", "blood-aws-test") or args.role.startswith("AWSReservedSSO_")):
+        parser.error("provide a dedicated test --profile, --region, --account-id and --role")
+    if not re.fullmatch(r"[0-9]{12}", args.account_id) or not re.fullmatch(r"[A-Za-z0-9+=,.@_-]{1,64}", args.role):
+        parser.error("invalid account or role")
+    if not re.fullmatch(r"(af|ap|ca|eu|il|me|mx|sa|us)-[a-z]+-[0-9]+", args.region):
+        parser.error("expected a commercial region")
+    if args.scenario.startswith("storage") and args.region == "us-east-1":
+        parser.error("bucket creation disallowed in us-east-1")
+    if args.namespace is not None and not re.fullmatch("[a-f0-9]{12}", args.namespace):
+        parser.error("invalid namespace")
+    return args
+
+
+def selected(group, scenario):
+    return group == scenario or (group == "storage" and scenario == "storage-extended")
+
+
+def execute(run, scenario, rows, results):
+    pending = {}
+    for shape, (group, *keys) in rows.items():
+        if not selected(group, scenario):
+            continue
+        fixtures = {k: os.environ.get("SDK_FIXTURE_" + k, "") for k in keys}
+        missing = [key for key, value in fixtures.items() if not value.strip()]
+        if missing:
+            results[shape] = "skip: missing " + ", ".join(missing)
+        else:
+            pending[shape] = fixtures
+    if not pending:
+        raise Failed("no runnable operations with these fixtures")
+    run.inventory("GetCallerIdentity")
+    results["com.amazonaws.sts#GetCallerIdentity"] = "pass"
+    if scenario in ("inventory", "lambda"):
+        for shape, fixtures in pending.items():
+            operation = shape.split("#")[1]
+            if operation == "GetCallerIdentity":
+                continue
+            try:
+                if scenario == "inventory":
+                    run.inventory(operation)
+                else:
+                    run.blood("lambda", OPERATION=operation, **fixtures)
+                results[shape] = "pass"
+            except Failed:
+                results[shape] = "fail"
+                if run.cancelled:
+                    raise
+        return
+
+    fixtures = next(iter(pending.values()))
+    if scenario.startswith("storage"):
+        run.extended = scenario == "storage-extended"
+        run.execute()
+    elif scenario == "instances":
+        run.instances(fixtures)
+    elif scenario == "ingress":
+        vpc = fixtures["VPC_ID"]
+        if not re.fullmatch("vpc-(?:[0-9a-f]{8}|[0-9a-f]{17})", vpc):
+            raise Failed("invalid test VPC")
+        run.ingress(vpc)
+    elif scenario == "kms":
+        mac = run.blood("kms", **fixtures)
+        run.reference("kms", mac, **fixtures)
+    elif scenario in ("secretsmanager", "ses"):
+        run.blood(scenario, **fixtures)
+    else:
+        run.blood(next(iter(pending)).split("#")[1], **fixtures)
+    if run.cancelled:
+        raise Failed("cancelled")
+    for shape in pending:
+        results[shape] = "pass"
+
+
+def main(argv):
+    args = configure(argv)
+    rows = registry()
+    if not args.live:
+        print(f"Registered {len(rows)} operations in {len(SCENARIOS)} live scenarios. No AWS calls.")
+        return 0
+    backend = "experimental-native" if args.experimental_native else "curl"
+    if not all(os.access(binary, os.X_OK) for binary in [ORACLE, ROOT / "target" / f"integration-{backend}"]):
+        raise Failed("run make conformance-build first")
+    run = Live(args.region, args.account_id, backend, session(args), args.namespace or "")
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, run.cancel)
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT))
+    results = {shape: "skip: scenario not selected" for shape in rows}
+    report = ROOT / "target" / f"conformance-{args.scenario}-{run.id}.json"
+    print(f"{args.scenario} run {run.id} in {args.region} using {backend}", flush=True)
+    try:
+        execute(run, args.scenario, rows, results)
+    except (Failed, KeyError, IndexError, ValueError, TypeError) as exc:
+        for shape, row in rows.items():
+            if selected(row[0], args.scenario) and results[shape].startswith("skip: scenario"):
+                results[shape] = "fail: scenario incomplete"
+        if isinstance(exc, Failed):
+            print(str(exc), file=sys.stderr)
+        else:
+            print("Malformed fixture or service response", file=sys.stderr)
+        return 1
+    finally:
+        report.write_text(json.dumps(dict(commit=revision, dirty=dirty, region=args.region, backend=backend,
+                                          scenario=args.scenario, results=results), indent=2) + "\n")
+        print(f"{sum(status == 'pass' for status in results.values())}/{len(rows)} operations passed this run. {report}")
+    return int(run.cancelled or any(status.startswith("fail") for status in results.values()))
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (Failed, OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        sys.exit(str(exc) if isinstance(exc, Failed) else "Conformance configuration failed")

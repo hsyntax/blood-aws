@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := test
-.PHONY: integration-build generator generate check-generated test parity models properties check build verify interop loopback install-test install-release-test bench
+.PHONY: conformance-build conformance-check integration-build generator generate check-generated test parity models properties check build verify interop loopback install-test install-release-test bench
 
 generator:
 	mkdir -p target
@@ -13,9 +13,13 @@ check-generated: generator
 	sh tests/codegen.sh
 	cd codegen && blood test && blood check && blood lint *.blood
 
-test:
+test: conformance-check
 	python3 tests/test_integration.py
 	blood test
+
+conformance-check:
+	python3 tests/conformance.py
+	python3 tests/test_conformance.py
 
 parity:
 	blood test -k 'protocol parity'
@@ -66,3 +70,6 @@ integration-build:
 	mkdir -p target
 	blood build integration_curl.main -o target/integration-curl
 	blood build integration_native.main -o target/integration-experimental-native
+
+conformance-build: integration-build
+	cd aws/interop && go build -mod=readonly -o ../../target/live-oracle ./cmd/live

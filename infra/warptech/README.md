@@ -53,6 +53,9 @@ and issue no resource writes. They do not exercise actual service behavior.
 
 ## Test
 
+For per-operation results and independent AWS SDK for Go checks, use the
+[restricted conformance runner](../../docs/conformance.md#restricted-warp-tech-run).
+
 From the repository root, build before resolving test credentials. Run the
 probes locally. Keep credentials out of the remote build environment.
 

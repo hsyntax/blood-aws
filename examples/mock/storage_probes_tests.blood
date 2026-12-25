@@ -1,0 +1,132 @@
+namespace mockdemo
+
+priv const SECOND: str = "0123456789abcdef0123456789abcde0"
+priv const STORAGE_TIME: str = "2026-01-01T00:00:00Z"
+
+priv fn extended_phase(phase: str) needs { aws.Transport } fails { aws.Error } {
+    sample.storage_probe(phase, RUN, ACCOUNT)?
+}
+
+priv fn missing_probe_object() -> Result<aws.Response, aws.Error> {
+    aws.mock.text(404, "<Error><Code>NoSuchKey</Code></Error>")
+}
+
+priv fn upload_page(contents: str) -> Result<aws.Response, aws.Error> {
+    aws.mock.text(200, "<ListMultipartUploadsResult><IsTruncated>false</IsTruncated>$contents</ListMultipartUploadsResult>")
+}
+
+priv fn storage_script() -> Vec<Result<aws.Response, aws.Error>> {
+    let version = "<Version><Key>$RUN</Key><VersionId>null</VersionId><IsLatest>true</IsLatest><LastModified>$STORAGE_TIME</LastModified><ETag>&quot;v1&quot;</ETag><Size>32</Size></Version>"
+    let receipt = "<LastModified>$STORAGE_TIME</LastModified><ETag>&quot;v1&quot;</ETag>"
+    let upload = "<Upload><Key>$SECOND</Key><UploadId>second</UploadId><Initiated>$STORAGE_TIME</Initiated></Upload>"
+    let part = "<Part><PartNumber>1</PartNumber>$receipt<Size>32</Size></Part>"
+    [
+        object(200, RUN),
+        .Ok(aws.Response { status: 200, headers: [aws.Header { name: "content-length", value: "32" }, aws.Header { name: "etag", value: "\"v1\"" }] }),
+        aws.mock.text(200, "<ListVersionsResult><IsTruncated>false</IsTruncated>$version</ListVersionsResult>"),
+        missing_probe_object(), aws.mock.text(204, ""), missing_probe_object(),
+        aws.mock.text(200, "<DeleteResult><Deleted><Key>$SECOND</Key></Deleted></DeleteResult>"),
+        aws.mock.text(200, "<CopyObjectResult>$receipt</CopyObjectResult>"), object(200, RUN),
+        aws.mock.text(200, "<InitiateMultipartUploadResult><UploadId>first</UploadId></InitiateMultipartUploadResult>"),
+        aws.mock.text(200, "<CopyPartResult>$receipt</CopyPartResult>"), aws.mock.text(204, ""),
+        aws.mock.text(200, "<InitiateMultipartUploadResult><UploadId>second</UploadId></InitiateMultipartUploadResult>"),
+        upload_page(upload), object(200, ""),
+        aws.mock.text(200, "<ListPartsResult><IsTruncated>false</IsTruncated>$part</ListPartsResult>"),
+        aws.mock.text(200, "<CompleteMultipartUploadResult><ETag>&quot;v1&quot;</ETag></CompleteMultipartUploadResult>"),
+        object(200, RUN),
+    ]
+}
+
+test "extended storage pins copy and multipart receipts and conditionally cleans the second key" {
+    let script = storage_script()
+    script.push(object(200, RUN))
+    script.push(aws.mock.text(204, ""))
+    script.push(missing_probe_object())
+    script.push(upload_page(""))
+    provide { aws.mock.Backend(move script) } {
+        extended_phase("s3-extended")?
+        extended_phase("clean-s3-extended")?
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 22 && sent[1].method == "HEAD"
+        assert sent[4].method == "DELETE" && sent[4].path == "/blood-aws-it-$RUN/$SECOND"
+        assert sent[6].method == "POST" && std.text.from_utf8(sent[6].body)?.contains("<Key>$SECOND</Key>")
+        assert aws.header_value(sent[7].headers.view_of(), "if-none-match") == .Some("*")
+        assert aws.header_value(sent[7].headers.view_of(), "x-amz-copy-source-if-match") == .Some("\"v1\"")
+        assert sent[11].method == "DELETE" && aws.request_target(sent[11]).contains("uploadId=first")
+        assert sent[14].method == "PUT" && sent[14].body == std.bytes.of_str(RUN)
+        assert sent[16].method == "POST" && !sent[16].retryable && aws.request_target(sent[16]).contains("uploadId=second")
+        for index in [16u64, 19] {
+            assert aws.header_value(sent[index].headers.view_of(), "if-match") == .Some("\"v1\"")
+            assert aws.header_value(sent[index].headers.view_of(), "x-amz-expected-bucket-owner") == .Some(ACCOUNT)
+        }
+    }
+}
+
+test "extended storage refuses ambiguous cleanup, unexpected data and unsafe delete targets" {
+    let script = storage_script()
+    script[3] = object(200, "other")
+    provide { aws.mock.Backend(move script) } {
+        assert (try extended_phase("s3-extended")) is .Err(.InvalidResponse { .. })
+        assert aws.mock.Recorder.requests().len() == 4
+    }
+    let upload = "<Upload><Key>$SECOND</Key><UploadId>unknown</UploadId><Initiated>$STORAGE_TIME</Initiated></Upload>"
+    provide { aws.mock.Backend([object(200, "other"), missing_probe_object(), upload_page(upload)]) } {
+        assert (try extended_phase("clean-s3-extended")) is .Err(.InvalidResponse { .. })
+        assert (try extended_phase("clean-s3-extended")) is .Err(.InvalidResponse { .. })
+        for req in aws.mock.Recorder.requests() { assert req.method == "GET" }
+    }
+    for failure in [10u64, 14, 16] {
+        let replies = storage_script()
+        replies[failure] = .Err(aws.Error.Transport { detail: "lost" })
+        replies[failure + 1] = aws.mock.text(204, "")
+        provide { aws.mock.Backend(move replies) } {
+            assert (try extended_phase("s3-extended")) is .Err(.Transport { detail: "lost" })
+            let sent = aws.mock.Recorder.requests()
+            if failure == 16 {
+                assert sent.len() == 17 && sent[16].method == "POST"
+            } else {
+                let known = if failure == 10 { "first" } else { "second" }
+                assert sent.len() == failure + 2 && sent[failure + 1].method == "DELETE"
+                assert aws.request_target(sent[failure + 1]).contains("uploadId=$known")
+            }
+        }
+    }
+}
+
+test "extended storage exercises DynamoDB batches, updates, filtering and conditional transactions" {
+    let row = "{\"pk\":{\"S\":\"$RUN\"},\"probe\":{\"S\":\"π + /\"}}"
+    let updated = row.replace(r#""S":"π + /""#, r#""B":"AP8B""#)
+    provide { aws.mock.Backend([
+        aws.mock.text(200, "{}"), aws.mock.text(200, "{}"),
+        aws.mock.text(200, "{\"Responses\":{\"blood-aws-it-$RUN\":[$row]}}"),
+        aws.mock.text(200, "{\"Attributes\":$updated}"),
+        aws.mock.text(200, "{\"Count\":1,\"ScannedCount\":1,\"Items\":[$updated]}"),
+        aws.mock.text(200, r#"{"Count":0,"ScannedCount":1,"Items":[]}"#),
+        aws.mock.text(200, "{\"Responses\":[{\"Item\":$updated}]}"),
+        aws.mock.text(200, "{}"), aws.mock.text(200, "{}"),
+    ]) } {
+        extended_phase("dynamodb-extended")?
+        let sent = aws.mock.Recorder.requests()
+        let actions = ["GetItem", "BatchWriteItem", "BatchGetItem", "UpdateItem", "Query", "Scan", "TransactGetItems", "TransactWriteItems", "GetItem"]
+        assert sent.len() == actions.len()
+        for i in 0..actions.len() {
+            assert aws.header_value(sent[i].headers.view_of(), "x-amz-target") == .Some("DynamoDB_20120810.${actions[i]}")
+        }
+        let deletion = std.text.from_utf8(sent[7].body)?
+        assert deletion.contains("probe = :expected") && deletion.contains("\"ClientRequestToken\":\"$RUN\"")
+    }
+    provide { aws.mock.Backend([aws.mock.text(200, "{\"Item\":$row}")]) } {
+        assert (try extended_phase("dynamodb-extended")) is .Err(.InvalidResponse { .. })
+        assert aws.mock.Recorder.requests().len() == 1
+    }
+}
+
+test "extended storage validates fixture identifiers before dispatch" {
+    provide { aws.mock.Backend([]) } {
+        assert (try sample.storage_probe("s3-extended", "short", ACCOUNT)) is .Err(.Config { .. })
+        assert (try sample.storage_probe("dynamodb-extended", RUN.replace("f", "/"), ACCOUNT)) is .Err(.Config { .. })
+        assert (try sample.storage_probe("clean-s3-extended", RUN, "wrongaccount")) is .Err(.Config { .. })
+        assert (try sample.storage_probe("unrecognized", RUN, ACCOUNT)) is .Err(.Config { .. })
+        assert aws.mock.Recorder.requests().is_empty()
+    }
+}

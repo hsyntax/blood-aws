@@ -1,0 +1,66 @@
+namespace mockdemo
+
+test "inventory comparison follows cursors and hashes only stable sorted fields" {
+    let first = r#"{"Functions":[{"FunctionName":"b","FunctionArn":"arn:b","Version":"2","Ignored":true}],"NextMarker":"more"}"#
+    let last = r#"{"Functions":[{"FunctionName":"a","FunctionArn":"arn:a"}]}"#
+    let ec2 = "<DescribeInstancesResponse><reservationSet><item><instancesSet><item><instanceId>i-1</instanceId><instanceState><name>running</name></instanceState><instanceType>t3.micro</instanceType></item></instancesSet></item></reservationSet></DescribeInstancesResponse>"
+    provide { aws.mock.Backend([aws.mock.text(200, first), aws.mock.text(200, last), aws.mock.text(200, ec2)]) } {
+        assert sample.inventory_digest("ListFunctions", ACCOUNT)? == std.enc.hex_32(std.crypto.sha256("arn:a a \narn:b b 2"))
+        assert sample.inventory_digest("DescribeInstances", ACCOUNT)? == std.enc.hex_32(std.crypto.sha256("i-1 running t3.micro"))
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 3 && aws.request_target(sent[1]).contains("Marker=more")
+    }
+    provide { aws.mock.Backend([aws.mock.text(200, first), aws.mock.text(200, first)]) } {
+        assert (try sample.inventory_digest("ListFunctions", ACCOUNT)) is .Err(.InvalidResponse { .. })
+    }
+}
+
+priv fn live_env(phase: str) -> std.sys.EnvMap fails { std.Malformed } {
+    std.sys.EnvMap.empty().set("SDK_DISPOSABLE_RUN", RUN)?.set("SDK_DISPOSABLE_ACCOUNT", ACCOUNT)?
+        .set("SDK_DISPOSABLE_PHASE", phase)?.set("SDK_CONFORMANCE", "1")?
+}
+
+test "conformance launch pins the template and refuses to terminate a different caller's instance" {
+    let xml = "<instancesSet><item><instanceId>i-123</instanceId><clientToken>$RUN</clientToken></item></instancesSet>"
+    let env = live_env("launch")?.set("SDK_FIXTURE_TEMPLATE_ID", "lt-123")?.set("SDK_FIXTURE_TEMPLATE_VERSION", "3")?
+        .set("SDK_FIXTURE_SUBNET_ID", "subnet-12345678")?
+    provide { std.sys.Env.Fixed(move env), std.sys.Random.Fixed, std.sys.Stdio.Capture,
+        aws.mock.Backend([aws.mock.text(200, "<RunInstancesResponse>$xml</RunInstancesResponse>")]) } {
+        sample.disposable()?
+        let req = aws.mock.Recorder.requests()[0]
+        assert std.text.from_utf8(req.body)?.contains("LaunchTemplate.Version=3&ClientToken=$RUN")
+        assert std.text.from_utf8(req.body)?.contains("NetworkInterface.1.SubnetId=subnet-12345678")
+    }
+    for owner in [RUN, "other"] {
+        let current = xml.replace(RUN, owner)
+        let page = "<DescribeInstancesResponse><reservationSet><item>$current</item></reservationSet></DescribeInstancesResponse>"
+        let terminate = "<TerminateInstancesResponse>$xml</TerminateInstancesResponse>"
+        let settings = live_env("terminate")?.set("SDK_FIXTURE_INSTANCE_ID", "i-123")?
+        provide { std.sys.Env.Fixed(move settings), std.sys.Random.Fixed, std.sys.Stdio.Capture,
+            aws.mock.Backend([aws.mock.text(200, page), aws.mock.text(200, terminate)]) } {
+            let result = try sample.disposable()
+            if owner == RUN {
+                assert result.is_ok() && aws.mock.Recorder.requests().len() == 2
+            } else {
+                assert result is .Err(.InvalidResponse { .. }) && aws.mock.Recorder.requests().len() == 1
+            }
+        }
+    }
+}
+
+test "conformance checks both role exchanges without printing credentials" {
+    let creds = "<Credentials><AccessKeyId>ASIAEXAMPLE12345</AccessKeyId><SecretAccessKey>secret</SecretAccessKey><SessionToken>temporary</SessionToken><Expiration>2035-01-01T00:00:00Z</Expiration></Credentials>"
+    for phase in ["AssumeRole", "AssumeRoleWithWebIdentity"] {
+        let arn = "arn:aws:sts::${ACCOUNT}:assumed-role/blood-aws-it-test/blood-aws-it-$RUN"
+        let user = "<AssumedRoleUser><Arn>$arn</Arn><AssumedRoleId>id</AssumedRoleId></AssumedRoleUser>"
+        let body = "<${phase}Response><${phase}Result>$creds$user</${phase}Result></${phase}Response>"
+        let settings = live_env(phase)?.set("SDK_FIXTURE_ROLE_ARN", "arn:aws:iam::${ACCOUNT}:role/blood-aws-it-test")?
+            .set("SDK_FIXTURE_WEB_IDENTITY_TOKEN", "synthetic")?
+        provide { std.sys.Env.Fixed(move settings), std.sys.Random.Fixed, std.sys.Stdio.Capture,
+            aws.mock.Backend([aws.mock.text(200, body), aws.mock.text(200, body.replace(arn, "wrong"))]) } {
+            sample.disposable()?
+            assert (try sample.disposable()) is .Err(.InvalidResponse { .. })
+            assert std.sys.Stdio.Capture.stdout_text()? == ""
+        }
+    }
+}

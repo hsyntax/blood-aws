@@ -142,6 +142,8 @@ to sweep deterministic seeds across the SDK and Smithy generator.
 Run `make check-generated` to check reproducibility and run the generator suite.
 Use `make parity` to compare generated requests and responses with the
 original wire contract and AWS SDK for Go fixtures.
+Use the [AWS conformance scenarios](docs/conformance.md) to check selected
+operations against real AWS and compare inventory with the Go SDK.
 Run `make install-test` to exercise fresh consumers of the checkout or
 `make install-release-test` to check the published Git tag.
 

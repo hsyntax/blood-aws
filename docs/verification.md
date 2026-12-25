@@ -12,6 +12,8 @@ Linux x86-64 release archive against a pinned SHA-256 digest before extraction.
 | Command | Coverage |
 | --- | --- |
 | `make test` | Simulate disposable AWS setup and cleanup offline, then run `blood test` |
+| `make conformance-check` | Validate the operation registry and exercise launcher failure paths offline |
+| `make conformance-build` | Build curl, experimental native and Go reference clients without accessing AWS |
 | `blood test` | Offline unit, property, protocol, model and mock conformance tests |
 | `make properties` | Run seeded properties in both the SDK and generator workspaces |
 | `make models` | Explore the bounded SDK and generator models |
@@ -207,6 +209,10 @@ The fixture and loopback tests exercise the actual wire format, signing
 and transport behavior.
 
 ## Opt-in real AWS checks
+
+Use the [operation registry and conformance runner](conformance.md) for
+per-operation reports, comparisons with the AWS SDK for Go and instructions
+for the restricted Warp Tech profile.
 
 Run `make build`, then use `python3 tests/live.py --help` for the available
 options. Use a temporary role with `lambda:ListFunctions` and

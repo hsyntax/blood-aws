@@ -18,16 +18,20 @@ pub fn disposable_settings(backend: str) -> (aws.Config, aws.Credentials) needs 
     (move cfg, move creds)
 }
 
-pub fn disposable() needs { aws.Transport, std.sys.Env } fails { aws.Error } {
-    probe(required("SDK_DISPOSABLE_PHASE")?, required("SDK_DISPOSABLE_RUN")?, required("SDK_DISPOSABLE_ACCOUNT")?)?
+pub fn disposable() needs { aws.Transport, std.sys.Env, std.sys.Stdio, std.sys.Random } fails { aws.Error } {
+    let phase = required("SDK_DISPOSABLE_PHASE")?
+    let id = required("SDK_DISPOSABLE_RUN")?
+    let account = required("SDK_DISPOSABLE_ACCOUNT")?
+    if std.sys.Env.var("SDK_CONFORMANCE") == .Some("1") {
+        validate_run(id)?
+        conformance_phase(phase, id, account)?
+    } else {
+        probe(phase, id, account)?
+    }
 }
 
 pub fn probe(phase: str, id: str, account: str) needs { aws.Transport } fails { aws.Error } {
-    if id.len() != 32 { fail aws.Error.Config { detail: "invalid run ID" } }
-    for i in 0..id.len() {
-        let b = id.byte(i)
-        if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'f') { fail aws.Error.Config { detail: "invalid run ID" } }
-    }
+    validate_run(id)?
     let name = "blood-aws-it-$id"
     provide { sts.Live(), s3.Live(), dynamodb.Live() } {
         match phase {
@@ -109,5 +113,13 @@ priv fn check_item(table: str, id: str) needs { dynamodb.Client } fails { aws.Er
     })?
     if deleted.attributes != .Some(row) || dynamodb.Client.get_item(get)?.item.is_some() {
         fail aws.Error.InvalidResponse { detail: "DynamoDB delete mismatch" }
+    }
+}
+
+priv fn validate_run(id: str) fails { aws.Error } {
+    if id.len() != 32 { fail aws.Error.Config { detail: "invalid run ID" } }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'f') { fail aws.Error.Config { detail: "invalid run ID" } }
     }
 }
