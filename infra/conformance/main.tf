@@ -41,6 +41,34 @@ variable "enable_control" {
   default = false
 }
 
+variable "enable_ingress" {
+  type    = bool
+  default = false
+}
+
+variable "enable_instances" {
+  type    = bool
+  default = false
+}
+
+variable "instance_ami" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.instance_ami == "" || can(regex("^ami-[a-f0-9]{17}$", var.instance_ami))
+    error_message = "Expected a pinned image ID."
+  }
+}
+
+variable "instance_az" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.instance_az == "" || can(regex("^us-west-1[a-z]$", var.instance_az))
+    error_message = "Expected a standard availability zone in us-west-1."
+  }
+}
+
 variable "enable_lambda" {
   type    = bool
   default = false
@@ -73,16 +101,20 @@ locals {
     Namespace = var.namespace
   }
   enabled = toset([for group, enabled in {
-    storage = var.enable_storage
-    control = var.enable_control
-    ses     = var.ses_source != ""
-    lambda  = var.enable_lambda
+    storage   = var.enable_storage
+    control   = var.enable_control
+    ses       = var.ses_source != ""
+    lambda    = var.enable_lambda
+    ingress   = var.enable_ingress
+    instances = var.enable_instances
   } : group if enabled])
   statements = {
-    storage = local.storage_statements
-    control = local.control_statements
-    ses     = local.ses_statements
-    lambda  = local.lambda_statements
+    storage   = local.storage_statements
+    control   = local.control_statements
+    ses       = local.ses_statements
+    lambda    = local.lambda_statements
+    ingress   = local.ingress_statements
+    instances = local.instance_statements
   }
 }
 
@@ -100,6 +132,10 @@ data "aws_iam_role" "source" {
 # Ensure a mismatched SSO login blocks planning even for fixture resources.
 output "deployment" {
   precondition {
+    condition     = !var.enable_instances || (var.instance_ami != "" && var.instance_az != "")
+    error_message = "Pin the image and availability zone before enabling instance probes."
+  }
+  precondition {
     condition = (data.aws_caller_identity.current.user_id == var.source_user_id &&
       startswith(var.source_user_id, "${data.aws_iam_role.source.unique_id}:") &&
     startswith(data.aws_iam_role.source.path, "/aws-reserved/sso.amazonaws.com/"))
@@ -110,7 +146,7 @@ output "deployment" {
     account_id = var.account_id
     namespace  = var.namespace
     roles      = { for key, role in aws_iam_role.runner : key => role.arn }
-    fixtures   = merge(local.control_fixtures, local.lambda_fixtures)
+    fixtures   = merge(local.control_fixtures, local.lambda_fixtures, local.network_fixtures, local.instance_fixtures)
   }
   sensitive = true
 }

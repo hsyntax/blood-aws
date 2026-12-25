@@ -84,14 +84,24 @@ priv fn lifecycle(phase: str, id: str) needs { aws.Transport, std.sys.Env } fail
     let invalid = aws.Error.InvalidResponse { detail: "unexpected instance identity" }
     provide { ec2.Live() } {
         if phase == "launch" {
+            let group = std.sys.Env.var("SDK_FIXTURE_GROUP_ID")
+            let subnet = required("SDK_FIXTURE_SUBNET_ID")?
+            let groups: Vec<str> = []
+            if group is .Some(value) { groups.push(value.clone()) }
             let result = ec2.Client.run_instances(ec2.RunInstancesInput {
                 launch_template_id: required("SDK_FIXTURE_TEMPLATE_ID")?,
                 version: .Some(required("SDK_FIXTURE_TEMPLATE_VERSION")?),
-                subnet_id: .Some(required("SDK_FIXTURE_SUBNET_ID")?),
+                subnet_id: .Some(subnet.clone()), security_group_ids: groups, count: 1,
                 client_token: .Some(id.clone()), associate_public_ip: .Some(false),
                 delete_on_termination: .Some(true),
             })?
             if result.instances.len() != 1 || result.instances[0].client_token != .Some(id.clone()) { fail invalid }
+            if group is .Some(value) {
+                let launched = result.instances[0]
+                if launched.subnet_id != .Some(subnet) || launched.instance_type != .Some("t3.nano") ||
+                    launched.public_ip_address.is_some() ||
+                    launched.security_groups != [ec2.GroupIdentifier { group_id: value.clone() }] { fail invalid }
+            }
         } else {
             let instance = required("SDK_FIXTURE_INSTANCE_ID")?
             let found = ec2.Client.describe_instances(ec2.DescribeInstancesInput { instance_ids: [instance.clone()] })?

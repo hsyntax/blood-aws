@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 
+import ec2_fixture
 from integration import Run, Failed, ROOT, invoke
 
 REGISTRY = ROOT / "tests/conformance.json"
@@ -82,7 +83,7 @@ def registry():
 
 
 GROUPS = {"storage-extended": "storage", "secretsmanager": "control", "kms": "control",
-          "ses": "ses", "lambda": "lambda"}
+          "ses": "ses", "lambda": "lambda", "ingress": "ingress", "instances": "instances"}
 ADVANCED_LAMBDA = {
     "GetCapacityProvider", "GetFunctionScalingConfig", "ListFunctionVersionsByCapacityProvider",
     "GetDurableExecution", "GetDurableExecutionHistory", "GetDurableExecutionJob",
@@ -109,6 +110,16 @@ def load_deployment(args):
     args.managed = data["fixtures"]
     if not isinstance(args.managed, dict) or not all(isinstance(v, str) for v in args.managed.values()):
         raise Failed("invalid Terraform fixture outputs")
+    if args.scenario in ("ingress", "instances"):
+        if not re.fullmatch(r"vpc-[a-f0-9]{17}", args.managed.get("VPC_ID", "")):
+            raise Failed("missing isolated VPC")
+    if args.scenario == "instances":
+        image = json.loads((state / "instance.tfvars.json").read_text())
+        if (not re.fullmatch(r"ami-[a-f0-9]{17}", image["instance_ami"]) or
+                args.managed.get("AMI_ID") != image["instance_ami"] or
+                not re.fullmatch(r"sg-[a-f0-9]{17}", args.managed.get("GROUP_ID", ""))):
+            raise Failed("unexpected instance fixture")
+        args.managed["AZ"] = image["instance_az"]
     if args.scenario == "lambda":
         name = f"blood-aws-it-{args.namespace}-echo"
         if (args.managed.get("LAMBDA_FUNCTION") != name or args.managed.get("LAMBDA_QUALIFIER") != "probe"):
@@ -229,11 +240,17 @@ class Live(Run):
                 raise Failed("unexpected group permissions")
         return group
 
-    def ingress(self, vpc):
+    def ingress(self, vpc, *, managed=False):
         networks = self.aws("ec2", "describe-vpcs", "--vpc-ids", vpc)["Vpcs"]
         if (len(networks) != 1 or networks[0]["IsDefault"] or networks[0]["OwnerId"] != self.account
                 or {"Key": "BloodAwsTest", "Value": "true"} not in networks[0].get("Tags", [])):
             raise Failed("expected a dedicated non-default test VPC")
+        if managed:
+            if (networks[0]["VpcId"] != vpc or
+                    {"Key": "Namespace", "Value": self.id[:12]} not in networks[0]["Tags"]):
+                raise Failed("unexpected VPC namespace")
+            # Keep the ownership tag independent of the name, within the IAM prefix.
+            self.tag["Value"] = self.id[:12] + self.tag["Value"][12:]
         group = None
         try:
             row = self.aws("ec2", "create-security-group", "--group-name", self.name, "--vpc-id", vpc,
@@ -243,12 +260,16 @@ class Live(Run):
             if not re.fullmatch(r"sg-(?:[0-9a-f]{8}|[0-9a-f]{17})", group):
                 raise Failed("invalid created group")
             self.blood("ingress", GROUP_ID=self.group(vpc, group, False))
+            if managed:
+                self.reference("ingress", GROUP_ID=group, VPC_ID=vpc, RUN_TAG=self.tag["Value"])
         finally:
             self.cleaning = True
             owned = self.group(vpc, group, True)
             self.aws("ec2", "delete-security-group", "--group-id", owned)
+            if managed:
+                self.reference("ingress-deleted", GROUP_ID=owned, VPC_ID=vpc, RUN_TAG=self.tag["Value"])
 
-    def instances(self, fixtures):
+    def instances(self, fixtures, *, managed=False):
         template, version = fixtures["TEMPLATE_ID"], fixtures["TEMPLATE_VERSION"]
         if not re.fullmatch(r"lt-[a-f0-9]+", template) or not re.fullmatch("[1-9][0-9]*", version):
             raise Failed("expected a pinned launch template")
@@ -267,31 +288,78 @@ class Live(Run):
             raise Failed("unverified launch template")
         data = info[0]["LaunchTemplateData"]
         if (data.get("DisableApiTermination") or data.get("DisableApiStop")
-                or any(key in data for key in ("IamInstanceProfile", "UserData", "NetworkInterfaces", "InstanceMarketOptions",
+                # EC2 may return an empty UserData string for an unset launch script.
+                or data.get("UserData", "") != ""
+                or any(key in data for key in ("IamInstanceProfile", "NetworkInterfaces", "InstanceMarketOptions",
                                                "SecurityGroupIds", "SecurityGroups"))
                 or any(b.get("Ebs", {}).get("DeleteOnTermination") is not True for b in data.get("BlockDeviceMappings", []))
                 or not any(s["ResourceType"] == "instance" and {"Key": "BloodAwsTest", "Value": "true"} in s["Tags"]
                            for s in data.get("TagSpecifications", []))):
             raise Failed("unsafe launch template")
+        if managed:
+            ec2_fixture.check_template(self, fixtures, info[0])
+            ec2_fixture.check_network(self, fixtures, networks[0])
+            ec2_fixture.check_empty(self, fixtures)
+            ec2_fixture.dry_run(self, fixtures)
+        self.checkpoint()
         try:
             self.blood("launch", **fixtures)
         finally:
+            # Resolve by the original client token even if RunInstances lost its reply.
+            # Neither a failed comparison nor cancellation may skip termination.
             self.cleaning = True
-            for attempt in range(8):
-                if attempt:
-                    time.sleep(3)
-                reservations = self.aws("ec2", "describe-instances", "--filters",
-                                        f"Name=client-token,Values={self.id}")["Reservations"]
-                if reservations:
-                    break
-            if len(reservations) != 1 or reservations[0]["OwnerId"] != self.account or len(reservations[0]["Instances"]) != 1:
-                raise Failed("unconfirmed launch, reconcile by client token")
-            instance = reservations[0]["Instances"][0]
-            if (instance["ClientToken"] != self.id or instance["SubnetId"] != subnet
-                    or {"Key": "BloodAwsTest", "Value": "true"} not in instance.get("Tags", [])):
-                raise Failed("unverified instance")
-            self.blood("terminate", INSTANCE_ID=instance["InstanceId"])
-            self.aws("ec2", "wait", "instance-terminated", "--instance-ids", instance["InstanceId"], timeout=300)
+            instance = self.find_instance(fixtures, managed)
+            instance_id = instance["InstanceId"]
+            try:
+                if managed:
+                    self.reference("instance", INSTANCE_ID=instance_id, **fixtures)
+            finally:
+                self.terminate(instance_id, fixtures, managed)
+
+    def find_instance(self, fixtures, managed):
+        for attempt in range(8):
+            if attempt:
+                time.sleep(3)
+            reservations = self.aws("ec2", "describe-instances", "--filters",
+                                    f"Name=client-token,Values={self.id}")["Reservations"]
+            if reservations:
+                break
+        if (len(reservations) != 1 or reservations[0]["OwnerId"] != self.account
+                or len(reservations[0]["Instances"]) != 1):
+            raise Failed("unconfirmed launch, reconcile by client token")
+        instance = reservations[0]["Instances"][0]
+        if (instance["ClientToken"] != self.id or instance["SubnetId"] != fixtures["SUBNET_ID"]
+                or {"Key": "BloodAwsTest", "Value": "true"} not in instance.get("Tags", [])):
+            raise Failed("unverified instance")
+        if managed and (not ec2_fixture.tagged(instance, self.id[:12])
+                        or instance["VpcId"] != fixtures["VPC_ID"]
+                        or instance["ImageId"] != fixtures["AMI_ID"] or instance["InstanceType"] != "t3.nano"
+                        or not re.fullmatch(r"i-[a-f0-9]{17}", instance["InstanceId"])):
+            raise Failed("unexpected instance ownership, reconcile by client token")
+        return instance
+
+    def terminate(self, instance_id, fixtures, managed):
+        try:
+            self.blood("terminate", INSTANCE_ID=instance_id)
+        except Failed:
+            if not managed:
+                raise
+            # A failed decoder can obscure a committed termination. Use the
+            # same restricted session, and preserve the original test failure.
+            current = self.find_instance(fixtures, managed)
+            if current["InstanceId"] != instance_id:
+                raise Failed("instance changed during cleanup")
+            if current["State"]["Name"] not in ("shutting-down", "terminated"):
+                self.aws("ec2", "terminate-instances", "--instance-ids", instance_id)
+            self.wait_terminated(instance_id, fixtures, managed)
+            raise
+        self.wait_terminated(instance_id, fixtures, managed)
+
+    def wait_terminated(self, instance_id, fixtures, managed):
+        self.aws("ec2", "wait", "instance-terminated", "--instance-ids", instance_id, timeout=300)
+        if managed:
+            self.reference("instance-terminated", INSTANCE_ID=instance_id)
+            ec2_fixture.check_empty(self, fixtures, after=True)
 
 
 def configure(argv):
@@ -398,12 +466,14 @@ def execute(run, scenario, rows, results, *, managed=None, echo=False):
         run.extended = scenario == "storage-extended"
         run.execute()
     elif scenario == "instances":
-        run.instances(fixtures)
+        if managed is not None:
+            fixtures.update({key: managed[key] for key in ("VPC_ID", "AMI_ID", "GROUP_ID", "AZ")})
+        run.instances(fixtures, managed=managed is not None)
     elif scenario == "ingress":
         vpc = fixtures["VPC_ID"]
         if not re.fullmatch("vpc-(?:[0-9a-f]{8}|[0-9a-f]{17})", vpc):
             raise Failed("invalid test VPC")
-        run.ingress(vpc)
+        run.ingress(vpc, managed=managed is not None)
     elif scenario == "kms":
         mac = run.blood("kms", **fixtures)
         run.reference("kms", mac, **fixtures)

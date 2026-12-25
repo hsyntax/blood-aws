@@ -68,6 +68,10 @@ func reference(ctx context.Context, cfg aws.Config, operation, id string) ([]str
 				}
 			}
 		}
+	case "ingress", "ingress-deleted":
+		return rows, verifyGroup(ctx, cfg, id, operation == "ingress-deleted")
+	case "instance", "instance-terminated":
+		return rows, verifyInstance(ctx, cfg, id, operation == "instance-terminated")
 	case "s3", "s3-extended":
 		return rows, checkBucket(ctx, cfg, id, operation == "s3-extended")
 	case "dynamodb", "dynamodb-extended":

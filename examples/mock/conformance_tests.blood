@@ -64,3 +64,21 @@ test "conformance checks both role exchanges without printing credentials" {
         }
     }
 }
+
+test "managed EC2 launch pins one private interface and checks the response placement" {
+    let row = "<instanceId>i-123</instanceId><clientToken>$RUN</clientToken><instanceType>t3.nano</instanceType><subnetId>subnet-12345678</subnetId><groupSet><item><groupId>sg-12345678</groupId></item></groupSet>"
+    for instance in [row.clone(), row.replace("t3.nano", "t3.large"), row.replace("sg-12345678", "sg-88888888"),
+        row.replace("subnet-12345678", "subnet-87654321"), "$row<ipAddress>192.0.2.1</ipAddress>"] {
+        let body = "<RunInstancesResponse><instancesSet><item>$instance</item></instancesSet></RunInstancesResponse>"
+        let env = live_env("launch")?.set("SDK_FIXTURE_TEMPLATE_ID", "lt-123")?.set("SDK_FIXTURE_TEMPLATE_VERSION", "3")?
+            .set("SDK_FIXTURE_SUBNET_ID", "subnet-12345678")?.set("SDK_FIXTURE_GROUP_ID", "sg-12345678")?
+        provide { std.sys.Env.Fixed(move env), std.sys.Random.Fixed, std.sys.Stdio.Capture,
+            aws.mock.Backend([aws.mock.text(200, body)]) } {
+            assert (try sample.disposable()).is_ok() == (instance == row)
+            let request = std.text.from_utf8(aws.mock.Recorder.requests()[0].body)?
+            assert request.contains("&MinCount=1&MaxCount=1&")
+            assert request.contains("&NetworkInterface.1.AssociatePublicIpAddress=false&NetworkInterface.1.DeleteOnTermination=true")
+            assert request.contains("&NetworkInterface.1.SecurityGroupId.1=sg-12345678")
+        }
+    }
+}

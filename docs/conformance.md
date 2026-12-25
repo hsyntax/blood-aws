@@ -10,8 +10,9 @@ backend, region and set of fixtures.
 ## Live coverage
 
 The original beta preparation run verified 10 operations. Subsequent curl
-runs in `us-west-1` verified **62 of the 79 selected operations** with
-restricted roles. This counts unique operations across the successful runs.
+runs in `us-west-1` verified **68 of the 79 selected operations** with
+restricted roles. This counts unique operations across successful runs
+on multiple revisions.
 It covers specific requests and responses in one region. The experimental
 native backend was tested on loopback only.
 
@@ -23,7 +24,7 @@ native backend was tested on loopback only.
 | Secrets Manager | 3/3 | None |
 | KMS | 1/1 | None |
 | STS | 1/3 | Both role exchanges |
-| EC2 | 1/7 | Four security group operations and two instance operations |
+| EC2 | 7/7 | None |
 | SES | 1/1 | None |
 
 The Go client independently compared inventory, read both S3 objects,
@@ -33,6 +34,13 @@ and verified the KMS MAC. Other checks use modeled responses and state
 assertions. The Lambda echo run included DryRun and a real invocation.
 SES returned MessageRejected for a pending sender and a message ID for
 the verified mailbox when sending to the AWS success simulator.
+
+The EC2 runs exercised ingress authorization, duplicate rejection, a description
+update and revocation. Go confirmed that the group had no ingress rules or
+attached interfaces and verified its deletion. Blood launched and terminated
+one private `t3.nano`. Go checked the launch template, instance identity,
+network, disk attachment and termination. The launcher also checked for
+remaining subnet interfaces and tagged volumes.
 
 ## Offline checks
 
@@ -83,7 +91,8 @@ Do not switch to the provisioning profile to bypass a denial.
 
 The [separate Terraform stack](../infra/conformance/README.md) adds
 opt-in, namespaced roles and temporary fixtures for extended storage,
-Secrets Manager, KMS, standard Lambda and the SES simulator. Use
+Secrets Manager, KMS, standard Lambda, the SES simulator and
+[EC2](../infra/conformance/README.md#ec2). Use
 `--warptech-fixtures` for this stack. The base role remains unchanged.
 
 ## Other scenarios in an isolated AWS test account

@@ -54,6 +54,8 @@ terraform apply "$D/setup.tfplan"
 | Control | One HMAC key and permission to create, read and force-delete synthetic secrets in the namespace. |
 | Lambda | Python echo function, published version and alias, one reserved and one provisioned concurrency unit, IAM-authenticated URL, disabled SQS mapping, layer, permissions, event configuration and signing profile. The signing configuration uses Warn for the unsigned test archive. The execution role can read and delete messages only on the fixture queue. Some list operations can see regional inventory. |
 | SES | Set `-var=ses_source=fixture@example.com` with a real verified mailbox or an address under a verified domain. This alone enables a separate role for one sender and the SES success simulator. No identity or DNS changes. |
+| Ingress | Isolated VPC and a role for a temporary, unattached security group. |
+| Instances | Private subnet, launch template and a separate role for an on-demand `t3.nano` and encrypted 8 GiB root volume. Shares the VPC when ingress is enabled. |
 
 SES can run independently after the other groups are torn down. Confirm the
 sender or its domain is verified in `us-west-1`. A sandbox account can send
@@ -82,6 +84,58 @@ terraform plan -var-file="$D/deployment.tfvars.json" -var-file="$D/ses.tfvars.js
 
 Expect one role, one managed policy and an attachment when the stack
 starts empty. Review and apply the saved plan before running the SES probe.
+
+## EC2
+
+Start with an empty conformance stack after [preparation](#prepare).
+Review each plan before applying it. From `infra/conformance`, enable
+ingress first. This creates a new VPC with only local routing and clears
+both directions of that VPC's default security group. The probe creates
+its own group, tests the ingress rules and deletes the group.
+
+```sh
+terraform plan -var-file="$D/deployment.tfvars.json" -var=enable_ingress=true -out="$D/ingress.tfplan"
+terraform apply "$D/ingress.tfplan"
+(cd ../.. && python3 tests/conformance.py --live --warptech-fixtures --scenario ingress --allow-writes)
+```
+
+After ingress succeeds, pin a public Amazon Linux 2023 image and a zone
+offering `t3.nano`. The helper checks the Amazon-owned image, root disk
+and AWS-managed EBS key and reuses existing pins in `$D/instance.tfvars.json`.
+Keep this file through teardown. Enabling instances adds the subnet,
+template and role. **Running the probe incurs EC2 and EBS charges.**
+
+```sh
+python3 pin_instance.py
+terraform plan -var-file="$D/deployment.tfvars.json" -var-file="$D/instance.tfvars.json" \
+  -var=enable_ingress=true -var=enable_instances=true -out="$D/instances.tfplan"
+terraform apply "$D/instances.tfplan"
+(cd ../.. && python3 tests/conformance.py --live --warptech-fixtures --scenario instances --allow-writes)
+```
+
+Run one probe at a time. The launcher checks the template, routes, security
+group, empty subnet and tagged volumes, then requires a successful EC2 dry
+run. The SDK requests one instance at the pinned numeric template version.
+The count and version are application checks. The instance has no public
+IP, internet route, instance profile, metadata endpoint or startup script.
+The Go client checks placement and termination independently.
+
+If the launch result is uncertain, **do not retry** until you reconcile the
+printed run ID against the EC2 client token. Check the account, VPC, subnet,
+image, type and both ownership tags (`BloodAwsTest=true` and `Namespace`).
+Verify termination, no remaining interfaces in the subnet, no volumes in the
+namespace and no probe group before destroying the roles. Terraform does
+not track resources created by the probes.
+
+```sh
+terraform plan -destroy -var-file="$D/deployment.tfvars.json" -var-file="$D/instance.tfvars.json" \
+  -var=enable_ingress=true -var=enable_instances=true -out="$D/teardown.tfplan"
+terraform apply "$D/teardown.tfplan"
+terraform state list
+```
+
+For ingress alone, omit the instance variable file and `-var=enable_instances=true`
+from teardown. The final state list should be empty.
 
 ## Run
 

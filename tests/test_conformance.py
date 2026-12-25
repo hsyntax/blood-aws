@@ -87,7 +87,7 @@ class Conformance(unittest.TestCase):
                     c.configure(args)
             with patch.object(c, "invoke", return_value=json.dumps(meta)):
                 for override in [["--profile", "admin"], ["--region", REGION], ["--experimental-native"],
-                                 ["--warptech"], ["--scenario", "instances"]]:
+                                 ["--warptech"], ["--scenario", "inventory"]]:
                     with self.assertRaises(SystemExit):
                         c.configure(args + override)
                 configuration = c.configure(args)
@@ -222,14 +222,152 @@ class Conformance(unittest.TestCase):
                 run.ingress(VPC)
             self.assertEqual(deleted, [GROUP] if fault == "lost" else [])
 
+    def test_managed_ingress_always_verifies_deletion(self):
+        for fail in (False, True):
+            run = c.Live(REGION, ACCOUNT, "curl", {}, "0123456789ab")
+            vpc = dict(VpcId=VPC, OwnerId=ACCOUNT, IsDefault=False,
+                       Tags=[dict(Key="BloodAwsTest", Value="true"), dict(Key="Namespace", Value=run.id[:12])])
+            run.aws = Mock(side_effect=[{"Vpcs": [vpc]}, {"GroupId": GROUP}, {}])
+            run.group = Mock(return_value=GROUP)
+            run.blood = Mock()
+            run.reference = Mock(side_effect=[c.Failed("unexpected state") if fail else None, None])
+            if fail:
+                with self.assertRaises(c.Failed):
+                    run.ingress(VPC, managed=True)
+            else:
+                run.ingress(VPC, managed=True)
+            self.assertEqual(run.tag["Value"][:12], run.id[:12])
+            self.assertNotEqual(run.tag["Value"], run.id)
+            refs = dict(GROUP_ID=GROUP, VPC_ID=VPC, RUN_TAG=run.tag["Value"])
+            self.assertEqual(run.reference.call_args_list, [call("ingress", **refs), call("ingress-deleted", **refs)])
+            run.aws.assert_called_with("ec2", "delete-security-group", "--group-id", GROUP)
+
+    def test_managed_network_rejects_external_routes_and_group_rules(self):
+        run = self.run_fixture
+        tags = [dict(Key="BloodAwsTest", Value="true"), dict(Key="Namespace", Value=run.id[:12])]
+        fixtures = dict(VPC_ID=VPC, GROUP_ID=GROUP, AZ="us-west-1a")
+        subnet = dict(VpcId=VPC, Tags=tags, AvailabilityZone=fixtures["AZ"], AssignIpv6AddressOnCreation=False)
+        vpc = dict(VpcId=VPC, OwnerId=ACCOUNT, IsDefault=False, Tags=tags, CidrBlock="10.254.254.0/28")
+        local = dict(GatewayId="local", DestinationCidrBlock=vpc["CidrBlock"])
+        for fault in ("none", "egress", "ingress", "route", "foreign"):
+            with self.subTest(fault=fault):
+                group = dict(GroupId=GROUP, GroupName="default", VpcId=VPC, OwnerId=ACCOUNT,
+                             Tags=[] if fault == "foreign" else tags,
+                             IpPermissions=[{}] if fault == "ingress" else [],
+                             IpPermissionsEgress=[{}] if fault == "egress" else [])
+                routes = [local, dict(GatewayId="igw-other")] if fault == "route" else [local]
+                run.aws = Mock(side_effect=[{"Vpcs": [vpc]}, {"SecurityGroups": [group]},
+                                            {"RouteTables": [dict(VpcId=VPC, Routes=routes)]}])
+                if fault == "none":
+                    c.ec2_fixture.check_network(run, fixtures, subnet)
+                else:
+                    with self.assertRaises(c.Failed):
+                        c.ec2_fixture.check_network(run, fixtures, subnet)
+
+    def test_managed_template_checks_pins_and_single_disposable_volume(self):
+        run = self.run_fixture
+        tags = [dict(Key="BloodAwsTest", Value="true"), dict(Key="Namespace", Value=run.id[:12])]
+        fixtures = dict(TEMPLATE_ID="lt-abc", TEMPLATE_VERSION="1", AMI_ID="ami-abc")
+        disk = dict(Encrypted=True, DeleteOnTermination=True, VolumeType="gp3", VolumeSize=8,
+                    Iops=3000, Throughput=125)
+        mapping = dict(DeviceName="/dev/xvda", Ebs=disk)
+        data = dict(ImageId="ami-abc", InstanceType="t3.nano", MetadataOptions=dict(HttpEndpoint="disabled"),
+                    CreditSpecification=dict(CpuCredits="standard"), InstanceInitiatedShutdownBehavior="terminate",
+                    BlockDeviceMappings=[mapping],
+                    TagSpecifications=[dict(ResourceType=t, Tags=tags) for t in ("instance", "volume")])
+        version = dict(LaunchTemplateId="lt-abc", VersionNumber=1, LaunchTemplateData=data,
+                       LaunchTemplateName=f"blood-aws-it-{run.id[:12]}-launch")
+        c.ec2_fixture.check_template(run, fixtures, version)
+        with self.assertRaises(c.Failed):
+            c.ec2_fixture.check_template(run, fixtures, dict(version, VersionNumber=2))
+        for change in (dict(ImageId="ami-other"), dict(MetadataOptions=dict(HttpEndpoint="enabled")),
+                       dict(TagSpecifications=data["TagSpecifications"][:1]),
+                       dict(BlockDeviceMappings=[mapping, mapping]),
+                       dict(BlockDeviceMappings=[dict(mapping, Ebs=dict(disk, Encrypted=False))]),
+                       dict(BlockDeviceMappings=[dict(mapping, Ebs=dict(disk, DeleteOnTermination=False))])):
+            with self.subTest(change=change), self.assertRaises(c.Failed):
+                c.ec2_fixture.check_template(run, fixtures, dict(version, LaunchTemplateData=dict(data, **change)))
+
+    def test_managed_cleanup_requires_empty_interfaces_and_volumes(self):
+        run = self.run_fixture
+        fixtures = dict(SUBNET_ID="subnet-12345678")
+        empty = [{"NetworkInterfaces": []}, {"Volumes": []}]
+        for response in ([{"NetworkInterfaces": [{}]}, empty[1]], [empty[0], {"Volumes": [{}]}],
+                         [empty[0], {"Volumes": [], "NextToken": "more"}]):
+            run.aws = Mock(side_effect=response)
+            with self.assertRaises(c.Failed):
+                c.ec2_fixture.check_empty(run, fixtures)
+            run.aws = Mock(side_effect=response + empty)
+            with patch.object(c.ec2_fixture.time, "sleep") as sleep:
+                c.ec2_fixture.check_empty(run, fixtures, after=True)
+                sleep.assert_called_once()
+        run.aws = Mock(side_effect=c.Failed("denied"))
+        with self.assertRaisesRegex(c.Failed, "denied"):
+            c.ec2_fixture.check_empty(run, fixtures, after=True)
+
+    def test_launch_dry_run_accepts_only_documented_result(self):
+        fixtures = dict(TEMPLATE_ID="lt-abc", TEMPLATE_VERSION="1", SUBNET_ID="subnet-12345678", GROUP_ID=GROUP)
+        for code, error in [(0, b""), (254, b"(UnauthorizedOperation)"), (254, b"(DryRunOperation)")]:
+            with patch.object(c.subprocess, "run", return_value=Mock(returncode=code, stderr=error)) as cli:
+                if error == b"(DryRunOperation)":
+                    c.ec2_fixture.dry_run(self.run_fixture, fixtures)
+                else:
+                    with self.assertRaises(c.Failed):
+                        c.ec2_fixture.dry_run(self.run_fixture, fixtures)
+                cmd = cli.call_args.args[0]
+                self.assertIn("--dry-run", cmd)
+                self.assertEqual(cmd[cmd.index("--count") + 1], "1")
+                self.assertIn("AssociatePublicIpAddress=false", cmd[cmd.index("--network-interfaces") + 1])
+
+    def test_managed_instance_reference_failure_still_terminates_owned_instance(self):
+        run = self.run_fixture
+        instance_id = "i-0123456789abcdef0"
+        tags = [dict(Key="BloodAwsTest", Value="true"), dict(Key="Namespace", Value=run.id[:12])]
+        fixtures = dict(TEMPLATE_ID="lt-abc", TEMPLATE_VERSION="1", SUBNET_ID="subnet-12345678",
+                        AMI_ID="ami-abc", GROUP_ID=GROUP, VPC_ID=VPC, AZ="us-west-1a")
+        data = dict(UserData="", TagSpecifications=[dict(ResourceType="instance", Tags=tags)])
+        template = dict(LaunchTemplateName="blood-aws-it-probe", LaunchTemplateData=data)
+        subnet = dict(SubnetId=fixtures["SUBNET_ID"], OwnerId=ACCOUNT, Tags=tags,
+                      DefaultForAz=False, MapPublicIpOnLaunch=False)
+        instance = dict(InstanceId=instance_id, ClientToken=run.id, SubnetId=fixtures["SUBNET_ID"],
+                        VpcId=VPC, ImageId=fixtures["AMI_ID"], InstanceType="t3.nano", Tags=tags)
+        run.aws = Mock(side_effect=[{"Subnets": [subnet]}, {"LaunchTemplateVersions": [template]},
+                                    {"Reservations": [dict(OwnerId=ACCOUNT, Instances=[instance])]}, {}])
+        run.blood = Mock()
+        run.reference = Mock(side_effect=[c.Failed("comparison"), None])
+        with patch.object(c.ec2_fixture, "check_template"), patch.object(c.ec2_fixture, "check_network"), \
+                patch.object(c.ec2_fixture, "check_empty") as empty, patch.object(c.ec2_fixture, "dry_run"), \
+                self.assertRaisesRegex(c.Failed, "comparison"):
+            run.instances(fixtures, managed=True)
+        self.assertEqual(run.blood.call_args_list, [call("launch", **fixtures), call("terminate", INSTANCE_ID=instance_id)])
+        run.reference.assert_called_with("instance-terminated", INSTANCE_ID=instance_id)
+        empty.assert_called_with(run, fixtures, after=True)
+
+    def test_termination_failure_reconciles_same_instance_without_masking_failure(self):
+        for state in ("running", "shutting-down", "terminated", "different"):
+            run = c.Live(REGION, ACCOUNT, "curl", {})
+            run.blood = Mock(side_effect=c.Failed("lost"))
+            run.find_instance = Mock(return_value=dict(InstanceId="other" if state == "different" else "i-1",
+                                                       State=dict(Name=state)))
+            run.aws = Mock()
+            run.wait_terminated = Mock()
+            with self.assertRaises(c.Failed):
+                run.terminate("i-1", {}, True)
+            if state == "running":
+                run.aws.assert_called_once_with("ec2", "terminate-instances", "--instance-ids", "i-1")
+            else:
+                run.aws.assert_not_called()
+            self.assertEqual(run.wait_terminated.call_count, int(state != "different"))
+
     def test_lost_launch_never_terminates_foreign_instance(self):
-        for fault in ("lost", "tag", "token", "multiple", "account", "subnet", "default", "protected"):
+        for fault in ("lost", "tag", "token", "multiple", "account", "subnet", "default", "protected", "script"):
             run = c.Live(REGION, ACCOUNT, "curl", {})
             tags = [dict(Key="BloodAwsTest", Value="true")]
             subnet = dict(SubnetId="subnet-12345678", DefaultForAz=fault == "default", MapPublicIpOnLaunch=False,
                           OwnerId=ACCOUNT, Tags=tags)
             template = dict(LaunchTemplateName="blood-aws-it-probe",
                             LaunchTemplateData=dict(DisableApiTermination=fault == "protected", TagSpecifications=[dict(ResourceType="instance", Tags=tags)]))
+            template["LaunchTemplateData"]["UserData"] = "data" if fault == "script" else ""
             instance = dict(SubnetId="other" if fault == "subnet" else subnet["SubnetId"],
                             InstanceId="i-123", ClientToken="other" if fault == "token" else run.id,
                             Tags=[] if fault == "tag" else tags)
@@ -239,7 +377,7 @@ class Conformance(unittest.TestCase):
             run.blood = Mock(side_effect=[c.Failed("lost"), None])
             with self.assertRaises(c.Failed):
                 run.instances(dict(TEMPLATE_ID="lt-abc", TEMPLATE_VERSION="2", SUBNET_ID=subnet["SubnetId"]))
-            self.assertEqual(run.blood.call_count, {"lost": 2, "default": 0, "protected": 0}.get(fault, 1))
+            self.assertEqual(run.blood.call_count, {"lost": 2, "default": 0, "protected": 0, "script": 0}.get(fault, 1))
 
     def test_summary_counts_unique_results_and_preserves_failures(self):
         identity = "com.amazonaws.sts#GetCallerIdentity"
