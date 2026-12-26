@@ -99,9 +99,10 @@ inspect each lockfile for unwanted backends and test dependencies. The
 checkout test uses a temporary Git repository with a local file URL.
 Its consumers build locally because a remote Boiler worker cannot fetch that
 repository. The release test can build remotely. The checkout test runs
-[two external consumer tests](../tests/consumer_tests.blood) against
-the mock backend. They check the DynamoDB clock sample and the EC2 primary
-interface deletion flag without launching instances or contacting AWS.
+[external consumer tests](../tests/consumer_tests.blood) against
+the mock backend. They check the DynamoDB clock sample, the EC2 primary
+interface deletion flag, Lambda reads and control plane clients, including
+all three SSM calls, without contacting AWS.
 An [additional consumer](../tests/roles_consumer_tests.blood) exercises signed
 AssumeRole and file-based web identity through a scripted attempt layer,
 without installing a network backend.
@@ -191,6 +192,7 @@ To require a remote worker for this check, use `BOILER_REMOTE=always make models
 | Model | Scope and checks |
 | --- | --- |
 | [Smithy projections](../codegen/projection_model_tests.blood) | 432 CreateSecret and 648 GenerateMac variants combine member order, extra fields, authentication, operation selection, sensitivity, bounds and token or enum changes. Four variants per operation must emit identical code. All others must fail generation. |
+| [SSM projections](../codegen/ssm_projection_model_tests.blood) | Explore 120 variants per operation. Four preserve output. Reject changes to required fields, authentication, value sensitivity, enum values, defaults, target bindings and bounds. |
 | [Identity Center projections](../codegen/sso_projection_model_tests.blood) | Exercise 432 variants each for GetRoleCredentials and CreateToken. Four preserve identical output. Reject changes to required inputs, authentication, routes, sensitive bindings and expiration types. |
 | [Secret version projections](../codegen/secret_versions_model_tests.blood) | Check 195 DescribeSecret, PutSecretValue and GetSecretValue variants. Six retain identical output. Reject changes to version maps, stage lists, selectors, tokens, sensitivity and metadata types. |
 | [Secret creation](../aws/secretsmanager/create_model_tests.blood) | Cross name and Unicode value length boundaries with token lengths and entropy availability. Check 172 preflight refusals without dispatch and 80 responses with matching or mismatched names and versions. |
@@ -198,7 +200,7 @@ To require a remote worker for this check, use `BOILER_REMOTE=always make models
 | [EC2 inventory projections](../codegen/ec2_inventory_model_tests.blood) | Explore 360 DescribeVpcs variants combining wire renames, extra inputs, page bounds, nested XML and pagination metadata. Check the four compatible outputs and require rejection of the other 356. |
 | [Ingress reads](../aws/ec2/ingress_model_tests.blood) | Cross 65 ordered subsets of four source families with 21 protocol and port cases. Damage the first source in six ways per nonempty ordering. Verify that valid siblings cannot hide a malformed source. |
 | [Ingress changes](../aws/ec2/ingress_model_tests.blood) | Exercise 31 acknowledgement histories for each write, six unmatched-set variants for revoke, and transport loss and HTTP 503 for each operation. Require exactly one direct positive acknowledgement. |
-| [Error redaction](../aws/runtime/response_model_tests.blood) | Test 160 service errors across four sensitive inputs. Vary fragment position, identifier collisions, malformed and future codes, and header, JSON or XML origin. Compare the complete public error. |
+| [Error redaction](../aws/runtime/response_model_tests.blood) | Test 224 service errors across five sensitive inputs, including SSM values. Vary fragment position, identifier collisions, malformed and future codes, and header, JSON or XML origin. Compare the complete public error. |
 | [SES result scope](../aws/runtime/response_model_tests.blood) | Explore 625 XML responses with five result envelopes and three sibling positions. Only 24 have a single direct, nonempty text ID in the correct scope. |
 | [KMS response integrity](../aws/runtime/response_model_tests.blood) | Check 300 combinations of requested and returned algorithms, MAC encoding and size, and key fields. Four valid responses must decode to the expected bytes. |
 

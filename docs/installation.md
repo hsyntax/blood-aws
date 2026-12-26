@@ -48,6 +48,10 @@ Dep { name: "kms", source: .Git { url: "https://github.com/hsyntax/blood-aws.git
 Dep { name: "ses", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.4.0", path: "aws/ses" } }
 ```
 
+[SSM Parameter Store](services/ssm.md) is available in this checkout
+after v0.4.0. Pin all SDK dependencies to the same commit containing
+`aws/ssm` and use package name `ssm`. It pulls in `aws.jsonrpc` automatically.
+
 For refreshing role credentials, include `sts` and `aws.runtime` and add
 this optional dependency. Direct STS calls only need the STS client
 and your transport.

@@ -300,7 +300,7 @@ pub fn default_endpoint(service_name: str, r#region: str) -> str fails { Error }
             let prefix = if service_name == "sso" { "portal.sso" } else { "oidc" }
             "https://$prefix.${r#region}.$suffix"
         },
-        "ses" | "kms" | "secretsmanager" => {
+        "ses" | "kms" | "secretsmanager" | "ssm" => {
             let prefix = if service_name == "ses" { "email" } else { service_name.clone() }
             let (suffix, _) = regional_suffixes(r#region)?
             "https://$prefix.${r#region}.$suffix"
@@ -324,6 +324,7 @@ pub fn resolve_endpoint(cfg: Config, service_name: str) -> Endpoint fails { Erro
         "ec2" => cfg.ec2_endpoint.clone(),
         "sts" => cfg.sts_endpoint.clone(),
         "ses" => cfg.ses_endpoint.clone(),
+        "ssm" => cfg.ssm_endpoint.clone(),
         "kms" => cfg.kms_endpoint.clone(),
         "secretsmanager" => cfg.secretsmanager_endpoint.clone(),
         _ => fail Error.Config { detail: "unsupported AWS service" },
@@ -344,7 +345,7 @@ pub fn validate_config(cfg: Config) fails { Error } {
     }
     validate_lambda_options(cfg.lambda_endpoint, cfg.lambda_fips, cfg.lambda_dual_stack)?
     for origin in [cfg.s3_endpoint.clone(), cfg.dynamodb_endpoint.clone(), cfg.ec2_endpoint.clone(), cfg.lambda_endpoint.clone(), cfg.sts_endpoint.clone(),
-        cfg.secretsmanager_endpoint.clone(), cfg.kms_endpoint.clone(), cfg.ses_endpoint.clone()] {
+        cfg.secretsmanager_endpoint.clone(), cfg.kms_endpoint.clone(), cfg.ses_endpoint.clone(), cfg.ssm_endpoint.clone()] {
         if !origin.is_empty() { let _ = parse_endpoint(origin)? }
     }
 }

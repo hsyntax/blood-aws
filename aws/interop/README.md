@@ -1,6 +1,6 @@
 # AWS Go SDK v2 Offline Differential Interop Tests
 
-This directory provides deterministic, offline differential tests comparing Blood's SigV4, S3, DynamoDB, EC2, Lambda, STS, Secrets Manager, KMS and SES implementations against the official AWS SDK for Go v2 pinned in `aws/interop/go.mod`.
+This directory provides deterministic, offline differential tests comparing Blood's SigV4, S3, DynamoDB, EC2, Lambda, STS, Secrets Manager, SSM, KMS and SES implementations against the official AWS SDK for Go v2 pinned in `aws/interop/go.mod`.
 
 - **No network I/O**: all signing and client protocol tests run fully offline using an in-memory mock HTTP client.
 - **No real credentials**: uses synthetic non-AWS test keys (`TESTACCESSKEY0000001`).
@@ -11,7 +11,7 @@ This directory provides deterministic, offline differential tests comparing Bloo
 1. **SigV4 differential signing (`fixtures/sigv4_vectors.json` -> `aws/core/go_interop_tests.blood`)**
    - 20 vectors signed directly by `github.com/aws/aws-sdk-go-v2/aws/signer/v4` (`DisableURIPathEscaping: true` for S3, `false` for non-S3) with `URL.Opaque` pre-escaping.
    - Covers S3 raw path preservation (`//`, `.`, `..`), special characters (` `, `+`, `%20`, `*`, `:`, `@`, `=`, `&`, `#`, `?`), RFC 3986 unreserved characters (`-._~`), UTF-8/emoji paths, unsorted and sort-after-encoding query parameters, duplicate query keys, empty query values, mixed-case/whitespace/duplicate header canonicalization, `Content-Length`, `X-Amz-Content-Sha256` (`UNSIGNED-PAYLOAD` and SHA-256), session tokens (`X-Amz-Security-Token`), loopback ports, epoch/leap-day/year-boundary UTC timestamps, DynamoDB `POST /`, and non-S3 (`sts`) double-escaped paths.
-   - Also re-signs every captured wire request from real Go S3, DynamoDB, EC2, Lambda, Secrets Manager, KMS and SES client calls and asserts byte-for-byte `Authorization` parity.
+   - Also re-signs every captured wire request from real Go S3, DynamoDB, EC2, Lambda, Secrets Manager, SSM, KMS and SES client calls and asserts byte-for-byte `Authorization` parity.
 2. **S3 protocol interop (`fixtures/s3_protocol_vectors.json` -> `aws/s3/go_interop_tests.blood`)**
    - Generated from real `service/s3.Client` (`UsePathStyle: true`) calls: `PutObject` (`If-None-Match: *`, binary body, `200`, `412 PreconditionFailed`), `GetObject` (special-char key `200`, ranged `206`, `404 NoSuchKey`, `416 InvalidRange`), `ListObjectsV2` (pagination, query encoding, XML entities, RFC 3339 timestamps), `HeadObject` (versioned metadata), `DeleteObject` (`204`), and `DeleteObjects` (batch XML request and partial per-key `<Error>` response).
 3. **DynamoDB protocol interop (`fixtures/dynamodb_protocol_vectors.json` -> `aws/dynamodb/go_interop_tests.blood`)**
@@ -32,8 +32,8 @@ This directory provides deterministic, offline differential tests comparing Bloo
    - Four cases exercise `AssumeRole` and `AssumeRoleWithWebIdentity` with the same synthetic source credentials. The Go client signs the former with a session token and omits all signing headers on the latter. The generator fixes the invocation ID on unsigned requests after capture.
    - Blood compares the encoded form fields independent of order, re-signs the exact captured bytes for signed requests, and checks that the web identity request cannot be signed. The mock client verifies nested temporary credentials, expiration, and error status and code for `AccessDenied` and `InvalidIdentityToken`.
 
-6. **Secrets Manager, KMS and SES v1** ([Go calls](control_plane.go) and [Blood comparisons](../runtime/control_plane_go_tests.blood))
-   - The mock receives eight synthetic POST requests. Secrets Manager covers unqualified and pinned reads, a write with two stage labels, and a description with two versions and a fractional deletion timestamp. Tests compare regional hosts, request bodies, JSON targets, media types, decoded fields and replay eligibility. The version token is fixed for deterministic comparison. The MAC response is a sequence of test bytes.
+6. **Secrets Manager, SSM, KMS and SES v1** ([Go calls](control_plane.go) and [Blood comparisons](../runtime/control_plane_go_tests.blood))
+   - The mock receives eleven synthetic POST requests. Secrets Manager covers unqualified and pinned reads, a write with two stage labels, and a description with two versions and a fractional deletion timestamp. SSM covers a SecureString write with a key alias, a decrypted version read and a partial batch with explicit false. Tests compare regional hosts, request bodies, JSON targets, media types, decoded fields and replay eligibility. The version token is fixed for deterministic comparison. The MAC response is a sequence of test bytes.
 
 ## Commands
 
