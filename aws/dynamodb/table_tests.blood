@@ -1,0 +1,105 @@
+namespace dynamodb
+
+priv fn test_create_table() -> CreateTableInput {
+    CreateTableInput {
+        table_name: "demo", billing_mode: .Some(.PAY_PER_REQUEST),
+        attribute_definitions: [AttributeDefinitionInput { attribute_name: "pk", attribute_type: .S }],
+        key_schema: [KeySchemaElementInput { attribute_name: "pk", key_type: .HASH }],
+    }
+}
+
+test "DynamoDB table lifecycle binds the two result envelopes and preserves open enums" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+    queue_json_response(state, 200, r#"{"TableDescription":{"TableStatus":"CREATING","TableName":"demo","TableId":"table-1"}}"#)
+    queue_json_response(state, 200, r#"{"Table":{"TableName":"demo","TableArn":"arn:demo","TableStatus":"FUTURE","TableSizeBytes":9007199254740993,"ItemCount":0,"DeletionProtectionEnabled":false,"KeySchema":[{"AttributeName":"pk","KeyType":"HASH"}],"AttributeDefinitions":[{"AttributeName":"pk","AttributeType":"S"}],"BillingModeSummary":{"BillingMode":"PAY_PER_REQUEST"},"ProvisionedThroughput":{"ReadCapacityUnits":0,"WriteCapacityUnits":0},"New":true}}"#)
+    queue_json_response(state, 200, r#"{"TableDescription":{"TableStatus":"DELETING"}}"#)
+    queue_json_response(state, 400, r#"{"__type":"com.amazonaws.dynamodb#ResourceNotFoundException:details","message":"gone"}"#)
+    queue_json_response(state, 400, r#"{"__type":"ResourceInUseException"}"#)
+    let handle = state.share()
+    provide { FakeTransport(move handle), Live() } {
+        let input = test_create_table()
+        input.tags = [Tag { key: "stage", value: "dev\"π" }]
+        input.deletion_protection_enabled = .Some(false)
+        assert Client.create_table(input)?.table_description == .Some(TableDescription {
+            table_name: .Some("demo"), table_id: .Some("table-1"), table_status: .Some(.CREATING),
+        })
+        let describe = DescribeTableInput { table_name: "demo" }
+        let table = Client.describe_table(describe)?.table
+        assert table == .Some(TableDescription {
+            table_name: .Some("demo"), table_arn: .Some("arn:demo"), table_status: .Some(.Unknown("FUTURE")),
+            table_size_bytes: .Some(9007199254740993), item_count: .Some(0), deletion_protection_enabled: .Some(false),
+            key_schema: .Some([KeySchemaElement { attribute_name: "pk", key_type: .HASH }]),
+            attribute_definitions: .Some([AttributeDefinition { attribute_name: "pk", attribute_type: .S }]),
+            billing_mode_summary: .Some(BillingModeSummary { billing_mode: .Some(.PAY_PER_REQUEST) }),
+            provisioned_throughput: .Some(ProvisionedThroughputDescription { read_capacity_units: .Some(0), write_capacity_units: .Some(0) }),
+        })
+        let deleted = Client.delete_table(DeleteTableInput { table_name: "demo" })?
+        assert deleted.table_description == .Some(TableDescription { table_status: .Some(.DELETING) })
+        let .Err(missing) = try Client.describe_table(describe) else { std.test.fail_msg("expected missing table"); return }
+        assert DescribeTableError.classify(missing) == .Some(.ResourceNotFoundException)
+        assert missing is aws.Error.Service { status: 400, message: "gone", .. }
+        let .Err(busy) = try Client.create_table(input) else { std.test.fail_msg("expected busy table"); return }
+        assert CreateTableError.classify(busy) == .Some(.ResourceInUseException)
+        assert ListTablesError.classify(busy) == .Some(.Other("ResourceInUseException"))
+    }
+    let sent = recorded_requests(state)
+    assert sent.len() == 5
+    assert_wire_envelope(sent[0], "CreateTable", false)
+    assert_wire_envelope(sent[1], "DescribeTable", true)
+    assert_wire_envelope(sent[2], "DeleteTable", false)
+    assert req_body_str(sent[0]) == r#"{"TableName":"demo","AttributeDefinitions":[{"AttributeName":"pk","AttributeType":"S"}],"KeySchema":[{"AttributeName":"pk","KeyType":"HASH"}],"BillingMode":"PAY_PER_REQUEST","Tags":[{"Key":"stage","Value":"dev\"π"}],"DeletionProtectionEnabled":false}"#
+    assert req_body_str(sent[1]) == r#"{"TableName":"demo"}"#
+    assert req_body_str(sent[2]) == req_body_str(sent[1])
+}
+
+test "DynamoDB table requests reject invalid selectors, schemas and billing before transport" {
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+    let handle = state.share()
+    provide { FakeTransport(move handle), Live() } {
+        for limit in [0u64, 101, std.u64.MAX] {
+            assert (try Client.list_tables(ListTablesInput { limit: .Some(limit) })) is .Err(aws.Error.Config { .. })
+        }
+        for blank in ["", "  "] {
+            assert (try Client.list_tables(ListTablesInput { exclusive_start_table_name: .Some(blank.clone()) })) is .Err(aws.Error.Config { .. })
+            assert (try Client.list_tags_of_resource(ListTagsOfResourceInput { resource_arn: blank.clone() })) is .Err(aws.Error.Config { .. })
+            assert (try Client.describe_table(DescribeTableInput { table_name: blank.clone() })) is .Err(aws.Error.Config { .. })
+            assert (try Client.delete_table(DeleteTableInput { table_name: blank.clone() })) is .Err(aws.Error.Config { .. })
+        }
+        for fault in ["keys", "attributes", "mismatch", "range", "billing", "throughput", "zero", "overflow", "tags"] {
+            let input = test_create_table()
+            match fault {
+                "keys" => input.key_schema = [],
+                "attributes" => input.attribute_definitions = [],
+                "mismatch" => input.attribute_definitions[0].attribute_name = "other",
+                "range" => input.key_schema[0].key_type = .RANGE,
+                "billing" => input.billing_mode = .None,
+                "tags" => input.tags = [Tag { key: "a", value: "" }, Tag { key: "a", value: "b" }],
+                _ => {
+                    if fault != "throughput" { input.billing_mode = .Some(.PROVISIONED) }
+                    input.provisioned_throughput = .Some(ProvisionedThroughput {
+                        read_capacity_units: if fault == "zero" { 0 } else { 1 },
+                        write_capacity_units: if fault == "overflow" { std.u64.MAX } else { 1 },
+                    })
+                },
+            }
+            assert (try Client.create_table(input)) is .Err(aws.Error.Config { .. })
+        }
+    }
+    assert recorded_requests(state).is_empty()
+}
+
+test "DynamoDB table readers reject malformed nested responses, duplicate fields and cursor types" {
+    for body in [r#"{"Table":true}"#, r#"{"Table":{"ItemCount":-1}}"#, r#"{"Table":{"KeySchema":[{"KeyType":"HASH"}]}}"#,
+                 r#"{"Table":{"TableStatus":false}}"#, r#"{"Table":{"TableId":"a","TableId":"b"}}"#,
+                 r#"{"Table":{"BillingModeSummary":[]}}"#, r#"{"Table":null,"Table":{}}"#] {
+        assert (try decode_describe_table_output(std.json.Value.parse(body)?)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+    for body in [r#"{"Tags":[{"Key":"key"}]}"#, r#"{"Tags":[null]}"#, r#"{"NextToken":false}"#] {
+        assert (try decode_list_tags_of_resource_output(std.json.Value.parse(body)?)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+    for body in [r#"{"TableNames":[1]}"#, r#"{"TableNames":{}}"#, r#"{"LastEvaluatedTableName":[]}"#] {
+        assert (try decode_list_tables_output(std.json.Value.parse(body)?)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+}

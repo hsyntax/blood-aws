@@ -13,6 +13,14 @@ priv fn ddb_projection(name: str) -> DdbProjection fails { Invalid } {
     let read_options = "FilterExpression ProjectionExpression ExpressionAttributeNames ExpressionAttributeValues ConsistentRead"
     let page = "Items Count ScannedCount LastEvaluatedKey ConsumedCapacity"
     match name {
+        "DescribeTable" => DdbProjection { inputs: "TableName", outputs: "Table" },
+        "DeleteTable" => DdbProjection { inputs: "TableName", outputs: "TableDescription" },
+        "CreateTable" => DdbProjection {
+            inputs: "TableName AttributeDefinitions KeySchema BillingMode ProvisionedThroughput Tags DeletionProtectionEnabled",
+            outputs: "TableDescription",
+        },
+        "ListTables" => DdbProjection { inputs: "ExclusiveStartTableName Limit", outputs: "TableNames LastEvaluatedTableName" },
+        "ListTagsOfResource" => DdbProjection { inputs: "ResourceArn NextToken", outputs: "Tags NextToken" },
         "GetItem" => DdbProjection {
             inputs: "TableName Key ConsistentRead ProjectionExpression ExpressionAttributeNames ReturnConsumedCapacity",
             outputs: "Item ConsumedCapacity",
@@ -46,6 +54,7 @@ priv fn ddb_projection(name: str) -> DdbProjection fails { Invalid } {
 // Validate shape IDs as well as wire kinds. Distinct lists of structures
 // (e.g. read and write actions) require different nested codecs.
 priv fn ddb_core_binding(shapes: std.json.Value, op: str, m: Member, input: bool) -> DdbBinding fails { Invalid } {
+    if ddb_table_operation(op) { return ddb_table_binding(shapes, op, m)? }
     let name = m.name
     let key = snake(name)
     let wire = "\"$name\""
@@ -211,6 +220,7 @@ priv fn ddb_constraints(shapes: std.json.Value, name: str, id: str) -> str fails
 }
 
 priv fn ddb_guard(op: str, m: Member) -> str {
+    if ddb_table_operation(op) { return "" }
     let key = snake(m.name)
     match m.name {
         "TableName" | "Key" | "Item" => "    if input.$key.len() == 0 { fail aws.Error.Config { detail: \"$op requires a non-empty $key\" } }\n",
@@ -230,10 +240,11 @@ priv fn emit_dynamodb_core(shapes: std.json.Value, op: Operation) -> str fails {
     if op.input != "com.amazonaws.dynamodb#${name}Input" || op.output != "com.amazonaws.dynamodb#${name}Output" {
         fail Invalid { detail: "unexpected $name input or output" }
     }
+    if ddb_table_operation(name) { check_table_operation(shapes, op)? }
     let out = ddb_constraints(shapes, name, op.id)?
-    let guards = ""
+    let guards = if name == "CreateTable" { "    validate_create_table(input)?\n" } else { "" }
     let writer = ""
-    let reader = ""
+    let reader = if ddb_table_operation(name) { "    json_record(doc)?\n" } else { "" }
     let args: Vec<str> = []
     out.push("@derive(Eq)\npub struct ${name}Input {\n")
     for m in projected_members(shapes, op.input, projection.inputs)? {

@@ -1,0 +1,182 @@
+namespace codegen
+
+// Independently vary the pagination contract, token bindings, item shape
+// and schema additions. Exercise the same operation and shared type passes
+// as a real selective generation, including both directions of NextToken.
+@derive(Copy)
+priv struct TablePageModel { tags: bool }
+
+@derive(Eq, Hash)
+priv struct TablePageState { edits: Vec<str> = [] }
+
+impl verify.Named<str> for TablePageModel {
+    fn action_name(_m: Self, action: str) -> str { action.clone() }
+}
+
+impl verify.Model<TablePageState, str> for TablePageModel {
+    fn init(_m: Self, mut out: Vec<TablePageState>) { out.push(TablePageState {}) }
+    fn actions(m: Self, state: TablePageState, mut out: Vec<str>) {
+        let choices: Vec<str> = match state.edits.len() {
+            0 => ["original", "optional", "required"],
+            1 if m.tags => ["unchanged", "new pagination", "auth", "mandatory discovery"],
+            1 => ["unchanged", "renamed token", "wrong size", "changed limit", "auth", "mandatory discovery"],
+            2 => ["tokens", "wrong input", "wrong output", "required token"],
+            3 => ["items", "wrong list", "sparse"],
+            _ => [],
+        }
+        for item in choices { out.push(item.clone()) }
+    }
+    fn step(_m: Self, state: TablePageState, action: str) -> Option<TablePageState> {
+        let next = state.clone()
+        next.edits.push(action.clone())
+        .Some(move next)
+    }
+}
+
+priv fn table_page_shapes(name: str, tags: bool, edits: Vec<str>) -> str {
+    let page = r##""smithy.api#paginated":{"inputToken":"ExclusiveStartTableName","outputToken":"LastEvaluatedTableName","items":"TableNames","pageSize":"Limit"}"##
+    if tags && !edits.contains("new pagination") { page = "" }
+    if edits.contains("renamed token") { page = page.replace("LastEvaluatedTableName", "Next") }
+    if edits.contains("wrong size") { page = page.replace("Limit", "Count") }
+    let routing = if edits.contains("auth") { r##""smithy.api#auth":[]"## }
+        else if edits.contains("mandatory discovery") { r##""aws.api#clientDiscoveredEndpoint":{"required":true}"## }
+        else { r##""aws.api#clientDiscoveredEndpoint":{"required":false}"## }
+    if !page.is_empty() { page.push(",") }
+    page.push(routing)
+    let source = r##"{
+        "d#@op":{"type":"operation","traits":{@page}},
+        "d#@opInput":{"type":"structure","members":{@fixed,"@from":{"target":"d#@in"@required}@extra}},
+        "d#@opOutput":{"type":"structure","members":{"@to":{"target":"d#@out"},"@items":{"target":"d#@list"}}},
+        "d#@list":{"type":"list","member":{"target":"d#@element"}@sparse},
+        "d#TableName":{"type":"string"},
+        "d#NextTokenString":{"type":"string"},
+        "d#ResourceArnString":{"type":"string"},
+        "d#ListTablesInputLimit":{"type":"integer","traits":{"smithy.api#range":{"min":1,"max":100}}},
+        "d#Tag":{"type":"structure","members":{
+            "Key":{"target":"d#TagKeyString","traits":{"smithy.api#required":{}}},
+            "Value":{"target":"d#TagValueString","traits":{"smithy.api#required":{}}}
+        }},
+        "d#TagKeyString":{"type":"string"},"d#TagValueString":{"type":"string"}
+    }"##
+    let token = if tags { "NextTokenString" } else { "TableName" }
+    let extra = if edits.contains("optional") { r#","Future":{"target":"d#TableName"}"# }
+        else if edits.contains("required") { r##","Future":{"target":"d#TableName","traits":{"smithy.api#required":{}}}"## }
+        else { "" }
+    if edits.contains("changed limit") { source = source.replace("100", "101") }
+    source.replace("@op", name).replace("@page", page)
+        .replace("@fixed", if tags { r##""ResourceArn":{"target":"d#ResourceArnString","traits":{"smithy.api#required":{}}}"## }
+            else { r#""Limit":{"target":"d#ListTablesInputLimit"}"# })
+        .replace("@from", if tags { "NextToken" } else { "ExclusiveStartTableName" })
+        .replace("@to", if tags { "NextToken" } else { "LastEvaluatedTableName" })
+        .replace("@items", if tags { "Tags" } else { "TableNames" })
+        .replace("@list", if tags { "TagList" } else { "TableNameList" })
+        .replace("@element", if edits.contains("wrong list") { "TagKeyString" } else if tags { "Tag" } else { "TableName" })
+        .replace("@in", if edits.contains("wrong input") { "TagKeyString" } else { token.clone() })
+        .replace("@out", if edits.contains("wrong output") { "TagValueString" } else { token.clone() })
+        .replace("@required", if edits.contains("required token") { r##","traits":{"smithy.api#required":{}}"## } else { "" })
+        .replace("@sparse", if edits.contains("sparse") { r##","traits":{"smithy.api#sparse":{}}"## } else { "" })
+        .replace("@extra", extra).replace("d#", DDB_NAMESPACE)
+}
+
+priv fn table_page_source(shapes: std.json.Value, op: Operation, graph: ShapeGraph) -> str fails { Invalid } {
+    let body = generate(shapes, op)?
+    body.push(emit_table_types(graph, [op.name.clone()])?)
+    body
+}
+
+test "model: DynamoDB table page projections reject cursor or collection drift and preserve optional extensions" {
+    for tags in [false, true] {
+        let name = if tags { "ListTagsOfResource" } else { "ListTables" }
+        let id = "$DDB_NAMESPACE$name"
+        let op = Operation { id: id.clone(), name: name.clone(), input: "${id}Input", output: "${id}Output",
+            service: "dynamodb", protocol: "awsJson1_0", method: "POST", uri: "/", version: "1" }
+        let graph = verify.spec<TablePageModel, TablePageState, str>(TablePageModel { tags }).explore(.{ name: name.clone() })
+        let accepted = 0u64
+        let rejected = 0u64
+        let baseline = ""
+        for i in 0..graph.states_len() {
+            let state = graph.get_cloned(i) ?? continue
+            let edits = state.edits
+            if edits.len() != 4 { continue }
+            let shapes = std.json.Value.parse(table_page_shapes(name, tags, edits))?
+            let model = build_shape_graph(shapes, [op.input.clone(), op.output.clone()])?
+            let emitted = try table_page_source(shapes, op, model)
+            if !edits.contains("required") && edits.contains("unchanged") && edits.contains("tokens") && edits.contains("items") {
+                let .Ok(code) = emitted else { std.test.fail_msg("compatible $name rejected"); return }
+                assert code.contains(".ReadOnly") && code.contains("next_page(")
+                assert code.contains(if tags { "next.next_token = page.next_token.clone()" }
+                    else { "next.exclusive_start_table_name = page.last_evaluated_table_name.clone()" })
+                if baseline.is_empty() { baseline = code.clone() }
+                assert code == baseline
+                accepted += 1
+            } else {
+                assert emitted is .Err(Invalid { .. })
+                rejected += 1
+            }
+        }
+        assert accepted == 2 && rejected == (if tags { 142 } else { 214 })
+    }
+}
+
+@derive(Copy)
+priv struct TableKeyModel {}
+
+impl verify.Named<str> for TableKeyModel {
+    fn action_name(_m: Self, action: str) -> str { action.clone() }
+}
+
+impl verify.Model<TablePageState, str> for TableKeyModel {
+    fn init(_m: Self, mut out: Vec<TablePageState>) { out.push(TablePageState {}) }
+    fn actions(_m: Self, s: TablePageState, mut out: Vec<str>) {
+        let choices: Vec<str> = match s.edits.len() {
+            0 => ["unchanged", "optional", "required"],
+            1 => ["known", "remapped", "extended"],
+            2 => ["required key", "optional key", "renamed key", "retargeted key"],
+            _ => [],
+        }
+        for item in choices { out.push(item.clone()) }
+    }
+    fn step(_m: Self, s: TablePageState, action: str) -> Option<TablePageState> {
+        let next = s.clone()
+        next.edits.push(action.clone())
+        .Some(move next)
+    }
+}
+
+test "model: standalone table key writers require stable key roles and wire enum values" {
+    let space = verify.spec<TableKeyModel, TablePageState, str>(TableKeyModel {}).explore(.{ name: "key schema" })
+    let checked = 0u64
+    for i in 0..space.states_len() {
+        let state = space.get_cloned(i) ?? continue
+        let edits = state.edits
+        if edits.len() != 3 { continue }
+        let source = r##"{
+            "d#KeySchemaElement":{"type":"structure","members":{
+                "KeyType":{"target":"d#KeyType","traits":{@traits}},
+                "AttributeName":{"target":"d#KeySchemaAttributeName","traits":{"smithy.api#required":{}}}@extra}},
+            "d#KeyType":{"type":"enum","members":{
+                "HASH":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"@hash"}},
+                "RANGE":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"RANGE"}}@variant}},
+            "d#KeySchemaAttributeName":{"type":"string"},
+            "d#Other":{"type":"string"}
+        }"##
+        if edits.contains("retargeted key") { source = source.replace(r#""target":"d#KeySchemaAttributeName""#, r#""target":"d#Other""#) }
+        let extra = if edits.contains("optional") { r#","Other":{"target":"d#Other"}"# }
+            else if edits.contains("required") { r##","Other":{"target":"d#Other","traits":{"smithy.api#required":{}}}"## }
+            else { "" }
+        let variant = if edits.contains("extended") { r##","NEW":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"NEW"}}"## } else { "" }
+        let traits = if edits.contains("optional key") { "" } else if edits.contains("renamed key") {
+            r##""smithy.api#required":{},"smithy.api#jsonName":"Other""##
+        } else { r##""smithy.api#required":{}"## }
+        let shapes = std.json.Value.parse(source.replace("@extra", extra).replace("@traits", traits).replace("@variant", variant)
+            .replace("@hash", if edits.contains("remapped") { "OTHER" } else { "HASH" }).replace("d#", DDB_NAMESPACE))?
+        let graph = build_shape_graph(shapes, ["${DDB_NAMESPACE}KeySchemaElement"])?
+        let record = try table_record(mut graph, "KeySchemaElement", true, [
+            ("AttributeName", "KeySchemaAttributeName", .String), ("KeyType", "KeyType", .Enum),
+        ])
+        assert record.is_ok() == (!edits.contains("required") && edits.contains("required key"))
+        assert (try check_table_enum(graph, "KeyType", ["HASH", "RANGE"])).is_ok() == edits.contains("known")
+        checked += 1
+    }
+    assert checked == 36
+}
