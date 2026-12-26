@@ -154,7 +154,7 @@ test "a signer that signs with its own credentials alone says so without naming 
     provide { std.sys.Random.Fixed, OnlyV4, std.sys.Clock.Test, Call.Live(Config { region_name: "ap-south-1" }) } {
         let refused = try Call.send(with_session(zone_request(), test_session(1)))
         assert refused is .Err(e) && e.kind == .Config && e.code == "NoSessionSigning"
-        assert refused is .Err(e) && e.message == "this signer signs with its own credentials and not with those of an S3 Express session (POST for ledger-zone in ap-south-1): `aws.Signer.SigV4` and the layers of `aws.crt` sign with both"
+        assert refused is .Err(e) && e.message == "this signer signs with its own credentials and not with those of an S3 Express session (POST for ledger-zone in ap-south-1): `aws.Signer.SigV4` supports both"
     }
 }
 

@@ -20,7 +20,7 @@ delete any matching table or owned bucket in it. IAM does not enforce the
 harness's cleanup checks or cap spend. Account-wide IAM administration,
 role passing, EC2 changes, Lambda execution, secrets, KMS and SES are excluded.
 
-Terraform manages **IAM only**. The [disposable harness](../../selective/docs/integration.md)
+Terraform manages **IAM only**. The [disposable harness](../../docs/integration.md)
 creates and cleans up its own bucket and table. Even in a restricted region
 these operations can incur charges. No background cleanup service runs.
 Inspect the harness's cleanup report before tearing down the role.
@@ -54,14 +54,13 @@ and issue no resource writes. They do not exercise actual service behavior.
 ## Test
 
 For per-operation results and independent AWS SDK for Go checks, use the
-[restricted conformance runner](../../selective/docs/conformance.md#restricted-warp-tech-run).
+[restricted conformance runner](../../docs/conformance.md#restricted-warp-tech-run).
 
 From the repository root, build before resolving test credentials. Run the
 probes locally. Keep credentials out of the remote build environment.
 
 ```sh
-BLOOD_REMOTE=always make -C selective build
-python3 selective/tests/live.py --region us-west-1 --profile blood-aws-test
+python3 tests/generated_inventory.py --live
 ```
 
 For a separately authorized billable run, use the wrapper to supply the
@@ -70,7 +69,7 @@ Running the generic integration launcher without the namespace will fail
 the role's authorization checks. Never retry it as an administrator.
 
 ```sh
-BLOOD_REMOTE=always make integration-build
+BOILER_REMOTE=always make integration-build
 python3 infra/warptech/test_role.py integration --create-disposable-resources
 ```
 

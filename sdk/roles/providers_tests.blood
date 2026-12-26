@@ -1,0 +1,155 @@
+namespace aws.roles
+
+priv fn base_credentials() -> aws.Credentials {
+    aws.Credentials { access_key_id: "BASE", secret_access_key: "synthetic" }
+}
+
+priv shareable service Recorder {
+    fn requests() -> Vec<aws.HttpRequest>
+    fn remaining() -> u64
+}
+
+priv layer Recorded(script: Vec<Result<aws.HttpResponse, aws.Error>>): aws.Transport, Recorder {
+    let sent: std.sync.Mutex<Vec<aws.HttpRequest>> = std.sync.Mutex.new([])
+    fn send(req: aws.HttpRequest) -> aws.HttpResponse fails { aws.Error } {
+        let index = sent.with { mut items =>
+            items.push(req.clone())
+            items.len() - 1
+        }
+        assert index < script.len()
+        match script[index].clone() {
+            .Ok(resp) => resp,
+            .Err(e) => fail e,
+        }
+    }
+    fn requests() -> Vec<aws.HttpRequest> { sent.with { mut items => items.clone() } }
+    fn remaining() -> u64 { script.len() - sent.with { mut items => items.len() } }
+}
+
+priv fn reply(status: u16, body: str) -> Result<aws.HttpResponse, aws.Error> {
+    .Ok(aws.HttpResponse { status, body: std.bytes.of_str(body) })
+}
+
+priv const ROLE: str = "arn:aws:iam::123456789012:role/TestRole"
+priv const WEB: str = "AssumeRoleWithWebIdentity"
+priv const TOKEN_FILE: str = "/token"
+
+priv fn session_reply(action: str, id: str, expires: str) -> Result<aws.HttpResponse, aws.Error> {
+    let body = "<${action}Response><${action}Result><Credentials>"
+    body.push("<AccessKeyId>ASIA000000000000${id}</AccessKeyId><SecretAccessKey>synthetic</SecretAccessKey>")
+    body.push("<SessionToken>session-$id</SessionToken><Expiration>${expires}</Expiration></Credentials>")
+    body.push("</${action}Result></${action}Response>")
+    reply(200, body)
+}
+
+test "roles: signed AssumeRole renews through the same base transport" {
+    let input = aws.sts.AssumeRoleRequest {
+        role_arn: ROLE, role_session_name: "test", duration_seconds: .Some(900), external_id: .Some("source"),
+    }
+    provide {
+        std.sys.Clock.Test,
+        Recorded([
+            session_reply("AssumeRole", "0001", "1970-01-01T00:15:00Z"),
+            session_reply("AssumeRole", "0002", "1970-01-01T00:25:00Z"),
+        ]),
+        std.sys.Random.Fixed, aws.CredentialsProvider.Static(base_credentials()),
+        aws.Signer.SigV4, aws.Call.Live(aws.Config { region_name: "us-west-1" }), aws.sts.Sts.Live, AssumeRole(input),
+    } {
+        provide { aws.credentials.CachedCredentials } {
+            let first = aws.CredentialsProvider.credentials()?
+            assert first.access_key_id == "ASIA0000000000000001" && first.secret_access_key == "synthetic"
+            std.sys.Clock.Test.advance(std.time.seconds(599))
+            assert aws.CredentialsProvider.credentials()?.session_token == "session-0001"
+            std.sys.Clock.Test.advance(std.time.seconds(1))
+            assert aws.CredentialsProvider.credentials()?.session_token == "session-0002"
+            let sent = Recorder.requests()
+            assert sent.len() == 2 && sent[0].body == sent[1].body
+            for req in sent {
+                assert (req.header("authorization") ?? "").contains("Credential=BASE/")
+                assert std.text.from_utf8(req.body)?.contains("ExternalId=source")
+            }
+        }
+    }
+}
+
+test "roles: a fixed MFA code never reaches the refreshing transport" {
+    let input = aws.sts.AssumeRoleRequest {
+        role_arn: ROLE, role_session_name: "test",
+        serial_number: .Some("device123"), token_code: .Some("123456"),
+    }
+    provide {
+        std.sys.Clock.Test, Recorded([]), std.sys.Random.Fixed, aws.CredentialsProvider.Static(base_credentials()),
+        aws.Signer.SigV4, aws.Call.Live(aws.Config { region_name: "us-west-1" }), aws.sts.Sts.Live, AssumeRole(input),
+    } {
+        assert (try aws.credentials.CredentialSource.load()) is .Err(aws.Error { kind: .Config, .. })
+        assert Recorder.requests().is_empty()
+    }
+}
+
+test "roles: capture web identity settings explicitly and fail on partial configuration" {
+    let env = std.sys.EnvMap.empty()
+    provide { std.sys.Env.Fixed(env.clone()) } {
+        assert (try web_identity_from_env()) is .Err(aws.Error { kind: .Config, .. })
+    }
+    env = env.set("AWS_ROLE_ARN", ROLE)?
+    provide { std.sys.Env.Fixed(env.clone()) } {
+        assert (try web_identity_from_env()) is .Err(aws.Error { kind: .Config, .. })
+    }
+    env = env.set("AWS_WEB_IDENTITY_TOKEN_FILE", TOKEN_FILE)?
+    provide { std.sys.Env.Fixed(env.clone()) } {
+        let config = web_identity_from_env()?
+        assert config.role_arn == ROLE && config.token_file == TOKEN_FILE && config.role_session_name == "blood-aws"
+    }
+    env = env.set("AWS_ROLE_SESSION_NAME", "explicit")?
+    provide { std.sys.Env.Fixed(env.clone()) } {
+        assert web_identity_from_env()?.role_session_name == "explicit"
+    }
+    env = env.set("AWS_ROLE_SESSION_NAME", "  ")?
+    provide { std.sys.Env.Fixed(move env) } {
+        assert (try web_identity_from_env()) is .Err(aws.Error { kind: .Config, .. })
+    }
+}
+
+priv layer CustomToken: TokenSource {
+    fn read() -> str fails { aws.Error } { "custom-token" }
+}
+
+test "roles: custom web identity source requires no file and hides echoed secrets" {
+    let cfg = WebIdentityConfig { role_arn: ROLE, provider_id: .Some("example.com") }
+    provide {
+        std.sys.Clock.Test, Recorded([
+            session_reply(WEB, "0001", "1970-01-01T00:15:00Z"),
+            .Err(aws.Error { kind: .Transport, code: "Transport", message: "custom-token" }),
+        ]),
+        std.sys.Random.Fixed, aws.CredentialsProvider.Static(base_credentials()),
+        aws.Signer.SigV4, aws.Call.Live(aws.Config { region_name: "us-west-1" }), aws.sts.Sts.Live, CustomToken, WebIdentityWithTokenSource(cfg),
+    } {
+        let session = aws.credentials.CredentialSource.load()?
+        assert session.creds.session_token == "session-0001"
+        assert session.expiration.ns == 900_000_000_000
+        let result = try aws.credentials.CredentialSource.load()
+        assert result is .Err(aws.Error { kind: .Credentials, message, .. }) && !message.contains("custom-token")
+        let sent = Recorder.requests()
+        assert sent.len() == 2 && sent[0].header("authorization").is_none()
+        let body = std.text.from_utf8(sent[0].body)?
+        assert body.contains("WebIdentityToken=custom-token") && body.contains("ProviderId=example.com")
+    }
+}
+
+test "roles: unreadable, invalid or oversized token files never reach STS" {
+    let cfg = WebIdentityConfig { role_arn: ROLE, token_file: TOKEN_FILE }
+    provide {
+        std.sys.MemFs, std.sys.Clock.Test, Recorded([]), std.sys.Random.Fixed, aws.CredentialsProvider.Static(base_credentials()),
+        aws.Signer.SigV4, aws.Call.Live(aws.Config { region_name: "us-west-1" }), aws.sts.Sts.Live, WebIdentity(cfg),
+    } {
+        assert (try aws.credentials.CredentialSource.load()) is .Err(aws.Error { kind: .Credentials, .. })
+        std.sys.Fs.write(TOKEN_FILE, [255])?
+        assert (try aws.credentials.CredentialSource.load()) is .Err(aws.Error { kind: .Credentials, .. })
+        let large = std.bytes.Bytes.zeroed(20_003)
+        std.sys.Fs.write(TOKEN_FILE, std.bytes.Bytes.into_vec(move large))?
+        assert (try aws.credentials.CredentialSource.load()) is .Err(aws.Error { kind: .Credentials, .. })
+        std.sys.write_text(TOKEN_FILE, " \n")?
+        assert (try aws.credentials.CredentialSource.load()) is .Err(aws.Error { kind: .Credentials, .. })
+        assert Recorder.requests().is_empty()
+    }
+}

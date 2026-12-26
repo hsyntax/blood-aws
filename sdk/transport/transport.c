@@ -1,5 +1,5 @@
 // libcurl's variadic options and streaming callbacks stay on this side of the ABI.
-// Blood owns a fresh handle for each exchange.
+// Blood leases each handle exclusively. Reset clears request pointers but retains connections.
 #include <curl/curl.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -50,7 +50,7 @@ void blood_aws_body(uint64_t id, unsigned char *out, size_t len) {
 
 uint64_t blood_aws_perform(uint64_t id, const char *url, const char *method,
     const char *fields, size_t fields_len, const unsigned char *body, size_t len,
-    uint64_t timeout_ms, uint64_t limit, unsigned char *headers, size_t cap,
+    const char *ca_bundle, uint64_t connect_ms, uint64_t timeout_ms, uint64_t limit, unsigned char *headers, size_t cap,
     uint64_t *header_len, uint64_t *body_len, uint64_t *status) {
     struct handle *h = (void *)(uintptr_t)id;
     struct buffer head = {headers, 0, cap, cap};
@@ -79,9 +79,11 @@ uint64_t blood_aws_perform(uint64_t id, const char *url, const char *method,
     }
     SET(CURLU, target);
     SET(NOPROXY, "*");
+    if (*ca_bundle) SET(CAINFO, ca_bundle);
+    SET(HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1);
     SET(NOSIGNAL, 1L);
     SET(FOLLOWLOCATION, 0L);
-    SET(CONNECTTIMEOUT_MS, (long)(timeout_ms < 10000 ? timeout_ms : 10000));
+    SET(CONNECTTIMEOUT_MS, (long)connect_ms);
     SET(TIMEOUT_MS, (long)timeout_ms);
     SET(WRITEFUNCTION, append);
     SET(WRITEDATA, &h->body);

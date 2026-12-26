@@ -16,9 +16,9 @@ source before retrieving any credentials. Use Terraform 1.5 or later for
 deployment and 1.9 or later for the plan-only mock tests. From the repository root,
 
 ```sh
-BLOOD_REMOTE=always make conformance-build build
+BOILER_REMOTE=always make conformance-build build
 make conformance-check
-python3 selective/tests/loopback.py --conditional-copy
+BOILER_REMOTE=always blood test sdk/transport -k 'loopback:'
 cd infra/conformance
 umask 077
 D="$HOME/.local/state/blood-aws/conformance"
@@ -27,12 +27,12 @@ terraform validate
 terraform test
 ```
 
-If the [conditional copy check](../../selective/docs/verification.md#conditional-s3-copy)
-fails on Linux, choose a trusted libcurl build that passes the check.
-For example, set `CURL_DIR="$(brew --prefix curl)/lib"` and run
-`LD_LIBRARY_PATH="$CURL_DIR" python3 selective/tests/loopback.py --conditional-copy`
-from the repository root. Pass `--curl-lib-dir "$CURL_DIR"` to the storage
-launcher. It sets the library path only for the Blood subprocess.
+The loopback suite checks the conditional S3 copy request using the worker's
+libcurl. For a live run, verify the same behavior on the chosen host with a
+trusted local Blood binary and its matching libcurl. If the host's default
+libcurl fails this check, select a verified build with
+`--curl-lib-dir "$CURL_DIR"` for the storage launcher. It sets the library
+path only for the Blood subprocess.
 
 ## Provision
 
@@ -96,7 +96,7 @@ its own group, tests the ingress rules and deletes the group.
 ```sh
 terraform plan -var-file="$D/deployment.tfvars.json" -var=enable_ingress=true -out="$D/ingress.tfplan"
 terraform apply "$D/ingress.tfplan"
-(cd ../.. && python3 selective/tests/conformance.py --live --warptech-fixtures --scenario ingress --allow-writes)
+(cd ../.. && python3 tests/conformance/conformance.py --live --warptech-fixtures --scenario ingress --allow-writes)
 ```
 
 After ingress succeeds, pin a public Amazon Linux 2023 image and a zone
@@ -110,7 +110,7 @@ python3 pin_instance.py
 terraform plan -var-file="$D/deployment.tfvars.json" -var-file="$D/instance.tfvars.json" \
   -var=enable_ingress=true -var=enable_instances=true -out="$D/instances.tfplan"
 terraform apply "$D/instances.tfplan"
-(cd ../.. && python3 selective/tests/conformance.py --live --warptech-fixtures --scenario instances --allow-writes)
+(cd ../.. && python3 tests/conformance/conformance.py --live --warptech-fixtures --scenario instances --allow-writes)
 ```
 
 Run one probe at a time. The launcher checks the template, routes, security
@@ -144,11 +144,11 @@ The launcher pins the account, region, role and session. It loads fixtures
 from the Terraform output and ignores ambient fixture overrides.
 
 ```sh
-python3 selective/tests/conformance.py --live --warptech-fixtures --scenario storage-extended --allow-writes
-python3 selective/tests/conformance.py --live --warptech-fixtures --scenario secretsmanager --allow-writes
-python3 selective/tests/conformance.py --live --warptech-fixtures --scenario kms
-python3 selective/tests/conformance.py --live --warptech-fixtures --scenario lambda --allow-writes
-python3 selective/tests/conformance.py --live --warptech-fixtures --scenario ses --allow-writes
+python3 tests/conformance/conformance.py --live --warptech-fixtures --scenario storage-extended --allow-writes
+python3 tests/conformance/conformance.py --live --warptech-fixtures --scenario secretsmanager --allow-writes
+python3 tests/conformance/conformance.py --live --warptech-fixtures --scenario kms
+python3 tests/conformance/conformance.py --live --warptech-fixtures --scenario lambda --allow-writes
+python3 tests/conformance/conformance.py --live --warptech-fixtures --scenario ses --allow-writes
 ```
 
 Lambda runs 31 standard operations. Omit `--allow-writes` for DryRun only.
@@ -159,7 +159,7 @@ does not provision the separate layer resource required by `GetLayer`.
 
 ## Tear down
 
-Inspect the [reports and recovery steps](../../selective/docs/conformance.md#reports-and-failure-recovery)
+Inspect the [reports and recovery steps](../../docs/conformance.md#reports-and-failure-recovery)
 first. Resolve any remaining objects, multipart uploads, tables or secrets
 before removing the roles. Terraform manages only the persistent fixtures
 and their IAM resources. In `infra/conformance`, run the following commands

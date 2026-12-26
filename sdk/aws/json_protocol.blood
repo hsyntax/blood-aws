@@ -138,11 +138,52 @@ pub fn marked(codes: str, code: str) -> bool {
     false
 }
 
+// Identity Center OIDC may send OAuth names instead of modeled exception
+// names. An exchange error can echo the refresh token or client secret in
+// any field, so only modeled codes and the status can leave this boundary.
+priv fn identity_error(oidc: bool, move resp: aws.HttpResponse) -> aws.Error {
+    let raw = if oidc { body_str(std.json.Cursor.new(resp.body), "error") } else { "" }
+    let error = json_error(move resp)
+    let code = match raw {
+        "access_denied" => "AccessDeniedException",
+        "authorization_pending" => "AuthorizationPendingException",
+        "expired_token" => "ExpiredTokenException",
+        "server_error" => "InternalServerException",
+        "invalid_client" => "InvalidClientException",
+        "invalid_client_metadata" => "InvalidClientMetadataException",
+        "invalid_grant" => "InvalidGrantException",
+        "invalid_redirect_uri" => "InvalidRedirectUriException",
+        "invalid_request" => "InvalidRequestException",
+        "invalid_request_region" => "InvalidRequestRegionException",
+        "invalid_scope" => "InvalidScopeException",
+        "slow_down" => "SlowDownException",
+        "unauthorized_client" => "UnauthorizedClientException",
+        "unsupported_grant_type" => "UnsupportedGrantTypeException",
+        _ => match error.code {
+            "AccessDeniedException" | "AuthorizationPendingException" | "ExpiredTokenException" |
+            "InternalServerException" | "InvalidClientException" | "InvalidClientMetadataException" |
+            "InvalidGrantException" | "InvalidRedirectUriException" | "InvalidRequestException" |
+            "InvalidRequestRegionException" | "InvalidScopeException" | "SlowDownException" |
+            "UnauthorizedClientException" | "UnsupportedGrantTypeException" | "ResourceNotFoundException" |
+            "TooManyRequestsException" | "UnauthorizedException" => error.code.clone(),
+            _ => "Unknown",
+        },
+    }
+    aws.Error {
+        kind: .Service, status: error.status, code, message: "Identity Center request failed",
+        retryable: error.retryable,
+    }
+}
+
 /// The failure of a call of `api` that was answered with an error. An error the model marks
 /// as one another try can get past is retryable even when no status and no code known here
 /// says so, as it is for the AWS SDKs.
 pub fn error_for(api: aws.Api, move resp: aws.HttpResponse) -> aws.Error {
-    let e = error_of(api.protocol, move resp)
+    let e = if api.protocol == "restJson1" && (api.sdk_id == "SSO OIDC" || api.sdk_id == "SSO") {
+        identity_error(api.sdk_id == "SSO OIDC", move resp)
+    } else {
+        error_of(api.protocol, move resp)
+    }
     if !e.retryable && marked(api.retryable, e.code) { e.retryable = true }
     e
 }

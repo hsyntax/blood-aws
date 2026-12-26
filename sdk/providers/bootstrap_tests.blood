@@ -1,0 +1,132 @@
+namespace aws.credentials
+
+// Run the generated clients over the real transport and credential cache.
+// Only the final HTTP attempt is synthetic.
+priv layer NoMetadata: aws.Metadata {
+    fn token() -> str fails { aws.Error } { assert false; fail credential_error("unexpected metadata") }
+    fn role(_token: str) -> str fails { aws.Error } { assert false; fail credential_error("unexpected metadata") }
+    fn credentials(_token: str, _role: str) -> str fails { aws.Error } { assert false; fail credential_error("unexpected metadata") }
+    fn ecs(_path: str) -> str fails { aws.Error } { assert false; fail credential_error("unexpected metadata") }
+}
+
+priv fn verify_portal(req: aws.HttpRequest) {
+    assert req.method == "GET" && req.body.is_empty()
+    assert req.url == "https://portal.sso.us-east-1.amazonaws.com/federation/credentials?role_name=Developer&account_id=012345678901" ||
+        req.url == "https://portal.sso.us-east-1.amazonaws.com/federation/credentials?account_id=012345678901&role_name=Developer"
+    assert req.header("authorization").is_none() && req.header("x-amz-security-token").is_none()
+}
+
+priv shareable service ExchangeLog {
+    fn operations() -> Vec<str>
+}
+
+priv fn new_operations() -> Mutex<Vec<str>> { Mutex.new(Vec.new<str>()) }
+priv fn drop_operations(move calls: Mutex<Vec<str>>) { let _ = Mutex.into_inner(move calls) }
+
+priv layer IdentityAttempt: aws.Transport, ExchangeLog {
+    let calls: Mutex<Vec<str>> = new_operations()
+    defer drop_operations(move calls)
+
+    fn operations() -> Vec<str> {
+        Mutex.with(calls) { mut log => log.clone() }
+    }
+
+    fn send(req: aws.HttpRequest) -> aws.HttpResponse fails { aws.Error } {
+        if req.url.starts_with("https://lambda.us-west-2.amazonaws.com/") ||
+            req.url.starts_with("https://application.invalid/") {
+            assert req.method == "GET" && req.body.is_empty()
+            assert req.header("authorization") is .Some(auth) && auth.contains("Credential=TEMP/")
+            assert req.header("x-amz-security-token") == .Some("session")
+            assert req.header("x-amz-sso_bearer_token").is_none()
+            Mutex.with(calls) { mut log => log.push("signed") }
+            return aws.HttpResponse { status: 200, body: std.bytes.of_str(r#"{"Functions":[]}"#) }
+        }
+        assert req.header("authorization").is_none() && req.header("x-amz-security-token").is_none()
+        if req.url == "https://oidc.us-east-1.amazonaws.com/token" {
+            assert req.method == "POST" && req.header("x-amz-sso_bearer_token").is_none()
+            Mutex.with(calls) { mut log => log.push("oidc") }
+            return aws.HttpResponse {
+                status: 200, body: std.bytes.of_str(r#"{"accessToken":"renewed","expiresIn":3600}"#),
+            }
+        }
+        verify_portal(req)
+        Mutex.with(calls) { mut log => log.push("portal") }
+        let access = req.header("x-amz-sso_bearer_token") ?? ""
+        assert access == "renewed" || access == "valid"
+        let expiry = if access == "valid" { "900000" } else { "1800000" }
+        let body = r#"{"roleCredentials":{"accessKeyId":"TEMP","secretAccessKey":"test","sessionToken":"session","expiration":"#
+        body.push(expiry)
+        body.push("}}")
+        aws.HttpResponse { status: 200, body: std.bytes.of_str(body) }
+    }
+}
+
+priv const DEV_LOGIN: str = "/test/.aws/sso/cache/6a8732fe3624aef043e5f7811b597bd5e2a56b39.json"
+
+test "SSO chain: role cache, CLI token rotation, OIDC renewal and signed Lambda calls share one backend" {
+    for named in [false, true] {
+        let env = env_map_of([("HOME", "/test"), ("AWS_EC2_METADATA_DISABLED", "true")])
+        if named {
+            env = env.set("AWS_PROFILE", "dev")?.set("AWS_CONFIG_FILE", "/override")?
+        }
+        let captured = provide { std.sys.Env.Fixed(move env) } { capture_credential_env() }
+        let cfg = aws.Config { region_name: "us-west-2" }
+        provide {
+            std.sys.MemFs, std.sys.Random.Fixed, TestWallClock(0), IdentityAttempt,
+            NoMetadata, CredentialEnv.Fixed(captured), DefaultCredentials, aws.Signer.SigV4, aws.Call.Live(cfg), aws.lambda.Lambda.Live,
+        } {
+            let section = if named { "[profile dev]" } else { "[default]" }
+            let path = if named { "/override" } else { "/test/.aws/config" }
+            std.sys.Fs.make_dir_all("/test/.aws/sso/cache")?
+            std.sys.write_text(path, "$section\n${SSO_TEST_PROFILE}$SSO_TEST_SESSION")?
+            std.sys.write_text(DEV_LOGIN, NEW_LOGIN)?
+            let input = aws.lambda.ListFunctionsRequest {}
+            assert (aws.lambda.Lambda.list_functions(input)?.functions ?? []).is_empty()
+            // The projected role remains usable while the login is absent.
+            std.sys.Fs.remove(DEV_LOGIN)?
+            TestClockCtrl.set_wall_ns(599_999_999_999)
+            assert (aws.lambda.Lambda.list_functions(input)?.functions ?? []).is_empty()
+            assert ExchangeLog.operations() == ["portal", "signed", "signed"]
+            // At five minutes to expiration, reopen the login and renew both credentials.
+            std.sys.write_text(DEV_LOGIN, OLD_LOGIN)?
+            TestClockCtrl.set_wall_ns(600_000_000_000)
+            assert (aws.lambda.Lambda.list_functions(input)?.functions ?? []).is_empty()
+            assert ExchangeLog.operations() == ["portal", "signed", "signed", "oidc", "portal", "signed"]
+            assert std.sys.Fs.read_text(DEV_LOGIN)?.contains("renewed")
+            std.sys.Fs.remove(DEV_LOGIN)?
+            TestClockCtrl.set_wall_ns(1_500_000_000_000)
+            assert aws.CredentialsProvider.credentials()?.access_key_id == "TEMP"
+            TestClockCtrl.set_wall_ns(1_800_000_000_000)
+            assert (try aws.CredentialsProvider.credentials()) is .Err(aws.Error { kind: .Credentials, message: detail, .. }) && detail.contains("aws sso login")
+            assert ExchangeLog.operations().len() == 6
+        }
+    }
+}
+
+test "SSO chain: precedence and login failures never leak into metadata" {
+    let base = env_map_of([("HOME", "/test"), ("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/credentials/test-id")])
+    for kind in ["env", "partial", "web", "broken", "missing", "expired"] {
+        let env = base.clone()
+        if kind == "env" || kind == "partial" { env = env.set("AWS_ACCESS_KEY_ID", "ENV")? }
+        if kind == "env" { env = env.set("AWS_SECRET_ACCESS_KEY", "key")? }
+        if kind == "web" { env = env.set("AWS_WEB_IDENTITY_TOKEN_FILE", "/token")? }
+        provide {
+            std.sys.MemFs, std.sys.Random.Fixed, TestWallClock(0), IdentityAttempt, NoMetadata,
+            CredentialEnv.Fixed(env), DefaultCredentials,
+        } {
+            std.sys.Fs.make_dir_all("/test/.aws/sso/cache")?
+            let section = if kind == "missing" || kind == "expired" { SSO_TEST_SESSION } else { "" }
+            std.sys.write_text("/test/.aws/config", "[default]\n${SSO_TEST_PROFILE}$section")?
+            if kind == "expired" { std.sys.write_text(DEV_LOGIN, NEW_LOGIN.replace("2030", "1969"))? }
+            let result = try aws.CredentialsProvider.credentials()
+            match kind {
+                "env" => assert result is .Ok(c) && c.access_key_id == "ENV",
+                "partial" => assert result is .Err(aws.Error { kind: .Credentials, message: detail, .. }) && detail.contains("incomplete"),
+                "web" => assert result is .Err(aws.Error { kind: .Credentials, message: detail, .. }) && detail.contains("web identity"),
+                "broken" => assert result is .Err(aws.Error { kind: .Credentials, message: detail, .. }) && detail.contains("sso-session"),
+                _ => assert result is .Err(aws.Error { kind: .Credentials, message: detail, .. }) && detail.contains("aws sso login"),
+            }
+            assert ExchangeLog.operations().is_empty()
+        }
+    }
+}

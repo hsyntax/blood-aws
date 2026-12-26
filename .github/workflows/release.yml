@@ -38,7 +38,7 @@ jobs:
         run: |
           if curl -fsS --max-time 20 -H "Authorization: Bearer $GH_TOKEN" \
               "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/models.yml/runs?head_sha=$GITHUB_SHA&status=success" |
-              python3 selective/tests/verified_revision.py; then
+              python3 tests/verified_revision.py; then
             echo "verified=true" >> "$GITHUB_OUTPUT"
           else
             echo "No matching verification found. Running the full suite."

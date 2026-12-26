@@ -550,6 +550,7 @@ priv fn new_rule_cache() -> std.sync.Mutex<aws.rules.Cache> {
 /// does) is given the one the signer's credentials name, unless `config` turns the endpoints
 /// of an account off.
 priv fn target_cached(cache: std.sync.Mutex<aws.rules.Cache>, config: Config, req: Request) -> Target needs { Signer } fails { Error } {
+    if !config.service_endpoints.is_empty() { return target_cached(cache, settings_for_service(config, req.api), req)? }
     if req.api.endpoint_rules.is_empty() { return config.target(req)? }
     region_checked(config)?
     discovery_checked(config, req)?
@@ -606,6 +607,7 @@ priv fn has_path(url: str) -> bool {
 /// every time it is asked, about a millisecond for the rules of S3, where `Call.Live` keeps
 /// it parsed: ask it for a URL to show, not once for every call.
 pub fn Config.target(config: Config, req: Request) -> Target fails { Error } {
+    if !config.service_endpoints.is_empty() { return settings_for_service(config, req.api).target(req)? }
     discovery_checked(config, req)?
     if req.api.endpoint_rules.is_empty() {
         return Target { url: patterned(config, req)?, signing_region: config.region_name.clone(), signing_name: req.api.signing_name.clone() }
@@ -1275,13 +1277,7 @@ pub layer Call.Bearer(signing_name: str, token: str): Call needs { Call } {
 /// `Call.Bearer` with a token that is asked for: each call of the service that signs as
 /// `signing_name` gets the token `TokenProvider.token()` gives at that moment, so a provider
 /// that renews its token is followed. A provider that has none fails the call with its own
-/// error, and nothing is sent. Provide it after `Call.Live`, and after the provider:
-///
-/// ```blood
-/// provide { aws.crt.Native, aws.crt.Live(options), aws.Call.Live(config), aws.Call.Bearer.WithProvider("codecatalyst"), aws.codecatalyst.CodeCatalyst.Live } { ... }
-/// ```
-///
-/// `aws.crt.Live` provides the token of the IAM Identity Center session of the profile.
+/// error, and nothing is sent. Provide it after `Call.Live` and the chosen `TokenProvider`.
 pub layer Call.Bearer.WithProvider(signing_name: str): Call needs { Call, TokenProvider } {
     fn send(req: Request) -> HttpResponse fails { Error } {
         if req.api.signing_name != signing_name || req.api.auth == AUTH_NONE { return Call.send(req)? }

@@ -1,0 +1,176 @@
+namespace awsprobe
+
+priv const SECOND: str = "0123456789abcdef0123456789abcde0"
+priv const STORAGE_TIME: str = "2026-01-01T00:00:00Z"
+
+priv fn extended_phase(phase: str) needs { aws.Call } fails { aws.Error } {
+    storage_probe(phase, RUN, ACCOUNT)?
+}
+
+priv fn missing_probe_object() -> Result<aws.HttpResponse, aws.Error> {
+    answer(404, "<Error><Code>NoSuchKey</Code></Error>")
+}
+
+priv fn upload_page(contents: str) -> Result<aws.HttpResponse, aws.Error> {
+    answer(200, "<ListMultipartUploadsResult><IsTruncated>false</IsTruncated>$contents</ListMultipartUploadsResult>")
+}
+
+priv fn storage_script() -> Vec<Result<aws.HttpResponse, aws.Error>> {
+    let version = "<Version><Key>$RUN</Key><VersionId>null</VersionId><IsLatest>true</IsLatest><LastModified>$STORAGE_TIME</LastModified><ETag>&quot;v1&quot;</ETag><Size>32</Size></Version>"
+    let receipt = "<LastModified>$STORAGE_TIME</LastModified><ETag>&quot;v1&quot;</ETag>"
+    let upload = "<Upload><Key>$SECOND</Key><UploadId>second</UploadId><Initiated>$STORAGE_TIME</Initiated></Upload>"
+    let part = "<Part><PartNumber>1</PartNumber>$receipt<Size>32</Size></Part>"
+    [
+        object(200, RUN),
+        .Ok(aws.HttpResponse { status: 200, headers: [aws.Header { name: "content-length", value: "32" }, aws.Header { name: "etag", value: "\"v1\"" }] }),
+        answer(200, "<ListVersionsResult><IsTruncated>false</IsTruncated>$version</ListVersionsResult>"),
+        missing_probe_object(), answer(204, ""), missing_probe_object(),
+        answer(200, "<DeleteResult><Deleted><Key>$SECOND</Key></Deleted></DeleteResult>"),
+        answer(200, "<CopyObjectResult>$receipt</CopyObjectResult>"), object(200, RUN),
+        answer(200, "<InitiateMultipartUploadResult><UploadId>first</UploadId></InitiateMultipartUploadResult>"),
+        answer(200, "<CopyPartResult>$receipt</CopyPartResult>"), answer(204, ""),
+        answer(200, "<InitiateMultipartUploadResult><UploadId>second</UploadId></InitiateMultipartUploadResult>"),
+        upload_page(upload), object(200, ""),
+        answer(200, "<ListPartsResult><IsTruncated>false</IsTruncated>$part</ListPartsResult>"),
+        answer(200, "<CompleteMultipartUploadResult><ETag>&quot;v1&quot;</ETag></CompleteMultipartUploadResult>"),
+        object(200, RUN),
+    ]
+}
+
+test "extended storage pins copy and multipart receipts and conditionally cleans the second key" {
+    let script = storage_script()
+    script.push(object(200, RUN))
+    script.push(answer(204, ""))
+    script.push(missing_probe_object())
+    script.push(upload_page(""))
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, Scripted(script), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+        extended_phase("s3-extended")?
+        extended_phase("clean-s3-extended")?
+        let sent = Recorder.requests()
+        assert sent.len() == 22 && sent[1].method == "HEAD"
+        assert sent[4].method == "DELETE" && sent[4].url.starts_with("https://blood-aws-it-$RUN.s3.us-west-1.amazonaws.com/$SECOND")
+        assert sent[6].method == "POST" && std.text.from_utf8(sent[6].body)?.contains("<Key>$SECOND</Key>")
+        assert sent[7].header("if-none-match") == .Some("*")
+        assert sent[7].header("x-amz-copy-source-if-match") == .Some("\"v1\"")
+        assert sent[11].method == "DELETE" && sent[11].url.contains("uploadId=first")
+        assert sent[14].method == "PUT" && sent[14].body == std.bytes.of_str(RUN)
+        assert sent[16].method == "POST" && sent[16].url.contains("uploadId=second")
+        let indices: Vec<u64> = [16, 19]
+        for index in indices {
+            assert sent[index].header("if-match") == .Some("\"v1\"")
+            assert sent[index].header("x-amz-expected-bucket-owner") == .Some(ACCOUNT)
+        }
+    }
+}
+
+test "extended storage refuses ambiguous cleanup, unexpected data and unsafe delete targets" {
+    let script = storage_script()
+    script[3] = object(200, "other")
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, Scripted(script), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+        assert (try extended_phase("s3-extended")) is .Err(aws.Error { code: "InvalidFixture", .. })
+        assert Recorder.requests().len() == 4
+    }
+    let upload = "<Upload><Key>$SECOND</Key><UploadId>unknown</UploadId><Initiated>$STORAGE_TIME</Initiated></Upload>"
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([object(200, "other"), missing_probe_object(), upload_page(upload)]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+        assert (try extended_phase("clean-s3-extended")) is .Err(aws.Error { code: "InvalidFixture", .. })
+        assert (try extended_phase("clean-s3-extended")) is .Err(aws.Error { code: "InvalidFixture", .. })
+        for req in Recorder.requests() { assert req.method == "GET" }
+    }
+    for failure in [10u64, 14, 16] {
+        let replies = storage_script()
+        replies[failure] = .Err(aws.Error { kind: .Transport, code: "ConnectionError", message: "lost" })
+        replies[failure + 1] = answer(204, "")
+        provide { std.sys.Clock.Test, std.sys.Random.Fixed, Scripted(replies), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+            assert (try extended_phase("s3-extended")) is .Err(aws.Error { kind: .Transport, message: "lost", .. })
+            let sent = Recorder.requests()
+            if failure == 16 {
+                assert sent.len() == 17 && sent[16].method == "POST"
+            } else {
+                let known = if failure == 10 { "first" } else { "second" }
+                assert sent.len() == failure + 2 && sent[failure + 1].method == "DELETE"
+                assert sent[failure + 1].url.contains("uploadId=$known")
+            }
+        }
+    }
+}
+
+test "extended storage exercises DynamoDB batches, updates, filtering and conditional transactions" {
+    let row = "{\"pk\":{\"S\":\"$RUN\"},\"probe\":{\"S\":\"π + /\"}}"
+    let updated = row.replace(r#""S":"π + /""#, r#""B":"AP8B""#)
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([
+        answer(200, "{}"), answer(200, "{}"),
+        answer(200, "{\"Responses\":{\"blood-aws-it-$RUN\":[$row]}}"),
+        answer(200, "{\"Attributes\":$updated}"),
+        answer(200, "{\"Count\":1,\"ScannedCount\":1,\"Items\":[$updated]}"),
+        answer(200, r#"{"Count":0,"ScannedCount":1,"Items":[]}"#),
+        answer(200, "{\"Responses\":[{\"Item\":$updated}]}"),
+        answer(200, "{}"), answer(200, "{}"),
+    ]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+        extended_phase("dynamodb-extended")?
+        let sent = Recorder.requests()
+        let actions = ["GetItem", "BatchWriteItem", "BatchGetItem", "UpdateItem", "Query", "Scan", "TransactGetItems", "TransactWriteItems", "GetItem"]
+        assert sent.len() == actions.len()
+        for i in 0..actions.len() {
+            assert sent[i].header("x-amz-target") == .Some("DynamoDB_20120810.${actions[i]}")
+        }
+        let deletion = std.text.from_utf8(sent[7].body)?
+        assert deletion.contains("probe = :expected") && deletion.contains("\"ClientRequestToken\":\"$RUN\"")
+    }
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([answer(200, "{\"Item\":$row}")]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+        assert (try extended_phase("dynamodb-extended")) is .Err(aws.Error { code: "InvalidFixture", .. })
+        assert Recorder.requests().len() == 1
+    }
+}
+
+test "extended storage validates fixture identifiers before dispatch" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+        assert (try storage_probe("s3-extended", "short", ACCOUNT)) is .Err(aws.Error { code: "InvalidFixture", .. })
+        assert (try storage_probe("dynamodb-extended", RUN.replace("f", "/"), ACCOUNT)) is .Err(aws.Error { code: "InvalidFixture", .. })
+        assert (try storage_probe("clean-s3-extended", RUN, "wrongaccount")) is .Err(aws.Error { code: "InvalidFixture", .. })
+        assert (try storage_probe("unrecognized", RUN, ACCOUNT)) is .Err(aws.Error { code: "InvalidFixture", .. })
+        assert Recorder.requests().is_empty()
+    }
+}
+
+test "extended table probe checks independent ownership and current identity before deletion" {
+    let fixture = TableFixture { run_id: RUN, account: ACCOUNT, aws_region: "us-west-1", tag: SECOND }
+    let arn = "arn:aws:dynamodb:us-west-1:$ACCOUNT:table/blood-aws-it-$RUN"
+    let fields = "\"TableArn\":\"$arn\",\"TableName\":\"blood-aws-it-$RUN\",\"TableId\":\"original\""
+    let active = "{\"Table\":{$fields,\"TableStatus\":\"ACTIVE\"}}"
+    let tags = "{\"Tags\":[{\"Key\":\"BloodAwsRun\",\"Value\":\"$SECOND\"}]}"
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([
+        answer(200, "{\"TableDescription\":{$fields}}"), answer(200, active), answer(200, tags),
+        answer(200, "{\"TableDescription\":{$fields,\"TableStatus\":\"DELETING\"}}"),
+    ]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+        let receipt = table_probe("create-table", fixture)?
+        assert receipt == "original"
+        fixture.expected_id = receipt
+        let _ = table_probe("delete-table", fixture)?
+        let sent = Recorder.requests()
+        assert sent.len() == 4
+        assert std.text.from_utf8(sent[0].body)?.contains(SECOND)
+        assert sent[3].header("x-amz-target") == .Some("DynamoDB_20120810.DeleteTable")
+    }
+    for (table, ownership) in [
+        (active.clone(), tags.replace(SECOND, "other")),
+        (active.clone(), tags.replace("{\"Tags\"", "{\"NextToken\":\"more\",\"Tags\"")),
+        (active.replace("original", "replacement"), tags.clone()),
+        (active.replace(arn, "foreign"), tags.clone()),
+        (active.replace("ACTIVE", "DELETING"), tags.clone()),
+    ] {
+        provide { std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([answer(200, table), answer(200, ownership)]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+            assert (try table_probe("delete-table", fixture)) is .Err(aws.Error { code: "InvalidFixture", .. })
+            for req in Recorder.requests() { assert req.header("x-amz-target") != .Some("DynamoDB_20120810.DeleteTable") }
+        }
+    }
+}
+
+test "table inventory digests sorted names from all pages" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([
+        answer(200, r#"{"TableNames":["other"],"LastEvaluatedTableName":"other"}"#),
+        answer(200, r#"{"TableNames":["demo"]}"#),
+    ]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+        assert inventory_digest("ListTables", ACCOUNT)? == std.enc.hex_32(std.crypto.sha256("demo\nother"))
+        assert Recorder.requests().len() == 2
+    }
+}

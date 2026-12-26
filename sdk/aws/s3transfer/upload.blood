@@ -560,7 +560,7 @@ priv fn upload_within(
 /// and the source is asked for the next one only when there are fewer. The transfer holds
 /// each of them once, and hands it to the client without a copy. The client beneath copies
 /// a part that it sends: into the `aws.Request` (`aws.rest`), into the request that is signed
-/// (`aws.Call.Live`), and once more where `aws.crt` signs it. So while every part is on the
+/// (`aws.Call.Live`), and once more when signing it. So while every part is on the
 /// wire, reckon with about four times `concurrency` times the part size: some 320 MiB with
 /// the defaults, of which 80 MiB are the transfer's own. A body of unknown length adds the
 /// `multipart_threshold` bytes that were read ahead, which are kept until the parts that are

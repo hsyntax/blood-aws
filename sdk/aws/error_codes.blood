@@ -1,7 +1,7 @@
 /// The codes this client gives an error itself, in two sections.
 ///
 /// The first and long one: what `aws.Error.code` holds when the failure is not an answer of
-/// the service, so of every kind but `ErrorKind.Service`. The runtime, `aws.crt` and
+/// the service, so of every kind but `ErrorKind.Service`. The runtime and
 /// `aws.s3transfer` make these and no others for such a failure, and compare with these
 /// constants. A program asks for one with `Error.failed_as`:
 /// `e.failed_as(aws.error.TIMEOUT)`. `Error.is` is never true for them: it asks for an error
@@ -31,7 +31,7 @@
 namespace aws.error
 
 /// Stable. `Transport`: the transport waited as long as it waits
-/// (`aws.crt.Options.connect_timeout_ms`, `request_timeout_ms`) and nothing came. Retryable.
+/// before the configured timeout and nothing came. Retryable.
 pub const TIMEOUT: str = "Timeout"
 
 /// Stable. `Transport`: no connection was made, or the one the call was on broke: DNS, TCP,
@@ -186,7 +186,7 @@ pub const UPLOAD_CLOSED: str = "UploadClosed"
 pub const RESPONSE_CLOSED: str = "ResponseClosed"
 
 /// Diagnostic. `Config`: a call whose body is a stream of events was begun, or an event framed,
-/// on an `aws.Call` that sends no events: `aws.Call.Live` over `aws.crt.Live` does.
+/// on an `aws.Call` that sends no events.
 pub const NO_EVENT_STREAMS: str = "NoEventStreams"
 
 /// Diagnostic. `Config`: a URL was asked of an `aws.Call` or an `aws.Signer` that presigns
@@ -220,14 +220,13 @@ pub const MALFORMED_RESPONSE: str = "MalformedResponse"
 pub const MALFORMED_EVENT: str = "MalformedEvent"
 
 /// Diagnostic. `Transport`: the transport failed in a way that has no code of its own; the
-/// message is the transport's. Before 1.0.0 this was `CrtFailure`.
+/// message is the transport's.
 pub const TRANSPORT_FAILED: str = "TransportFailed"
 
-/// Diagnostic. `Config`: the native runtime under `aws.crt.Live` did not start. Before 1.0.0
-/// this was `CrtStartFailed`.
+/// Diagnostic. `Config`: the selected native runtime did not start.
 pub const RUNTIME_START_FAILED: str = "RuntimeStartFailed"
 
-/// Diagnostic. `Config`: a task used `aws.crt.Live` after the `provide` that gave it was left.
+/// Diagnostic. `Config`: a task used a runtime after its scope closed.
 pub const RUNTIME_CLOSED: str = "RuntimeClosed"
 
 /// Diagnostic. `Config`: `aws.s3transfer`: an option of a transfer is out of its range

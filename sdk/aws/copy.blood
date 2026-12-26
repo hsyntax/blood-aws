@@ -61,11 +61,11 @@ priv fn rehosted(url: str, from: str, to: str) -> str {
 /// The settings the URL of a copy from `source` is presigned with: those of the call, in the
 /// region of the source. No endpoint of an account is asked for there, and an address of the
 /// settings' own that names the region of the call names the source instead.
-priv fn settings_for_copy(config: Config, source: str) -> Config {
-    let there = config.clone()
+priv fn settings_for_copy(config: Config, api: Api, source: str) -> Config {
+    let there = settings_for_service(config, api)
     there.region_name = source.clone()
     there.account_id_endpoint_mode = .Disabled
-    if !config.endpoint_url.is_empty() { there.endpoint_url = rehosted(config.endpoint_url, config.region_name, source) }
+    if !there.endpoint_url.is_empty() { there.endpoint_url = rehosted(there.endpoint_url, config.region_name, source) }
     there
 }
 
@@ -90,7 +90,7 @@ priv fn with_copy_url(cache: std.sync.Mutex<aws.rules.Cache>, config: Config, re
     asked.pair("DestinationRegion", destination)
     // Nothing of where this call goes is the URL's: not a discovered address, not a session.
     let there = Request { api: req.api.clone(), operation: req.operation.clone(), method: "GET", path: "/?${asked.finish()}", headers: [], body: [], host_prefix: req.host_prefix.clone() }
-    let presigned = match try copy_presigned(cache, settings_for_copy(config, source), there) {
+    let presigned = match try copy_presigned(cache, settings_for_copy(config, req.api, source), there) {
         .Ok(url) => url,
         .Err(e) => if e.failed_as(aws.error.NO_PRESIGNING) { return out } else { fail e },
     }

@@ -76,7 +76,7 @@ priv fn bucket_region_refused(req: Request, why: str) -> Error {
 /// whose `Api` hands the endpoint rules a `Bucket` of its own (`bucket_given_twice`) goes to
 /// that bucket and not to the one of the request, so what is known of the latter is not for it.
 priv fn follows_bucket(config: Config, req: Request) -> bool {
-    config.endpoint_url.is_empty() && req.api.sdk_id == "S3" && !req.bucket.is_empty() && !req.bucket.starts_with("arn:") && !names_directory_bucket(req.bucket) && !bucket_given_twice(req)
+    !has_override(config, req.api) && req.api.sdk_id == "S3" && !req.bucket.is_empty() && !req.bucket.starts_with("arn:") && !names_directory_bucket(req.bucket) && !bucket_given_twice(req)
 }
 
 /// The settings the call `req` is resolved with when it carries `there`, the region of its
@@ -93,7 +93,7 @@ priv fn settings_in_bucket_region(config: Config, req: Request, there: BucketReg
     // The rules take the first `Bucket` they are given, and the parameters of the `Api` come
     // before the bucket of the request: the call would go to that other bucket.
     if bucket_given_twice(req) { fail bucket_region_refused(req, "its endpoint rules are given a `Bucket` of their own (`Api.endpoint_params`), which is where it would go") }
-    if !config.endpoint_url.is_empty() { fail bucket_region_refused(req, "the settings name an address of their own (`Config.endpoint_url`)") }
+    if has_override(config, req.api) { fail bucket_region_refused(req, "the settings name an address of their own (`Config.endpoint_url`)") }
     if req.bucket.starts_with("arn:") { fail bucket_region_refused(req, "its bucket is named by an ARN, which says its region itself") }
     if names_directory_bucket(req.bucket) || req.session is .Some(_) { fail bucket_region_refused(req, "its bucket is a directory bucket, which is in the zone its name says") }
     if !req.address.is_empty() || req.discovered() { fail bucket_region_refused(req, "it goes to a discovered address") }

@@ -1,0 +1,51 @@
+namespace aws
+
+test "service endpoint overrides take priority by SDK id and isolate discovery and bucket routing" {
+    let env = std.sys.EnvMap.empty().set("AWS_REGION", "us-west-1")?
+    env = env.set("AWS_ENDPOINT_URL", "https://fallback.example")?
+    env = env.set("AWS_ENDPOINT_URL_CELLS", "https://cells.example:9443/")?
+    env = env.set("AWS_ENDPOINT_URL_SECRETS_MANAGER", "https://secrets.example")?
+    provide { std.sys.Env.Fixed(env.clone()) } {
+        let cfg = Config.from_env()?
+        let api = Api { sdk_id: "Secrets Manager", endpoint_prefix: "secretsmanager", signing_name: "secretsmanager", protocol: "awsJson1_1" }
+        let req = Request { api, method: "POST", path: "/", operation: "GetSecretValue" }
+        assert cfg.url(req)? == "https://secrets.example/"
+        assert cfg.url(head_of("bucket"))? == "https://fallback.example/bucket/k"
+    }
+    env = env.set("AWS_ENDPOINT_URL", "")?
+    provide { std.sys.Env.Fixed(env) } {
+        let cfg = Config.from_env()?
+        assert follows_bucket(cfg, head_of("bucket"))
+        provide { std.sys.Random.Fixed, std.sys.Clock.Test, Taped([said("a")]), Call.Live(cfg), Call.Discovery(cfg) } {
+            let req = Request { api: cells_api(), operation: "Write", method: "POST", path: "/" }
+            assert Call.send(req)?.status == 200
+            assert TapeCtl.sent().len() == 1 && TapeCtl.sent()[0].url == "https://cells.example:9443/"
+        }
+        let custom = cfg.clone()
+        custom.service_endpoints.push(("S3", "https://storage.example"))
+        assert !follows_bucket(custom, head_of("bucket"))
+        assert custom.url(head_of("bucket"))? == "https://storage.example/bucket/k"
+    }
+}
+
+test "service endpoint origins reject userinfo, nonlocal HTTP and URL components" {
+    for url in ["http://host", "https://name:secret@host", "https://host:0", "https://host:65536",
+        "https://host/path", "https://host?secret", "https://host#fragment", "https://host\n"] {
+        let env = std.sys.EnvMap.empty().set("AWS_REGION", "us-west-1")?.set("AWS_ENDPOINT_URL_S3", url)?
+        provide { std.sys.Env.Fixed(env) } {
+            let result = try Config.from_env()
+            assert result is .Err(e) && e.code == aws.error.INVALID_ENDPOINT && !e.message.contains("secret")
+        }
+    }
+}
+
+test "configured endpoints can be disabled together" {
+    let env = std.sys.EnvMap.empty().set("AWS_REGION", "us-west-1")?
+    env = env.set("AWS_ENDPOINT_URL", "https://example.invalid")?
+    env = env.set("AWS_ENDPOINT_URL_S3", "https://storage.invalid")?
+    env = env.set("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "true")?
+    provide { std.sys.Env.Fixed(env) } {
+        let config = Config.from_env()?
+        assert config.url(head_of("bucket"))? == "https://bucket.s3.us-west-1.amazonaws.com/k"
+    }
+}

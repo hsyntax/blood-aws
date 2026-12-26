@@ -11,7 +11,7 @@ git init --quiet
 cp -R "$root/sdk" .
 cp "$root/package.lock" "$root/blood-lint.json" .
 cp "$root/workspace.blood" .
-cp -R "$root/selective/aws/interop/fixtures" .
+cp -R "$root/tests/interop/fixtures" .
 cp -R "$root/models" .
 cp "$root/tests/install-generated.sh" .
 
@@ -31,7 +31,7 @@ done
 export BOILER_REMOTE=always
 case " $* " in
     *" --seeds "*|*" --seed "*|*" --fuzz "*|*" --replay "*|*" --trace "*) blood test "$@" ;;
-    *) blood test --timeout 180 "$@" ;;
+    *) blood test --timeout 300 "$@" ;;
 esac
 if [[ $# == 0 ]]; then
     blood check

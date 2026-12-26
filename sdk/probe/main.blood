@@ -7,11 +7,12 @@ priv fn digest(mut ids: Vec<str>) -> str {
     std.enc.hex_32(std.crypto.sha256(std.text.join(ids, "\n")))
 }
 
-priv fn probe() needs { std.sys.Clock, std.sys.Random, std.sys.Env, aws.Transport, std.sys.Stdio } fails { aws.Error, std.sys.IoError } {
+priv fn probe() needs { std.sys.Clock, std.sys.Random, std.sys.Env, aws.Transport, aws.Metadata, std.sys.Fs, std.sys.Stdio } fails { aws.Error, std.sys.IoError } {
     let config = aws.Config { region_name: "us-west-1" }
-    let creds = aws.Credentials.from_env()?
+    let env = aws.credentials.capture_credential_env()
     provide {
-        aws.CredentialsProvider.Static(creds), aws.Signer.SigV4,
+        aws.credentials.CredentialEnv.Fixed(env), aws.credentials.DefaultCredentials,
+        aws.Signer.SigV4,
         aws.Call.Live(config), aws.sts.Sts.Live, aws.ec2.Ec2.Live, aws.lambda.Lambda.Live,
     } {
         let who = aws.sts.Sts.get_caller_identity(aws.sts.GetCallerIdentityRequest {})?
@@ -34,7 +35,7 @@ priv fn probe() needs { std.sys.Clock, std.sys.Random, std.sys.Env, aws.Transpor
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, aws.curl.Raw, aws.curl.Live } {
+    provide { std.sys.Host, aws.curl.Raw, aws.curl.MetadataLive, aws.curl.Live } {
         probe() catch {
             aws.Error { code, status, .. } => { std.sys.Stdio.eprintln("AWS probe failed $code HTTP $status"); return 1 },
             std.sys.IoError { .. } => return 1,

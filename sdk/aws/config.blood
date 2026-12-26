@@ -90,6 +90,9 @@ pub struct Config {
     pub region_name: str
     /// Replaces the computed endpoint, e.g. `https://localhost:9297` for a local emulator.
     pub endpoint_url: str = ""
+    /// Service overrides keyed by SDK ID in environment spelling, e.g. SECRETS_MANAGER.
+    /// Each takes precedence over endpoint_url for that service alone.
+    pub service_endpoints: Vec<(str, str)> = []
     /// Appended to the `user-agent` header.
     pub app_id: str = ""
     /// Call the FIPS 140 endpoints. A service that has none in the region refuses the call
@@ -290,7 +293,50 @@ priv fn env_region_set() -> str needs { std.sys.Env } fails { Error } {
     written
 }
 
+priv fn service_endpoints_from_env() -> Vec<(str, str)> needs { std.sys.Env } fails { Error } {
+    let endpoints: Vec<(str, str)> = []
+    let prefix = "AWS_ENDPOINT_URL_"
+    for (key, raw) in std.sys.Env.vars() {
+        if !key.starts_with(prefix) || key.len() == prefix.len() || raw.is_empty() { continue }
+        // Do not include an untrusted URL (possibly containing secrets) in diagnostics.
+        let invalid = Error { kind: .Config, code: aws.error.INVALID_ENDPOINT, message: "invalid endpoint origin in $key" }
+        let url = std.url.parse_view(raw) ?? fail invalid
+        if url.host.is_empty() || raw.contains("@") || raw.contains("%") || url.path != "/" ||
+            url.query.is_some() || url.fragment.is_some() || url.port == .Some(0) ||
+            !(url.scheme == "https" || (url.scheme == "http" && (url.host == "localhost" || url.host == "127.0.0.1" || url.host == "[::1]"))) {
+            fail invalid
+        }
+        let origin = std.text.trim_matches(raw, "/")
+        if origin.ends_with(":") { fail invalid }
+        endpoints.push((key[prefix.len()..].clone(), origin))
+    }
+    endpoints
+}
+
+priv fn Config.override_for(config: Config, api: Api) -> Option<str> {
+    if config.service_endpoints.is_empty() { return .None }
+    let key = std.text.replace(std.text.ascii_upper_str(api.sdk_id), " ", "_")
+    for (service, url) in config.service_endpoints {
+        if service == key { return .Some(url.clone()) }
+    }
+    .None
+}
+
+priv fn has_override(config: Config, api: Api) -> bool {
+    !config.endpoint_url.is_empty() || config.override_for(api).is_some()
+}
+
+// Select before resolving rules, discovery, account endpoints or presigning.
+// A config shared by several clients must never mutate across requests.
+priv fn settings_for_service(config: Config, api: Api) -> Config {
+    let scoped = config.clone()
+    if config.override_for(api) is .Some(url) { scoped.endpoint_url = url }
+    scoped.service_endpoints = []
+    scoped
+}
+
 /// `AWS_REGION`, else `AWS_DEFAULT_REGION`, plus the optional `AWS_ENDPOINT_URL`,
+/// `AWS_ENDPOINT_URL_<SERVICE>`, `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS`,
 /// `AWS_USE_FIPS_ENDPOINT`, `AWS_USE_DUALSTACK_ENDPOINT`, `AWS_ACCOUNT_ID_ENDPOINT_MODE`,
 /// `AWS_ENDPOINT_DISCOVERY_ENABLED`, `AWS_REQUEST_CHECKSUM_CALCULATION`, `AWS_RESPONSE_CHECKSUM_VALIDATION`,
 /// `AWS_SIGV4A_SIGNING_REGION_SET`, `AWS_S3_DISABLE_EXPRESS_SESSION_AUTH`,
@@ -303,9 +349,11 @@ pub fn Config.from_env() -> Config needs { std.sys.Env } fails { Error } {
     if name.is_empty() {
         fail Error { kind: .Config, code: aws.error.NO_REGION, message: "set AWS_REGION or AWS_DEFAULT_REGION" }
     }
+    let ignore_urls = env_flag("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS")
     Config {
         region_name: name,
-        endpoint_url: std.sys.Env.var_non_empty("AWS_ENDPOINT_URL") ?? "",
+        service_endpoints: if ignore_urls { [] } else { service_endpoints_from_env()? },
+        endpoint_url: if ignore_urls { "" } else { std.sys.Env.var_non_empty("AWS_ENDPOINT_URL") ?? "" },
         use_fips: env_flag("AWS_USE_FIPS_ENDPOINT"),
         use_dual_stack: env_flag("AWS_USE_DUALSTACK_ENDPOINT"),
         account_id_endpoint_mode: env_account_mode()?,

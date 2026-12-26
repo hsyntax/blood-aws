@@ -20,8 +20,7 @@ pub struct BodyOptions {
 }
 
 /// Support. The most of a body a transport is handed in one `Transport.write` without cutting
-/// it: what the transport of `aws.crt` keeps of a body that is on its way (256 KiB), and so the
-/// most it takes at once. A longer piece is handed to it in two.
+/// it is 256 KiB. Longer pieces are split across writes.
 pub const TRANSPORT_WINDOW: u64 = 262_144
 
 /// The most the chunk of an `aws-chunked` body is longer than the piece in it: the length in
@@ -57,10 +56,10 @@ priv const MOST_KEPT: u64 = MOST_AT_ONCE
 /// let stored = upload.finish()?
 /// ```
 ///
-/// The transport keeps a bounded amount of what is written, as `aws.crt` does (256 KiB): a
+/// A streaming transport may keep a bounded amount of what is written. A
 /// service that reads slowly slows `write` down, and a body of any size passes through a
-/// program that holds a piece at a time. A transport that takes a body whole only, as a fake
-/// in a test may, is given it whole: the upload then keeps the pieces until `finish`.
+/// program that holds a piece at a time. A transport that takes a body whole only, such as
+/// the included curl transport, is given it whole: the upload then keeps the pieces until `finish`.
 ///
 /// An operation that takes a checksum of its body, as `PutObject` and `UploadPart` of Amazon
 /// S3 do, is sent one behind the body: `aws.Call.Live` sums the pieces as they are written

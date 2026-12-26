@@ -455,7 +455,7 @@ test "a signer without Signature Version 4A fails such a call as NoSigV4A, and t
     provide { std.sys.Random.Fixed, OnlyV4, std.sys.Clock.Test, Call.Live(Config { region_name: "ap-south-1" }), Ledger.Live } {
         let out = try Ledger.replicate()
         assert out is .Err(e) && e.kind == .Config && e.code == "NoSigV4A"
-        assert out is .Err(e) && e.message == "this signer signs with Signature Version 4 and not with 4A, which this endpoint takes alone (POST for ledger in the regions *): the layers of `aws.crt` sign both"
+        assert out is .Err(e) && e.message == "this signer signs with Signature Version 4 and not with 4A, which this endpoint takes alone (POST for ledger in the regions *)"
         // An endpoint that takes either is still signed with Signature Version 4: the call
         // gets as far as the transport.
         let either = try Ledger.append()

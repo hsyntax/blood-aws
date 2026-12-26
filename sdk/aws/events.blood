@@ -254,7 +254,7 @@ priv fn same(e: Error) -> Error {
 /// The next event: `.None` when the service has sent its last.
 ///
 /// It waits for as long as the transport waits for more of a response
-/// (`aws.crt.Options.request_timeout_ms`) and then fails as `Timeout`: the stream is still open,
+/// and then fails as `Timeout`: the stream is still open,
 /// and `next` waits again. That is what a stream with long silences does, as a live tail of logs
 /// has them.
 ///

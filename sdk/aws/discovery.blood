@@ -186,7 +186,7 @@ priv fn discovered_base(config: Config, req: Request) -> str fails { Error } {
         }
         fail address_refused(req, "${req.operation} is no operation with a discovered endpoint (`Api.discovered`): every other call goes to the endpoint of its rules and nowhere else")
     }
-    if !config.endpoint_url.is_empty() { return "" }
+    if has_override(config, req.api) { return "" }
     if !discovered_address_ok(req.address.url) {
         fail address_refused(req, "the address is not `https://` and a host name: a call goes nowhere else in place of its endpoint")
     }
@@ -340,7 +340,7 @@ priv fn discovery_allowed(config: Config, req: Request) fails { Error } {
 /// (`unanswered`).
 priv fn located(state: std.sync.Mutex<DiscoveryState>, flights: std.sync.SingleFlight<str, str, Error>, config: Config, req: Request) -> Request needs { Call, Signer, std.sys.Clock } fails { Error } {
     // An address of your own is where every call goes: there is nothing to find out.
-    if !config.endpoint_url.is_empty() || !looked_up(config, req) { return req.clone() }
+    if has_override(config, req.api) || !looked_up(config, req) { return req.clone() }
     discovery_allowed(config, req)?
     if !req.address.is_empty() { return req.clone() }
     let optional = !req.discovered()
@@ -435,7 +435,7 @@ pub layer Call.Discovery(config: Config): Call needs { Call, Signer, std.sys.Clo
             .Ok(resp) => resp,
             .Err(e) => {
                 let misdirected = e.code == INVALID_ENDPOINT || e.status == MISDIRECTED
-                if !misdirected || aimed.address.is_empty() || !req.address.is_empty() || !config.endpoint_url.is_empty() { fail e }
+                if !misdirected || aimed.address.is_empty() || !req.address.is_empty() || has_override(config, req.api) { fail e }
                 // The address is no longer the one: the service did nothing with the call.
                 // Only that address is forgotten: another task may have found the next one.
                 let who = caller_of(req)?

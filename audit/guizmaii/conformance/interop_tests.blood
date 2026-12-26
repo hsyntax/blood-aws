@@ -352,5 +352,163 @@ test "Go interop SSM GetParameter sends a boolean and decodes a selected version
         assert param.name == .Some(go_string(c, "name")?)
         assert param.selector == .Some(go_string(c, "selector")?)
         assert param.value == .Some(go_string(c, "value")?)
+        assert param.version is .Some(version) && "$version" == go_string(c, "version")?
+        assert param.r#type is .Some(kind) && kind.value == go_string(c, "type")?
+    }
+}
+
+test "Go interop SSM GetParameters distinguishes invalid names and explicit false" {
+    let c = provide { std.sys.Host } { go_vector("ssm", "get_parameters")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ssm.Ssm.Live } {
+        let out = aws.ssm.Ssm.get_parameters(aws.ssm.GetParametersRequest {
+            names: ["/demo/missing", "/demo/plain"], with_decryption: .Some(false),
+        })?
+        assert go_diff(c)? == ""
+        assert out.invalid_parameters == .Some([go_string(c, "invalid")?])
+        let .Some(params) = out.parameters else { fail std.NotFound {} }
+        assert params.len() == 1
+        assert params[0].value == .Some(go_string(c, "value")?)
+        assert params[0].r#type == .Some(aws.ssm.ParameterType.STRING_LIST)
+    }
+}
+
+test "Go interop SSM PutParameter sends encrypted type and reads version and tier" {
+    let c = provide { std.sys.Host } { go_vector("ssm", "put_parameter")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ssm.Ssm.Live } {
+        let out = aws.ssm.Ssm.put_parameter(aws.ssm.PutParameterRequest {
+            name: "/demo/config", value: "fake\nvalue", r#type: .Some(aws.ssm.ParameterType.SECURE_STRING),
+            key_id: .Some("alias/demo"), overwrite: .Some(true),
+        })?
+        assert go_diff(c)? == ""
+        assert out.version is .Some(version) && "$version" == go_string(c, "version")?
+        assert out.tier is .Some(tier) && tier.value == go_string(c, "tier")?
+    }
+}
+
+priv const FIRST_VERSION: str = "12345678-1234-4321-8321-123456789012"
+priv const NEXT_VERSION: str = "12345678-1234-4321-8321-123456789012-next"
+
+test "Go interop Secrets Manager CreateSecret preserves the caller token and escaped value" {
+    let c = provide { std.sys.Host } { go_vector("secretsmanager", "create")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.secretsmanager.SecretsManager.Live } {
+        let out = aws.secretsmanager.SecretsManager.create_secret(aws.secretsmanager.CreateSecretRequest {
+            name: "boiler", client_request_token: .Some(FIRST_VERSION), secret_string: .Some("fake\nvalue"),
+        })?
+        assert go_diff(c)? == ""
+        assert out.arn == .Some(go_string(c, "arn")?)
+        assert out.name == .Some(go_string(c, "name")?)
+        assert out.version_id == .Some(go_string(c, "version")?)
+    }
+}
+
+test "Go interop Secrets Manager GetSecretValue requests the current version" {
+    let c = provide { std.sys.Host } { go_vector("secretsmanager", "read")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.secretsmanager.SecretsManager.Live } {
+        let out = aws.secretsmanager.SecretsManager.get_secret_value(aws.secretsmanager.GetSecretValueRequest {
+            secret_id: "boiler",
+        })?
+        assert go_diff(c)? == ""
+        assert out.arn == .Some(go_string(c, "arn")?)
+        assert out.secret_string == .Some(go_string(c, "value")?)
+        assert out.version_id == .Some(go_string(c, "version")?)
+    }
+}
+
+test "Go interop Secrets Manager PutSecretValue preserves version stage order" {
+    let c = provide { std.sys.Host } { go_vector("secretsmanager", "put-version")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.secretsmanager.SecretsManager.Live } {
+        let out = aws.secretsmanager.SecretsManager.put_secret_value(aws.secretsmanager.PutSecretValueRequest {
+            secret_id: "boiler", client_request_token: .Some(NEXT_VERSION), secret_string: .Some("next\nvalue"),
+            version_stages: .Some(["AWSCURRENT", "blue"]),
+        })?
+        assert go_diff(c)? == ""
+        assert out.arn == .Some(go_string(c, "arn")?)
+        assert out.name == .Some(go_string(c, "name")?)
+        assert out.version_id == .Some(go_string(c, "version")?)
+        assert out.version_stages == .Some(["AWSCURRENT", go_string(c, "stage")?])
+    }
+}
+
+test "Go interop Secrets Manager DescribeSecret decodes stage maps, deletion time and false" {
+    let c = provide { std.sys.Host } { go_vector("secretsmanager", "describe")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.secretsmanager.SecretsManager.Live } {
+        let out = aws.secretsmanager.SecretsManager.describe_secret(aws.secretsmanager.DescribeSecretRequest {
+            secret_id: "boiler",
+        })?
+        assert go_diff(c)? == ""
+        assert out.arn == .Some(go_string(c, "arn")?)
+        assert out.name == .Some(go_string(c, "name")?)
+        assert out.description == .Some(go_string(c, "description")?)
+        assert out.rotation_enabled == .Some(false)
+        assert out.deleted_date is .Some(date) && "${date.ns}" == go_string(c, "deleted")?
+        let .Some(stages) = out.version_ids_to_stages else { fail std.NotFound {} }
+        assert stages.get(NEXT_VERSION)? == ["AWSCURRENT", go_string(c, "stage")?]
+        assert stages.get(FIRST_VERSION)? == [go_string(c, "previous")?]
+    }
+}
+
+test "Go interop Secrets Manager GetSecretValue selects version and stage and reads fractional time" {
+    let c = provide { std.sys.Host } { go_vector("secretsmanager", "read-version")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.secretsmanager.SecretsManager.Live } {
+        let out = aws.secretsmanager.SecretsManager.get_secret_value(aws.secretsmanager.GetSecretValueRequest {
+            secret_id: "boiler", version_id: .Some(NEXT_VERSION), version_stage: .Some("blue"),
+        })?
+        assert go_diff(c)? == ""
+        assert out.arn == .Some(go_string(c, "arn")?)
+        assert out.name == .Some(go_string(c, "name")?)
+        assert out.version_id == .Some(go_string(c, "version")?)
+        assert out.secret_string == .Some(go_string(c, "value")?)
+        assert out.version_stages == .Some(["AWSCURRENT", go_string(c, "stage")?])
+        assert out.created_date is .Some(date) && "${date.ns}" == go_string(c, "created")?
+    }
+}
+
+test "Go interop Secrets Manager DeleteSecret sends force flag and handles empty result" {
+    let c = provide { std.sys.Host } { go_vector("secretsmanager", "delete")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.secretsmanager.SecretsManager.Live } {
+        let out = aws.secretsmanager.SecretsManager.delete_secret(aws.secretsmanager.DeleteSecretRequest {
+            secret_id: "boiler", force_delete_without_recovery: .Some(true),
+        })?
+        assert go_diff(c)? == ""
+        assert out.arn == .None && out.name == .None && out.deletion_date == .None
+    }
+}
+
+test "Go interop KMS GenerateMac encodes binary input and decodes all MAC bytes" {
+    let c = provide { std.sys.Host } { go_vector("kms", "mac")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.kms.Kms.Live } {
+        let out = aws.kms.Kms.generate_mac(aws.kms.GenerateMacRequest {
+            key_id: "alias/otp", message: aws.Blob { bytes: [0, 255, 1] }, mac_algorithm: aws.kms.MacAlgorithmSpec.HMAC_SHA_256,
+        })?
+        assert go_diff(c)? == ""
+        assert out.key_id == .Some(go_string(c, "key")?)
+        assert out.mac_algorithm is .Some(spec) && spec.value == go_string(c, "algorithm")?
+        assert out.mac is .Some(mac) && std.enc.hex_str(mac.bytes) == go_string(c, "hex")?
+    }
+}
+
+test "Go interop SES SendEmail numbers recipients and escapes plus and ampersand" {
+    let c = provide { std.sys.Host } { go_vector("ses", "send")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ses.Ses.Live } {
+        let out = aws.ses.Ses.send_email(aws.ses.SendEmailRequest {
+            source: "from@example.com",
+            destination: aws.ses.Destination { to_addresses: .Some(["to+test@example.com", "other@example.com"]) },
+            message: aws.ses.Message {
+                subject: aws.ses.Content { data: "Verify & sign in" },
+                body: aws.ses.Body { text: .Some(aws.ses.Content { data: "Your code: 123 + 456", charset: .Some("UTF-8") }) },
+            },
+        })?
+        assert go_diff(c)? == ""
+        assert out.message_id == go_string(c, "id")?
     }
 }

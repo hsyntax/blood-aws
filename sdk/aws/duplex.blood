@@ -75,7 +75,7 @@ pub fn Duplex.begin<I, O, E>(request: Request) -> Duplex<I, O, E> needs { Call }
         fail Error {
             kind: .Config,
             code: aws.error.NO_EVENT_STREAMS,
-            message: "${request.api.sdk_id} ${request.operation} sends events while it is answered, and this `aws.Call` takes the body of a call whole: `aws.crt.Live` under `aws.Call.Live` does both, and a fake of the client answers with `aws.Duplex.from_events`",
+            message: "${request.api.sdk_id} ${request.operation} sends events while it is answered, and this `aws.Call` requires a buffered body",
         }
     }
     let req = request.clone()

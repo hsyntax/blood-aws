@@ -1,0 +1,10 @@
+Package {
+    name: "aws.roles"
+    version: "0.5.0"
+    deps: [
+        Dep { name: "aws", caps: [.Clock, .Env, .Random] }
+        Dep { name: "aws.sts", caps: [.Clock, .Env, .Random] }
+        Dep { name: "aws.credentials", caps: [.Clock, .Env, .Random, .Fs, .Scheduler] }
+    ]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

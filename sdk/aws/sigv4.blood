@@ -2,8 +2,8 @@ namespace aws
 
 /// Adds AWS authentication to an HTTP request for one region and signing name.
 ///
-/// The request must already carry its `host` header. A signer owns its credentials: the CRT
-/// layer in `aws.crt` resolves and uses them in C; `Signer.SigV4` asks `CredentialsProvider`.
+/// The request must already carry its `host` header. The built-in
+/// `Signer.SigV4` asks `CredentialsProvider` for credentials before signing.
 pub shareable service Signer {
     /// `req` signed with Signature Version 4 for `signing_region` and `signing_name`: the
     /// request with `x-amz-date`, the hash of its body, the session token where the
@@ -30,14 +30,13 @@ pub shareable service Signer {
     /// it travels in `x-amz-region-set`. `Call.Live` asks this for an endpoint whose rules
     /// offer `sigv4a` and no `sigv4`.
     ///
-    /// The layers of `aws.crt` sign so, with a key the CRT derives from the credentials. A
-    /// signer that knows Signature Version 4 alone fails here, as `NoSigV4A`: that is the
+    /// A signer that knows Signature Version 4 alone fails here, as `NoSigV4A`: that is the
     /// answer here, and the answer of `Signer.SigV4`.
     fn sign_v4a(req: HttpRequest, region_set: str, signing_name: str) -> HttpRequest fails { Error } {
         fail Error {
             kind: .Config,
             code: aws.error.NO_SIGV4A,
-            message: "this signer signs with Signature Version 4 and not with 4A, which this endpoint takes alone (${req.method} for ${signing_name} in the regions ${region_set}): the layers of `aws.crt` sign both",
+            message: "this signer signs with Signature Version 4 and not with 4A, which this endpoint takes alone (${req.method} for ${signing_name} in the regions ${region_set})",
         }
     }
 
@@ -52,7 +51,7 @@ pub shareable service Signer {
         fail Error {
             kind: .Config,
             code: aws.error.NO_SESSION_SIGNING,
-            message: "this signer signs with its own credentials and not with those of an S3 Express session (${req.method} for ${signing_name} in ${signing_region}): `aws.Signer.SigV4` and the layers of `aws.crt` sign with both",
+            message: "this signer signs with its own credentials and not with those of an S3 Express session (${req.method} for ${signing_name} in ${signing_region}): `aws.Signer.SigV4` supports both",
         }
     }
 
@@ -72,7 +71,7 @@ pub shareable service Signer {
         fail Error {
             kind: .Config,
             code: aws.error.NO_EVENT_SIGNING,
-            message: "this signer signs requests and no events (${message.len()} bytes for ${signing_name} in ${signing_region}, after a signature of ${prior.len()} digits, key ${key_id}): `aws.Signer.SigV4` and the layers of `aws.crt` sign both",
+            message: "this signer signs requests and no events (${message.len()} bytes for ${signing_name} in ${signing_region}, after a signature of ${prior.len()} digits, key ${key_id}): `aws.Signer.SigV4` supports both",
         }
     }
 
@@ -86,7 +85,7 @@ pub shareable service Signer {
         fail Error {
             kind: .Config,
             code: aws.error.NO_PRESIGNING,
-            message: "this signer presigns nothing (${req.method} for ${signing_name} in ${signing_region}, ${expires_s} seconds): `aws.Signer.SigV4` and the layers of `aws.crt` do",
+            message: "this signer presigns nothing (${req.method} for ${signing_name} in ${signing_region}, ${expires_s} seconds): `aws.Signer.SigV4` supports presigning",
         }
     }
 }
@@ -116,11 +115,10 @@ pub struct EventSigned {
 
 /// Signature Version 4 in pure Blood, over `std.crypto`.
 ///
-/// `std.crypto` is unaudited: this layer exists for tests, emulators and as an independent check
-/// of the CRT signer, which is the one to ship.
+/// `std.crypto` is unaudited. Use this layer for development and testing.
 ///
 /// It does not sign with Signature Version 4A, which takes a signature on an elliptic curve:
-/// `sign_v4a` fails as `NoSigV4A`, and the layers of `aws.crt` are the ones that sign so.
+/// `sign_v4a` fails as `NoSigV4A`.
 pub layer Signer.SigV4: Signer needs { CredentialsProvider, std.sys.Clock } {
     fn sign(req: HttpRequest, signing_region: str, signing_name: str) -> HttpRequest fails { Error } {
         let creds = CredentialsProvider.credentials()?

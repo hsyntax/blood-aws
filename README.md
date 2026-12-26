@@ -10,7 +10,7 @@ to build this checkout.
 
 ## Start here
 
-Install Blood 0.0.23, Clang 18 and libcurl development headers.
+Install Blood 0.0.23, Clang 18, libcurl development headers, Python 3 and OpenSSL.
 From the repository root run
 
 ```sh
@@ -34,10 +34,20 @@ pub fn caller() -> aws.sts.GetCallerIdentityResponse
 
 For a consumer outside this repository, use the same Git revision for all
 packages. See the [tested manifest](tests/install-generated.sh) for paths,
-capabilities and FFI grants. The curl transport accepts buffered HTTPS
-requests and limits response bodies to 16 MiB. It cannot send duplex or
+capabilities and FFI grants. The [pooled curl transport](sdk/transport/README.md)
+accepts buffered HTTPS requests and defaults to a 16 MiB response limit. It cannot send duplex or
 HTTP/2-only requests. The Blood signer supports SigV4. The upstream CRT
-bindings and SigV4A implementation are outside this distribution.
+bindings and SigV4A implementation are outside this distribution. The Blood
+signer uses unaudited `std.crypto`. Treat it as development and test software.
+
+## Authentication
+
+The [default credential chain](sdk/providers/README.md) picks up environment
+keys, an existing IAM Identity Center login, an ECS task role or EC2 IMDSv2
+credentials. It renews eligible sessions and shares refreshes between callers.
+The optional [role providers](sdk/roles/README.md) support STS AssumeRole
+and rotating web identity tokens. Your application can also supply its own
+`aws.CredentialsProvider`.
 
 ## Generated services
 
@@ -63,14 +73,13 @@ make properties TRIALS=100 SEED=73603
 make verify                   # full offline suite including consumer install
 ```
 
-## Migrating
+## Verification against AWS
 
-The previous SDK and its selective generator live in [selective/](selective/).
-Run its commands from that directory. Its role providers, SSO session
-renewal, native transport and provisioning harnesses remain there. The new
-API uses namespaces such as `aws.s3` and `aws.lambda` and provides
-`aws.Call` beneath the service. The two workspaces have distinct public
-types. Choose one per consumer.
+The [conformance guide](docs/conformance.md) covers the 98 live probes and
+five synthetic cases. `make conformance-check` validates the registry offline.
+`make interop` tests the [Go reference client](tests/interop/README.md)
+and checks its recordings. Use the Go version pinned in
+[go.mod](tests/interop/go.mod). Contacting AWS requires explicit opt-in.
 
 The SDK adapts [guizmaii-opensource/blood-aws](sdk/NOTICE) under the
 [Apache 2.0 license](sdk/LICENSE). See [third-party notices](THIRD-PARTY-NOTICES.md)

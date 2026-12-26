@@ -30,7 +30,7 @@ workspace. The suite requires no AWS credentials.
 - [Endpoint checks](conformance/endpoint_tests.blood) execute 1,309 cases
   on model rules and again on the fresh packages. They also exercise 411
   modeled operation inputs and check reachability for all 1,475 operations.
-- [Twelve Go SDK comparisons](interop.md) exercise all six protocols in
+- [22 Go SDK comparisons](interop.md) exercise all six protocols in
   the pinned services. [The REST suite](rest.md) adapts 29 Smithy cases
   and checks two additional generated XML operations. The generator now
   supports attributes on synthesized XML roots and nested string lists.
@@ -46,8 +46,18 @@ workspace. The suite requires no AWS credentials.
   exercise caller-supplied EC2 tokens and Lambda DryRun through the real
   request encoder.
 - The [consumer test](../../tests/install-generated.sh) builds a fresh Git
-  consumer with the runtime, curl transport and three service packages.
-  The generator and model checker stay out of the consumer lockfile.
+  consumer with the runtime, credential chain, curl transport and three service packages.
+  A second package resolves a session through the public role and cache
+  layers using a scripted STS exchange without curl. The generator and model
+  checker stay out of both consumer lockfiles.
+- The [provider tests](../../sdk/providers/) check credential selection, cache
+  expiry and failure, SSO renewal and endpoint isolation. A [rotation model](../../sdk/roles/rotation_model_tests.blood)
+  tests twelve web identity histories through the generated STS client.
+- The [HTTPS peer](../../sdk/transport/loopback.py) independently verifies
+  signatures with synthetic credentials and observes reuse of one connection.
+  A [pool model](../../sdk/transport/pool_model_tests.blood) checks handle ownership.
+- The [disposable fixture tests](../../sdk/live/disposable_tests.blood) use
+  scripted replies to verify ownership and cleanup without touching AWS.
 
 ## Live AWS
 
@@ -66,5 +76,11 @@ identity and the first page of each inventory against independent AWS CLI
 calls. The inventory comparisons use sorted identifiers or function names,
 with five requested results per service. They do not exercise writes,
 full pagination, streaming or other regions. A changing inventory can
-produce a mismatch. The previous SDK's live results are recorded
-[separately](../../selective/docs/conformance.md).
+produce a mismatch.
+
+The separate [conformance runner](../../docs/conformance.md) also passed
+these three operations against the AWS SDK for Go v2 in us-west-1 after
+the provider and transport migration. This comparison follows pagination
+for up to 20 pages. Both probes and the Go reference client were built on
+Boiler. Both comparisons used the same three read-only operations. No other
+live scenarios were run for this migration.

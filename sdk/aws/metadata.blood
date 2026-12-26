@@ -1,0 +1,15 @@
+namespace aws
+
+/// The restricted metadata channel used for task and instance credentials.
+/// Implementations must use the fixed link-local origins without proxies,
+/// redirection, signing or overriding service endpoints.
+pub shareable service Metadata {
+    /// GET a relative /v2/credentials/<id> path from the ECS agent.
+    fn ecs(path: str) -> str fails { Error }
+    /// PUT a token request to IMDSv2.
+    fn token() -> str fails { Error }
+    /// GET the instance profile role list, with the IMDSv2 token.
+    fn role(token: str) -> str fails { Error }
+    /// GET a named role's credentials, with the IMDSv2 token.
+    fn credentials(token: str, role: str) -> str fails { Error }
+}

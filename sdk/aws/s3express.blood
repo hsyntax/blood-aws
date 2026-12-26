@@ -493,8 +493,8 @@ priv fn presigned_in_session(state: std.sync.Mutex<SessionState>, flights: std.s
 ///
 /// Without it `Call.Live` refuses a call a session signs, as `NoS3ExpressSession`.
 ///
-/// The credentials of a session are in the memory of the program for as long as they hold,
-/// as the caller's own are with every signer but the chain of `aws.crt.Live`. They are in no
+/// The credentials of a session are in the memory of the program for as long as they hold.
+/// They are in no
 /// message of an error and in no line of a log, and a request carries them in a value that
 /// nothing outside this package can read (`aws.S3ExpressSession`).
 pub layer Call.S3Express(config: Config): Call needs { Call, Signer, std.sys.Clock } {

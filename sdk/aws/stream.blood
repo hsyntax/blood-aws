@@ -11,7 +11,7 @@ pub const MOST_AT_ONCE: u64 = 1_073_741_824
 ///
 /// An operation whose answer is a stream of bytes hands one over in an `aws.Streamed`. The
 /// bytes are on the wire until they are asked for: a transport that hands responses over as
-/// they arrive, as `aws.crt` does, reads no further ahead than a fixed amount, so an answer of
+/// they arrive, reads no further ahead than a fixed amount, so an answer of
 /// any size passes through a program that keeps a piece at a time.
 ///
 /// ```blood
@@ -100,7 +100,7 @@ pub fn Body.from_bytes(bytes: [u8]) -> Body {
 /// The body of a response that stated a checksum of it (`Body.checked`) fails at its end, as
 /// `ChecksumMismatch`, in place of the `.None`, when the bytes do not have that checksum.
 ///
-/// It waits for as long as the transport waits for more (`aws.crt.Options.request_timeout_ms`)
+/// It waits for as long as the transport waits for more
 /// and then fails as `Timeout`; the body is still open then, and reading again waits again. It
 /// fails as well when the connection broke before the end, after everything that came before
 /// the break was handed over. Such a failure carries the request id of the response.

@@ -1,0 +1,145 @@
+namespace awsprobe
+
+test "inventory comparison follows cursors and hashes only stable sorted fields" {
+    let first = r#"{"Functions":[{"FunctionName":"b","FunctionArn":"arn:b","Version":"2","Ignored":true}],"NextMarker":"more"}"#
+    let last = r#"{"Functions":[{"FunctionName":"a","FunctionArn":"arn:a"}]}"#
+    let ec2 = "<DescribeInstancesResponse><reservationSet><item><instancesSet><item><instanceId>i-1</instanceId><instanceState><name>running</name></instanceState><instanceType>t3.micro</instanceType></item></instancesSet></item></reservationSet></DescribeInstancesResponse>"
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([answer(200, first), answer(200, last), answer(200, ec2)]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+        assert inventory_digest("ListFunctions", ACCOUNT)? == std.enc.hex_32(std.crypto.sha256("arn:a a \narn:b b 2"))
+        assert inventory_digest("DescribeInstances", ACCOUNT)? == std.enc.hex_32(std.crypto.sha256("i-1 running t3.micro"))
+        let sent = Recorder.requests()
+        assert sent.len() == 3 && sent[1].url.contains("Marker=more")
+    }
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([answer(200, first), answer(200, first)]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+        assert (try inventory_digest("ListFunctions", ACCOUNT)) is .Err(aws.Error { code: "InvalidFixture", message: "inventory repeated a page", .. })
+        assert Recorder.requests().len() == 2
+    }
+}
+
+priv fn live_env(phase: str) -> std.sys.EnvMap fails { std.Malformed } {
+    std.sys.EnvMap.empty().set("SDK_DISPOSABLE_RUN", RUN)?.set("SDK_DISPOSABLE_ACCOUNT", ACCOUNT)?
+        .set("SDK_DISPOSABLE_PHASE", phase)?.set("SDK_CONFORMANCE", "1")?
+}
+
+test "conformance launch pins the template and refuses to terminate a different caller's instance" {
+    let xml = "<instancesSet><item><instanceId>i-123</instanceId><clientToken>$RUN</clientToken></item></instancesSet>"
+    let env = live_env("launch")?.set("SDK_FIXTURE_TEMPLATE_ID", "lt-123")?.set("SDK_FIXTURE_TEMPLATE_VERSION", "3")?
+        .set("SDK_FIXTURE_SUBNET_ID", "subnet-12345678")?
+    provide { std.sys.Env.Fixed(move env), std.sys.Stdio.Capture,
+        std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([answer(200, "<RunInstancesResponse>$xml</RunInstancesResponse>")]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+        disposable()?
+        let req = Recorder.requests()[0]
+        assert std.text.from_utf8(req.body)?.contains("LaunchTemplate.Version=3")
+        assert std.text.from_utf8(req.body)?.contains("ClientToken=$RUN")
+        assert std.text.from_utf8(req.body)?.contains("NetworkInterface.1.SubnetId=subnet-12345678")
+    }
+    for owner in [RUN, "other"] {
+        let current = xml.replace(RUN, owner)
+        let page = "<DescribeInstancesResponse><reservationSet><item>$current</item></reservationSet></DescribeInstancesResponse>"
+        let terminate = "<TerminateInstancesResponse>$xml</TerminateInstancesResponse>"
+        let settings = live_env("terminate")?.set("SDK_FIXTURE_INSTANCE_ID", "i-123")?
+        provide { std.sys.Env.Fixed(move settings), std.sys.Stdio.Capture,
+            std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([answer(200, page), answer(200, terminate)]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+            let result = try disposable()
+            if owner == RUN {
+                assert result.is_ok() && Recorder.requests().len() == 2
+            } else {
+                assert result is .Err(aws.Error { code: "InvalidFixture", .. }) && Recorder.requests().len() == 1
+            }
+        }
+    }
+}
+
+test "conformance checks both role exchanges without printing credentials" {
+    let creds = "<Credentials><AccessKeyId>ASIAEXAMPLE12345</AccessKeyId><SecretAccessKey>secret</SecretAccessKey><SessionToken>temporary</SessionToken><Expiration>2035-01-01T00:00:00Z</Expiration></Credentials>"
+    for phase in ["AssumeRole", "AssumeRoleWithWebIdentity"] {
+        let arn = "arn:aws:sts::${ACCOUNT}:assumed-role/blood-aws-it-test/blood-aws-it-$RUN"
+        let user = "<AssumedRoleUser><Arn>$arn</Arn><AssumedRoleId>id</AssumedRoleId></AssumedRoleUser>"
+        let body = "<${phase}Response><${phase}Result>$creds$user</${phase}Result></${phase}Response>"
+        let settings = live_env(phase)?.set("SDK_FIXTURE_ROLE_ARN", "arn:aws:iam::${ACCOUNT}:role/blood-aws-it-test")?
+            .set("SDK_FIXTURE_WEB_IDENTITY_TOKEN", "synthetic")?
+        provide { std.sys.Env.Fixed(move settings), std.sys.Stdio.Capture,
+            std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([answer(200, body), answer(200, body.replace(arn, "wrong"))]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+            disposable()?
+            assert (try disposable()) is .Err(aws.Error { code: "InvalidFixture", .. })
+            assert std.sys.Stdio.Capture.stdout_text()? == ""
+        }
+    }
+}
+
+test "managed EC2 launch pins one private interface and checks the response placement" {
+    let row = "<instanceId>i-123</instanceId><clientToken>$RUN</clientToken><instanceType>t3.nano</instanceType><subnetId>subnet-12345678</subnetId><groupSet><item><groupId>sg-12345678</groupId></item></groupSet>"
+    for instance in [row.clone(), row.replace("t3.nano", "t3.large"), row.replace("sg-12345678", "sg-88888888"),
+        row.replace("subnet-12345678", "subnet-87654321"), "$row<ipAddress>192.0.2.1</ipAddress>"] {
+        let body = "<RunInstancesResponse><instancesSet><item>$instance</item></instancesSet></RunInstancesResponse>"
+        let env = live_env("launch")?.set("SDK_FIXTURE_TEMPLATE_ID", "lt-123")?.set("SDK_FIXTURE_TEMPLATE_VERSION", "3")?
+            .set("SDK_FIXTURE_SUBNET_ID", "subnet-12345678")?.set("SDK_FIXTURE_GROUP_ID", "sg-12345678")?
+        provide { std.sys.Env.Fixed(move env), std.sys.Stdio.Capture,
+            std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([answer(200, body)]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+            assert (try disposable()).is_ok() == (instance == row)
+            let request = std.text.from_utf8(Recorder.requests()[0].body)?
+            let pairs = request.split("&")
+            for pair in [
+                "MinCount=1", "MaxCount=1", "NetworkInterface.1.DeviceIndex=0",
+                "NetworkInterface.1.AssociatePublicIpAddress=false", "NetworkInterface.1.DeleteOnTermination=true",
+                "NetworkInterface.1.SecurityGroupId.1=sg-12345678",
+            ] { assert pairs.contains(pair) }
+        }
+    }
+}
+
+test "EC2 inventory conformance follows empty pages and hashes the selected Go fields" {
+    for (op, wrapper, fields, expected) in [
+        ("DescribeVpcs", "vpcSet", "<vpcId>vpc-1</vpcId><cidrBlock>10.0.0.0/16</cidrBlock><ownerId>owner</ownerId>", "vpc-1 10.0.0.0/16 owner"),
+        ("DescribeSubnets", "subnetSet", "<subnetId>subnet-1</subnetId><vpcId>vpc-1</vpcId><availabilityZone>zone</availabilityZone>", "subnet-1 vpc-1 zone"),
+        ("DescribeNetworkInterfaces", "networkInterfaceSet", "<networkInterfaceId>eni-1</networkInterfaceId><subnetId>subnet-1</subnetId><vpcId>vpc-1</vpcId>", "eni-1 subnet-1 vpc-1"),
+        ("DescribeRouteTables", "routeTableSet", "<routeTableId>rtb-1</routeTableId><vpcId>vpc-1</vpcId><ownerId>owner</ownerId>", "rtb-1 vpc-1 owner"),
+        ("DescribeVolumes", "volumeSet", "<volumeId>vol-1</volumeId><availabilityZone>zone</availabilityZone><volumeType>gp3</volumeType>", "vol-1 zone gp3"),
+    ] {
+        let first = "<${op}Response><$wrapper/><nextToken>p+</nextToken></${op}Response>"
+        let last = "<${op}Response><$wrapper><item>$fields</item></$wrapper></${op}Response>"
+        provide { std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([answer(200, first), answer(200, last)]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+            assert inventory_digest(op, ACCOUNT)? == std.enc.hex_32(std.crypto.sha256(expected))
+            let sent = Recorder.requests()
+            assert sent.len() == 2
+            let form = std.text.from_utf8(sent[1].body)?
+            for pair in ["Action=$op", "Version=2016-11-15", "MaxResults=5", "NextToken=p%2B"] {
+                assert form.split("&").contains(pair)
+            }
+        }
+    }
+}
+
+test "bucket conformance rechecks region, owner and exact run tag before deletion" {
+    let token = "abcdef0123456789abcdef0123456789"
+    let tag = "<Tagging><TagSet><Tag><Key>BloodAwsRun</Key><Value>$token</Value></Tag></TagSet></Tagging>"
+    let head = aws.HttpResponse { status: 200, headers: [aws.Header { name: "x-amz-bucket-region", value: "us-west-1" }] }
+    for phase in ["create-bucket", "delete-bucket"] {
+        let env = live_env(phase)?.set("AWS_REGION", "us-west-1")?.set("SDK_FIXTURE_BUCKET_TAG", token)?
+        let replies: Vec<Result<aws.HttpResponse, aws.Error>> = []
+        if phase == "create-bucket" { replies.push(answer(200, "")) }
+        replies.push(.Ok(head.clone()))
+        replies.push(answer(200, tag))
+        if phase == "delete-bucket" { replies.push(answer(204, "")) }
+        provide { std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Clock.Test, std.sys.Random.Fixed, Scripted(replies), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+            disposable()?
+            let sent = Recorder.requests()
+            assert sent.len() == 3
+            for req in sent {
+                assert req.url.starts_with("https://blood-aws-it-$RUN.s3.us-west-1.amazonaws.com/")
+                if req.method == "PUT" {
+                    assert std.text.from_utf8(req.body)?.contains("<Key>BloodAwsRun</Key><Value>$token</Value>")
+                } else { assert req.header("x-amz-expected-bucket-owner") == .Some(ACCOUNT) }
+            }
+        }
+    }
+    for area in ["us-west-1", "us-east-2", "us-east-1"] {
+        let env = live_env("delete-bucket")?.set("AWS_REGION", area)?.set("SDK_FIXTURE_BUCKET_TAG", token)?
+        provide { std.sys.Env.Fixed(move env), std.sys.Stdio.Capture,
+            std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([.Ok(head.clone()), answer(200, tag.replace(token, RUN))]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+            assert (try disposable()).is_err()
+            let count = if area == "us-west-1" { 2u64 } else if area == "us-east-1" { 0u64 } else { 1u64 }
+            assert Recorder.requests().len() == count
+        }
+    }
+}

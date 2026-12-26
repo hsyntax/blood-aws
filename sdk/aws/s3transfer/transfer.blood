@@ -124,7 +124,7 @@ priv fn ends_early(given: u64, said: u64) -> aws.Error {
     bad_body(aws.error.INCOMPLETE_BODY, "the body ends after ${given} bytes, and it was said to have ${said}")
 }
 
-/// The failure of a transfer whose scope was cancelled, as `aws.crt` says it of a call.
+/// The failure of a transfer whose scope was cancelled.
 priv fn cancelled(what: str) -> aws.Error {
     aws.Error { kind: .Transport, code: aws.error.CANCELLED, message: "${what} was cancelled" }
 }
