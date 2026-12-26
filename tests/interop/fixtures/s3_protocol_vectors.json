@@ -595,7 +595,7 @@
           },
           {
             "name": "authorization",
-            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-checksum-crc32;x-amz-content-sha256;x-amz-date, Signature=faa5f7f719279fdc31030819ead263d5bb021cb0ace800c3df2c0b0ab9f3b547"
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-checksum-crc32;x-amz-content-sha256;x-amz-date;x-amz-sdk-checksum-algorithm, Signature=6176ff9a795e45eb162b1f15ecd22f010bd674d817c62094dd15de28a31451ef"
           },
           {
             "name": "content-length",
@@ -616,12 +616,16 @@
           {
             "name": "x-amz-date",
             "value": "20231114T221320Z"
+          },
+          {
+            "name": "x-amz-sdk-checksum-algorithm",
+            "value": "CRC32"
           }
         ],
         "body_hex": "3c44656c65746520786d6c6e733d22687474703a2f2f73332e616d617a6f6e6177732e636f6d2f646f632f323030362d30332d30312f223e3c4f626a6563743e3c4b65793e612f6f6b2e62696e3c2f4b65793e3c2f4f626a6563743e3c4f626a6563743e3c4b65793e612f64656e6965642026616d703b206c6f636b65642e62696e3c2f4b65793e3c2f4f626a6563743e3c51756965743e66616c73653c2f51756965743e3c2f44656c6574653e",
         "body_text": "<Delete xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Object><Key>a/ok.bin</Key></Object><Object><Key>a/denied &amp; locked.bin</Key></Object><Quiet>false</Quiet></Delete>",
         "unix_seconds": 1700000000,
-        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-checksum-crc32;x-amz-content-sha256;x-amz-date, Signature=faa5f7f719279fdc31030819ead263d5bb021cb0ace800c3df2c0b0ab9f3b547",
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-checksum-crc32;x-amz-content-sha256;x-amz-date;x-amz-sdk-checksum-algorithm, Signature=6176ff9a795e45eb162b1f15ecd22f010bd674d817c62094dd15de28a31451ef",
         "amz_date": "20231114T221320Z",
         "content_sha256": "134c644f91a18051599f281f7a52b6ef7a6a9671c5536a9a62716628c2e18769"
       },
@@ -722,6 +726,511 @@
         "content_type": "text/plain",
         "etag": "\"abc\"",
         "version_id": "v+3"
+      }
+    },
+    {
+      "name": "s3_headers_put",
+      "operation": "PutObject",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "test-session-token-+/=0001",
+      "request": {
+        "method": "PUT",
+        "host": "127.0.0.1:9000",
+        "escaped_path": "/example-bucket/headers/sample.txt",
+        "raw_query": "x-id=PutObject",
+        "target": "/example-bucket/headers/sample.txt?x-id=PutObject",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;cache-control;content-disposition;content-language;content-length;content-type;host;if-none-match;x-amz-checksum-sha256;x-amz-content-sha256;x-amz-date;x-amz-expected-bucket-owner;x-amz-meta-build-id;x-amz-meta-team;x-amz-security-token;x-amz-server-side-encryption;x-amz-server-side-encryption-aws-kms-key-id;x-amz-server-side-encryption-bucket-key-enabled, Signature=4e58e673c057977626ec38552cc5eef9cac5b30fb20c0036f351777526657d8a"
+          },
+          {
+            "name": "cache-control",
+            "value": "public, max-age=60"
+          },
+          {
+            "name": "content-disposition",
+            "value": "attachment; filename=\"sample.txt\""
+          },
+          {
+            "name": "content-language",
+            "value": "en-US"
+          },
+          {
+            "name": "content-length",
+            "value": "5"
+          },
+          {
+            "name": "content-type",
+            "value": "text/plain; charset=utf-8"
+          },
+          {
+            "name": "if-none-match",
+            "value": "*"
+          },
+          {
+            "name": "x-amz-checksum-sha256",
+            "value": "LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ="
+          },
+          {
+            "name": "x-amz-content-sha256",
+            "value": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          },
+          {
+            "name": "x-amz-expected-bucket-owner",
+            "value": "123456789012"
+          },
+          {
+            "name": "x-amz-meta-build-id",
+            "value": "42"
+          },
+          {
+            "name": "x-amz-meta-team",
+            "value": "storage"
+          },
+          {
+            "name": "x-amz-security-token",
+            "value": "test-session-token-+/=0001"
+          },
+          {
+            "name": "x-amz-server-side-encryption",
+            "value": "aws:kms"
+          },
+          {
+            "name": "x-amz-server-side-encryption-aws-kms-key-id",
+            "value": "alias/demo"
+          },
+          {
+            "name": "x-amz-server-side-encryption-bucket-key-enabled",
+            "value": "true"
+          }
+        ],
+        "body_hex": "68656c6c6f",
+        "body_text": "hello",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;cache-control;content-disposition;content-language;content-length;content-type;host;if-none-match;x-amz-checksum-sha256;x-amz-content-sha256;x-amz-date;x-amz-expected-bucket-owner;x-amz-meta-build-id;x-amz-meta-team;x-amz-security-token;x-amz-server-side-encryption;x-amz-server-side-encryption-aws-kms-key-id;x-amz-server-side-encryption-bucket-key-enabled, Signature=4e58e673c057977626ec38552cc5eef9cac5b30fb20c0036f351777526657d8a",
+        "amz_date": "20231114T221320Z",
+        "content_sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          {
+            "name": "ETag",
+            "value": "\"v1\""
+          },
+          {
+            "name": "x-amz-version-id",
+            "value": "version-1"
+          },
+          {
+            "name": "x-amz-checksum-sha256",
+            "value": "LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ="
+          },
+          {
+            "name": "x-amz-server-side-encryption",
+            "value": "aws:kms"
+          },
+          {
+            "name": "x-amz-server-side-encryption-aws-kms-key-id",
+            "value": "alias/demo"
+          },
+          {
+            "name": "x-amz-server-side-encryption-bucket-key-enabled",
+            "value": "true"
+          },
+          {
+            "name": "Content-Length",
+            "value": "0"
+          }
+        ],
+        "body_hex": ""
+      },
+      "decoded": {
+        "bucket_key_enabled": true,
+        "checksum_sha256": "LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ=",
+        "etag": "\"v1\"",
+        "server_side_encryption": "aws:kms",
+        "ssekms_key_id": "alias/demo",
+        "version_id": "version-1"
+      }
+    },
+    {
+      "name": "s3_headers_head",
+      "operation": "HeadObject",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "test-session-token-+/=0001",
+      "request": {
+        "method": "HEAD",
+        "host": "127.0.0.1:9000",
+        "escaped_path": "/example-bucket/headers/sample.txt",
+        "raw_query": "versionId=version-1",
+        "target": "/example-bucket/headers/sample.txt?versionId=version-1",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;host;if-match;x-amz-checksum-mode;x-amz-content-sha256;x-amz-date;x-amz-expected-bucket-owner;x-amz-security-token, Signature=96ca32fb0eb2bf228fc9c43ec0b3540c97b18dd6f618c0c9bacd7dd5a9c874e5"
+          },
+          {
+            "name": "if-match",
+            "value": "\"v1\""
+          },
+          {
+            "name": "x-amz-checksum-mode",
+            "value": "ENABLED"
+          },
+          {
+            "name": "x-amz-content-sha256",
+            "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          },
+          {
+            "name": "x-amz-expected-bucket-owner",
+            "value": "123456789012"
+          },
+          {
+            "name": "x-amz-security-token",
+            "value": "test-session-token-+/=0001"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;host;if-match;x-amz-checksum-mode;x-amz-content-sha256;x-amz-date;x-amz-expected-bucket-owner;x-amz-security-token, Signature=96ca32fb0eb2bf228fc9c43ec0b3540c97b18dd6f618c0c9bacd7dd5a9c874e5",
+        "amz_date": "20231114T221320Z",
+        "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          {
+            "name": "ETag",
+            "value": "\"v1\""
+          },
+          {
+            "name": "x-amz-version-id",
+            "value": "version-1"
+          },
+          {
+            "name": "x-amz-checksum-sha256",
+            "value": "LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ="
+          },
+          {
+            "name": "x-amz-server-side-encryption",
+            "value": "aws:kms"
+          },
+          {
+            "name": "x-amz-server-side-encryption-aws-kms-key-id",
+            "value": "alias/demo"
+          },
+          {
+            "name": "x-amz-server-side-encryption-bucket-key-enabled",
+            "value": "true"
+          },
+          {
+            "name": "Content-Length",
+            "value": "5"
+          },
+          {
+            "name": "Content-Type",
+            "value": "text/plain; charset=utf-8"
+          },
+          {
+            "name": "Content-Language",
+            "value": "en-US"
+          },
+          {
+            "name": "Content-Disposition",
+            "value": "attachment; filename=\"sample.txt\""
+          },
+          {
+            "name": "Cache-Control",
+            "value": "public, max-age=60"
+          },
+          {
+            "name": "x-amz-meta-team",
+            "value": "storage"
+          },
+          {
+            "name": "X-Amz-Meta-Build-Id",
+            "value": "42"
+          }
+        ],
+        "body_hex": ""
+      },
+      "decoded": {
+        "bucket_key_enabled": true,
+        "cache_control": "public, max-age=60",
+        "checksum_sha256": "LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ=",
+        "content_disposition": "attachment; filename=\"sample.txt\"",
+        "content_language": "en-US",
+        "content_length": 5,
+        "content_type": "text/plain; charset=utf-8",
+        "etag": "\"v1\"",
+        "metadata": {
+          "build-id": "42",
+          "team": "storage"
+        },
+        "server_side_encryption": "aws:kms",
+        "ssekms_key_id": "alias/demo",
+        "version_id": "version-1"
+      }
+    },
+    {
+      "name": "s3_headers_get",
+      "operation": "GetObject",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "test-session-token-+/=0001",
+      "request": {
+        "method": "GET",
+        "host": "127.0.0.1:9000",
+        "escaped_path": "/example-bucket/headers/sample.txt",
+        "raw_query": "versionId=version-1&x-id=GetObject",
+        "target": "/example-bucket/headers/sample.txt?versionId=version-1&x-id=GetObject",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;host;if-match;x-amz-checksum-mode;x-amz-content-sha256;x-amz-date;x-amz-expected-bucket-owner;x-amz-security-token, Signature=954c89350821dcff93f8c3520f719271e90952ea86812eedb0a1a637a9ba2768"
+          },
+          {
+            "name": "if-match",
+            "value": "\"v1\""
+          },
+          {
+            "name": "x-amz-checksum-mode",
+            "value": "ENABLED"
+          },
+          {
+            "name": "x-amz-content-sha256",
+            "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          },
+          {
+            "name": "x-amz-expected-bucket-owner",
+            "value": "123456789012"
+          },
+          {
+            "name": "x-amz-security-token",
+            "value": "test-session-token-+/=0001"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;host;if-match;x-amz-checksum-mode;x-amz-content-sha256;x-amz-date;x-amz-expected-bucket-owner;x-amz-security-token, Signature=954c89350821dcff93f8c3520f719271e90952ea86812eedb0a1a637a9ba2768",
+        "amz_date": "20231114T221320Z",
+        "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          {
+            "name": "ETag",
+            "value": "\"v1\""
+          },
+          {
+            "name": "x-amz-version-id",
+            "value": "version-1"
+          },
+          {
+            "name": "x-amz-checksum-sha256",
+            "value": "LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ="
+          },
+          {
+            "name": "x-amz-server-side-encryption",
+            "value": "aws:kms"
+          },
+          {
+            "name": "x-amz-server-side-encryption-aws-kms-key-id",
+            "value": "alias/demo"
+          },
+          {
+            "name": "x-amz-server-side-encryption-bucket-key-enabled",
+            "value": "true"
+          },
+          {
+            "name": "Content-Length",
+            "value": "5"
+          },
+          {
+            "name": "Content-Type",
+            "value": "text/plain; charset=utf-8"
+          },
+          {
+            "name": "Content-Language",
+            "value": "en-US"
+          },
+          {
+            "name": "Content-Disposition",
+            "value": "attachment; filename=\"sample.txt\""
+          },
+          {
+            "name": "Cache-Control",
+            "value": "public, max-age=60"
+          },
+          {
+            "name": "x-amz-meta-team",
+            "value": "storage"
+          },
+          {
+            "name": "X-Amz-Meta-Build-Id",
+            "value": "42"
+          },
+          {
+            "name": "x-probe",
+            "value": "first"
+          },
+          {
+            "name": "X-Probe",
+            "value": "second"
+          }
+        ],
+        "body_hex": "68656c6c6f",
+        "body_text": "hello"
+      },
+      "decoded": {
+        "body_hex": "68656c6c6f",
+        "bucket_key_enabled": true,
+        "cache_control": "public, max-age=60",
+        "checksum_sha256": "LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ=",
+        "content_disposition": "attachment; filename=\"sample.txt\"",
+        "content_language": "en-US",
+        "content_length": 5,
+        "content_type": "text/plain; charset=utf-8",
+        "etag": "\"v1\"",
+        "metadata": {
+          "build-id": "42",
+          "team": "storage"
+        },
+        "server_side_encryption": "aws:kms",
+        "ssekms_key_id": "alias/demo",
+        "version_id": "version-1"
+      }
+    },
+    {
+      "name": "s3_headers_delete",
+      "operation": "DeleteObject",
+      "region": "us-east-2",
+      "access_key": "TESTACCESSKEY0000001",
+      "secret_key": "test-secret-key-000000000000000000000001",
+      "session_token": "test-session-token-+/=0001",
+      "request": {
+        "method": "DELETE",
+        "host": "127.0.0.1:9000",
+        "escaped_path": "/example-bucket/headers/sample.txt",
+        "raw_query": "versionId=version-1&x-id=DeleteObject",
+        "target": "/example-bucket/headers/sample.txt?versionId=version-1&x-id=DeleteObject",
+        "headers": [
+          {
+            "name": "accept-encoding",
+            "value": "identity"
+          },
+          {
+            "name": "amz-sdk-invocation-id",
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "name": "amz-sdk-request",
+            "value": "attempt=1; max=1"
+          },
+          {
+            "name": "authorization",
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;host;if-match;x-amz-content-sha256;x-amz-date;x-amz-expected-bucket-owner;x-amz-security-token, Signature=8e858ffc9e703185345873fc86a3706609ba4f93f77abd21577dba2d9ae7bae6"
+          },
+          {
+            "name": "if-match",
+            "value": "\"v1\""
+          },
+          {
+            "name": "x-amz-content-sha256",
+            "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "name": "x-amz-date",
+            "value": "20231114T221320Z"
+          },
+          {
+            "name": "x-amz-expected-bucket-owner",
+            "value": "123456789012"
+          },
+          {
+            "name": "x-amz-security-token",
+            "value": "test-session-token-+/=0001"
+          }
+        ],
+        "body_hex": "",
+        "unix_seconds": 1700000000,
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/s3/aws4_request, SignedHeaders=accept-encoding;amz-sdk-invocation-id;amz-sdk-request;host;if-match;x-amz-content-sha256;x-amz-date;x-amz-expected-bucket-owner;x-amz-security-token, Signature=8e858ffc9e703185345873fc86a3706609ba4f93f77abd21577dba2d9ae7bae6",
+        "amz_date": "20231114T221320Z",
+        "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "response": {
+        "status": 204,
+        "headers": [
+          {
+            "name": "x-amz-version-id",
+            "value": "version-1"
+          },
+          {
+            "name": "x-amz-delete-marker",
+            "value": "true"
+          }
+        ],
+        "body_hex": ""
+      },
+      "decoded": {
+        "delete_marker": true,
+        "version_id": "version-1"
       }
     }
   ]

@@ -54,28 +54,28 @@ type HeaderPair struct {
 
 // SigV4Vector captures inputs and official Go SDK v2 SigV4 outputs.
 type SigV4Vector struct {
-	Name                    string       `json:"name"`
-	Service                 string       `json:"service"`
-	Method                  string       `json:"method"`
-	Host                    string       `json:"host"`
-	Region                  string       `json:"region"`
-	UnixSeconds             uint64       `json:"unix_seconds"`
-	AccessKey               string       `json:"access_key"`
-	SecretKey               string       `json:"secret_key"`
-	SessionToken            string       `json:"session_token"`
-	DisableURIPathEscaping  bool         `json:"disable_uri_path_escaping"`
-	Path                    string       `json:"path"`
-	Query                   []HeaderPair `json:"query"`
-	Headers                 []HeaderPair `json:"headers"`
-	BodyHex                 string       `json:"body_hex"`
-	ExpectedTarget          string       `json:"expected_target"`
-	ExpectedHost            string       `json:"expected_host"`
-	ExpectedAmzDate         string       `json:"expected_amz_date"`
-	ExpectedPayloadSHA256   string       `json:"expected_payload_sha256"`
-	ExpectedSecurityToken   string       `json:"expected_security_token"`
-	ExpectedAuthorization   string       `json:"expected_authorization"`
-	ExpectedCanonicalReq    string       `json:"expected_canonical_request"`
-	ExpectedStringToSign    string       `json:"expected_string_to_sign"`
+	Name                   string       `json:"name"`
+	Service                string       `json:"service"`
+	Method                 string       `json:"method"`
+	Host                   string       `json:"host"`
+	Region                 string       `json:"region"`
+	UnixSeconds            uint64       `json:"unix_seconds"`
+	AccessKey              string       `json:"access_key"`
+	SecretKey              string       `json:"secret_key"`
+	SessionToken           string       `json:"session_token"`
+	DisableURIPathEscaping bool         `json:"disable_uri_path_escaping"`
+	Path                   string       `json:"path"`
+	Query                  []HeaderPair `json:"query"`
+	Headers                []HeaderPair `json:"headers"`
+	BodyHex                string       `json:"body_hex"`
+	ExpectedTarget         string       `json:"expected_target"`
+	ExpectedHost           string       `json:"expected_host"`
+	ExpectedAmzDate        string       `json:"expected_amz_date"`
+	ExpectedPayloadSHA256  string       `json:"expected_payload_sha256"`
+	ExpectedSecurityToken  string       `json:"expected_security_token"`
+	ExpectedAuthorization  string       `json:"expected_authorization"`
+	ExpectedCanonicalReq   string       `json:"expected_canonical_request"`
+	ExpectedStringToSign   string       `json:"expected_string_to_sign"`
 }
 
 type SigV4FixtureFile struct {
@@ -84,18 +84,18 @@ type SigV4FixtureFile struct {
 }
 
 type CapturedWireRequest struct {
-	Method          string       `json:"method"`
-	Host            string       `json:"host"`
-	EscapedPath     string       `json:"escaped_path"`
-	RawQuery        string       `json:"raw_query"`
-	Target          string       `json:"target"`
-	Headers         []HeaderPair `json:"headers"`
-	BodyHex         string       `json:"body_hex"`
-	BodyText        string       `json:"body_text,omitempty"`
-	UnixSeconds     uint64       `json:"unix_seconds"`
-	Authorization   string       `json:"authorization"`
-	AmzDate         string       `json:"amz_date"`
-	ContentSHA256   string       `json:"content_sha256,omitempty"`
+	Method        string       `json:"method"`
+	Host          string       `json:"host"`
+	EscapedPath   string       `json:"escaped_path"`
+	RawQuery      string       `json:"raw_query"`
+	Target        string       `json:"target"`
+	Headers       []HeaderPair `json:"headers"`
+	BodyHex       string       `json:"body_hex"`
+	BodyText      string       `json:"body_text,omitempty"`
+	UnixSeconds   uint64       `json:"unix_seconds"`
+	Authorization string       `json:"authorization"`
+	AmzDate       string       `json:"amz_date"`
+	ContentSHA256 string       `json:"content_sha256,omitempty"`
 }
 
 type MockWireResponse struct {
@@ -840,19 +840,19 @@ func buildS3ProtocolCases() (ProtocolFixtureFile, error) {
 	endpoint := "http://127.0.0.1:9000"
 	region := "us-east-2"
 
+	options := s3.Options{
+		Region:                     region,
+		BaseEndpoint:               aws.String(endpoint),
+		UsePathStyle:               true,
+		Credentials:                credentials.NewStaticCredentialsProvider(testAccessKey, testSecretKey, ""),
+		HTTPSignerV4:               fixedTimeSigner{inner: v4.NewSigner(), now: signTime},
+		RetryMaxAttempts:           1,
+		DisableClockSkewCorrection: true,
+		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
+		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
+	}
 	newClient := func(mock *mockHTTPClient) *s3.Client {
-		return s3.New(s3.Options{
-			Region:                     region,
-			BaseEndpoint:               aws.String(endpoint),
-			UsePathStyle:               true,
-			Credentials:                credentials.NewStaticCredentialsProvider(testAccessKey, testSecretKey, ""),
-			HTTPClient:                 mock,
-			HTTPSignerV4:               fixedTimeSigner{inner: v4.NewSigner(), now: signTime},
-			RetryMaxAttempts:           1,
-			DisableClockSkewCorrection: true,
-			RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
-			ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
-		})
+		return s3.New(options, func(o *s3.Options) { o.HTTPClient = mock })
 	}
 
 	var cases []ProtocolCase
@@ -1161,8 +1161,11 @@ func buildS3ProtocolCases() (ProtocolFixtureFile, error) {
 		}, delRespXML)
 		mock := &mockHTTPClient{resp: resp}
 		client := newClient(mock)
+		// Go omits the algorithm header for implicit CRC32. Select it
+		// explicitly to capture the signed header Blood sends by default.
 		out, err := client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
-			Bucket: aws.String("example-bucket"),
+			Bucket:            aws.String("example-bucket"),
+			ChecksumAlgorithm: s3types.ChecksumAlgorithmCrc32,
 			Delete: &s3types.Delete{
 				Quiet: aws.Bool(false),
 				Objects: []s3types.ObjectIdentifier{
@@ -1226,6 +1229,12 @@ func buildS3ProtocolCases() (ProtocolFixtureFile, error) {
 			},
 		})
 	}
+
+	headerCases, err := s3HeaderCases(ctx, options)
+	if err != nil {
+		return ProtocolFixtureFile{}, err
+	}
+	cases = append(cases, headerCases...)
 
 	return ProtocolFixtureFile{
 		Generator: "aws-sdk-go-v2/service/s3",

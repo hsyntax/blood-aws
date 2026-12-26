@@ -30,7 +30,7 @@ workspace. The suite requires no AWS credentials.
 - [Endpoint checks](conformance/endpoint_tests.blood) execute 1,309 cases
   on model rules and again on the fresh packages. They also exercise 411
   modeled operation inputs and check reachability for all 1,475 operations.
-- [22 Go SDK comparisons](interop.md) exercise all six protocols in
+- [31 Go SDK comparisons](interop.md) exercise all six protocols in
   the pinned services. [The REST suite](rest.md) adapts 29 Smithy cases
   and checks two additional generated XML operations. The generator now
   supports attributes on synthesized XML roots and nested string lists.
@@ -82,5 +82,16 @@ The separate [conformance runner](../../docs/conformance.md) also passed
 these three operations against the AWS SDK for Go v2 in us-west-1 after
 the provider and transport migration. This comparison follows pagination
 for up to 20 pages. Both probes and the Go reference client were built on
-Boiler. Both comparisons used the same three read-only operations. No other
-live scenarios were run for this migration.
+Boiler. Both comparisons used the same three read-only operations.
+
+A separate S3 run used one tagged disposable bucket in us-west-1. It checked
+CreateBucket, HeadBucket, GetBucketTagging, a conditional 32-byte PutObject,
+a ranged GetObject, ListObjectsV2, conditional DeleteObject and DeleteBucket.
+The Go SDK checked the full object bytes. The CLI independently confirmed
+ownership, tags, an empty bucket before deletion and HTTP 404 afterwards.
+An anonymous read of public NOAA data in us-east-1 also exercised HeadObject,
+three pages of listings, a ranged read and a missing key.
+
+The detailed [S3 header comparisons](interop.md) use synthetic credentials
+and scripted replies. The live runs did not exercise the KMS configuration
+or capture the entire HTTP exchange.

@@ -1,6 +1,7 @@
 """Independent HTTPS peer for the generated clients with synthetic credentials."""
 import hashlib
 import hmac
+import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import ssl
@@ -17,29 +18,34 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def verify(request, body, service, access="TESTONLY", secret="test-secret", token="test-token"):
-    headers = request.headers
+def verify(request, body, service):
+    return signature(request.command, request.path, request.headers, body, service,
+                     "us-east-1", "TESTONLY", "test-secret", "test-token")
+
+
+def signature(method, target, headers, body, service, region, access, secret, token):
     assert headers["x-amz-security-token"] == token
     stamp = headers["x-amz-date"]
-    scope = f"{stamp[:8]}/us-east-1/{service}/aws4_request"
+    scope = f"{stamp[:8]}/{region}/{service}/aws4_request"
     auth = headers["authorization"]
-    assert auth.startswith(f"{ALGORITHM} Credential={access}/{scope}, "), auth
-    names, signature = auth.split("SignedHeaders=")[1].split(", Signature=")
+    prefix = f"{ALGORITHM} Credential={access}/{scope}, SignedHeaders="
+    assert auth.startswith(prefix), (method, target, scope)
+    names, supplied = auth[len(prefix):].split(", Signature=")
     fields = names.split(";")
-    assert fields == sorted(fields) and "host" in fields, f"Invalid SigV4 header order: {names}"
+    assert fields == sorted(set(fields)) and "host" in fields, f"Invalid SigV4 header order: {names}"
     canonical = "".join(f"{name}:{' '.join(headers[name].split())}\n" for name in fields)
-    path, _, query = request.path.partition("?")
+    path, _, query = target.partition("?")
     if service != "s3":
         path = quote(path, safe="/")
     payload = headers.get("x-amz-content-sha256", digest(body))
     assert payload == digest(body), (payload, digest(body))
-    message = "\n".join([request.command, path, query, canonical, names, payload])
+    message = "\n".join([method, path, "&".join(sorted(query.split("&"))), canonical, names, payload])
     to_sign = "\n".join([ALGORITHM, stamp, scope, digest(message.encode())])
     key = ("AWS4" + secret).encode()
     for part in scope.split("/"):
         key = hmac.digest(key, part.encode(), "sha256")
     expected = hmac.digest(key, to_sign.encode(), "sha256").hex()
-    assert hmac.compare_digest(expected, signature), (request.path, message, auth)
+    assert hmac.compare_digest(expected, supplied), (method, target, fields)
     return fields
 
 
@@ -105,22 +111,108 @@ class Peer(BaseHTTPRequestHandler):
     do_POST = do_GET = do_PUT = exchange
 
 
-with tempfile.TemporaryDirectory() as directory:
-    key = Path(directory) / "key.pem"
-    ca = Path(directory) / "ca.pem"
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-                    "-keyout", key, "-out", ca, "-days", "1", "-subj", "/CN=127.0.0.1",
-                    "-addext", "subjectAltName=IP:127.0.0.1"],
-                   stderr=subprocess.PIPE, check=True)
-    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    tls.load_cert_chain(ca, key)
-    with ThreadingHTTPServer(("127.0.0.1", 0), Peer) as server:
-        server.socket = tls.wrap_socket(server.socket, server_side=True)
-        server.calls = 0
-        server.peers = set()
-        threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
-        print(server.server_port, ca, flush=True)
-        sys.stdin.buffer.read()
-        server.shutdown()
-        assert server.calls == 6, server.calls
-        assert len(server.peers) == 1, server.peers
+def singletons(pairs):
+    # All four signed requests have only single-valued headers. Never
+    # collapse duplicate fields into a dictionary before checking this.
+    headers = {}
+    for name, value in pairs:
+        key = name.lower()
+        assert key not in headers, f"duplicate {key}"
+        headers[key] = value
+    return headers
+
+
+def compare_s3(request, body, case):
+    recorded = case["request"]
+    assert request.command == recorded["method"]
+    path, _, query = request.path.partition("?")
+    assert path == recorded["escaped_path"]
+    assert sorted(query.split("&")) == sorted(recorded["raw_query"].split("&"))
+    assert body.hex() == recorded["body_hex"]
+
+    go = singletons((h["name"], h["value"]) for h in recorded["headers"])
+    actual = singletons(request.headers.raw_items())
+    assert "host" not in go
+    go["host"] = recorded["host"]
+    assert go["host"] == "127.0.0.1:9000"
+    assert actual["host"] == f"127.0.0.1:{request.server.server_port}"
+    # The TLS peer has a random port. Verify each signature against its
+    # own authority and its own signed field set before comparing values.
+    for headers, target in ((go, recorded["target"]), (actual, request.path)):
+        signed = signature(request.command, target, headers, body, "s3", case["region"],
+                           case["access_key"], case["secret_key"], case["session_token"])
+        unsigned = {"authorization"} if headers is go else {
+            "authorization", "user-agent", "accept", "content-length",
+        }
+        assert set(signed) == headers.keys() - unsigned, (signed, headers.keys())
+        del headers["authorization"], headers["host"]
+
+    # Go signs SDK telemetry and Accept-Encoding. Curl adds
+    # Accept and frames the payload after the Blood signer runs.
+    assert go.pop("amz-sdk-invocation-id") == "00000000-0000-4000-8000-000000000001"
+    assert go.pop("amz-sdk-request") == "attempt=1; max=1"
+    assert go.pop("accept-encoding") == "identity"
+    assert actual.pop("accept") == "*/*"
+    assert actual.pop("user-agent") == "blood-aws/" + request.server.version
+    assert actual == go, (actual.keys() ^ go.keys(),
+                          [k for k in actual.keys() & go.keys() if actual[k] != go[k]])
+
+
+class HeaderPeer(Peer):
+    def replay(self):
+        state = self.server
+        case = state.cases[state.calls]
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        compare_s3(self, body, case)
+        response = case["response"]
+        if self.command == "GET":
+            probes = [h["value"] for h in response["headers"] if h["name"].lower() == "x-probe"]
+            assert probes == ["first", "second"], "the duplicate header probe is missing"
+        self.send_response_only(response["status"])
+        for pair in response["headers"]:
+            self.send_header(pair["name"], pair["value"])
+        self.end_headers()
+        self.wfile.write(bytes.fromhex(response["body_hex"]))
+        state.peers.add(self.client_address)
+        state.calls += 1
+
+    do_GET = do_HEAD = do_PUT = do_DELETE = replay
+
+
+def serve(handler, version):
+    with tempfile.TemporaryDirectory() as directory:
+        key = Path(directory) / "key.pem"
+        ca = Path(directory) / "ca.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                        "-keyout", key, "-out", ca, "-days", "1", "-subj", "/CN=127.0.0.1",
+                        "-addext", "subjectAltName=IP:127.0.0.1"],
+                       stderr=subprocess.PIPE, check=True)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(ca, key)
+        with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
+            if handler is HeaderPeer:
+                fixtures = Path("tests/interop/fixtures/s3_protocol_vectors.json")
+                cases = json.loads(fixtures.read_text())["cases"]
+                server.cases = [c for c in cases if c["name"].startswith("s3_headers_")]
+                assert [c["operation"] for c in server.cases] == [
+                    "PutObject", "HeadObject", "GetObject", "DeleteObject",
+                ]
+                server.version = version
+            server.calls = 0
+            server.peers = set()
+            threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+            print(server.server_port, ca, flush=True)
+            sys.stdin.buffer.read()
+            server.shutdown()
+            assert server.calls == (4 if handler is HeaderPeer else 6), server.calls
+            assert len(server.peers) == 1, server.peers
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("loopback assertions must be enabled")
+    if len(sys.argv) == 1:
+        serve(Peer, "")
+    else:
+        serve(HeaderPeer, sys.argv[1])

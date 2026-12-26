@@ -14,6 +14,15 @@ timestamps and escaped paths. The [protocol report](../../audit/guizmaii/interop
 lists comparisons executed against the generated Blood clients.
 An operation appearing in a recording does not establish live coverage.
 
+The [S3 header cases](s3_headers.go) use a fixed clock, a synthetic session
+token and a versioned object. They capture the Go SDK's signed PutObject,
+HeadObject, GetObject and DeleteObject requests at the HTTP client boundary.
+Host is recorded separately. Content length comes from the HTTP request
+when Go manages the field, and the platform-specific User-Agent is omitted.
+Each scripted response includes the headers consumed by Go. The fixture
+also records Go's decoded metadata, encryption and checksum fields. Reading
+the entire GetObject body exercises Go's checksum validation.
+
 From the repository root, check the committed files byte for byte.
 
 ```sh

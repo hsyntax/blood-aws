@@ -11,7 +11,8 @@ git init --quiet
 cp -R "$root/sdk" .
 cp "$root/package.lock" "$root/blood-lint.json" .
 cp "$root/workspace.blood" .
-cp -R "$root/tests/interop/fixtures" .
+mkdir -p tests/interop
+cp -R "$root/tests/interop/fixtures" tests/interop/
 cp -R "$root/models" .
 cp "$root/tests/install-generated.sh" .
 

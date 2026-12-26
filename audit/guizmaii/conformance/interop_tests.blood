@@ -1,5 +1,6 @@
 /// Replay the repository's Go v2 vectors through the generated service and Call.Live.
-/// Only signing and the last hop to the network are replaced.
+/// Capture the request before signing and replay the recorded HTTP response.
+/// S3 also signs the captured request at the Go fixture's timestamp.
 namespace aws.conformance
 
 @derive(std.Json)
@@ -10,6 +11,7 @@ priv struct GoHeader {
 
 @derive(std.Json)
 priv struct GoRequest {
+    unix_seconds: u64
     method: str
     host: str
     target: str
@@ -26,6 +28,9 @@ priv struct GoResponse {
 
 @derive(std.Json)
 priv struct GoCase {
+    access_key: str
+    secret_key: str
+    session_token: str
     name: str
     @std.Json(rename: "region")
     region_name: str
@@ -41,7 +46,7 @@ priv struct GoVectors {
 }
 
 priv fn go_vector(service_name: str, name: str) -> GoCase needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, std.NotFound } {
-    let text = std.sys.Fs.read_text("../fixtures/${service_name}_protocol_vectors.json")?
+    let text = std.sys.Fs.read_text("../tests/interop/fixtures/${service_name}_protocol_vectors.json")?
     let vectors = std.json.decode<GoVectors>(text)?
     if vectors.generator == "aws-sdk-go-v2/service/$service_name" {
         for c in vectors.cases {
@@ -122,8 +127,14 @@ priv fn go_json_equal(a: std.json.Value, b: std.json.Value) -> bool {
     }
 }
 
-priv fn go_pairs(s: str) -> Vec<str> {
+priv fn go_pairs(s: str, query: bool) -> Vec<str> {
     let pairs = s.split("&")
+    // SigV4 canonicalizes bare query keys (S3 ?delete) as empty values (?delete=).
+    if query {
+        for i in 0..pairs.len() {
+            if !pairs[i].contains("=") { pairs[i].push("=") }
+        }
+    }
     pairs.sort()
     pairs
 }
@@ -139,8 +150,12 @@ priv fn go_diff(c: GoCase) -> str needs { GoSeen } fails { std.json.Bad, std.Mal
     let scheme = if expected.host.starts_with("127.0.0.1:") { "http" } else { "https" }
     let want = "${scheme}://${expected.host}${expected.target}".split("?")
     let got = req.url.split("?")
-    if want[0] != got[0] || want.len() != got.len() || (want.len() == 2 && go_pairs(want[1]) != go_pairs(got[1])) {
+    if want[0] != got[0] || want.len() != got.len() || (want.len() == 2 && go_pairs(want[1], true) != go_pairs(got[1], true)) {
         return "${c.name} url ${req.url}"
+    }
+    if c.name.starts_with("s3_") {
+        if std.enc.hex_str(req.body) != expected.body_hex { return "${c.name} body" }
+        return s3_header_diff(c, req)
     }
     let headers = go_headers(expected.headers)
     for key in ["content-type", "x-amz-target", "if-none-match", "range"] {
@@ -154,7 +169,7 @@ priv fn go_diff(c: GoCase) -> str needs { GoSeen } fails { std.json.Bad, std.Mal
         if go_json_equal(std.json.Value.parse(actual)?, std.json.Value.parse(reference)?) { return "" }
     }
     if req.header("content-type") == .Some("application/x-www-form-urlencoded") {
-        if go_pairs(actual.replace("+", "%20")) == go_pairs(reference.replace("+", "%20")) { return "" }
+        if go_pairs(actual.replace("+", "%20"), false) == go_pairs(reference.replace("+", "%20"), false) { return "" }
     }
     "${c.name} body $actual"
 }
@@ -257,9 +272,10 @@ test "Go interop S3 GetObject preserves UTF-8 and binary data" {
         let out = aws.s3.S3.get_object(aws.s3.GetObjectRequest {
             bucket: "example-bucket", key: "dir with spaces/plus+key/café.bin",
         })?
-        assert go_diff(c)? == ""
-        assert out.content_length == .Some(8)
-        assert out.body is .Some(blob) && std.enc.hex_str(blob.bytes) == c.response.body_hex
+        check_s3_request(c)?
+        assert out.content_length == c.decoded.get("content_length")?.as_i64()
+        assert out.etag == .Some(go_string(c, "etag")?)
+        assert out.body is .Some(blob) && std.enc.hex_str(blob.bytes) == go_string(c, "body_hex")?
     }
 }
 
@@ -270,8 +286,9 @@ test "Go interop S3 GetObject requests a range and decodes 206 metadata" {
         let out = aws.s3.S3.get_object(aws.s3.GetObjectRequest {
             bucket: "example-bucket", key: "projects/sample-1/reports/up-1/0", range: .Some("bytes=4-11"),
         })?
-        assert go_diff(c)? == ""
+        check_s3_request(c)?
         assert out.content_range == .Some(go_string(c, "content_range")?)
+        assert out.content_length == c.decoded.get("content_length")?.as_i64()
         assert out.etag == .Some(go_string(c, "etag")?)
         assert out.body is .Some(blob) && std.enc.hex_str(blob.bytes) == go_string(c, "body_hex")?
     }
@@ -285,12 +302,21 @@ test "Go interop S3 ListObjectsV2 handles XML entities, repeated elements and es
             bucket: "example-bucket", prefix: .Some("projects/sample-1/"),
             max_keys: .Some(2), continuation_token: .Some("tok+prev/0=="),
         })?
-        assert go_diff(c)? == ""
+        check_s3_request(c)?
         assert out.next_continuation_token == .Some(go_string(c, "next_continuation_token")?)
+        assert out.is_truncated == c.decoded.get("is_truncated")?.as_bool()
+        assert out.key_count is .Some(count) && c.decoded.get("key_count")?.as_i64() == .Some(count.to_i64())
         let objects = out.contents ?? []
-        assert objects.len() == 2
-        assert objects[0].key == .Some("projects/sample-1/a & b <1>.bin")
-        assert objects[1].last_modified is .Some(t) && t.ns == 1_709_251_199_500_000_000
+        let expected = c.decoded.get("objects")?
+        assert objects.len() == expected.len()
+        for i in 0..objects.len() {
+            let item = expected.at(i)?
+            assert objects[i].key == item.get("key")?.as_str()
+            assert objects[i].size == item.get("size")?.as_i64()
+            assert objects[i].etag == item.get("etag")?.as_str()
+            let ms = item.get("last_modified_ms")?.as_i64() ?? fail std.NotFound {}
+            assert objects[i].last_modified is .Some(t) && t.ns == ms * 1_000_000
+        }
     }
 }
 
@@ -301,11 +327,9 @@ test "Go interop S3 NoSuchKey parses XML errors" {
         let result = try aws.s3.S3.get_object(aws.s3.GetObjectRequest {
             bucket: "example-bucket", key: "missing/obj",
         })
-        assert go_diff(c)? == ""
+        check_s3_request(c)?
         let .Err(e) = result else { fail std.NotFound {} }
-        assert e.code == go_string(c, "code")?
-        assert e.message == go_string(c, "message")?
-        assert e.status == c.response.status
+        check_s3_error(c, e)?
     }
 }
 
@@ -318,7 +342,7 @@ test "Go interop S3 PutObject sends the create-only condition and raw bytes" {
             body: .Some(aws.Blob { bytes: [69, 84, 72, 67, 1, 0, 255, 254] }),
             content_type: .Some("application/octet-stream"), if_none_match: .Some("*"),
         })?
-        assert go_diff(c)? == ""
+        check_s3_request(c)?
         assert out.etag == .Some(go_string(c, "etag")?)
     }
 }

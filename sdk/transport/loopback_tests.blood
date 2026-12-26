@@ -2,8 +2,8 @@ namespace aws.curl
 
 // The peer advertises a random loopback port and a fresh trust root on
 // its stdout pipe. Closing stdin asks it to validate the trace and exit.
-priv fn exercise_peer(mut peer: std.sys.IoChild)
-    needs { Raw, std.sys.Random, std.sys.Clock } fails { aws.Error } {
+priv fn exercise_peer(mut peer: std.sys.IoChild, headers: bool)
+    needs { Raw, std.sys.Random, std.sys.Clock, std.sys.Fs } fails { aws.Error } {
     let ready = std.bytes.Bytes.new()
     while ready.len() == 0 || ready.view_of()[ready.len() - 1] != 10 {
         let n = peer.read_stdout_within(mut ready, 10_000_000_000) ?? fail invalid("HTTPS peer unavailable")
@@ -14,6 +14,7 @@ priv fn exercise_peer(mut peer: std.sys.IoChild)
     let host = "127.0.0.1:${line[0..i]}"
     let endpoint = "https://$host"
     let ca = line[(i + 1)..line.len()].trim()
+    if headers { return exercise_s3_headers(endpoint, ca)? }
     let cfg = aws.Config { region_name: "us-east-1", endpoint_url: endpoint.clone() }
     let synthetic = aws.Credentials {
         access_key_id: "TESTONLY", secret_access_key: "test-secret", session_token: "test-token",
@@ -54,18 +55,31 @@ priv fn exercise_peer(mut peer: std.sys.IoChild)
     }
 }
 
+priv fn run_peer(headers: bool)
+    needs { Raw, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, aws.Error } {
+    let cmd = std.sys.command("python3")
+    std.sys.arg(mut cmd, "sdk/transport/loopback.py")
+    if headers { std.sys.arg(mut cmd, aws.VERSION) }
+    cmd.timeout_ns = 30_000_000_000
+    let peer = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Pipe, stdout: .Capture, stderr: .Inherit,
+        own_group: true, reset_sigpipe: true, detached: false,
+    })?
+    let result = try exercise_peer(mut peer, headers)
+    let status = std.sys.IoChild.close_exit(move peer)?
+    if result is .Err(err) { fail err }
+    assert status is .Code { code: 0 }
+}
+
 test "loopback: signed STS, Lambda and S3 reuse one TLS connection and respect redirect and response limits" {
+    provide { std.sys.Host, Raw } { run_peer(false)? }
+}
+
+test "loopback: S3 signed requests and raw response headers match four Go SDK recordings over HTTPS" {
     provide { std.sys.Host, Raw } {
-        let cmd = std.sys.command("python3")
-        std.sys.arg(mut cmd, "sdk/transport/loopback.py")
-        cmd.timeout_ns = 30_000_000_000
-        let peer = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
-            stdin: .Pipe, stdout: .Capture, stderr: .Inherit,
-            own_group: true, reset_sigpipe: true, detached: false,
-        })?
-        let result = try exercise_peer(mut peer)
-        let status = std.sys.IoChild.close_exit(move peer)?
-        if result is .Err(err) { fail err }
-        assert status is .Code { code: 0 }
+        provide { std.sys.Clock.Test } {
+            std.sys.Clock.Test.advance(std.time.seconds(1_700_000_000))
+            run_peer(true)?
+        }
     }
 }
