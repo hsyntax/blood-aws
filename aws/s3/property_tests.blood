@@ -73,3 +73,37 @@ test "property: ListObjectsV2 visits every page whether or not servers send IsTr
         assert got == expected && aws.mock.Recorder.requests().len() == pages
     }
 }
+
+test "property: S3 bucket configuration round trips tag text, order and empty values through wrapped XML" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let atoms = ["x", " ", "&", "<", ">", "π", "😀", "&lt;", "</Tag>", "雪"]
+    let tags: Vec<BucketTag> = []
+    for i in 0..(1 + t.pick(10)) {
+        let key = "$i-${atoms[t.pick(atoms.len())]}"
+        let value = ""
+        for _ in 0..t.pick(12) { value.push(atoms[t.pick(atoms.len())]) }
+        tags.push(BucketTag { key, value })
+    }
+    let area = if t.pick(2) == 0 { "us-east-1" } else { "eu-west-1" }
+    let bucket = "logs-${t.pick(100000)}.example"
+    let input = CreateBucketInput { bucket: bucket.clone(), tags: tags.clone(), bucket_region: area.clone() }
+    let wire = provide { aws.mock.Backend([aws.mock.text(200, "")]), Live() } {
+        let _ = Client.create_bucket(input)?
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 1 && aws.request_target(sent[0]) == "/$bucket"
+        std.text.from_utf8(sent[0].body)?
+    }
+    let location = if area == "us-east-1" { "" } else { "<LocationConstraint>$area</LocationConstraint>" }
+    let prefix = "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">$location<Tags>"
+    let suffix = "</Tags></CreateBucketConfiguration>"
+    assert wire.starts_with(prefix) && wire.ends_with(suffix)
+    let rows = wire[prefix.len()..(wire.len() - suffix.len())].clone()
+    let nested = "<Future><Tag><Key>wrong</Key><Value/></Tag></Future>"
+    let reply = "<Tagging><TagSet>$nested$rows</TagSet></Tagging>"
+    let malformed = reply.replace("<Value>", "<Value/><Value>")
+    provide { aws.mock.Backend([aws.mock.text(200, reply), aws.mock.text(200, malformed)]), Live() } {
+        let read = GetBucketTaggingInput { bucket }
+        assert Client.get_bucket_tagging(read)?.tag_set == tags
+        assert (try Client.get_bucket_tagging(read)) is .Err(aws.Error.InvalidResponse { .. })
+    }
+}

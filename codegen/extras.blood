@@ -181,7 +181,7 @@ priv fn replay_safe(op: Operation, traits: std.json.Value) -> bool {
     if op.service == "s3" {
         match op.name {
             "UploadPart" => return true,
-            "PutObject" | "DeleteObject" | "DeleteObjects" |
+            "CreateBucket" | "DeleteBucket" | "PutObject" | "DeleteObject" | "DeleteObjects" |
             "CopyObject" | "CreateMultipartUpload" | "UploadPartCopy" |
             "CompleteMultipartUpload" | "AbortMultipartUpload" => return false,
             _ => {},

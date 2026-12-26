@@ -42,6 +42,8 @@ pub struct Request {
     pub body: Vec<u8> = []
     pub destination: Destination = .Regional
     pub auth: RequestAuth = .SigV4
+    /// When present, the request payload is bound to this signing region.
+    pub required_region: Option<str> = .None
     pub retryable: bool = false
     pub max_response_bytes: u64 = 8388608
 }

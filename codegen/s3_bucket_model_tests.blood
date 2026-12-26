@@ -1,0 +1,142 @@
+namespace codegen
+
+// Explore combinations of route, input and nested XML changes through the
+// real service index, binding, projection, error and replay emitters.
+@derive(Copy)
+priv struct BucketProjectionModel {}
+
+impl verify.Named<str> for BucketProjectionModel {
+    fn action_name(_m: Self, action: str) -> str { action.clone() }
+}
+
+impl verify.Model<ProjectionChanges, str> for BucketProjectionModel {
+    fn init(_m: Self, mut out: Vec<ProjectionChanges>) { out.push(ProjectionChanges {}) }
+    fn actions(_m: Self, s: ProjectionChanges, mut out: Vec<str>) {
+        let choices: Vec<str> = match s.edits.len() {
+            0 => ["original", "reordered", "optional", "required"],
+            1 => ["route", "object path", "method", "status", "unsigned"],
+            2 => ["binding", "label", "payload or header"],
+            3 => ["shape", "kind", "requiredness", "wire"],
+            _ => [],
+        }
+        for choice in choices { out.push(choice.clone()) }
+    }
+    fn step(_m: Self, s: ProjectionChanges, a: str) -> Option<ProjectionChanges> {
+        let next = s.clone()
+        next.edits.push(a.clone())
+        .Some(move next)
+    }
+}
+
+priv fn bucket_shapes(name: str, edits: Vec<str>) -> str {
+    let source = r##"{
+        "Service":{"type":"service","operations":[{"target":"com.amazonaws.s3#@name"}]},
+        "com.amazonaws.s3#@name":{"type":"operation","input":{"target":"In"},"output":{"target":"@output"},
+            "traits":{"smithy.api#http":{"method":"@method","uri":"@path","code":@code}@auth}},
+        "In":{"type":"structure","members":{@fields}},
+        "Text":{"type":"string"},"Bool":{"type":"boolean"},
+        "Create":{"type":"structure","members":{
+            "LocationConstraint":{"target":"Area"},"Tags":{"target":"Tags"}
+        }},
+        "Area":{"type":"enum","members":{"west":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"us-west-2"}}}},
+        "Tags":{"type":"list","member":{"target":"Pair","traits":{"smithy.api#xmlName":"Tag"}}},
+        "Pair":{"type":"structure","members":{
+            "Value":{"target":"Text","traits":{"smithy.api#required":{}}},
+            "Key":{"target":"Text","traits":{"smithy.api#required":{}}}
+        }},
+        "HeaderOut":{"type":"structure","members":{
+            "Location":{"target":"Text","traits":{"smithy.api#httpHeader":"Location"}},
+            "BucketRegion":{"target":"Text","traits":{"smithy.api#httpHeader":"x-region"}},
+            "BucketArn":{"target":"Text","traits":{"smithy.api#httpHeader":"x-arn"}},
+            "AccessPointAlias":{"target":"Bool","traits":{"smithy.api#httpHeader":"x-alias"}}
+        }},
+        "TagsOut":{"type":"structure","traits":{"smithy.api#xmlName":"Tagging"},"members":{
+            "TagSet":{"target":"Tags","traits":{"smithy.api#required":{}}}
+        }}
+    }"##
+    let create = name == "CreateBucket"
+    let deleting = name == "DeleteBucket"
+    let tagging = name == "GetBucketTagging"
+    let method = if create { "PUT" } else if deleting { "DELETE" } else if tagging { "GET" } else { "HEAD" }
+    let output = if deleting { "smithy.api#Unit" } else if tagging { "TagsOut" } else { "HeaderOut" }
+    let label = r##""Bucket":{"target":"Text","traits":{"smithy.api#required":{},"smithy.api#httpLabel":{}}}"##
+    let field = if create {
+        r##""CreateBucketConfiguration":{"target":"Create","traits":{"smithy.api#httpPayload":{}}}"##
+    } else { r##""ExpectedBucketOwner":{"target":"Text","traits":{"smithy.api#httpHeader":"x-owner"}}"## }
+    let fields = if edits.contains("reordered") { "$field,$label" } else { "$label,$field" }
+    if edits.contains("optional") { fields.push(r#","Extra":{"target":"Text"}"#) }
+    if edits.contains("required") { fields.push(r##","Extra":{"target":"Text","traits":{"smithy.api#required":{}}}"##) }
+    source = source.replace("@name", name).replace("@output", output).replace("@fields", fields)
+        .replace("@code", if edits.contains("status") { "202" } else if deleting { "204" } else { "200" })
+        .replace("@method", if edits.contains("method") { "POST" } else { method.clone() })
+        .replace("@path", if edits.contains("object path") { "/{Bucket}/{Key+}" } else if tagging { "/{Bucket}?tagging" } else { "/{Bucket}" })
+        .replace("@auth", if edits.contains("unsigned") { r##","smithy.api#auth":[]"## } else { "" })
+    if edits.contains("label") { source = source.replace("httpLabel", "httpPayload") }
+    if edits.contains("payload or header") {
+        source = source.replace(if create { "httpPayload" } else { "httpHeader" }, "httpQuery")
+    }
+    if create || tagging {
+        if edits.contains("kind") { source = source.replace(r#""Value":{"target":"Text""#, r#""Value":{"target":"Bool""#) }
+        if edits.contains("requiredness") { source = source.replace(r##""Key":{"target":"Text","traits":{"smithy.api#required":{}}}"##, r#""Key":{"target":"Text"}"#) }
+        if edits.contains("wire") { source = source.replace(r##"xmlName":"Tag""##, r##"xmlName":"Row""##) }
+    } else if deleting {
+        if edits.contains("wire") || edits.contains("kind") || edits.contains("requiredness") { source = source.replace(r#""output":{"target":"smithy.api#Unit"}"#, r#""output":{"target":"HeaderOut"}"#) }
+    } else {
+        if edits.contains("kind") { source = source.replace(r#""BucketRegion":{"target":"Text""#, r#""BucketRegion":{"target":"Bool""#) }
+        if edits.contains("requiredness") { source = source.replace(r##""x-region""##, r##""x-region","smithy.api#required":{}"##) }
+        if edits.contains("wire") { source = source.replace("x-region", "invalid header") }
+    }
+    source
+}
+
+priv fn generate_bucket(name: str, source: str) -> str fails { Invalid } {
+    let pin = Pin { service: "s3", shape: "Service", version: "1", protocol: "restXml", sha256: "", operations: [name.clone()] }
+    let shapes = std.json.Value.parse(source) ?? fail Invalid { detail: "bad bucket test fixture" }
+    let model = service_model(shapes, pin)?
+    generate(shapes, selected_operation(model, pin, name, .Null)?)?
+}
+
+test "model: S3 bucket projections preserve bindings and replay or reject incompatible Smithy changes" {
+    let graph = verify.spec<BucketProjectionModel, ProjectionChanges, str>(BucketProjectionModel {})
+        .explore(.{ name: "S3 bucket model drift" })
+    for name in ["CreateBucket", "HeadBucket", "GetBucketTagging", "DeleteBucket"] {
+        let baseline = generate_bucket(name, bucket_shapes(name, []))?
+        let read = name == "HeadBucket" || name == "GetBucketTagging"
+        assert baseline.contains(if read { "aws.ReplayPolicy { .ReadOnly }" } else { "aws.ReplayPolicy { .Never }" })
+        let accepted = 0u64
+        let rejected = 0u64
+        for i in 0..graph.states_len() {
+            let s = graph.get_cloned(i) ?? continue
+            let edits = s.edits
+            if edits.len() != 4 { continue }
+            let source = bucket_shapes(name, edits)
+            let _ = std.json.Value.parse(source)?
+            let result = try generate_bucket(name, source)
+            if edits[0] != "required" && edits[1] == "route" && edits[2] == "binding" && edits[3] == "shape" {
+                assert result is .Ok(code) && code == baseline
+                accepted += 1
+            } else {
+                if result.is_ok() { std.test.fail_msg("accepted $name $edits") }
+                rejected += 1
+            }
+        }
+        assert accepted == 3 && rejected == 237
+    }
+}
+
+test "property: S3 tagging emits renamed XML roots and owner headers only for safe wire names" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let id = t.pick(100000)
+    let root = "Tags$id"
+    let header = "x-owner-$id"
+    let name = "GetBucketTagging"
+    let model = bucket_shapes(name, []).replace("x-owner", header).replace(r#""Tagging""#, "\"$root\"")
+    let code = generate_bucket(name, model)?
+    assert code.contains("doc.named_root(\"$root\")") && code.contains("rest_header(mut headers, \"$header\"")
+    assert (try generate_bucket(name, model.replace(root, "1$root"))).is_err()
+    let bad = [" ", "/", "$", "?", ":", "+", "#"]
+    let token = bad[t.pick(bad.len())]
+    for wire in [root, header] {
+        assert (try generate_bucket(name, model.replace(wire, "$wire$token$id"))).is_err()
+    }
+}

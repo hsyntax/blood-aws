@@ -1,0 +1,99 @@
+namespace codegen
+
+// Both directions use the same required Key/Value pair inside a wrapped
+// list. Keep the request codec and response projection in agreement.
+priv fn bucket_xml_member(shapes: std.json.Value, m: Member, kind: str, required: bool) fails { Invalid } {
+    get_binding(m, if m.name == "CreateBucketConfiguration" { "httpPayload" } else { "" })?
+    xml_traits(m.traits, false)?
+    let _ = xml_shape_traits(field(shapes, m.target)?)?
+    core_xml_member(shapes, m, m.name, kind)?
+    if m.required != required { fail Invalid { detail: "unexpected requiredness for ${m.name}" } }
+}
+
+priv fn bucket_tags(shapes: std.json.Value, m: Member) fails { Invalid } {
+    bucket_xml_member(shapes, m, "list", m.name == "TagSet")?
+    let item = field(field(shapes, m.target)?, "member")?
+    let traits = field(item, "traits")?
+    rpc_traits(traits, ["smithy.api#xmlName"], m.target)?
+    if xml_label(traits, "member")? != "Tag" { fail Invalid { detail: "unexpected S3 tag item" } }
+    let target = string_field(item, "target")?
+    let _ = xml_shape_traits(field(shapes, target)?)?
+    for member in projected_members(shapes, target, "Key Value")? {
+        bucket_xml_member(shapes, member, "string", true)?
+    }
+}
+
+priv fn bucket_configuration(shapes: std.json.Value, m: Member, mut src: RestSource) fails { Invalid } {
+    bucket_xml_member(shapes, m, "structure", false)?
+    let fields = projected_members(shapes, m.target, "LocationConstraint Tags")?
+    bucket_xml_member(shapes, fields[0], "enum", false)?
+    bucket_tags(shapes, fields[1])?
+    src.input.push(r#"    /// Use the transport's AWS region. S3 omits LocationConstraint for us-east-1.
+    pub bucket_region: str
+    pub tags: Vec<BucketTag> = []
+"#)
+    src.prepare.push(r#"    let body = create_bucket_xml(input.bucket_region, input.tags)?
+    if !body.is_empty() { headers.push(aws.Header { name: "Content-Type", value: "application/xml" }) }
+"#)
+    src.payload = "body, required_region: .Some(input.bucket_region.clone()), "
+}
+
+priv fn bucket_projection(shapes: std.json.Value, op: Operation, status: u64, mut src: RestSource) fails { Invalid } {
+    let (method, outputs) = match op.name {
+        "CreateBucket" => ("PUT", "Location BucketArn"),
+        "HeadBucket" => ("HEAD", "BucketRegion BucketArn AccessPointAlias"),
+        "GetBucketTagging" => ("GET", "TagSet"),
+        "DeleteBucket" => ("DELETE", ""),
+        _ => fail Invalid { detail: "unknown S3 bucket operation" },
+    }
+    let path = if method == "GET" { "/{Bucket}?tagging" } else { "/{Bucket}" }
+    if op.method != method || op.uri != path || status != (if method == "DELETE" { 204 } else { 200 }) {
+        fail Invalid { detail: "unexpected S3 bucket route on ${op.name}" }
+    }
+    let traits = field(field(shapes, op.id)?, "traits")?
+    rpc_traits(traits, ["smithy.api#http", "smithy.api#examples", "smithy.rules#staticContextParams",
+        "smithy.waiters#waitable"], op.id)?
+    let inputs = if method == "PUT" { "Bucket CreateBucketConfiguration" } else { "Bucket ExpectedBucketOwner" }
+    for m in projected_members(shapes, op.input, inputs)? {
+        if m.name == "CreateBucketConfiguration" { bucket_configuration(shapes, m, mut src)?; continue }
+        let label = m.name == "Bucket"
+        get_binding(m, if label { "httpLabel" } else { "httpHeader" })?
+        if s3_kind(shapes, m)? != "string" || m.required != label {
+            fail Invalid { detail: "invalid S3 bucket input ${m.name}" }
+        }
+        if label {
+            src.input.push("    pub bucket: str\n")
+            src.prepare.push("    validate_general_bucket(input.bucket)?\n")
+        } else { emit_rest_input(shapes, m, mut src)? }
+    }
+    if outputs.is_empty() {
+        if op.output != "smithy.api#Unit" { fail Invalid { detail: "expected empty DeleteBucket result" } }
+        return
+    }
+    for m in projected_members(shapes, op.output, outputs)? {
+        if m.name == "TagSet" {
+            bucket_tags(shapes, m)?
+            let result = field(field(shapes, op.output)?, "traits")?
+            xml_traits(result, false)?
+            let root = xml_label(result, "")?
+            src.output.push("    pub tag_set: Vec<BucketTag> = []\n")
+            src.decode = s3_xml_start(root, "resp.body.view_of()", false)
+            src.decode.push(r#"    let wrapper = doc.required(root, "TagSet")?
+    let tag_set: Vec<BucketTag> = []
+    for row in doc.children(wrapper, "Tag")? {
+        if tag_set.len() >= 1000 { fail aws.Error.InvalidResponse { detail: "too many S3 tags" } }
+        tag_set.push(BucketTag {
+            key: doc.required_text(row, "Key")?,
+            value: doc.text(doc.required(row, "Value")?)?,
+        })
+    }
+"#)
+            src.values.push("        tag_set,\n")
+        } else {
+            get_binding(m, "httpHeader")?
+            let kind = if m.name == "AccessPointAlias" { "boolean" } else { "string" }
+            if s3_kind(shapes, m)? != kind || m.required { fail Invalid { detail: "invalid S3 bucket header ${m.name}" } }
+            emit_rest_output(shapes, m, false, mut src)?
+        }
+    }
+}

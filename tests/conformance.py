@@ -50,7 +50,8 @@ def scenario_for(service, op):
     if service == "sts":
         return {"AssumeRole": "assume-role", "AssumeRoleWithWebIdentity": "web-identity"}.get(op)
     if service in {"dynamodb", "s3"}:
-        basic = {"PutItem", "GetItem", "DeleteItem", "Scan", "GetObject", "PutObject", "ListObjectsV2"}
+        basic = {"PutItem", "GetItem", "DeleteItem", "Scan", "GetObject", "PutObject", "ListObjectsV2",
+                 "CreateBucket", "HeadBucket", "GetBucketTagging", "DeleteBucket"}
         return "storage" if op in basic else "storage-extended"
     return service
 
@@ -239,6 +240,13 @@ class Live(Run):
         # Run.delete_table has already verified the ARN, ID (if known) and
         # run tag via CLI. The SDK rechecks them before dispatching deletion.
         self.blood("delete-table", TABLE_TAG=self.tag["Value"], TABLE_ID=self.table_id or "")
+
+    # Keep the independent CLI owner and tag checks in Run.execute/delete_bucket.
+    def create_bucket(self):
+        self.blood("create-bucket", BUCKET_TAG=self.tag["Value"])
+
+    def remove_empty_bucket(self):
+        self.blood("delete-bucket", BUCKET_TAG=self.tag["Value"])
 
     def delete_bucket(self):
         if self.extended_attempted:

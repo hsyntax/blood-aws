@@ -174,6 +174,38 @@ priv fn lifecycle(phase: str, id: str) needs { aws.Transport, std.sys.Env } fail
     }
 }
 
+// The launcher registers cleanup before creation and independently verifies
+// owner and tag via the CLI. Recheck both in Blood before deleting.
+priv fn bucket_probe(phase: str, id: str, account: str) needs { aws.Transport, std.sys.Env } fails { aws.Error } {
+    let area = required("AWS_REGION")?
+    let tag = required("SDK_FIXTURE_BUCKET_TAG")?
+    validate_run(tag)?
+    if account.len() != 12 || area == "us-east-1" || (phase != "create-bucket" && phase != "delete-bucket") {
+        fail aws.Error.Config { detail: "invalid bucket fixture" }
+    }
+    for c in account.chars() { if c < '0' || c > '9' { fail aws.Error.Config { detail: "invalid bucket owner" } } }
+    let bucket = "blood-aws-it-$id"
+    let tags: Vec<s3.BucketTag> = [s3.BucketTag { key: "BloodAwsRun", value: tag.clone() }]
+    provide { s3.Live() } {
+        if phase == "create-bucket" {
+            let _ = s3.Client.create_bucket(s3.CreateBucketInput {
+                bucket: bucket.clone(), bucket_region: area.clone(), tags: tags.clone(),
+            })?
+        }
+        let head = s3.Client.head_bucket(s3.HeadBucketInput {
+            bucket: bucket.clone(), expected_bucket_owner: .Some(account.clone()),
+        })?
+        if head.bucket_region != .Some(area.clone()) { fail aws.Error.InvalidResponse { detail: "wrong bucket region" } }
+        let found = s3.Client.get_bucket_tagging(s3.GetBucketTaggingInput {
+            bucket: bucket.clone(), expected_bucket_owner: .Some(account.clone()),
+        })?
+        if found.tag_set != tags { fail aws.Error.InvalidResponse { detail: "wrong bucket tag" } }
+        if phase == "delete-bucket" {
+            let _ = s3.Client.delete_bucket(s3.DeleteBucketInput { bucket, expected_bucket_owner: .Some(account.clone()) })?
+        }
+    }
+}
+
 priv fn conformance_phase(phase: str, id: str, account: str)
     needs { aws.Transport, std.sys.Env, std.sys.Stdio, std.sys.Random } fails { aws.Error } {
     match phase {
@@ -190,6 +222,7 @@ priv fn conformance_phase(phase: str, id: str, account: str)
         "AssumeRole" | "AssumeRoleWithWebIdentity" => check_role(phase, account, id)?,
         "launch" | "terminate" => lifecycle(phase, id)?,
         "secretsmanager" | "ingress" | "ses" | "kms" => control_probe(phase, id, account)?,
+        "create-bucket" | "delete-bucket" => bucket_probe(phase, id, account)?,
         "s3-extended" | "dynamodb-extended" | "clean-s3-extended" => storage_probe(phase, id, account)?,
         "create-table" | "delete-table" => {
             let receipt = table_probe(phase, TableFixture {

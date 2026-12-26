@@ -28,6 +28,9 @@ priv fn check_service_binding(pin: Pin, traits: std.json.Value) fails { Invalid 
         "ssooidc" => ("oidc", "sso-oauth"),
         _ => (pin.service.clone(), pin.service.clone()),
     }
+    if pin.service == "s3" && string_field(field(traits, "smithy.api#xmlNamespace")?, "uri")? != "http://s3.amazonaws.com/doc/2006-03-01/" {
+        fail Invalid { detail: "unexpected S3 XML namespace" }
+    }
     if pin.service == "sso" || pin.service == "ssooidc" {
         for key in ["smithy.api#auth", "smithy.api#optionalAuth", "aws.auth#sigv4a", "smithy.api#endpoint"] {
             if traits.get_view(key).is_some() { fail Invalid { detail: "unsupported Identity Center service trait $key" } }

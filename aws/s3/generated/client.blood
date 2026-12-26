@@ -6,10 +6,14 @@ pub shareable service Client {
     fn abort_multipart_upload(input: AbortMultipartUploadInput) -> AbortMultipartUploadOutput fails { aws.Error }
     fn complete_multipart_upload(input: CompleteMultipartUploadInput) -> CompleteMultipartUploadOutput fails { aws.Error }
     fn copy_object(input: CopyObjectInput) -> CopyObjectOutput fails { aws.Error }
+    fn create_bucket(input: CreateBucketInput) -> CreateBucketOutput fails { aws.Error }
     fn create_multipart_upload(input: CreateMultipartUploadInput) -> CreateMultipartUploadOutput fails { aws.Error }
+    fn delete_bucket(input: DeleteBucketInput) -> DeleteBucketOutput fails { aws.Error }
     fn delete_object(input: DeleteObjectInput) -> DeleteObjectOutput fails { aws.Error }
     fn delete_objects(input: DeleteObjectsInput) -> DeleteObjectsOutput fails { aws.Error }
+    fn get_bucket_tagging(input: GetBucketTaggingInput) -> GetBucketTaggingOutput fails { aws.Error }
     fn get_object(input: GetObjectInput) -> GetObjectOutput fails { aws.Error }
+    fn head_bucket(input: HeadBucketInput) -> HeadBucketOutput fails { aws.Error }
     fn head_object(input: HeadObjectInput) -> HeadObjectOutput fails { aws.Error }
     fn list_multipart_uploads(input: ListMultipartUploadsInput) -> ListMultipartUploadsOutput fails { aws.Error }
     fn list_object_versions(input: ListObjectVersionsInput) -> ListObjectVersionsOutput fails { aws.Error }
@@ -30,8 +34,14 @@ pub layer Live(): Client needs { aws.Transport } {
     fn copy_object(input: CopyObjectInput) -> CopyObjectOutput fails { aws.Error } {
         op_copy_object(input)?
     }
+    fn create_bucket(input: CreateBucketInput) -> CreateBucketOutput fails { aws.Error } {
+        op_create_bucket(input)?
+    }
     fn create_multipart_upload(input: CreateMultipartUploadInput) -> CreateMultipartUploadOutput fails { aws.Error } {
         op_create_multipart_upload(input)?
+    }
+    fn delete_bucket(input: DeleteBucketInput) -> DeleteBucketOutput fails { aws.Error } {
+        op_delete_bucket(input)?
     }
     fn delete_object(input: DeleteObjectInput) -> DeleteObjectOutput fails { aws.Error } {
         op_delete_object(input)?
@@ -39,8 +49,14 @@ pub layer Live(): Client needs { aws.Transport } {
     fn delete_objects(input: DeleteObjectsInput) -> DeleteObjectsOutput fails { aws.Error } {
         op_delete_objects(input)?
     }
+    fn get_bucket_tagging(input: GetBucketTaggingInput) -> GetBucketTaggingOutput fails { aws.Error } {
+        op_get_bucket_tagging(input)?
+    }
     fn get_object(input: GetObjectInput) -> GetObjectOutput fails { aws.Error } {
         op_get_object(input)?
+    }
+    fn head_bucket(input: HeadBucketInput) -> HeadBucketOutput fails { aws.Error } {
+        op_head_bucket(input)?
     }
     fn head_object(input: HeadObjectInput) -> HeadObjectOutput fails { aws.Error } {
         op_head_object(input)?

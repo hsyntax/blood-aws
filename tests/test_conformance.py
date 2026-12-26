@@ -228,6 +228,20 @@ class Conformance(unittest.TestCase):
         run.blood.assert_called_once_with("delete-table", TABLE_TAG=run.tag["Value"], TABLE_ID=table_id)
         run.aws.assert_called_once_with("dynamodb", "wait", "table-not-exists", "--table-name", run.name, timeout=90)
 
+    def test_bucket_lifecycle_keeps_an_independent_ownership_check(self):
+        run = self.run_fixture
+        run.blood = Mock()
+        run.aws = Mock(return_value={"TagSet": []})
+        run.create_bucket()
+        with self.assertRaises(c.Failed):
+            run.delete_bucket()
+        run.blood.assert_called_once_with("create-bucket", BUCKET_TAG=run.tag["Value"])
+        run.aws.assert_called_once_with("s3api", "get-bucket-tagging", "--bucket", run.name,
+                                        "--expected-bucket-owner", ACCOUNT)
+        run.aws.return_value = {"TagSet": [run.tag]}
+        run.delete_bucket()
+        run.blood.assert_called_with("delete-bucket", BUCKET_TAG=run.tag["Value"])
+
     def test_storage_reconciliation_order_and_cleanup_failure(self):
         run = self.run_fixture
         run.extended = True

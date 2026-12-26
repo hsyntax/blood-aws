@@ -1,0 +1,112 @@
+namespace s3
+
+test "S3 bucket lifecycle uses regional path style, expected owner and exact success codes" {
+    let created = aws.Response { status: 200, headers: [
+        aws.Header { name: "Location", value: "/logs.example" },
+        aws.Header { name: "x-amz-bucket-arn", value: "arn:aws:s3:::logs.example" },
+    ] }
+    let head = aws.Response { status: 200, headers: [
+        aws.Header { name: "X-Amz-Bucket-Region", value: "us-west-2" },
+        aws.Header { name: "X-Amz-Access-Point-Alias", value: "false" },
+    ] }
+    let tags = "<Tagging xmlns=\"urn:vendor\"><TagSet><Tag><Key>app</Key><Value>one &amp; two</Value></Tag><Tag><Key>empty</Key><Value/></Tag></TagSet></Tagging>"
+    provide { aws.mock.Backend([.Ok(move created), .Ok(move head), aws.mock.text(200, tags),
+            aws.mock.text(204, ""), aws.mock.text(200, "")]), Live() } {
+        let owner = "123456789012"
+        let input = CreateBucketInput { bucket: "logs.example", bucket_region: "us-west-2",
+            tags: [BucketTag { key: "app", value: "one & two" }, BucketTag { key: "empty", value: "" }] }
+        let out = Client.create_bucket(input)?
+        assert out.location == .Some("/logs.example") && out.bucket_arn == .Some("arn:aws:s3:::logs.example")
+        let metadata = Client.head_bucket(HeadBucketInput { bucket: "logs.example", expected_bucket_owner: .Some(owner.clone()) })?
+        assert metadata.bucket_region == .Some("us-west-2") && metadata.access_point_alias == .Some(false)
+        let read = Client.get_bucket_tagging(GetBucketTaggingInput { bucket: "logs.example", expected_bucket_owner: .Some(owner.clone()) })?
+        assert read.tag_set == input.tags
+        let delete = DeleteBucketInput { bucket: "logs.example", expected_bucket_owner: .Some(owner.clone()) }
+        let _ = Client.delete_bucket(delete)?
+        assert (try Client.delete_bucket(delete)) is .Err(aws.Error.InvalidResponse { .. })
+        let sent = aws.mock.Recorder.requests()
+        let methods = ["PUT", "HEAD", "GET", "DELETE", "DELETE"]
+        assert sent.len() == methods.len()
+        for i in 0..sent.len() {
+            let req = sent[i]
+            assert req.service_name == "s3" && req.method == methods[i] && req.auth == .SigV4
+            assert req.retryable == (i == 1 || i == 2)
+            assert aws.request_target(req) == (if i == 2 { "/logs.example?tagging=" } else { "/logs.example" })
+            if i > 0 {
+                assert req.body.is_empty() && req.headers == [aws.Header { name: "x-amz-expected-bucket-owner", value: owner.clone() }]
+            }
+        }
+        assert sent[0].required_region == .Some("us-west-2")
+        assert aws.header_value(sent[0].headers, "content-type") == .Some("application/xml")
+        assert std.text.from_utf8(sent[0].body)? == r#"<CreateBucketConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><LocationConstraint>us-west-2</LocationConstraint><Tags><Tag><Key>app</Key><Value>one &amp; two</Value></Tag><Tag><Key>empty</Key><Value></Value></Tag></Tags></CreateBucketConfiguration>"#
+    }
+}
+
+test "S3 bucket creation in us-east-1 omits the location constraint with or without tags" {
+    provide { aws.mock.Backend([aws.mock.text(200, ""), aws.mock.text(200, "")]), Live() } {
+        let input = CreateBucketInput { bucket: "sample", bucket_region: "us-east-1" }
+        let _ = Client.create_bucket(input)?
+        input.tags = [BucketTag { key: "run", value: "abc" }]
+        let _ = Client.create_bucket(input)?
+        let sent = aws.mock.Recorder.requests()
+        assert sent[0].body.is_empty() && sent[0].headers.is_empty() && sent[0].required_region == .Some("us-east-1")
+        assert std.text.from_utf8(sent[1].body)? == r#"<CreateBucketConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Tags><Tag><Key>run</Key><Value>abc</Value></Tag></Tags></CreateBucketConfiguration>"#
+    }
+}
+
+test "S3 bucket errors distinguish missing, denied, already owned, unavailable and unmodeled service failures" {
+    let conflict = "<Error><Code>BucketAlreadyOwnedByYou</Code></Error>"
+    provide { aws.mock.Backend([aws.mock.text(404, ""), aws.mock.text(403, ""), aws.mock.text(409, conflict),
+        aws.mock.text(409, "<Error><Code>BucketAlreadyExists</Code></Error>"),
+        aws.mock.text(404, "<Error><Code>NoSuchTagSet</Code></Error>"),
+        aws.mock.text(409, "<Error><Code>BucketNotEmpty</Code></Error>")]), Live() } {
+        let input = HeadBucketInput { bucket: "sample" }
+        let missing = try Client.head_bucket(input)
+        assert missing is .Err(e) && HeadBucketError.classify(e) == .Some(.NotFound)
+        assert (try Client.head_bucket(input)) is .Err(aws.Error.Service { status: 403, code: "AccessDenied", .. })
+        let create = CreateBucketInput { bucket: "sample", bucket_region: "eu-west-1" }
+        let owned = try Client.create_bucket(create)
+        assert owned is .Err(e) && CreateBucketError.classify(e) == .Some(.BucketAlreadyOwnedByYou)
+        let taken = try Client.create_bucket(create)
+        assert taken is .Err(e) && CreateBucketError.classify(e) == .Some(.BucketAlreadyExists)
+        let absent = try Client.get_bucket_tagging(GetBucketTaggingInput { bucket: "sample" })
+        assert absent is .Err(e) && GetBucketTaggingError.classify(e) == .Some(.Other("NoSuchTagSet"))
+        let nonempty = try Client.delete_bucket(DeleteBucketInput { bucket: "sample" })
+        assert nonempty is .Err(e) && DeleteBucketError.classify(e) == .Some(.Other("BucketNotEmpty"))
+    }
+}
+
+test "S3 bucket operations fail closed on invalid addressing, tag payloads, headers and malformed XML" {
+    provide { aws.mock.Backend([]), Live() } {
+        for bucket in ["", ".", "..", "a/b", "a:b", "arn:aws:s3:::bucket", "a?b", "sample--usw2-az1--x-s3",
+                       "name-s3alias", "name.mrap", "127.0.0.1", "a..b", "abc-"] {
+            assert (try Client.delete_bucket(DeleteBucketInput { bucket: bucket.clone() })) is .Err(aws.Error.Config { .. })
+        }
+        let create = CreateBucketInput { bucket: "sample", bucket_region: "us-east-1</LocationConstraint>" }
+        assert (try Client.create_bucket(create)) is .Err(aws.Error.Config { .. })
+        create.bucket_region = "us-west-2"
+        let tag = BucketTag { key: "x", value: "1" }
+        create.tags = [tag.clone(), tag.clone()]
+        assert (try Client.create_bucket(create)) is .Err(aws.Error.Config { .. })
+        create.tags = [BucketTag { key: "x", value: "bad\0" }]
+        assert (try Client.create_bucket(create)) is .Err(aws.Error.Config { .. })
+        let head = HeadBucketInput { bucket: "sample", expected_bucket_owner: .Some("owner\r\n") }
+        assert (try Client.head_bucket(head)) is .Err(aws.Error.Config { .. })
+        assert aws.mock.Recorder.requests().is_empty()
+    }
+    let duplicate = aws.Response { status: 200, headers: [
+        aws.Header { name: "x-amz-bucket-region", value: "us-west-2" },
+        aws.Header { name: "X-Amz-Bucket-Region", value: "us-east-1" },
+    ] }
+    provide { aws.mock.Backend([.Ok(move duplicate)]), Live() } {
+        assert (try Client.head_bucket(HeadBucketInput { bucket: "sample" })) is .Err(aws.Error.InvalidResponse { .. })
+    }
+    for xml_body in ["<Other><TagSet/></Other>", "<Tagging/>", "<Tagging><TagSet/><TagSet/></Tagging>",
+        "<Tagging><TagSet><Tag><Key>x</Key></Tag></TagSet></Tagging>",
+        "<Tagging><TagSet><Tag><Key>x</Key><Value/><Value>y</Value></Tag></TagSet></Tagging>",
+        "<Tagging><TagSet><Tag><Key>x</Key><Value xmlns=\"other\"/></Tag></TagSet></Tagging>"] {
+        provide { aws.mock.Backend([aws.mock.text(200, xml_body)]), Live() } {
+            assert (try Client.get_bucket_tagging(GetBucketTaggingInput { bucket: "sample" })) is .Err(aws.Error.InvalidResponse { .. })
+        }
+    }
+}

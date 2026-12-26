@@ -3,7 +3,7 @@
 # AWS conformance scenarios
 
 The [registry](../tests/conformance.json) assigns every operation selected in
-[models.lock](../models/models.lock) to a scenario. The 94 live probes are separate from the two synthetic
+[models.lock](../models/models.lock) to a scenario. The 98 live probes are separate from the two synthetic
 Identity Center exchanges. The latter use [scripted attempts](../aws/runtime/bootstrap_tests.blood)
 so the live test launcher never sends the operator’s SSO tokens. Only a live report records which calls worked with a given
 backend, region and set of fixtures.
@@ -11,7 +11,7 @@ backend, region and set of fixtures.
 ## Live coverage
 
 The first live run verified 10 operations. Subsequent curl
-runs in `us-west-1` verified **68 of the 94 live operations** with
+runs in `us-west-1` verified **68 of the 98 live operations** with
 restricted roles. This counts unique operations across successful runs
 on multiple revisions.
 It covers specific requests and responses in one region. The experimental
@@ -19,7 +19,7 @@ native backend was tested on loopback only.
 
 | Service | Passed | Remaining live checks |
 | --- | ---: | --- |
-| S3 | 15/15 | None |
+| S3 | 15/19 | CreateBucket, HeadBucket, GetBucketTagging and DeleteBucket |
 | DynamoDB | 10/15 | CreateTable, DescribeTable, ListTables, ListTagsOfResource and DeleteTable |
 | Lambda | 30/42 | Six durable execution operations, three Managed Instances operations, `GetFunction`, `GetFunctionConfiguration` and `GetLayer` |
 | Secrets Manager | 3/5 | DescribeSecret and PutSecretValue. The version selectors on GetSecretValue also await a live run. |
@@ -141,7 +141,11 @@ skip the corresponding checks. An invocation with no runnable checks fails.
 | `ingress` | Create an unattached security group in a tagged non-default VPC. Test TCP 65535 from `192.0.2.1/32`, duplicate rejection, description update, revocation and group deletion. | Yes |
 | `instances` | Launch one instance from a pinned template in a tagged test subnet. Resolve it by random client token, verify ownership, terminate it and wait. | Yes |
 
-Storage requires an exclusive namespace outside `us-east-1`. Add
+Storage requires an exclusive namespace outside `us-east-1`. Both storage
+scenarios use Blood to create the tagged bucket and delete it after object
+cleanup. Blood verifies the region and exact run tag with HeadBucket and
+GetBucketTagging after creation and before deletion. The launcher retains
+independent CLI owner and tag checks, including after a lost create reply. Add
 `dynamodb:Scan` to the [basic permissions](integration.md#scope-and-permissions).
 Extended storage also needs version and multipart listing, part listing and
 abort, plus DynamoDB batch read/write, update and query permissions.

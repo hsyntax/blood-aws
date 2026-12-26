@@ -1,0 +1,55 @@
+namespace s3
+
+/// A bucket tag has a nonempty key. An empty value is distinct from a missing value.
+@derive(Eq)
+pub struct BucketTag {
+    pub key: str
+    pub value: str
+}
+
+// Path-style regional requests cannot address access points or S3 Express.
+priv fn validate_general_bucket(bucket: str) fails { aws.Error } {
+    let invalid = aws.Error.Config { detail: "expected a general purpose S3 bucket name" }
+    if bucket.len() < 3 || bucket.len() > 63 || bucket.contains("..") ||
+        bucket.starts_with("xn--") || bucket.starts_with("sthree-") || bucket.starts_with("amzn-s3-demo-") ||
+        bucket.ends_with("-s3alias") || bucket.ends_with("--ol-s3") || bucket.ends_with(".mrap") ||
+        bucket.ends_with("--x-s3") || bucket.ends_with("--table-s3") { fail invalid }
+    let numeric = true
+    for i in 0..bucket.len() {
+        let b = bucket.byte(i)
+        if b >= '0' && b <= '9' { continue }
+        if b != '.' { numeric = false }
+        if b >= 'a' && b <= 'z' { continue }
+        if (b != '.' && b != '-') || i == 0 || i + 1 == bucket.len() { fail invalid }
+    }
+    if numeric && bucket.split(".").len() == 4 { fail invalid }
+}
+
+priv fn create_bucket_xml(bucket_region: str, tags: Vec<BucketTag>) -> Vec<u8> fails { aws.Error } {
+    if !aws.is_valid_region(bucket_region) { fail aws.Error.Config { detail: "invalid S3 bucket region" } }
+    if bucket_region == "us-east-1" && tags.is_empty() { return [] }
+    let body = std.bytes.Bytes.new()
+    body.push_str("<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">")
+    if bucket_region != "us-east-1" {
+        body.push_str("<LocationConstraint>$bucket_region</LocationConstraint>")
+    }
+    if !tags.is_empty() {
+        let keys = Set.new<str>()
+        body.push_str("<Tags>")
+        for tag in tags {
+            if tag.key.is_empty() || !keys.insert(tag.key.clone()) {
+                fail aws.Error.Config { detail: "empty or duplicate S3 tag key" }
+            }
+            validate_xml_text("tag key", tag.key)?
+            validate_xml_text("tag value", tag.value)?
+            body.push_str("<Tag><Key>")
+            xml.escape_text(mut body, tag.key)
+            body.push_str("</Key><Value>")
+            xml.escape_text(mut body, tag.value)
+            body.push_str("</Value></Tag>")
+        }
+        body.push_str("</Tags>")
+    }
+    body.push_str("</CreateBucketConfiguration>")
+    std.bytes.Bytes.into_vec(move body)
+}

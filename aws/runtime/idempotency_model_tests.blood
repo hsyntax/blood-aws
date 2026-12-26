@@ -246,6 +246,18 @@ priv fn submit_operation(operation: str, deletion: Option<bool>)
         "ListFunctions" => {
             let _ = lambda.Client.list_functions(lambda.ListFunctionsInput {})?
         },
+        "HeadBucket" => {
+            let _ = s3.Client.head_bucket(s3.HeadBucketInput { bucket: "bkt" })?
+        },
+        "GetBucketTagging" => {
+            let _ = s3.Client.get_bucket_tagging(s3.GetBucketTaggingInput { bucket: "bkt" })?
+        },
+        "CreateBucket" => {
+            let _ = s3.Client.create_bucket(s3.CreateBucketInput { bucket: "bkt", bucket_region: "us-east-1" })?
+        },
+        "DeleteBucket" => {
+            let _ = s3.Client.delete_bucket(s3.DeleteBucketInput { bucket: "bkt" })?
+        },
         "HeadObject" => {
             let _ = s3.Client.head_object(s3.HeadObjectInput { bucket: "bkt", key: "key" })?
         },
@@ -401,6 +413,7 @@ priv fn successful_reply(operation: str) -> aws.Response {
             "<${operation}Response><${operation}Result><Credentials><AccessKeyId>ASIAEXAMPLE12345</AccessKeyId><SecretAccessKey>secret</SecretAccessKey><SessionToken>session</SessionToken><Expiration>2035-01-01T00:00:00Z</Expiration></Credentials></${operation}Result></${operation}Response>"
         },
         "GetCallerIdentity" => "<GetCallerIdentityResponse><GetCallerIdentityResult><Account>a</Account><Arn>b</Arn><UserId>c</UserId></GetCallerIdentityResult></GetCallerIdentityResponse>",
+        "GetBucketTagging" => "<Tagging><TagSet/></Tagging>",
         "ListParts" => "<ListPartsResult><IsTruncated>false</IsTruncated></ListPartsResult>",
         "ListMultipartUploads" => "<ListMultipartUploadsResult><IsTruncated>false</IsTruncated></ListMultipartUploadsResult>",
         "ListObjectVersions" => "<ListVersionsResult><IsTruncated>false</IsTruncated></ListVersionsResult>",
@@ -412,7 +425,7 @@ priv fn successful_reply(operation: str) -> aws.Response {
         },
         _ => "",
     }
-    let status: u16 = if operation == "AbortMultipartUpload" { 204 } else { 200 }
+    let status: u16 = if operation == "AbortMultipartUpload" || operation == "DeleteBucket" { 204 } else { 200 }
     let response = aws.Response { status, body: std.bytes.of_str(body) }
     if operation == "UploadPart" { response.headers.push(aws.Header { name: "ETag", value: "part" }) }
     response
@@ -462,7 +475,7 @@ priv fn replay_operation(m: ReplayCase, events: Vec<str>, last: str) -> str
     }
     for req in log.sent {
         if req.auth != auth { return "wrong authentication mode" }
-        if req.retryable != m.safe || req.service_name != first.service_name || req.method != first.method || req.path != first.path || req.path_segments != first.path_segments
+        if req.required_region != first.required_region || req.retryable != m.safe || req.service_name != first.service_name || req.method != first.method || req.path != first.path || req.path_segments != first.path_segments
             || req.query != first.query || req.headers != first.headers || req.body != first.body {
             return "changed request on retry"
         }
@@ -570,4 +583,12 @@ test "operation inputs report replay eligibility separately from retry budgets" 
     }
     assert tx.replay_policy() == .Never
     assert !tx.replay_policy().allows_retry() && part.replay_policy().allows_retry()
+}
+
+test "S3 CreateBucket rejects a region mismatch before looking up credentials or sending" {
+    provide { Scenario(["success"], aws.Response { status: 200 }), Live(scenario_config(3)), s3.Live() } {
+        let input = s3.CreateBucketInput { bucket: "example", bucket_region: "us-west-2" }
+        assert (try s3.Client.create_bucket(input)) is .Err(aws.Error.Config { .. })
+        assert Recorded.log().calls == 0 && Recorded.log().sent.is_empty()
+    }
 }
