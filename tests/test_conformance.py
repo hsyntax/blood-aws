@@ -42,6 +42,19 @@ class Conformance(unittest.TestCase):
             with patch.object(c, "REGISTRY", Mock(read_text=lambda: json.dumps(rows))), self.assertRaises(c.Failed):
                 c.registry()
 
+    def test_ec2_inventory_is_separate_and_read_only(self):
+        run = self.run_fixture
+        run.inventory = Mock()
+        results = {}
+        c.execute(run, "ec2-inventory", self.rows, results)
+        operations = ["DescribeNetworkInterfaces", "DescribeRouteTables", "DescribeSubnets",
+                      "DescribeVolumes", "DescribeVpcs"]
+        self.assertEqual(run.inventory.call_args_list, [call("GetCallerIdentity"), *map(call, operations)])
+        self.assertEqual(results, {"com.amazonaws.sts#GetCallerIdentity": "pass",
+                                   **{"com.amazonaws.ec2#" + op: "pass" for op in operations}})
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            c.configure(["--live", "--warptech", "--scenario", "ec2-inventory"])
+
     def test_offline_default_and_write_guards(self):
         with patch.object(c, "session") as credentials, redirect_stderr(StringIO()), redirect_stdout(StringIO()):
             self.assertEqual(c.main([]), 0)

@@ -1,0 +1,127 @@
+namespace codegen
+
+// Explore independent changes to the request, nested XML decoder and
+// paginator together. A changed wire label must reach the right side only.
+@derive(Copy)
+priv struct Ec2InventoryModel {}
+
+@derive(Eq, Hash)
+priv struct Ec2Edits { changes: Vec<str> = [] }
+
+impl verify.Named<str> for Ec2InventoryModel {
+    fn action_name(_m: Self, action: str) -> str { action.clone() }
+}
+
+impl verify.Model<Ec2Edits, str> for Ec2InventoryModel {
+    fn init(_m: Self, mut out: Vec<Ec2Edits>) { out.push(Ec2Edits {}) }
+    fn actions(_m: Self, s: Ec2Edits, mut out: Vec<str>) {
+        let choices: Vec<str> = match s.changes.len() {
+            0 => ["original", "rename"],
+            1 => ["optional", "required", "query collision"],
+            2 => ["range", "narrower", "reversed", "unbounded"],
+            3 => ["wrapped", "flattened", "xml collision", "wrong flag", "wrong row"],
+            4 => ["page", "other items", "other token"],
+            _ => [],
+        }
+        for action in choices { out.push(action.clone()) }
+    }
+    fn step(_m: Self, s: Ec2Edits, action: str) -> Option<Ec2Edits> {
+        let next = s.clone()
+        next.changes.push(action.clone())
+        .Some(move next)
+    }
+}
+
+priv fn ec2_inventory_model(changes: Vec<str>) -> str {
+    let source = r##"{
+        "Service":{"traits":{"smithy.api#xmlNamespace":{"uri":"http://ec2.amazonaws.com/doc/2016-11-15"}}},
+        "com.amazonaws.ec2#DescribeVpcs":{"traits":{"smithy.api#paginated":{
+            "inputToken":"NextToken","outputToken":"NextToken","items":"Vpcs","pageSize":"MaxResults"
+        }}},
+        "In":{"type":"structure","members":{
+            "VpcIds":{"target":"Strings","traits":{"aws.protocols#ec2QueryName":"ResourceId"}},
+            "Filters":{"target":"Filters"},"NextToken":{"target":"Text"},"MaxResults":{"target":"Limit"},
+            "DryRun":{"target":"Flag"},"Future":{"target":"Text"}
+        }},
+        "Filters":{"type":"list","member":{"target":"com.amazonaws.ec2#Filter"}},
+        "com.amazonaws.ec2#Filter":{"type":"structure","members":{"Name":{"target":"Text"},"Values":{"target":"Strings"}}},
+        "Strings":{"type":"list","member":{"target":"Text"}},
+        "Text":{"type":"string"},"Kind":{"type":"enum"},"Flag":{"type":"boolean"},
+        "Limit":{"type":"integer","traits":{"smithy.api#range":{"min":5,"max":1000}}},
+        "Out":{"type":"structure","members":{
+            "Vpcs":{"target":"Rows","traits":{"smithy.api#xmlName":"resources"}},"NextToken":{"target":"Text"}
+        }},
+        "Rows":{"type":"list","member":{"target":"Vpc","traits":{"smithy.api#xmlName":"result"}}},
+        "Vpc":{"type":"structure","members":{
+            "VpcId":{"target":"Text"},"OwnerId":{"target":"Text"},"State":{"target":"Kind"},"CidrBlock":{"target":"Text"},
+            "DhcpOptionsId":{"target":"Text"},"InstanceTenancy":{"target":"Kind"},"IsDefault":{"target":"Flag"},
+            "CidrBlockAssociationSet":{"target":"V4"},"Ipv6CidrBlockAssociationSet":{"target":"V6"},"Tags":{"target":"Tags"}
+        }},
+        "V4":{"type":"list","member":{"target":"VpcCidrBlockAssociation"}},
+        "V6":{"type":"list","member":{"target":"VpcIpv6CidrBlockAssociation"}},
+        "VpcCidrBlockAssociation":{"type":"structure","members":{
+            "AssociationId":{"target":"Text"},"CidrBlock":{"target":"Text","traits":{"smithy.api#xmlName":"network"}}
+        }},
+        "VpcIpv6CidrBlockAssociation":{"type":"structure","members":{"AssociationId":{"target":"Text"},"Ipv6CidrBlock":{"target":"Text"}}},
+        "Tags":{"type":"list","member":{"target":"Tag"}},
+        "Tag":{"type":"structure","members":{"Key":{"target":"Text"},"Value":{"target":"Text"}}}
+    }"##
+    if changes.contains("required") {
+        source = source.replace(r#""Future":{"target":"Text"}"#, r##""Future":{"target":"Text","traits":{"smithy.api#required":{}}}"##)
+    }
+    if changes.contains("query collision") { source = source.replace("ResourceId", "Filters") }
+    if changes.contains("narrower") { source = source.replace("1000", "17") }
+    if changes.contains("reversed") { source = source.replace("1000", "4") }
+    if changes.contains("unbounded") { source = source.replace("smithy.api#range", "example#removed") }
+    if changes.contains("flattened") { source = source.replace(r##"smithy.api#xmlName":"result""##, r##"smithy.api#xmlFlattened":{}"##) }
+    if changes.contains("xml collision") { source = source.replace("network", "AssociationId") }
+    if changes.contains("wrong flag") { source = source.replace(r#""IsDefault":{"target":"Flag""#, r#""IsDefault":{"target":"Text""#) }
+    if changes.contains("wrong row") { source = source.replace("VpcCidrBlockAssociation", "Unexpected") }
+    if changes.contains("other items") { source = source.replace(r#""items":"Vpcs""#, r#""items":"Other""#) }
+    if changes.contains("other token") { source = source.replace(r#""outputToken":"NextToken""#, r#""outputToken":"Other""#) }
+    if changes.contains("rename") {
+        source = source.replace("ResourceId", "Identifier").replace("network", "prefix").replace("result", "entry")
+    }
+    source
+}
+
+test "model: EC2 inventory composes request bounds, wire names, nested rows and pagination drift" {
+    let graph = verify.spec<Ec2InventoryModel, Ec2Edits, str>(Ec2InventoryModel {})
+        .explore(.{ name: "EC2 inventory Smithy evolution" })
+    let op = Operation { id: "com.amazonaws.ec2#DescribeVpcs", name: "DescribeVpcs", service: "ec2",
+        protocol: "ec2Query", version: "2016-11-15", method: "POST", uri: "/", input: "In", output: "Out" }
+    let pin = Pin { service: "ec2", shape: "Service", protocol: "ec2Query", version: "2016-11-15",
+        sha256: "", operations: ["DescribeVpcs"] }
+    let accepted = 0u64
+    let rejected = 0u64
+    for i in 0..graph.states_len() {
+        let state = graph.get_cloned(i) ?? continue
+        let changes = state.changes
+        if changes.len() != 5 { continue }
+        let shapes = std.json.Value.parse(ec2_inventory_model(changes))?
+        let emitted = try generate(shapes, op)
+        if changes.contains("optional") && (changes.contains("range") || changes.contains("narrower")) &&
+            changes.contains("wrapped") && changes.contains("page") {
+            let .Ok(code) = emitted else { std.test.fail_msg("rejected $changes"); return }
+            let shared = ec2_shared(shapes, pin)?
+            assert shared.contains("pub struct Filter {") && !code.contains("pub struct Filter {")
+            assert shared.contains("pub values: Vec<str>") && code.contains("pub filters: Vec<Filter>")
+            let renamed = changes.contains("rename")
+            let key = if renamed { "Identifier" } else { "ResourceId" }
+            let row = if renamed { "entry" } else { "result" }
+            let value = if renamed { "prefix" } else { "network" }
+            let max = if changes.contains("narrower") { 17u64 } else { 1000 }
+            assert code.contains("numbered(mut params, \"$key\", input.vpc_ids)")
+            assert code.contains("n < 5 || n > $max || !input.vpc_ids.is_empty()")
+            assert code.contains("checked_rows(doc, root, \"resources\", \"$row\", true)")
+            assert code.contains("cidr_block: doc.optional_text(node, \"$value\")?")
+            assert code.contains("pub is_default: Option<bool>") && !code.contains("pub future:")
+            assert code.contains("DescribeVpcsInput.next_page") && code.contains("aws.ReplayPolicy { .ReadOnly }")
+            accepted += 1
+        } else {
+            if emitted.is_ok() { std.test.fail_msg("accepted $changes") }
+            rejected += 1
+        }
+    }
+    assert accepted == 4 && rejected == 356
+}

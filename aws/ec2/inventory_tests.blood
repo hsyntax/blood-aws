@@ -1,0 +1,188 @@
+namespace ec2
+
+test "EC2 inventory validates selectors, filter contents and distinct page bounds before sending" {
+    provide { aws.mock.Backend([]), Live() } {
+        assert (try Client.describe_vpcs(DescribeVpcsInput { vpc_ids: ["vpc-1", ""] })) is .Err(.Config { .. })
+        assert (try Client.describe_subnets(DescribeSubnetsInput { max_results: .Some(4) })) is .Err(.Config { .. })
+        assert (try Client.describe_network_interfaces(DescribeNetworkInterfacesInput {
+            network_interface_ids: ["eni-1"], max_results: .Some(5),
+        })) is .Err(.Config { .. })
+        assert (try Client.describe_route_tables(DescribeRouteTablesInput { max_results: .Some(101) })) is .Err(.Config { .. })
+        for size in [0u64, 2147483648] {
+            assert (try Client.describe_volumes(DescribeVolumesInput { max_results: .Some(size) })) is .Err(.Config { .. })
+        }
+        for bad in [Filter { name: "", values: ["x"] }, Filter { name: "x", values: [] }, Filter { name: "x", values: [""] }] {
+            assert (try Client.describe_volumes(DescribeVolumesInput { filters: [bad.clone()] })) is .Err(.Config { .. })
+        }
+        assert (try Client.describe_vpcs(DescribeVpcsInput { next_token: .Some("") })) is .Err(.Config { .. })
+        assert aws.mock.Recorder.requests().is_empty()
+    }
+}
+
+test "EC2 inventory requires matching unique IDs and valid collections and scalar values" {
+    let row = "<item><volumeId>vol-1</volumeId><size>8</size><encrypted>false</encrypted></item>"
+    let tag = "<item><key>Role</key><value/></item>"
+    let input = DescribeVolumesInput { volume_ids: ["vol-1"] }
+    for inner in [
+        "", "<volumeSet/><volumeSet/>", "<volumeSet><row/></volumeSet>",
+        "<volumeSet>$row$row</volumeSet>", "<volumeSet><item><volumeId>vol-2</volumeId></item></volumeSet>",
+        "<volumeSet><item><attachmentSet><item><volumeId>vol-1</volumeId></item></attachmentSet></item></volumeSet>",
+        "<volumeSet><item><volumeId/></item></volumeSet>",
+        "<volumeSet><item><volumeId>vol-1</volumeId><tagSet>$tag$tag</tagSet></item></volumeSet>",
+        "<volumeSet><item><volumeId>vol-1</volumeId><attachmentSet><unexpected/></attachmentSet></item></volumeSet>",
+        "<volumeSet>${row.replace("false", "False")}</volumeSet>",
+        "<volumeSet>${row.replace("false", "")}</volumeSet>",
+        "<volumeSet>${row.replace("8", "-1")}</volumeSet>",
+        "<volumeSet>${row.replace("8", "2147483648")}</volumeSet>",
+        "<volumeSet>${row.replace("8", "3.5")}</volumeSet>",
+        "<volumeSet>${row.replace("8", "8</size><size>9")}</volumeSet>",
+        "<volumeSet/><nextToken/><nextToken>x</nextToken>",
+    ] {
+        let xml = "<DescribeVolumesResponse>$inner</DescribeVolumesResponse>"
+        provide { aws.mock.Backend([aws.mock.text(200, xml)]), Live() } {
+            assert (try Client.describe_volumes(input)) is .Err(.InvalidResponse { .. })
+        }
+    }
+}
+
+test "EC2 inventory preserves direct scope, optional booleans, unknown states and empty tags" {
+    let xml = r#"<DescribeNetworkInterfacesResponse xmlns="http://ec2.amazonaws.com/doc/2016-11-15/" xmlns:x="urn:other">
+        <networkInterfaceSet><item><networkInterfaceId>eni-1</networkInterfaceId><status>future</status>
+        <x:subnetId>wrong</x:subnetId><privateIpAddressesSet>
+        <item><privateIpAddress>10.0.0.5</privateIpAddress><primary>false</primary></item>
+        <item><privateIpAddress>10.0.0.6</privateIpAddress></item></privateIpAddressesSet>
+        <tagSet><item><key>Name</key><value/></item></tagSet><description/>
+        </item></networkInterfaceSet><nextToken/></DescribeNetworkInterfacesResponse>"#
+    provide { aws.mock.Backend([aws.mock.text(200, xml)]), Live() } {
+        let input = DescribeNetworkInterfacesInput { max_results: .Some(1000) }
+        let page = Client.describe_network_interfaces(input)?
+        assert page.next_token.is_none() && input.next_page(page)?.is_none()
+        assert page.network_interfaces == [NetworkInterface {
+            network_interface_id: "eni-1", status: .Some("future"), description: .Some(""),
+            private_ip_addresses: [
+                NetworkInterfacePrivateIpAddress { private_ip_address: .Some("10.0.0.5"), primary: .Some(false) },
+                NetworkInterfacePrivateIpAddress { private_ip_address: .Some("10.0.0.6") },
+            ],
+            tags: [Tag { key: "Name", value: "" }],
+        }]
+    }
+}
+
+test "EC2 inventory classifies dotted errors and preserves service diagnostics and unknowns" {
+    let xml = "<Response><Errors><Error><Code>InvalidVolume.NotFound</Code><Message>gone &amp; missing</Message></Error></Errors></Response>"
+    provide { aws.mock.Backend([aws.mock.text(400, xml)]), Live() } {
+        let result = try Client.describe_volumes(DescribeVolumesInput { volume_ids: ["vol-1"] })
+        let .Err(err) = result else { std.test.fail_msg("expected EC2 error"); return }
+        assert err is .Service { status: 400, code: "InvalidVolume.NotFound", message: "gone & missing" }
+        assert DescribeVolumesError.classify(err) == .Some(.InvalidVolumeNotFound)
+        assert DescribeSubnetsError.classify(err) == .Some(.Other("InvalidVolume.NotFound"))
+    }
+    let err = aws.Error.Service { status: 400, code: "InvalidVpcID.NotFound", message: "" }
+    assert DescribeVpcsError.classify(err) == .Some(.InvalidVpcIDNotFound)
+    assert DescribeRouteTablesError.classify(aws.Error.Service {
+        status: 400, code: "InvalidRouteTableId.Malformed", message: "",
+    }) == .Some(.InvalidRouteTableIdMalformed)
+    assert DescribeNetworkInterfacesError.classify(aws.Error.Service {
+        status: 400, code: "InvalidNetworkInterfaceID.NotFound", message: "",
+    }) == .Some(.InvalidNetworkInterfaceIDNotFound)
+    assert DescribeSubnetsError.classify(aws.Error.Service {
+        status: 412, code: "DryRunOperation", message: "",
+    }) == .Some(.DryRunOperation)
+    assert DescribeVpcsError.classify(aws.Error.Config { detail: "" }).is_none()
+}
+
+test "property: EC2 route pages keep numbered filters, route order and opaque cursors through empty pages" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let sizes = [5u64, 100, 5 + t.pick(96)]
+    let size = sizes[t.pick(sizes.len())]
+    let id = t.pick(100000)
+    let input = DescribeRouteTablesInput {
+        max_results: .Some(size), dry_run: .Some(false),
+        filters: [Filter { name: "vpc-id", values: ["vpc-$id"] }, Filter { name: "tag:Name", values: ["a + b", "$id&"] }],
+    }
+    let first = "<DescribeRouteTablesResponse><routeTableSet/><nextToken>$id&amp;+/=</nextToken></DescribeRouteTablesResponse>"
+    let rows = ""
+    let expected: Vec<RouteTable> = []
+    for i in 0..(1 + t.pick(4)) {
+        let routes: Vec<Route> = []
+        let entries = ""
+        for j in 0..t.pick(5) {
+            entries.push("<item><natGatewayId>nat-$id-$j</natGatewayId><state>active</state></item>")
+            routes.push(Route { nat_gateway_id: .Some("nat-$id-$j"), state: .Some("active") })
+        }
+        rows.push("<item><routeTableId>rtb-$i</routeTableId><routeSet>$entries</routeSet></item>")
+        expected.push(RouteTable { route_table_id: "rtb-$i", routes })
+    }
+    let last = "<DescribeRouteTablesResponse><routeTableSet>$rows</routeTableSet></DescribeRouteTablesResponse>"
+    provide { aws.mock.Backend([aws.mock.text(200, first), aws.mock.text(200, last), aws.mock.text(200, first)]), Live() } {
+        let page = Client.describe_route_tables(input)?
+        assert page.route_tables.is_empty() && page.next_token == .Some("$id&+/=")
+        let .Some(next) = input.next_page(page)? else { std.test.fail_msg("lost cursor"); return }
+        assert next.filters == input.filters && next.max_results == input.max_results && next.dry_run == .Some(false)
+        let end = Client.describe_route_tables(next)?
+        assert end.route_tables == expected && next.next_page(end)?.is_none()
+        assert (try next.next_page(page)) is .Err(.InvalidResponse { .. })
+        assert (try Client.describe_route_tables(next)) is .Err(.InvalidResponse { .. })
+        let sent = aws.mock.Recorder.requests()
+        let form = "Action=DescribeRouteTables&Version=2016-11-15&Filter.1.Name=vpc-id&Filter.1.Value.1=vpc-$id&Filter.2.Name=tag%3AName&Filter.2.Value.1=a%20%2B%20b&Filter.2.Value.2=$id%26&MaxResults=$size"
+        assert sent.len() == 3 && std.text.from_utf8(sent[0].body)? == "$form&DryRun=false"
+        assert std.text.from_utf8(sent[1].body)? == "$form&NextToken=$id%26%2B%2F%3D&DryRun=false"
+        assert sent[1].body == sent[2].body
+    }
+}
+
+test "property: EC2 inventory preserves explicit ID order, nested scope and managed resource flags" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let suffix = t.pick(100000)
+    let managed = t.pick(2) == 1
+    let vpcs = ""
+    let subnets = ""
+    let interfaces = ""
+    let volumes = ""
+    let ids: Vec<str> = []
+    let fields = ""
+    let count = 1 + t.pick(6)
+    for i in 0..count {
+        let id = "$suffix-$i"
+        ids.push(id.clone())
+        fields.push("&@id.${i + 1}=$id")
+        vpcs.push("<item><vpcId>$id</vpcId><cidrBlockAssociationSet><item><cidrBlock>10.$i.0.0/16</cidrBlock></item></cidrBlockAssociationSet></item>")
+        subnets.push("<item><subnetId>$id</subnetId><availableIpAddressCount>$i</availableIpAddressCount></item>")
+        interfaces.push("<item><networkInterfaceId>$id</networkInterfaceId><attachment><deviceIndex>$i</deviceIndex></attachment></item>")
+        volumes.push("<item><volumeId>$id</volumeId><size>${i + 1}</size><encrypted>$managed</encrypted></item>")
+    }
+    let bad = volumes.replace("<size>1</size>", "<size>-1</size>")
+    provide { aws.mock.Backend([
+        aws.mock.text(200, "<DescribeVpcsResponse><vpcSet>$vpcs</vpcSet></DescribeVpcsResponse>"),
+        aws.mock.text(200, "<DescribeSubnetsResponse><subnetSet>$subnets</subnetSet></DescribeSubnetsResponse>"),
+        aws.mock.text(200, "<DescribeNetworkInterfacesResponse><networkInterfaceSet>$interfaces</networkInterfaceSet></DescribeNetworkInterfacesResponse>"),
+        aws.mock.text(200, "<DescribeVolumesResponse><volumeSet>$volumes</volumeSet></DescribeVolumesResponse>"),
+        aws.mock.text(200, "<DescribeVolumesResponse><volumeSet>$bad</volumeSet></DescribeVolumesResponse>"),
+    ]), Live() } {
+        let networks = Client.describe_vpcs(DescribeVpcsInput { vpc_ids: ids.clone() })?.vpcs
+        let zones = Client.describe_subnets(DescribeSubnetsInput { subnet_ids: ids.clone() })?.subnets
+        let adapters = Client.describe_network_interfaces(DescribeNetworkInterfacesInput {
+            network_interface_ids: ids.clone(), include_managed_resources: .Some(managed),
+        })?.network_interfaces
+        let request = DescribeVolumesInput { volume_ids: ids.clone(), include_managed_resources: .Some(managed) }
+        let disks = Client.describe_volumes(request)?.volumes
+        assert (try Client.describe_volumes(request)) is .Err(.InvalidResponse { .. })
+        assert networks.len() == count && zones.len() == count && adapters.len() == count && disks.len() == count
+        for i in 0..count {
+            assert networks[i].vpc_id == ids[i] && networks[i].cidr_block.is_none()
+            assert networks[i].cidr_block_association_set == [VpcCidrBlockAssociation { cidr_block: .Some("10.$i.0.0/16") }]
+            assert zones[i].subnet_id == ids[i] && zones[i].available_ip_address_count == .Some(i)
+            assert adapters[i].network_interface_id == ids[i] && adapters[i].attachment == .Some(NetworkInterfaceAttachment { device_index: .Some(i) })
+            assert disks[i].volume_id == ids[i] && disks[i].size == .Some(i + 1) && disks[i].encrypted == .Some(managed)
+        }
+        let sent = aws.mock.Recorder.requests()
+        let resources = ["Vpc", "Subnet", "NetworkInterface", "Volume"]
+        assert sent.len() == 5
+        for i in 0..resources.len() {
+            let resource = resources[i]
+            let flags = if i < 2 { "" } else { "&IncludeManagedResources=$managed" }
+            let selectors = fields.replace("@id", "${resource}Id")
+            assert std.text.from_utf8(sent[i].body)? == "Action=Describe${resource}s&Version=2016-11-15$selectors$flags"
+        }
+    }
+}

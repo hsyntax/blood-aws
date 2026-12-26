@@ -48,7 +48,7 @@ streaming union, including through recursive shapes. A streaming blob such as
 an S3 object does not set it.
 
 The ten pinned services currently contain 1,321 reachable operations.
-The SDK exposes 86 of them. Run [`./target/codegen --coverage`](coverage.md)
+The SDK exposes 91 of them. Run [`./target/codegen --coverage`](coverage.md)
 to see which remaining operations pass the generator’s individual checks
 and which traits or shapes prevent generation. Inventory can inspect a new service pin with
 `operations: []` before its endpoint, signing name or protocol emitter is
@@ -98,7 +98,7 @@ outside the reviewed contract. Run it with `make models` or `make check-generate
 | [AWS JSON 1.0](../codegen/dynamodb_core.blood) | [All ten supported DynamoDB operations](../aws/dynamodb/generated) | Ordered structures, JSON readers and writers, batch and transaction limits, pagination checks and [BatchGetItem](../codegen/dynamodb.blood) |
 | [AWS JSON 1.1](../codegen/aws_json.blood) | [Secrets Manager](services/secretsmanager.md) and [KMS](services/kms.md) | JSON target headers, version tokens and stage maps, sensitive fields, binary payloads and MAC lengths |
 | [REST XML](../codegen/s3.blood) | [All 15 supported S3 operations](../aws/s3/generated) | Labels, queries, headers, payloads, XML fields, expected status and [original object API bindings](../codegen/s3_core.blood) |
-| [EC2 Query](../codegen/ec2_query.blood) | [Instance and security group operations](../aws/ec2/generated) | Numbered form fields, nested ingress rules, instance tags, launch templates, XML paths, pagination and token-aware retries |
+| [EC2 Query](../codegen/ec2_query.blood) | [Instance, network and volume operations](../aws/ec2/generated) | Numbered form fields, nested ingress rules, instance tags, launch templates, XML paths, pagination and token-aware retries |
 | [REST JSON](../codegen/rest_json.blood) | [42 Lambda operations](../aws/lambda/generated) | [GET bindings](../codegen/get_bindings.blood), repeated query parameters, header enums, raw byte payloads, JSON records, maps and markers |
 | [REST JSON](../codegen/sso.blood) | [SSO](../aws/sso/generated) and [SSO OIDC](../aws/ssooidc/generated) | Bearer header, role credentials, refresh grant and sensitive error handling |
 | [AWS Query](../codegen/sts.blood) | [STS](services/sts.md) | GetCallerIdentity and both role exchanges, authentication traits, form parameters, nested credentials and timestamps |
@@ -162,6 +162,13 @@ flattens reservations into the public instance list. TerminateInstances reads
 only the current state. The generated bindings preserve the raw launch time
 and the existing instance ID, launch count and pagination checks. EC2 accepts
 the modeled namespace with or without the trailing slash.
+
+The [inventory emitter](../codegen/ec2_inventory.blood) generates the public
+records and decoders for VPCs, subnets, interfaces, route tables and volumes.
+It checks nested target shapes, XML row names, scalar types and query names.
+For example, volume and attachment `State` both use the XML name `status`.
+The [generator model](../codegen/ec2_inventory_model_tests.blood) exercises
+compatible renames alongside malformed requests, responses and paginators.
 
 The [STS projection](../codegen/sts.blood) generates all three success
 decoders and emits [shared XML types](../aws/sts/generated/xml.blood) once.

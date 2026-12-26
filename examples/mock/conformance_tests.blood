@@ -82,3 +82,21 @@ test "managed EC2 launch pins one private interface and checks the response plac
         }
     }
 }
+
+test "EC2 inventory conformance follows empty pages and hashes the selected Go fields" {
+    for (op, wrapper, fields, expected) in [
+        ("DescribeVpcs", "vpcSet", "<vpcId>vpc-1</vpcId><cidrBlock>10.0.0.0/16</cidrBlock><ownerId>owner</ownerId>", "vpc-1 10.0.0.0/16 owner"),
+        ("DescribeSubnets", "subnetSet", "<subnetId>subnet-1</subnetId><vpcId>vpc-1</vpcId><availabilityZone>zone</availabilityZone>", "subnet-1 vpc-1 zone"),
+        ("DescribeNetworkInterfaces", "networkInterfaceSet", "<networkInterfaceId>eni-1</networkInterfaceId><subnetId>subnet-1</subnetId><vpcId>vpc-1</vpcId>", "eni-1 subnet-1 vpc-1"),
+        ("DescribeRouteTables", "routeTableSet", "<routeTableId>rtb-1</routeTableId><vpcId>vpc-1</vpcId><ownerId>owner</ownerId>", "rtb-1 vpc-1 owner"),
+        ("DescribeVolumes", "volumeSet", "<volumeId>vol-1</volumeId><availabilityZone>zone</availabilityZone><volumeType>gp3</volumeType>", "vol-1 zone gp3"),
+    ] {
+        let first = "<${op}Response><$wrapper/><nextToken>p+</nextToken></${op}Response>"
+        let last = "<${op}Response><$wrapper><item>$fields</item></$wrapper></${op}Response>"
+        provide { aws.mock.Backend([aws.mock.text(200, first), aws.mock.text(200, last)]) } {
+            assert sample.inventory_digest(op, ACCOUNT)? == std.enc.hex_32(std.crypto.sha256(expected))
+            let sent = aws.mock.Recorder.requests()
+            assert sent.len() == 2 && std.text.from_utf8(sent[1].body)? == "Action=$op&Version=2016-11-15&MaxResults=5&NextToken=p%2B"
+        }
+    }
+}
