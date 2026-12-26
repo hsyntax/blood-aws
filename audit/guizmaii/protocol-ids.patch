@@ -1,0 +1,24 @@
+--- a/codegen/model.blood
++++ b/codegen/model.blood
+@@ -748,6 +748,13 @@
+         let name = field.key_str()
+         if (try name.find("protocols#")).ok() is .Some(at) {
+             let protocol: str = name[at + 10..].clone()
++            // A foreign trait can have a supported protocol's local name.
++            // Keep its full ID for diagnostics and out of protocol selection.
++            for known in PROTOCOLS {
++                if protocol != known { continue }
++                let ns = if known == "rpcv2Cbor" { "smithy.protocols" } else { "aws.protocols" }
++                if name != "${ns}#${known}" { protocol = name.clone() }
++            }
+             if !events_over_http1(field.value) { out.http2_events.push(protocol.clone()) }
+             out.protocols.push(protocol)
+         }
+--- a/codegen/default_tests.blood
++++ b/codegen/default_tests.blood
+@@ -81,3 +81,4 @@
+ priv fn defaults_plan(protocol: str) -> Plan {
+-    let text = std.text.replace(DEFAULTS_MODEL, "aws.protocols#awsJson1_0", "aws.protocols#${protocol}")
++    let ns = if protocol == "rpcv2Cbor" { "smithy.protocols" } else { "aws.protocols" }
++    let text = std.text.replace(DEFAULTS_MODEL, "aws.protocols#awsJson1_0", "${ns}#${protocol}")
+     if protocol != "awsJson1_0" && protocol != "restJson1" {

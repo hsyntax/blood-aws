@@ -71,3 +71,7 @@ integration-build:
 
 conformance-build:
 	python3 tests/conformance_build.py
+
+.PHONY: audit-generator
+audit-generator:
+	audit/guizmaii/run.sh

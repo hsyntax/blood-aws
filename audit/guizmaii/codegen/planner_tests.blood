@@ -1,0 +1,232 @@
+namespace aws.codegen
+
+// Exercise the reader, planner and renderer together. Each action changes
+// one dimension of the input without consulting the implementation's tables.
+@derive(Copy)
+priv struct PlannerModel { protocol_ids: bool = false }
+
+@derive(Eq, Hash)
+priv struct PlannerChoices { edits: Vec<str> = [] }
+
+impl verify.Named<str> for PlannerModel {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+impl verify.Model<PlannerChoices, str> for PlannerModel {
+    fn init(_m: Self, mut out: Vec<PlannerChoices>) { out.push(PlannerChoices {}) }
+    fn actions(m: Self, s: PlannerChoices, mut out: Vec<str>) {
+        let choices: Vec<str> = match s.edits.len() {
+            0 if m.protocol_ids => ["awsJson1_0", "awsJson1_1", "restJson1", "restXml", "awsQuery", "ec2Query", "rpcv2Cbor"],
+            1 if m.protocol_ids => ["aws.protocols", "smithy.protocols", "demo.protocols", "foreign.aws.protocols"],
+            2 if m.protocol_ids => ["default", "h2"],
+            _ if m.protocol_ids => [],
+            0 => ["restJson1", "restXml"],
+            1 => ["header", "query", "label", "body", "payload"],
+            2 => ["smithy.api#String", "demo#Record", "demo#Missing"],
+            3 => ["normal", "unknown auth", "missing HTTP"],
+            _ => [],
+        }
+        for choice in choices { out.push(choice.clone()) }
+    }
+    fn step(_m: Self, s: PlannerChoices, a: str) -> Option<PlannerChoices> {
+        let next = s.clone()
+        next.edits.push(a.clone())
+        .Some(move next)
+    }
+}
+
+priv const BINDING_AST: str = r##"{
+    "smithy":"2.0",
+    "shapes":{
+        "demo#Storage":{"type":"service","version":"2024-01-01","traits":{
+            "aws.api#service":{"sdkId":"Storage"},"aws.auth#sigv4":{"name":"store"},
+            "aws.protocols#PROTOCOL":{}},
+            "operations":[REFS]},
+        OPS,
+        "demo#Request":{"type":"structure","members":{MEMBERS}},
+        "demo#Record":{"type":"structure","members":{}}
+    }
+}"##
+
+priv fn binding_ast(protocol: str, path: str, change: str, members: str) -> str {
+    let http = r##""smithy.api#http":{"method":"PUT","uri":"PATH"}"##.replace("PATH", path)
+    if change == "missing HTTP" { http = "" }
+    if change == "unknown auth" { http.push(r##","smithy.api#auth":["demo#unknown"]"##) }
+    let op = r##""demo#Save":{"type":"operation","input":{"target":"demo#Request"},
+        "output":{"target":"smithy.api#Unit"},"traits":{HTTP}}"##
+    BINDING_AST.replace("PROTOCOL", protocol).replace("REFS", r##"{"target":"demo#Save"}"##)
+        .replace("OPS", op.replace("HTTP", http)).replace("MEMBERS", members)
+}
+
+test "model: REST bindings survive planning or produce an explicit rejection" {
+    let graph = verify.spec<PlannerModel, PlannerChoices, str>(PlannerModel {})
+        .explore(.{ name: "REST input bindings" })
+    let accepted = 0u64
+    let skipped = 0u64
+    let refused = 0u64
+    for i in 0..graph.states_len() {
+        let state = graph.get_cloned(i) ?? continue
+        let e = state.edits
+        if e.len() != 4 { continue }
+        let path = if e[1] == "label" { "/{Item}" } else { "/store" }
+        let binding = match e[1] {
+            "header" => r##""smithy.api#httpHeader":"X-Item""##,
+            "query" => r##""smithy.api#httpQuery":"key""##,
+            "label" => r##""smithy.api#httpLabel":{}"##,
+            "payload" => r##""smithy.api#httpPayload":{}"##,
+            _ => if e[0] == "restXml" { r##""smithy.api#xmlName":"XMLKey""## } else { r##""smithy.api#jsonName":"jsonKey""## },
+        }
+        let member = r##""Item":{"target":"TARGET","traits":{"smithy.api#required":{},BINDING}}"##
+            .replace("TARGET", e[2]).replace("BINDING", binding)
+        let source = binding_ast(e[0], path, e[3], member)
+        if e[2] == "demo#Missing" && e[3] == "normal" {
+            assert plan_error(source).contains("demo#Missing")
+            refused += 1
+            continue
+        }
+        let p = plan(load_model(source)?, "binding.json")?
+        assert p.ops.len() == 1 && p.ops[0].wire == "Save" && p.protocol == e[0]
+        let service = render_service(p)
+        let invalid = e[2] == "demo#Record" && e[1] != "body" && e[1] != "payload"
+        if invalid || e[3] != "normal" {
+            assert !p.ops[0].skipped.is_empty()
+            assert service.contains("skipped: Save:") && !service.contains("fn save(")
+            skipped += 1
+            continue
+        }
+        assert p.ops[0].skipped.is_empty() && p.ops[0].input == "Request"
+        assert p.ops[0].method == "PUT" && p.ops[0].uri == path
+        assert service.contains("fn save(") && service.contains("uri: \"$path\"")
+        let request = the_struct(p, "Request")
+        assert request.fields.len() == 1 && request.fields[0].member == "Item"
+        let attr = match e[1] {
+            "label" => "label: \"Item\"",
+            "header" => "header: \"X-Item\"",
+            "query" => "query: \"key\"",
+            "body" => if e[0] == "restXml" { "body: \"XMLKey\"" } else { "body: \"jsonKey\"" },
+            _ => if e[2] == "smithy.api#String" { "payload: \"text\"" } else if e[0] == "restXml" { "payload: \"data\", body: \"Record\"" } else { "payload: \"data\"" },
+        }
+        let ty = if e[2] == "demo#Record" { "Record" } else { "str" }
+        assert render_types(p).contains("@aws.Http($attr)\n    pub item: $ty\n")
+        accepted += 1
+    }
+    assert accepted == 14 && skipped == 66 && refused == 10
+}
+
+// Repeated underscores collapse in Blood names. Include natural suffixes
+// and a keyword so order-dependent allocation has to avoid both kinds of clash.
+test "property: colliding members retain their wire names and render deterministically" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let candidates: Vec<str> = ["Type", "Type_", "Type_2", "KeyValue", "Key_Value", "Key_Value_2"]
+    let separators = "_"
+    let number = t.pick(1000)
+    for i in 0..(2 + t.pick(6)) {
+        candidates.push("Mode${separators}Code$number")
+        separators.push("_")
+    }
+    let members: Vec<str> = []
+    let expected: Map<str, str> = Map.new()
+    while !candidates.is_empty() {
+        let key = candidates.remove(t.pick(candidates.len()))?
+        let wire = "q-${members.len()}-${t.pick(10000)}"
+        let _ = expected.insert(key.clone(), wire.clone())
+        members.push(r##""KEY":{"target":"smithy.api#String","traits":{"smithy.api#httpQuery":"WIRE"}}"##
+            .replace("KEY", key).replace("WIRE", wire))
+    }
+    let protocol = if t.pick(2) == 0 { "restJson1" } else { "restXml" }
+    let source = binding_ast(protocol, "/store", "normal", std.text.join(members, ","))
+    let p = plan(load_model(source)?, "names.json")?
+    let files = render(p)
+    let repeated = generate(source, "names.json")?
+    assert files.len() == repeated.files.len()
+    for i in 0..files.len() {
+        assert files[i].name == repeated.files[i].name && files[i].text == repeated.files[i].text
+    }
+    let types = render_types(p)
+    let names: Set<str> = []
+    for f in the_struct(p, "Request").fields {
+        let .Some(wire) = expected.remove(f.member) else {
+            assert false
+            continue
+        }
+        assert f.place == "query" && f.place_name == wire
+        assert names.insert(f.name.clone())
+        assert f.name == "r#type" || (is_identifier(f.name) && !is_keyword(f.name))
+        assert types.contains("@aws.Http(query: \"$wire\")\n    pub ${f.name}: Option<str> = .None\n")
+    }
+    assert expected.is_empty()
+}
+
+test "model: only exact protocol trait IDs select a backend and event transport" {
+    let graph = verify.spec<PlannerModel, PlannerChoices, str>(PlannerModel { protocol_ids: true })
+        .explore(.{ name: "protocol traits" })
+    let source = binding_ast("restJson1", "/store", "normal", "")
+    let base = r##""aws.protocols#restJson1":{}"##
+    let valid = 0u64
+    let foreign = 0u64
+    for i in 0..graph.states_len() {
+        let state = graph.get_cloned(i) ?? continue
+        let e = state.edits
+        if e.len() != 3 { continue }
+        let id = "${e[1]}#${e[0]}"
+        let h2 = e[2] == "h2"
+        let config = if h2 { r##"{"eventStreamHttp":["h2"]}"## } else { "{}" }
+        let entry = "\"$id\":$config"
+        let alone = source.replace(base, entry)
+        let ns = if e[0] == "rpcv2Cbor" { "smithy.protocols" } else { "aws.protocols" }
+        if e[1] == ns {
+            let model = load_model(alone)?
+            let p = plan(model, "known.json")?
+            assert p.protocol == e[0] && p.ops.len() == 1 && p.ops[0].skipped.is_empty()
+            assert model.service.http2_events.contains(e[0]) == h2
+            valid += 1
+        } else {
+            assert plan_error(alone).contains(id)
+            // A foreign trait must not outrank the service's actual protocol
+            // or change its event framing, regardless of declaration order.
+            for pair in ["$entry,$base", "$base,$entry"] {
+                let model = load_model(source.replace(base, pair))?
+                assert plan(model, "mixed.json")?.protocol == "restJson1"
+                assert !model.service.http2_events.contains("restJson1")
+            }
+            foreign += 1
+        }
+    }
+    assert valid == 14 && foreign == 42
+}
+
+test "property: operation name collisions preserve protocol dispatch across declaration order" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let pool: Vec<str> = ["Api", "Api_2", "Type", "Type_", "Type_2", "GetURL", "Get_URL", "GetUrl_2"]
+    let definitions: Vec<str> = []
+    let refs: Vec<str> = []
+    for op in pool {
+        let line = r##""demo#OP":{"type":"operation","input":{"target":"demo#Request"},
+            "output":{"target":"smithy.api#Unit"},"traits":{"smithy.api#http":{"method":"PUT","uri":"/OP"}}}"##
+        definitions.push(line.replace("OP", op))
+        refs.push(r##"{"target":"demo#OP"}"##.replace("OP", op))
+    }
+    let shuffled: Vec<str> = []
+    let remaining = refs.clone()
+    while !remaining.is_empty() { shuffled.push(remaining.remove(t.pick(remaining.len()))?) }
+    let protocols = ["awsJson1_0", "awsJson1_1", "restJson1", "restXml", "awsQuery", "ec2Query", "rpcv2Cbor"]
+    let protocol = protocols[t.pick(protocols.len())]
+    let doc = BINDING_AST.replace("PROTOCOL", protocol)
+        .replace("aws.protocols#rpcv2Cbor", "smithy.protocols#rpcv2Cbor")
+        .replace("OPS", std.text.join(definitions, ","))
+        .replace("MEMBERS", "")
+    let p = plan(load_model(doc.replace("REFS", std.text.join(refs, ",")))?, "ops.json")?
+    let q = plan(load_model(doc.replace("REFS", std.text.join(shuffled, ",")))?, "ops.json")?
+    assert p.protocol == protocol && p.ops.len() == pool.len()
+    let identifiers: Set<str> = ["api"]
+    let wires: Set<str> = []
+    for op in p.ops {
+        assert op.skipped.is_empty() && identifiers.insert(op.name.clone())
+        assert op.name == "r#type" || (is_identifier(op.name) && !is_keyword(op.name))
+        assert pool.contains(op.wire) && wires.insert(op.wire.clone())
+        assert render_op(op).contains("@aws.op(name: \"${op.wire}\"")
+        if protocol == "restJson1" || protocol == "restXml" { assert op.uri == "/${op.wire}" }
+    }
+    assert render_service_as(p, true) == render_service_as(q, true)
+    assert render_service_as(p, false) == render_service_as(q, false)
+}

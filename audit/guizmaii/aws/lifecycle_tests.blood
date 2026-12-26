@@ -1,0 +1,80 @@
+namespace aws
+
+// Enumerate all four-response traces. An immediate repeat is terminal, but
+// an earlier token returning after an intervening page can still loop.
+@derive(Copy)
+priv struct CursorModel {}
+
+@derive(Eq, Hash)
+priv struct CursorTrace { answers: Vec<str> = [] }
+
+impl verify.Named<str> for CursorModel {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+impl verify.Model<CursorTrace, str> for CursorModel {
+    fn init(_m: Self, mut out: Vec<CursorTrace>) { out.push(CursorTrace {}) }
+    fn actions(_m: Self, s: CursorTrace, mut out: Vec<str>) {
+        if s.answers.len() < 4 {
+            for answer in ["absent", "", "A", "B"] { out.push(answer.clone()) }
+        }
+    }
+    fn step(_m: Self, state: CursorTrace, a: str) -> Option<CursorTrace> {
+        let next = state.clone()
+        next.answers.push(a.clone())
+        .Some(move next)
+    }
+}
+
+test "model: string cursors stop on absent, empty and consecutive repeats only" {
+    let graph = verify.spec<CursorModel, CursorTrace, str>(CursorModel {}).explore(.{ name: "page cursor" })
+    let finished = 0u64
+    let cycling = 0u64
+    for i in 0..graph.states_len() {
+        let s = graph.get_cloned(i) ?? continue
+        if s.answers.len() != 4 { continue }
+        let sent: Option<str> = .None
+        let previous = ""
+        let done = false
+        for answer in s.answers {
+            let got: Option<str> = if answer == "absent" { .None } else { .Some(answer.clone()) }
+            let before = sent.clone()
+            done = aws.internal.last_page(mut sent, got)
+            assert done == (answer == "absent" || answer.is_empty() || answer == previous)
+            if done { assert sent == before; break }
+            assert sent == got
+            previous = answer.clone()
+        }
+        if done { finished += 1 } else { cycling += 1 }
+    }
+    // ABAB and BABA are counterexamples to a general cycle guarantee.
+    assert finished == 254 && cycling == 2
+}
+
+// Drive the actual retry layer with a scripted ambiguous failure. The
+// transport cannot infer whether the service already performed the write.
+test "audit: retrying a buffered request needs an operation-specific replay policy" {
+    let request = rt_call("DynamoDB")
+    request.operation = "PutItem"
+    request.body = std.bytes.of_str(r#"{"TableName":"audit","Item":{"pk":{"S":"k"}}}"#)
+    for limit in [1u32, 2u32, 3u32] {
+        let failures = [rt_timeout(), rt_failed(503, "ServiceUnavailable"), rt_failed(400, "ValidationException")]
+        for i in 0..failures.len() {
+            provide {
+                std.sys.Clock.Test,
+                RtDice(0),
+                RtScripted([failures[i].clone(), rt_ok()]),
+                Call.Retry(RetryPolicy { max_attempts: limit }),
+            } {
+                let answer = try Call.send(request)
+                let may_repeat = limit > 1 && i < 2
+                let sent = RtCtl.sent()
+                assert sent.len() == (if may_repeat { 2 } else { 1 })
+                assert answer.is_ok() == may_repeat
+                for attempt in sent {
+                    assert attempt.operation == request.operation && attempt.body == request.body
+                }
+            }
+        }
+    }
+}

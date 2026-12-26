@@ -1,0 +1,53 @@
+// Adapted from smithy-lang/smithy at 3109c8e7815d26375dc8f123afc6edff31f8defc.
+// Copyright 2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// Apache-2.0. See rest.md. These are reduced models for known gaps, not passes.
+namespace aws.codegen
+
+// Keep a supported operation in this service to distinguish refusing a whole
+// model from dropping an operation while generating the rest.
+priv const AUDIT_XML: str = r#"{
+    "smithy": "2.0",
+    "shapes": {
+        "example#RestXml": {
+            "type": "service", "version": "2020-01-01",
+            "operations": [{"target":"example#Ping"},{"target":"example#XmlAttributes"}],
+            "traits": {
+                "aws.api#service": {"sdkId":"RestXml","endpointPrefix":"restxml"},
+                "aws.auth#sigv4": {"name":"restxml"}, "aws.protocols#restXml": {}
+            }
+        },
+        "example#Ping": {
+            "type":"operation", "input":{"target":"smithy.api#Unit"}, "output":{"target":"smithy.api#Unit"},
+            "traits":{"smithy.api#http":{"method":"GET","uri":"/ping","code":200}}
+        },
+        "example#XmlAttributes": {
+            "type":"operation", "input":{"target":"example#XmlAttributesRequest"}, "output":{"target":"smithy.api#Unit"},
+            "traits":{"smithy.api#http":{"method":"PUT","uri":"/XmlAttributes","code":200}}
+        },
+        "example#XmlAttributesRequest": {
+            "type":"structure",
+            "members":{
+                "foo":{"target":"smithy.api#String"},
+                "attr":{"target":"smithy.api#String","traits":{"smithy.api#xmlName":"test","smithy.api#xmlAttribute":{}}}
+            }
+        }
+    }
+}"#
+
+test "Smithy REST known gap XmlAttributes is skipped on the synthesized document" {
+    let output = generated_text(AUDIT_XML, "audit.json")
+    assert output.contains("fn ping(")
+    assert output.contains("skipped: XmlAttributes: its input member `attr` is an attribute of the body's root element")
+    assert !output.contains("fn xml_attributes(")
+}
+
+test "Smithy REST known gap XmlLists nestedStringList prevents generation" {
+    let lists = AUDIT_XML.replace("XmlAttributes", "XmlLists").replace(
+        r#""attr":{"target":"smithy.api#String","traits":{"smithy.api#xmlName":"test","smithy.api#xmlAttribute":{}}}"#,
+        r#""nestedStringList":{"target":"example#NestedStringList"}"#
+    ).replace(r#""example#Ping": {"#, r#"
+        "example#StringList":{"type":"list","member":{"target":"smithy.api#String"}},
+        "example#NestedStringList":{"type":"list","member":{"target":"example#StringList"}},
+        "example#Ping": {"#)
+    assert plan_error(lists).contains("`example#XmlListsRequest$$nestedStringList` nests lists or maps directly")
+}

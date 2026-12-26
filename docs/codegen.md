@@ -7,6 +7,8 @@ independent Blood workspace, so it can build before any SDK files exist.
 Its only package dependency is Blood's `verify` for tests. Generation reads
 local files and needs no AWS credentials, Rust toolchain, JVM or network access.
 
+For the isolated protocol generator evaluation, see the [audit guide](../audit/guizmaii/README.md).
+
 ## Regenerate and check
 
 Run these commands from the repository root. The generator writes to the

@@ -1,0 +1,94 @@
+namespace aws.codegen
+
+@derive(std.Json)
+priv struct AuditPin {
+    service: str
+    shape: str
+    version: str
+    protocol: str
+    sha256: str
+}
+
+@derive(std.Json)
+priv struct AuditLock { models: Vec<AuditPin> }
+
+// Each of these pins contains a single service, including operations behind
+// resources. Count all operation shapes independently of the imported loader.
+test "audit: every pinned operation is planned once and regenerated deterministically" {
+    provide { std.sys.Host } {
+        let pins = std.json.decode<AuditLock>(std.sys.Fs.read_text("models/models.lock")?)?
+        assert pins.models.len() == 11
+        let total = 0u64
+        let generated = "regenerated/aws"
+        let services: Set<str> = []
+        for pin in pins.models {
+            let service = pin.service
+            assert services.insert(service.clone()) && !service.contains("/") && !service.contains(".")
+            let text = std.sys.Fs.read_text("models/$service.json")?
+            assert std.enc.hex_32(std.crypto.sha256(text)) == pin.sha256
+            let doc = std.json.Doc.parse(text)?
+            let .Some(shapes) = doc.root().get("shapes") else { std.test.fail_msg(service); return }
+            assert shapes.get(pin.shape).is_some()
+            let expected: Set<str> = []
+            let it = shapes.fields()
+            while it.next(shapes) is .Some(field) {
+                let .Some(kind) = field.value.get("type") else { std.test.fail_msg(service); return }
+                if kind.as_str() != .Some("operation") { continue }
+                let parts = field.key_str().split("#")
+                assert parts.len() == 2 && expected.insert(parts[1].clone())
+            }
+            let source = "$service-${pin.version}.json"
+            let p = plan(load_model(text)?, source)?
+            assert p.protocol == pin.protocol && p.version == pin.version
+            assert !p.ops.is_empty()
+            let names: Set<str> = []
+            let wires: Set<str> = []
+            for op in p.ops {
+                if !op.skipped.is_empty() { std.test.fail_msg("$service.${op.wire} ${op.skipped}"); return }
+                assert names.insert(op.name.clone())
+                if !op.sends_whole.is_empty() || !op.whole.is_empty() {
+                    assert wires.contains(op.wire)
+                    continue
+                }
+                assert wires.insert(op.wire.clone())
+                if !expected.remove(op.wire) { std.test.fail_msg("unexpected $service.${op.wire}"); return }
+                total += 1
+            }
+            assert expected.is_empty()
+            let files = render(p)
+            let again = generate(text, source)?
+            assert files.len() == again.files.len()
+            let seen: Set<str> = []
+            for i in 0..files.len() {
+                let file = files[i]
+                assert seen.insert(file.name.clone()) && is_generated_name(file.name)
+                assert file.name == again.files[i].name && file.text == again.files[i].text
+                let path = "aws/$service/${file.name}"
+                if std.sys.Fs.exists("aws/$service")? && std.sys.Fs.read_text(path)? != file.text {
+                    std.test.fail_msg("regenerated $path differs from imported fixture")
+                    return
+                }
+            }
+            assert seen.contains("service.blood") && seen.contains("package.blood")
+            write_package("$generated/$service", files)?
+        }
+        assert total == 1475
+        let compiler = if std.sys.Fs.exists("/opt/blood/bin/blood")? { "/opt/blood/bin/blood" } else { "blood" }
+        for action in ["check", "lint", "test"] {
+            let cmd = std.sys.command(compiler)
+            // A worker exports its own store. Reusing it redirects checks to the parent workspace.
+            std.sys.arg(mut cmd, "--db")
+            std.sys.arg(mut cmd, ".blood/audit")
+            std.sys.arg(mut cmd, action)
+            if action == "test" {
+                std.sys.arg(mut cmd, "conformance")
+                std.sys.arg(mut cmd, "--show-output")
+            }
+            std.sys.in_dir(mut cmd, "regenerated")
+            cmd.stdout = .Inherit
+            cmd.stderr = .Inherit
+            let out = std.sys.Process.run_status(cmd)?
+            assert out.status is .Code { code: 0 }
+        }
+    }
+}

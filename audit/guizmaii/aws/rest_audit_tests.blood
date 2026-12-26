@@ -1,0 +1,275 @@
+// Adapted from smithy-lang/smithy at 3109c8e7815d26375dc8f123afc6edff31f8defc.
+// Copyright 2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// Apache-2.0. See rest.md for sources and the scope of these checks.
+namespace aws
+
+// The protocol-test models have identical path bindings for these operations.
+@derive(aws.RestInput)
+priv struct AuditLabels {
+    @aws.Http(label: "string")
+    priv text: str
+    @aws.Http(label: "short")
+    priv small: i16 = 1
+    @aws.Http(label: "integer")
+    priv integer: i32 = 2
+    @aws.Http(label: "long")
+    priv large: i64 = 3
+    @aws.Http(label: "float")
+    priv single: f32 = 4.1
+    @aws.Http(label: "double")
+    priv double: f64 = 5.1
+    @aws.Http(label: "boolean")
+    priv flag: bool = true
+    @aws.Http(label: "timestamp")
+    priv instant: std.time.Timestamp
+}
+
+@derive(aws.RestInput)
+priv struct AuditGreedy {
+    @aws.Http(label: "foo")
+    priv foo: str
+    @aws.Http(label: "baz")
+    priv baz: str
+}
+
+@derive(aws.RestInput, aws.RestOutput, Eq, Default)
+priv struct AuditTimes {
+    @aws.Http(body: "normal")
+    priv normal: Option<std.time.Timestamp> = .None
+    @aws.Http(body: "dateTime", time: "date-time")
+    priv date_time: Option<std.time.Timestamp> = .None
+    @aws.Http(body: "epochSeconds", time: "epoch-seconds")
+    priv epoch_seconds: Option<std.time.Timestamp> = .None
+    @aws.Http(body: "httpDate", time: "http-date")
+    priv http_date: Option<std.time.Timestamp> = .None
+}
+
+@derive(aws.RestInput, aws.RestOutput, Default)
+priv struct AuditBlobs {
+    @aws.Http(body: "data")
+    priv data: Option<Blob> = .None
+}
+
+@derive(aws.RestOutput, Default)
+priv struct AuditJsonDate {
+    @aws.Http(body: "datetime", time: "date-time")
+    priv date: Option<std.time.Timestamp> = .None
+}
+
+@derive(aws.RestOutput, Default)
+@aws.Http(format: "xml")
+priv struct AuditXmlDate {
+    @aws.Http(body: "datetime", time: "date-time")
+    priv date: Option<std.time.Timestamp> = .None
+}
+
+@derive(aws.Client)
+@aws.api(sdk_id: "RestJson", endpoint_prefix: "restjson", signing_name: "restjson", protocol: "restJson1", version: "2020-01-01")
+priv service AuditJson {
+    @aws.op(name: "HttpRequestWithLabels", method: "GET", uri: "/HttpRequestWithLabels/{string}/{short}/{integer}/{long}/{float}/{double}/{boolean}/{timestamp}")
+    fn labels(input: AuditLabels) fails { Error }
+    @aws.op(name: "HttpRequestWithGreedyLabelInPath", method: "GET", uri: "/HttpRequestWithGreedyLabelInPath/foo/{foo}/baz/{baz+}")
+    fn greedy(input: AuditGreedy) fails { Error }
+    @aws.op(name: "JsonTimestamps", method: "POST", uri: "/JsonTimestamps")
+    fn times(input: AuditTimes) -> AuditTimes fails { Error }
+    @aws.op(name: "JsonBlobs", method: "POST", uri: "/JsonBlobs")
+    fn blobs(input: AuditBlobs) -> AuditBlobs fails { Error }
+    @aws.op(name: "DatetimeOffsets", method: "POST", uri: "/DatetimeOffsets")
+    fn offsets() -> AuditJsonDate fails { Error }
+    @aws.op(name: "FractionalSeconds", method: "POST", uri: "/FractionalSeconds")
+    fn fractions() -> AuditJsonDate fails { Error }
+}
+
+@derive(aws.Xml, Eq, Default)
+priv struct AuditMiddle {
+    @aws.Xml(name: "foo")
+    priv foo: Option<str> = .None
+    @aws.Xml(name: "test", attribute: true)
+    priv attr: Option<str> = .None
+    @aws.Xml(name: "baz")
+    priv baz: Option<str> = .None
+}
+
+@derive(aws.RestInput, aws.RestOutput, Default)
+@aws.Http(format: "xml")
+priv struct AuditPayload {
+    @aws.Http(payload: "data", body: "XmlAttributesInMiddlePayloadRequest")
+    priv payload: Option<AuditMiddle> = .None
+}
+
+@derive(aws.RestInput, aws.RestOutput, Default)
+@aws.Http(format: "xml")
+priv struct AuditPrefix {
+    @aws.Http(header: "x-foo")
+    priv foo: Option<str> = .None
+    @aws.Http(prefix_headers: true, prefix: "x-foo-")
+    priv foo_map: Option<Map<str, str>> = .None
+}
+
+@derive(aws.Client)
+@aws.api(sdk_id: "RestXml", endpoint_prefix: "restxml", signing_name: "restxml", protocol: "restXml", version: "2020-01-01")
+priv service AuditXml {
+    @aws.op(name: "HttpRequestWithLabels", method: "GET", uri: "/HttpRequestWithLabels/{string}/{short}/{integer}/{long}/{float}/{double}/{boolean}/{timestamp}")
+    fn labels(input: AuditLabels) fails { Error }
+    @aws.op(name: "HttpRequestWithGreedyLabelInPath", method: "GET", uri: "/HttpRequestWithGreedyLabelInPath/foo/{foo}/baz/{baz+}")
+    fn greedy(input: AuditGreedy) fails { Error }
+    @aws.op(name: "XmlAttributesInMiddle", method: "PUT", uri: "/XmlAttributesInMiddle")
+    fn attributes(input: AuditPayload) -> AuditPayload fails { Error }
+    @aws.op(name: "HttpPrefixHeaders", method: "GET", uri: "/HttpPrefixHeaders")
+    fn prefix(input: AuditPrefix) -> AuditPrefix fails { Error }
+    @aws.op(name: "DatetimeOffsets", method: "POST", uri: "/DatetimeOffsets")
+    fn offsets() -> AuditXmlDate fails { Error }
+    @aws.op(name: "FractionalSeconds", method: "POST", uri: "/FractionalSeconds")
+    fn fractions() -> AuditXmlDate fails { Error }
+}
+
+priv fn audit_get(path: str, protocol: str) needs { RestSeen } {
+    let request = RestSeen.last()
+    assert request.method == "GET"
+    assert request.api.protocol == protocol
+    assert request.path == path
+    assert request.body.is_empty()
+}
+
+test "Smithy REST InputWithHeadersAndAllParams and HttpRequestLabelEscaping" {
+    provide { Answering(ok()), AuditJson.Live, AuditXml.Live } {
+        let instant = from_epoch_seconds(1_576_540_098)
+        let plain = AuditLabels { text: "string", instant }
+        let path = "/HttpRequestWithLabels/string/1/2/3/4.1/5.1/true/2019-12-16T23%3A48%3A18Z"
+        AuditJson.labels(plain)?
+        audit_get(path, "restJson1")
+        AuditXml.labels(plain)?
+        audit_get(path, "restXml")
+        let escaped = AuditLabels { text: " %:/?#[]@!$$&'()*+,;=😹", instant }
+        let encoded = "/HttpRequestWithLabels/%20%25%3A%2F%3F%23%5B%5D%40%21%24%26%27%28%29%2A%2B%2C%3B%3D%F0%9F%98%B9/1/2/3/4.1/5.1/true/2019-12-16T23%3A48%3A18Z"
+        AuditJson.labels(escaped)?
+        audit_get(encoded, "restJson1")
+        AuditXml.labels(escaped)?
+        audit_get(encoded, "restXml")
+    }
+}
+
+test "Smithy REST HttpRequestWithGreedyLabelInPath" {
+    provide { Answering(ok()), AuditJson.Live, AuditXml.Live } {
+        let input = AuditGreedy { foo: "hello/escape", baz: "there/guy" }
+        let path = "/HttpRequestWithGreedyLabelInPath/foo/hello%2Fescape/baz/there/guy"
+        AuditJson.greedy(input)?
+        audit_get(path, "restJson1")
+        AuditXml.greedy(AuditGreedy { foo: "hello", baz: "there/guy" })?
+        audit_get("/HttpRequestWithGreedyLabelInPath/foo/hello/baz/there/guy", "restXml")
+    }
+}
+
+priv fn audit_json(body: str) -> HttpResponse {
+    HttpResponse { status: 200, headers: [Header { name: "Content-Type", value: "application/json" }], body: std.bytes.of_str(body) }
+}
+
+priv fn audit_post(path: str, body: str) needs { RestSeen } {
+    let request = RestSeen.last()
+    assert request.method == "POST"
+    assert request.path == path
+    assert find_header(request.headers, "Content-Type") == .Some("application/json")
+    assert sent_body() == body
+}
+
+test "Smithy REST RestJsonJsonBlobs" {
+    let body = r#"{"data":"dmFsdWU="}"#
+    provide { Answering(audit_json(body)), AuditJson.Live } {
+        let value = Blob.from_text("value")
+        let answer = AuditJson.blobs(AuditBlobs { data: .Some(value.clone()) })?
+        audit_post("/JsonBlobs", body)
+        assert answer.data == .Some(value)
+    }
+}
+
+priv fn audit_timestamp(input: AuditTimes, body: str) fails { Error } {
+    provide { Answering(audit_json(body)), AuditJson.Live } {
+        let answer = AuditJson.times(input)?
+        audit_post("/JsonTimestamps", body)
+        assert answer == input
+    }
+}
+
+test "Smithy REST RestJsonJsonTimestamps and member timestamp formats" {
+    let time = from_epoch_seconds(1_398_796_238)
+    audit_timestamp(AuditTimes { normal: .Some(time) }, r#"{"normal":1398796238}"#)?
+    audit_timestamp(AuditTimes { date_time: .Some(time) }, r#"{"dateTime":"2014-04-29T18:30:38Z"}"#)?
+    audit_timestamp(AuditTimes { epoch_seconds: .Some(time) }, r#"{"epochSeconds":1398796238}"#)?
+    audit_timestamp(AuditTimes { http_date: .Some(time) }, r#"{"httpDate":"Tue, 29 Apr 2014 18:30:38 GMT"}"#)?
+}
+
+test "Smithy REST DateTimeWithNegativeOffset and DateTimeWithPositiveOffset" {
+    let expected = from_epoch_seconds(1_576_540_098)
+    for date in ["2019-12-16T22:48:18-01:00", "2019-12-17T00:48:18+01:00"] {
+        provide { Answering(audit_json("{\"datetime\":\"${date}\"}")), AuditJson.Live } {
+            assert AuditJson.offsets()?.date == .Some(expected)
+        }
+        let body = "<DatetimeOffsetsOutput><datetime>${date}</datetime></DatetimeOffsetsOutput>"
+        provide { Answering(xml_answer(body)), AuditXml.Live } {
+            assert AuditXml.offsets()?.date == .Some(expected)
+        }
+    }
+}
+
+test "Smithy REST DateTimeWithFractionalSeconds" {
+    let expected = std.time.Timestamp { ns: 946_845_296_123_000_000 }
+    provide { Answering(audit_json(r#"{"datetime":"2000-01-02T20:34:56.123Z"}"#)), AuditJson.Live } {
+        assert AuditJson.fractions()?.date == .Some(expected)
+    }
+    let body = "<FractionalSecondsOutput><datetime>2000-01-02T20:34:56.123Z</datetime></FractionalSecondsOutput>"
+    provide { Answering(xml_answer(body)), AuditXml.Live } {
+        assert AuditXml.fractions()?.date == .Some(expected)
+    }
+}
+
+test "Smithy REST XmlAttributesInMiddle" {
+    let body = r#"<XmlAttributesInMiddlePayloadResponse test="attributeValue"><foo>Foo</foo><baz>Baz</baz></XmlAttributesInMiddlePayloadResponse>"#
+    provide { Answering(xml_answer(body)), AuditXml.Live } {
+        let payload = AuditMiddle { foo: .Some("Foo"), attr: .Some("attributeValue"), baz: .Some("Baz") }
+        let answer = AuditXml.attributes(AuditPayload { payload: .Some(payload.clone()) })?
+        let request = RestSeen.last()
+        assert request.method == "PUT"
+        assert request.path == "/XmlAttributesInMiddle"
+        assert find_header(request.headers, "Content-Type") == .Some("application/xml")
+        assert sent_body() == r#"<XmlAttributesInMiddlePayloadRequest test="attributeValue"><foo>Foo</foo><baz>Baz</baz></XmlAttributesInMiddlePayloadRequest>"#
+        assert answer.payload == .Some(payload)
+    }
+}
+
+test "Smithy REST HttpPrefixHeadersArePresent" {
+    let response = HttpResponse { status: 200, headers: [
+        Header { name: "x-foo", value: "Foo" },
+        Header { name: "x-foo-abc", value: "Abc value" },
+        Header { name: "x-foo-def", value: "Def value" },
+    ] }
+    provide { Answering(response), AuditXml.Live } {
+        let values: Map<str, str> = []
+        values.insert("abc", "Abc value")
+        values.insert("def", "Def value")
+        let answer = AuditXml.prefix(AuditPrefix { foo: .Some("Foo"), foo_map: .Some(values) })?
+        audit_get("/HttpPrefixHeaders", "restXml")
+        let sent = RestSeen.last().headers
+        for h in response.headers { assert find_header(sent, h.name) == .Some(h.value) }
+        assert answer.foo == .Some("Foo")
+        let received = answer.foo_map ?? []
+        assert received.len() == 2
+        assert received.get_cloned("abc") == .Some("Abc value")
+        assert received.get_cloned("def") == .Some("Def value")
+    }
+}
+
+test "Smithy REST HttpPrefixHeadersAreNotPresent and HttpPrefixEmptyHeaders" {
+    let response = HttpResponse { status: 200, headers: [Header { name: "x-foo", value: "Foo" }] }
+    provide { Answering(response), AuditXml.Live } {
+        let values: Map<str, str> = []
+        let answer = AuditXml.prefix(AuditPrefix { foo: .Some("Foo"), foo_map: .Some(values.clone()) })?
+        audit_get("/HttpPrefixHeaders", "restXml")
+        assert pairs(RestSeen.last().headers) == "x-foo: Foo"
+        assert answer.foo == .Some("Foo")
+        assert (answer.foo_map ?? []).is_empty()
+        values.insert("abc", "")
+        let _ = AuditXml.prefix(AuditPrefix { foo_map: .Some(values) })?
+        audit_get("/HttpPrefixHeaders", "restXml")
+        assert find_header(RestSeen.last().headers, "x-foo-abc") == .Some("")
+    }
+}
