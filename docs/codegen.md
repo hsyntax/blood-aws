@@ -104,7 +104,7 @@ outside the reviewed contract. Run it with `make models` or `make check-generate
 | [AWS Query](../codegen/sts.blood) | [STS](services/sts.md) | GetCallerIdentity and both role exchanges, authentication traits, form parameters, nested credentials and timestamps |
 | [AWS Query](../codegen/ses.blood) | [SES v1](services/ses.md) | Numbered recipients, text and charset fields, strict response envelope and modeled wire error codes |
 
-The 37 Lambda reads described below expose every supported member of
+The 40 Lambda reads described below expose every supported member of
 their request and response shapes. Review their generated API diff on model
 updates. Other operations expose a reviewed subset of their model. The
 [EC2 projection](../codegen/ec2.blood) maps a single count to both launch
@@ -257,11 +257,17 @@ independent of code generation.
 
 ## Generating Lambda reads
 
-The 37 [Lambda reads](services/lambda.md) added after v0.2.0 share one path through the
+The 40 [Lambda reads](services/lambda.md) added after v0.2.0 share one path through the
 [service model](../codegen/service_model.blood). The [read checks](../codegen/read_plan.blood)
 require a reviewed read-only policy and a modeled read-only GET. Generation
 fails for unsupported operation traits, authentication changes, conflicting
 bindings, invalid pagination members or an unsupported success status.
+
+For `GetFunction`, `GetFunctionConfiguration` and `GetLayer`, the generator
+accepts Smithy waiter metadata without emitting polling helpers. The
+[Blood model](../codegen/lambda_read_model_tests.blood) checks 360 combinations
+of operation identity, waiter annotation, HTTP method, read-only marker and
+authentication or unknown traits. A waiter never grants replay permission.
 
 The [type emitter](../codegen/public_types.blood) walks the selected shapes
 and shares definitions in [read_types.blood](../aws/lambda/generated/read_types.blood).
