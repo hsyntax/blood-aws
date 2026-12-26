@@ -117,6 +117,9 @@ priv fn send_in_scope(cfg: aws.Config, req: aws.Request) -> aws.Response
     } else {
         aws.validate_config(cfg)?
         aws.validate_request(req)?
+        if req.required_region is .Some(expected) && cfg.r#region != expected {
+            fail aws.Error.Config { detail: "request region differs from configured AWS region" }
+        }
         if cfg.bootstrap && req.auth == .SigV4 {
             fail aws.Error.Config { detail: "signing disabled on bootstrap transport" }
         }

@@ -255,10 +255,25 @@ priv fn rest_send(name: str, method: str, path: str, src: RestSource, cap: str) 
 
 priv fn emit_s3(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
     let name = op.name
-    let projection = s3_projection(name)?
     let src = RestSource {}
-    let shape = field(shapes, op.id)?
     let (method, path, status) = rest_target(shapes, op, false, mut src)?
+    match name {
+        "HeadBucket" | "GetBucketTagging" | "CreateBucket" | "DeleteBucket" =>
+            bucket_projection(shapes, op, status, mut src)?,
+        _ => object_projection(shapes, op, mut src)?,
+    }
+    let cap = if !src.has_rows { "DEFAULT_CONTROL_MAX_RESPONSE_BYTES" } else { "DEFAULT_XML_MAX_RESPONSE_BYTES" }
+    let output_traits = if op.output == "smithy.api#Unit" { "Copy, Eq" } else { "Eq" }
+    let code = "${src.extra}@derive(Eq)\npub struct ${name}Input {\n${src.input}}\n\n@derive($output_traits)\npub struct ${name}Output {\n${src.output}}\n\n"
+    code.push(rest_send(name, method, path, src, cap))
+    code.push("    rest_status(resp, $status)?\n${src.decode}    let out = ${name}Output {\n${src.values}    }\n${src.finish}    out\n}\n")
+    code
+}
+
+priv fn object_projection(shapes: std.json.Value, op: Operation, mut src: RestSource) fails { Invalid } {
+    let name = op.name
+    let projection = s3_projection(name)?
+    let shape = field(shapes, op.id)?
     for m in projected_members(shapes, op.input, projection.inputs)? { emit_rest_input(shapes, m, mut src)? }
     let traits = field(field(shapes, op.output)?, "traits")?
     if traits.get_view("smithy.api#xmlName").is_some() { src.root = rest_binding(traits, "xmlName")? }
@@ -278,9 +293,4 @@ priv fn emit_s3(shapes: std.json.Value, op: Operation) -> str fails { Invalid } 
         }
         src.finish.push(cursor_check(first, second, "out"))
     }
-    let cap = if !src.has_rows { "DEFAULT_CONTROL_MAX_RESPONSE_BYTES" } else { "DEFAULT_XML_MAX_RESPONSE_BYTES" }
-    let code = "${src.extra}@derive(Eq)\npub struct ${name}Input {\n${src.input}}\n\n@derive(Eq)\npub struct ${name}Output {\n${src.output}}\n\n"
-    code.push(rest_send(name, method, path, src, cap))
-    code.push("    rest_status(resp, $status)?\n${src.decode}    let out = ${name}Output {\n${src.values}    }\n${src.finish}    out\n}\n")
-    code
 }
