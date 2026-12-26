@@ -48,7 +48,7 @@ streaming union, including through recursive shapes. A streaming blob such as
 an S3 object does not set it.
 
 The ten pinned services currently contain 1,321 reachable operations.
-The SDK exposes 96 of them. Run [`./target/codegen --coverage`](coverage.md)
+The SDK exposes 100 of them. Run [`./target/codegen --coverage`](coverage.md)
 to see which remaining operations pass the generator’s individual checks
 and which traits or shapes prevent generation. Inventory can inspect a new service pin with
 `operations: []` before its endpoint, signing name or protocol emitter is
@@ -91,13 +91,15 @@ The [projection model](../codegen/projection_model_tests.blood) also feeds
 synthetic Smithy changes through service discovery, selection and generation
 for CreateSecret and GenerateMac. It checks byte-for-byte stability for
 reordered and unselected optional members and requires rejection of changes
-outside the reviewed contract. Run it with `make models` or `make check-generated`.
+outside the reviewed contract. The [S3 bucket model](../codegen/s3_bucket_model_tests.blood)
+also varies the HTTP routes, authentication, XML structure, header bindings and
+empty DeleteBucket response. Run these tests with `make models` or `make check-generated`.
 
 | Protocol | Selected operations | Generated behavior |
 | --- | --- | --- |
 | [AWS JSON 1.0](../codegen/dynamodb_core.blood) | [All 15 supported DynamoDB operations](../aws/dynamodb/generated) | Ordered structures, JSON readers and writers, batch and transaction limits, [table projections](../codegen/dynamodb_tables.blood), pagination checks and [BatchGetItem](../codegen/dynamodb.blood) |
 | [AWS JSON 1.1](../codegen/aws_json.blood) | [Secrets Manager](services/secretsmanager.md) and [KMS](services/kms.md) | JSON target headers, version tokens and stage maps, sensitive fields, binary payloads and MAC lengths |
-| [REST XML](../codegen/s3.blood) | [All 15 supported S3 operations](../aws/s3/generated) | Labels, queries, headers, payloads, XML fields, expected status and [original object API bindings](../codegen/s3_core.blood) |
+| [REST XML](../codegen/s3.blood) | [All 19 supported S3 operations](../aws/s3/generated) | Labels, queries, headers, payloads, XML fields, expected status, [bucket bindings](../codegen/s3_bucket.blood) and [original object API bindings](../codegen/s3_core.blood) |
 | [EC2 Query](../codegen/ec2_query.blood) | [Instance, network and volume operations](../aws/ec2/generated) | Numbered form fields, nested ingress rules, instance tags, launch templates, XML paths, pagination and token-aware retries |
 | [REST JSON](../codegen/rest_json.blood) | [42 Lambda operations](../aws/lambda/generated) | [GET bindings](../codegen/get_bindings.blood), repeated query parameters, header enums, raw byte payloads, JSON records, maps and markers |
 | [REST JSON](../codegen/sso.blood) | [SSO](../aws/sso/generated) and [SSO OIDC](../aws/ssooidc/generated) | Bearer header, role credentials, refresh grant and sensitive error handling |

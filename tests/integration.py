@@ -122,11 +122,19 @@ class Run:
                 raise Failed("unverified table ownership")
         raise Failed("table or ownership tag never became ready")
 
+    def create_bucket(self):
+        config = {"LocationConstraint": self.region, "Tags": [self.tag]}
+        self.aws("s3api", "create-bucket", "--bucket", self.name,
+                 "--create-bucket-configuration", json.dumps(config))
+
     def delete_bucket(self):
         self.check_bucket()
         if self.object_attempted:
             self.sdk("clean-s3")
             self.check_bucket()
+        self.remove_empty_bucket()
+
+    def remove_empty_bucket(self):
         self.aws("s3api", "delete-bucket", "--bucket", self.name,
                  "--expected-bucket-owner", self.account)
 
@@ -168,9 +176,7 @@ class Run:
 
             self.checkpoint()
             cleanup.callback(self.cleanup, "bucket", self.delete_bucket)
-            config = {"LocationConstraint": self.region, "Tags": [self.tag]}
-            self.aws("s3api", "create-bucket", "--bucket", self.name,
-                     "--create-bucket-configuration", json.dumps(config))
+            self.create_bucket()
             self.check_bucket()
             self.sdk("s3")
             self.check_table()

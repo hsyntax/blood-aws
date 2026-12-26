@@ -23,6 +23,13 @@ Custom implementations of `ec2.Client` need the five new
 [network and volume methods](services/ec2.md#network-and-volume-inventory).
 Consumers of `ec2.Live()` get them automatically.
 
+## Bucket operations on the development branch
+
+Custom implementations of `s3.Client` need the [four bucket methods](services/s3.md#general-purpose-buckets).
+Custom transports must reject requests when `aws.Request.required_region` is
+present and differs from the configured signing region. CreateBucket uses
+this check to keep its XML payload consistent with the regional endpoint.
+
 ## Upgrading from v0.3.0
 
 Use Blood 0.0.23 with its matching standard library. Pin all SDK dependencies to
