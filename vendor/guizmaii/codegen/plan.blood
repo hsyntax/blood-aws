@@ -1,0 +1,2801 @@
+/// The plan: everything the generated package will say, decided from the model. `plan` does
+/// the deciding (which operations, which types, which names); `render.blood` only writes.
+namespace aws.codegen
+
+priv struct Field {
+    /// The field as written: `queue_url`, `r#type`.
+    priv name: str
+    /// The member's name in the model: `QueueUrl`. A waiter's paths name members so.
+    priv member: str = ""
+    /// For a member of a union, the variant it is: `ToolUse`. Empty for a field.
+    priv variant: str = ""
+    /// The member's key in a JSON body: its Smithy name, or in restJson1 its
+    /// `smithy.api#jsonName`. In an XML body its element or attribute, which
+    /// `smithy.api#xmlName` may name; for a payload that is an XML document, the root element.
+    priv wire: str
+    /// The member's type as written, without the `Option` of an optional member. A timestamp
+    /// is a `std.time.Timestamp` whatever form it travels in.
+    priv ty: str
+    /// For a member that is a timestamp, or a list or a map of them: the type it travels as,
+    /// `ty` with one of the runtime's wire types in the place of each `std.time.Timestamp`
+    /// (`timestamp_type`). The generated code turns the member into it to send it, and back
+    /// after reading it. Empty for every other member.
+    priv wire_ty: str = ""
+    priv required: bool
+    /// A document: `std.json.Value` has no `std.Default`, so `default: true` cannot be asked.
+    priv document: bool
+    /// What a required member starts at where the model's default (`smithy.api#default`) is
+    /// not the zero value of its type, as written: `3128`, `true`, `Mode { value: "PUBLIC" }`.
+    /// Empty otherwise: the member then starts at that zero value.
+    priv init: str = ""
+    /// Why the model's default is not written, for a required member whose default is not
+    /// the zero value and has no initializer (`default_dropped`): a number with an exponent,
+    /// the default of a timestamp. The member starts at zero. Empty for every other member.
+    priv default_dropped: str = ""
+    /// A float, or a list or a map of floats: in a JSON body it travels through
+    /// `aws.JsonFloat`, since `std.Json` has no way to write one that is no number.
+    priv float: bool = false
+    /// HTML.
+    priv doc: str
+    /// Where the member travels when its structure is the input or the output of a REST
+    /// operation: `label`, `query`, `query_map`, `header`, `prefix_headers`, `status` or
+    /// `payload`. Empty for a member of the body.
+    priv place: str = ""
+    /// The label, the query parameter, the header or the header prefix; for a payload its
+    /// kind: `blob`, `text` or `data`.
+    priv place_name: str = ""
+    /// The label of the operation's host prefix the member also fills.
+    priv host_label: str = ""
+    /// The parameter of the endpoint rules the model binds the member to
+    /// (`smithy.rules#contextParam`): `AccountId`.
+    priv rule_param: str = ""
+    /// The member is the idempotency token of the REST operation its structure is the input
+    /// of: the client makes the token a caller leaves unset.
+    priv token: bool = false
+    /// The content type of a payload whose shape names one (`smithy.api#mediaType`).
+    priv media_type: str = ""
+    /// The payload is a union: not set, it sends no body, where a structure sends `{}`.
+    priv union: bool = false
+    /// A header whose string is a document of its own (`smithy.api#mediaType`): it travels in
+    /// base64.
+    priv base64: bool = false
+    /// In an XML body, a list inside the member's element: the element of each of its items.
+    priv xml_list: str = ""
+    /// In an XML body, a list or a map without an element around its items or entries.
+    priv xml_flattened: bool = false
+    /// In an XML body, an attribute of the structure's element.
+    priv xml_attribute: bool = false
+    /// The namespace the member's element declares in an XML body.
+    priv xml_ns_prefix: str = ""
+    priv xml_ns_uri: str = ""
+    /// In an XML body, a map: the elements of an entry's key and value where the model names
+    /// them; `key` and `value` otherwise.
+    priv xml_key: str = ""
+    priv xml_value: str = ""
+    /// The member's part of a key in the form of an awsQuery or ec2Query request. The rest
+    /// of what such a form needs to know is what an XML body needs: `xml_list`,
+    /// `xml_flattened`, `xml_key` and `xml_value`.
+    priv query: str = ""
+}
+
+/// A member of an event that travels as a header of its message (`smithy.api#eventHeader`).
+priv struct HeaderDef {
+    /// What the header is called, which is the member's name in the model: `DataType`.
+    priv wire: str
+    /// The member's key in the JSON of its event, which a payload the members share leaves
+    /// it out of.
+    priv key: str
+    /// Its field in the event, the type of that field, and whether it is there without an
+    /// `Option`.
+    priv field: str
+    priv ty: str
+    priv required: bool
+    /// For a timestamp, the type it travels as: `Field.wire_ty`.
+    priv wire_ty: str = ""
+    /// The member is an enum: its header is the text of its value.
+    priv is_enum: bool = false
+}
+
+/// One event of a stream: a member of the stream's union that is no error.
+priv struct EventDef {
+    /// What a message calls the event, which is the member's name in the model:
+    /// `contentBlockDelta`.
+    priv wire: str
+    /// The variant of the union the member is: `ContentBlockDelta`.
+    priv variant: str
+    /// The type of the event: `ContentBlockDeltaEvent`.
+    priv ty: str
+    /// The member of the event that is the payload of its message (`smithy.api#eventPayload`):
+    /// its field, and its kind, `blob`, `text`, or `data` for a structure in the body format
+    /// of the protocol. Both empty for an event that is the payload as a whole, in that format.
+    /// An event that carries nothing (`smithy.api#Unit`) has no such member, and the kind
+    /// `unit`.
+    priv payload_field: str = ""
+    priv payload_kind: str = ""
+    /// The type of that member, and whether the event has it without an `Option`.
+    priv payload_ty: str = ""
+    priv payload_required: bool = false
+    /// The members of the event that are headers of its message, in the order of the model.
+    priv headers: Vec<HeaderDef> = []
+    /// Every member of the event is such a header: its message has no payload.
+    priv bare: bool = false
+}
+
+priv struct StructDef {
+    priv name: str
+    /// HTML.
+    priv doc: str
+    /// A union: it is written as an `enum`, each of `fields` a variant that carries the
+    /// member's value, and the `impl`s of its formats are written out.
+    priv is_union: bool
+    priv fields: Vec<Field>
+    /// It travels inside a body, so it derives the body's format. Every structure of an
+    /// awsJson service does.
+    priv in_body: bool = true
+    /// It is the input, or the output, of a REST operation.
+    priv is_input: bool = false
+    priv is_output: bool = false
+    /// The service's bodies are XML.
+    priv xml: bool = false
+    /// It travels in the form of an awsQuery or ec2Query request.
+    priv query: bool = false
+    /// That form is ec2Query's, where a list says nothing about the keys of its items.
+    priv ec2: bool = false
+    /// The root element of the XML body the members of an input share.
+    priv xml_root: str = ""
+    /// The output of an operation whose XML body is the member itself, with no root around it.
+    priv unwrapped: bool = false
+    /// It travels in JSON and is wider than `MAX_JSON_MEMBERS`: its JSON is written out
+    /// instead of derived.
+    priv wide: bool = false
+    /// It travels in JSON and has a float among its members: its JSON is written out too,
+    /// with `aws.JsonFloat` for those members.
+    priv floats: bool = false
+    /// It travels in JSON and has a timestamp among its members: its JSON is written out
+    /// too, since `@derive(std.Json)` takes no `std.time.Timestamp` and has no way to say
+    /// which form a member travels in. Those members travel as their `Field.wire_ty`.
+    priv times: bool = false
+    /// The service's bodies are CBOR.
+    priv cbor: bool = false
+    /// It is the union of an event stream: what an operation answers with, one event at a
+    /// time. It travels in no body, so it derives no format. `events` says how each member is
+    /// read from a message, in `event_format` (`json`, `cbor` or `xml`), and `exceptions`
+    /// which errors of the model end the stream.
+    priv is_events: bool = false
+    priv events: Vec<EventDef> = []
+    priv exceptions: Vec<ExceptionDef> = []
+    priv event_format: str = ""
+    /// It is the union of an event stream a program sends: what an operation that goes both
+    /// ways takes, one event at a time (`aws.Duplex.send`). `events` says how each member is
+    /// written into a message, as it says how one is read. A union can be both sent and read.
+    priv is_sent: bool = false
+}
+
+/// An error of the model that can end a stream: the name of its member in the union, which is
+/// what a message calls it; the code of the error; and the HTTP status the model gives it,
+/// which is what says whether another try can get past it, unless the model marks the error
+/// as one that can be tried again (`smithy.api#retryable`).
+priv struct ExceptionDef {
+    priv name: str
+    priv code: str
+    priv status: u16
+    priv retryable: bool = false
+}
+
+/// An error of the model as `error.of` tells it: the variant of `error.Modeled` it is, the code
+/// the service calls it by, and the structure that holds its members.
+priv struct ModeledDef {
+    priv variant: str
+    priv code: str
+    priv ty: str
+}
+
+/// A string constant: an enum value or an error code.
+priv struct ConstDef {
+    priv name: str
+    priv value: str
+    /// HTML.
+    priv doc: str
+}
+
+priv struct EnumDef {
+    priv name: str
+    /// HTML.
+    priv doc: str
+    priv members: Vec<ConstDef>
+    /// In an awsQuery or ec2Query service: whether the enum travels in the form of a
+    /// request, and whether it travels in the XML of an answer.
+    priv query: bool = false
+    priv xml: bool = false
+}
+
+/// A member of an operation's input that the endpoint rules take as a parameter.
+priv struct RuleParam {
+    /// The parameter: `AccountId`.
+    priv name: str
+    /// The field of the input structure: `account_id`.
+    priv field: str
+    priv required: bool
+}
+
+/// One acceptor of a waiter, as it is written.
+priv struct AcceptorDef {
+    /// The `aws.WaitState`: `Success`, `Failure` or `Retry`.
+    priv state: str
+    /// The constructor of `aws.Acceptor`: `answered`, `failed` or `output`.
+    priv matcher: str
+    /// Of `answered`: whether the call is to succeed.
+    priv flag: bool = false
+    /// Of `failed`: the code of the error, as `aws.Error.code` holds it. Of `output`: what is
+    /// expected.
+    priv text: str = ""
+    /// Of `output`: the JMESPath expression, and the `aws.Comparator`: `StringEquals`.
+    priv path: str = ""
+    priv how: str = ""
+}
+
+/// One waiter of an operation.
+priv struct WaiterDef {
+    /// The function as written: `table_exists`. Empty for a waiter that is not written.
+    priv name: str
+    /// Its name in the model: `TableExists`.
+    priv wire: str
+    /// HTML.
+    priv doc: str
+    priv min_delay: u64
+    priv max_delay: u64
+    priv acceptors: Vec<AcceptorDef>
+    /// Why the waiter is not written; empty when it is.
+    priv skipped: str
+}
+
+/// A part of an answer the paths of an operation's waiters name: how its value is written
+/// down for JMESPath to look at.
+priv struct ViewDef {
+    /// The member's name in the model, which is its key. Empty for an item of a list and for
+    /// a value of a map.
+    priv key: str
+    /// The field of the structure, and whether it is there without an `Option`.
+    priv field: str
+    priv required: bool
+    /// `text`, `enum` (the `value` of a generated enum), `bool`, `number` (anything with
+    /// `to_f64`), `double`, `object`, `list` or `map`.
+    priv kind: str
+    /// The members of an object that a path names; the item of a list; the value of a map.
+    priv inner: Vec<ViewDef>
+}
+
+priv struct OpDef {
+    /// The function as written: `send_message`.
+    priv name: str
+    /// The operation's name in the model: `SendMessage`.
+    priv wire: str
+    /// HTML.
+    priv doc: str
+    /// The input structure's type; empty for `smithy.api#Unit`.
+    priv input: str
+    /// The output structure's type; empty for `smithy.api#Unit`.
+    priv output: str
+    /// The codes of its errors, as `aws.Error.code` holds them, the service-wide ones last.
+    priv errors: Vec<str>
+    /// Why the operation is not generated; empty when it is.
+    priv skipped: str
+    /// A REST operation's method and path pattern: `PUT`, `/{Bucket}/{Key+}?x-id=PutObject`.
+    priv method: str = ""
+    priv uri: str = ""
+    /// What goes in front of the endpoint's host name: `data-`, `{AccountId}.`.
+    priv host_prefix: str = ""
+    /// The label of `uri` that names an S3 bucket.
+    priv bucket: str = ""
+    /// The service wants a checksum of the request body.
+    priv checksum: bool = false
+    /// What `aws.protocols#httpChecksum` says, as `aws.RestOp` holds it: the header that names
+    /// the algorithm of a checksum of the request body, the header that asks for a checksum
+    /// of the answer, and the algorithms of such a checksum with a space between them.
+    priv checksum_algorithm: str = ""
+    priv checksum_mode: str = ""
+    priv checksum_answers: str = ""
+    /// The key of the idempotency token in the input of an awsJson, awsQuery, ec2Query or
+    /// rpcv2Cbor operation. A REST input marks the member instead.
+    priv token: str = ""
+    /// The key of the member that takes a presigned URL of the operation itself, for one of
+    /// `PRESIGNED_COPIES`: `PreSignedUrl`. Empty for every other operation.
+    priv presigned_url: str = ""
+    /// With `presigned_url`: `SourceRegion` and `DestinationRegion` are members of the model,
+    /// which the service takes. Without them the input is given a `source_region` only the
+    /// client reads.
+    priv sends_regions: bool = false
+    /// What the endpoint rules take from the input, and the function that reads it there:
+    /// `aws.s3control.endpoint.get_access_point`. Empty when they take nothing.
+    priv rule_params: Vec<RuleParam> = []
+    /// What the endpoint rules take from the input by a path
+    /// (`smithy.rules#operationContextParams`), the members of the input those paths name,
+    /// and for each path that cannot be written why not.
+    priv rule_paths: Vec<ContextPath> = []
+    priv rule_view: Vec<ViewDef> = []
+    priv rule_paths_skipped: Vec<str> = []
+    priv params_fn: str = ""
+    /// How the operation authenticates where that is not the service's way: `none` for one
+    /// sent without a signature. Empty for the service's way.
+    priv auth: str = ""
+    /// The regional endpoint does not handle the operation: it wants an address the service
+    /// gives (`aws.api#clientDiscoveredEndpoint`, required). The client does not look that
+    /// address up, and the operation's doc says so.
+    priv discovered: bool = false
+    /// `aws.Call.Discovery` looks the address up: the service says which operation gives it,
+    /// and the client can call that one.
+    priv discovery_handled: bool = false
+    /// The operation that gives that address, as the client calls it: `describe_endpoints`.
+    priv discovery: str = ""
+    /// The regional endpoint handles the operation, and it can go to an address `discovery`
+    /// gives as well (`aws.api#clientDiscoveredEndpoint`, not required), which
+    /// `aws.Call.Discovery` looks up where the settings ask for it. Only where the client
+    /// can call `discovery`.
+    priv discoverable: bool = false
+    /// How the answer is read when it does not come whole: `events` for an operation that
+    /// answers with events (`aws.Events`), `duplex` for one that is sent events as well while
+    /// it answers (`aws.Duplex`), `bytes` for the variant of an operation that hands its
+    /// payload over as it arrives (`aws.Streamed`). Empty for an answer that comes whole.
+    priv answer: str = ""
+    /// With `events` and `duplex`: the type of the stream's union, `ResponseStream`.
+    priv events: str = ""
+    /// With `duplex`: the type of the union of the events the program sends, `AudioStream`.
+    priv sends: str = ""
+    /// With `events`: the service sends the stream over HTTP/2 only, so the call asks for it.
+    priv http2: bool = false
+    /// With `bytes`: the operation this one is a variant of, as the client calls it
+    /// (`get_object`), the field of the output that is its payload (`body`), and whether the
+    /// model requires that member, which then cannot stay unset.
+    priv whole: str = ""
+    priv payload_field: str = ""
+    priv payload_required: bool = false
+    /// The function of `waiters.blood` that writes the answer of this operation down for its
+    /// waiters (`answer_of_describe_table`). It is private there, and named after the waiters
+    /// are, so that it never takes the name of one.
+    priv view_name: str = ""
+    /// The variant of this operation that hands its payload over as it arrives, as the client
+    /// calls it (`get_object_stream`). Empty for an operation that has none.
+    priv streamed: str = ""
+    /// Of the variant of an operation that takes its body as it comes (`aws.Upload`): the
+    /// operation it is a variant of, as the client calls it (`put_object`), and the field of
+    /// the input that is its body (`body`). Empty for every other operation.
+    priv sends_whole: str = ""
+    priv body_field: str = ""
+    /// The variant of this operation that takes its body as it comes, as the client calls it
+    /// (`put_object_upload`). Empty for an operation that has none.
+    priv uploaded: str = ""
+    /// The service takes the body of the request without a signature over it.
+    priv unsigned_payload: bool = false
+    /// Of the variant that takes its body as it comes: the request is signed without the hash of
+    /// its body, because the operation or the service (Amazon S3) takes it so.
+    priv unhashed: bool = false
+    /// The model marks the operation as paginated (`smithy.api#paginated`).
+    priv paginated: bool = false
+    /// Why its pages have no function; empty when they have one.
+    priv pages_skipped: str = ""
+    /// The field of the input that takes the token (`next_token`); the token of an answer
+    /// `page` as written, an `Option` (`page.next_token`); and the function of the runtime
+    /// that holds one against the other: `last_page` for strings, `last_page_of` otherwise.
+    priv token_field: str = ""
+    priv next_token: str = ""
+    priv last_page: str = ""
+    /// What the model calls the two tokens: `ExclusiveStartKey`, `LastEvaluatedKey`.
+    priv token_sent: str = ""
+    priv token_got: str = ""
+    /// The `IsTruncated` of an answer `page` as written, an `Option<bool>`, where the structure
+    /// that holds the token has a boolean member of that name; else empty. Such a service says
+    /// there that a page is the last, and may name a token all the same (S3 `ListParts`).
+    priv truncated: str = ""
+    /// The waiters of the operation, those that are not written included.
+    priv waiters: Vec<WaiterDef> = []
+    /// The members of the output the paths of the written waiters name.
+    priv view: Vec<ViewDef> = []
+}
+
+priv struct Plan {
+    /// The model's file name, for the header line.
+    priv source: str
+    /// `aws.sqs`.
+    priv package: str
+    /// `Sqs`.
+    priv service: str
+    priv title: str
+    /// The service's documentation, HTML.
+    priv doc: str
+    priv sdk_id: str
+    priv endpoint_prefix: str
+    priv signing_name: str
+    /// How the service's requests are authenticated: `sigv4` or `bearer`, the values of
+    /// `aws.Api.auth`.
+    priv auth: str = "sigv4"
+    /// `awsJson1_0`, `awsJson1_1`, `restJson1`, `restXml`, `awsQuery`, `ec2Query` or
+    /// `rpcv2Cbor`.
+    priv protocol: str
+    /// The name of the service's shape, for a protocol that tells the service its operations
+    /// with it: the awsJson ones and rpcv2Cbor.
+    priv target_prefix: str
+    priv version: str
+    /// The XML namespace of a restXml service's bodies.
+    priv xml_namespace: str = ""
+    /// The headers every call of the service carries, as `aws.Api.headers` takes them.
+    priv headers: str = ""
+    /// The codes of the errors the model marks `smithy.api#retryable`, and those of them it
+    /// marks as throttling, as `aws.Api.retryable` and `aws.Api.throttling` take them.
+    priv retryable: str = ""
+    priv throttling: str = ""
+    /// The operation that says where the operations with a discovered endpoint go, by its
+    /// name in the model, and those operations, as `aws.Api.discovery` and
+    /// `aws.Api.discovered` take them. Empty when the service has none, or when the client
+    /// cannot ask: the operation is not generated, or the service speaks no awsJson.
+    priv discovery: str = ""
+    priv discovered: str = ""
+    /// The operations that can go where `discovery` says and need not, as
+    /// `aws.Api.discoverable` takes them.
+    priv discoverable: str = ""
+    /// The endpoint rule set of the model, a JSON document, with the parameters the model
+    /// fixes for single operations added under `operationParams`. Empty when the model has
+    /// no rule set.
+    priv endpoint_rules: str = ""
+    /// Sorted by operation name, the skipped ones included.
+    priv ops: Vec<OpDef>
+    /// Structures and unions, sorted by type name.
+    priv structs: Vec<StructDef>
+    /// Sorted by type name.
+    priv enums: Vec<EnumDef>
+    /// Sorted by error shape name.
+    priv errors: Vec<ConstDef>
+    /// The errors whose structure is written, in the same order: the variants of
+    /// `error.Modeled`.
+    priv modeled: Vec<ModeledDef> = []
+    /// How much of `structs` and `enums` only an error leads to: the types and the members
+    /// no operation of the service names, so `@derive(aws.Client)` does not look at them.
+    priv error_size: u64 = 0
+}
+
+/// How many operations of the model `p` generates, not skipped. The variant of an operation
+/// that hands its payload over as it arrives, or takes its body as it comes, is the same
+/// operation another time.
+priv fn generated_ops(p: Plan) -> u64 {
+    let n: u64 = 0
+    for op in p.ops {
+        if op.skipped.is_empty() && op.answer != "bytes" && op.sends_whole.is_empty() { n += 1 }
+    }
+    n
+}
+
+/// How many functions the service of `p` has: its operations and their variants.
+priv fn generated_fns(p: Plan) -> u64 {
+    let n: u64 = 0
+    for op in p.ops {
+        if op.skipped.is_empty() { n += 1 }
+    }
+    n
+}
+
+/// The kind of a prelude shape: `smithy.api#PrimitiveLong` is a long.
+priv fn prelude_kind(id: str) -> Option<Kind> {
+    if !id.starts_with("smithy.api#") { return .None }
+    let name: str = id[11..].clone()
+    if name == "String" { return .Some(.String) }
+    if name == "Boolean" || name == "PrimitiveBoolean" { return .Some(.Boolean) }
+    if name == "Integer" || name == "PrimitiveInteger" { return .Some(.Integer) }
+    if name == "Long" || name == "PrimitiveLong" { return .Some(.Long) }
+    if name == "Timestamp" { return .Some(.Timestamp) }
+    if name == "Double" || name == "PrimitiveDouble" { return .Some(.Double) }
+    if name == "Float" || name == "PrimitiveFloat" { return .Some(.Float) }
+    if name == "Blob" { return .Some(.Blob) }
+    if name == "Document" { return .Some(.Document) }
+    if name == "Short" || name == "PrimitiveShort" { return .Some(.Short) }
+    if name == "Byte" || name == "PrimitiveByte" { return .Some(.Byte) }
+    if name == "BigInteger" { return .Some(.BigInteger) }
+    if name == "BigDecimal" { return .Some(.BigDecimal) }
+    .None
+}
+
+/// The Blood type of a simple shape; empty for a kind that is not simple.
+priv fn scalar_type(kind: Kind) -> str {
+    match kind {
+        .String => "str",
+        .Boolean => "bool",
+        .Byte => "i8",
+        .Short => "i16",
+        .Integer => "i32",
+        .IntEnum => "i32",
+        .Long => "i64",
+        .BigInteger => "i64",
+        .Float => "f32",
+        .Double => "f64",
+        .BigDecimal => "f64",
+        .Timestamp => WIRE_TIME,
+        .Blob => "aws.Blob",
+        .Document => "std.json.Value",
+        _ => "",
+    }
+}
+
+/// The protocols a client can be generated for, the preferred one first. rpcv2Cbor is the
+/// last: a service that also speaks one of the others keeps the client it had.
+priv const PROTOCOLS: [str; 7] = ["awsJson1_0", "awsJson1_1", "restJson1", "restXml", "awsQuery", "ec2Query", "rpcv2Cbor"]
+
+/// "awsJson1_0, awsJson1_1, restJson1, restXml, awsQuery, ec2Query and rpcv2Cbor".
+priv fn supported_protocols() -> str {
+    let out = ""
+    for i in 0..PROTOCOLS.len() {
+        if i > 0 { out.push(if i + 1 == PROTOCOLS.len() { " and " } else { ", " }) }
+        out.push(PROTOCOLS[i])
+    }
+    out
+}
+
+/// Whether the members of an operation's input and output have places in the HTTP message.
+priv fn is_rest(protocol: str) -> bool {
+    protocol == "restJson1" || protocol == "restXml"
+}
+
+/// Whether an input travels as a form and an output as an XML document.
+priv fn is_query(protocol: str) -> bool {
+    protocol == "awsQuery" || protocol == "ec2Query"
+}
+
+/// Whether the protocol is one of the awsJson ones.
+priv fn is_json_rpc(protocol: str) -> bool {
+    protocol == "awsJson1_0" || protocol == "awsJson1_1"
+}
+
+/// Whether inputs and outputs travel as CBOR maps.
+priv fn is_cbor(protocol: str) -> bool {
+    protocol == "rpcv2Cbor"
+}
+
+/// What decides the type of a timestamp: the protocol of its service.
+@derive(Copy, Eq)
+priv enum Times {
+    /// awsJson: every timestamp is in a JSON body, where epoch seconds are the default.
+    Json
+    /// The REST protocols, awsQuery and ec2Query: the default depends on the place.
+    Places
+    /// rpcv2Cbor: every timestamp is epoch seconds under a tag, whatever its model asks for.
+    Cbor
+}
+
+priv fn times_of(protocol: str) -> Times {
+    if is_cbor(protocol) { return .Cbor }
+    if is_rest(protocol) || is_query(protocol) { .Places } else { .Json }
+}
+
+/// `text` with its first letter a capital.
+priv fn capitalized(text: str) -> str {
+    if text.is_empty() { return "" }
+    let first: str = text[0..1].clone()
+    let rest: str = text[1..].clone()
+    "${std.text.ascii_upper_str(first)}${rest}"
+}
+
+/// The member's part of a key in the form of a request. awsQuery calls it what an XML body
+/// would; ec2Query by its `aws.protocols#ec2QueryName`, or else that name with a capital
+/// first letter.
+priv fn query_name(m: Member, ec2: bool) -> str {
+    let plain = if m.xml_name.is_empty() { m.name.clone() } else { m.xml_name.clone() }
+    if !ec2 { return plain }
+    if !m.ec2_query_name.is_empty() { return m.ec2_query_name.clone() }
+    capitalized(plain)
+}
+
+/// What a generated package calls an instant, whatever form it travels in.
+priv const TIME: str = "std.time.Timestamp"
+
+/// The types of the runtime an instant travels as: `WIRE_TIME` in the form its place has by
+/// default, the others in their one form wherever they are.
+priv const WIRE_TIME: str = "aws.internal.WireTime"
+priv const WIRE_DATE_TIME: str = "aws.internal.WireDateTime"
+priv const WIRE_HTTP_DATE: str = "aws.internal.WireHttpDate"
+priv const WIRE_EPOCH: str = "aws.internal.WireEpoch"
+
+/// The type a timestamp travels as when `by` gives it the format `format`
+/// (`smithy.api#timestampFormat`). A member's type is worked out with these, so that a list
+/// or a map carries the form of its items along; `plain_type` then gives what the member is
+/// declared as, and the type here is kept as its `Field.wire_ty`.
+///
+/// Without a format it is `aws.internal.WireTime`, which travels in the form its place has
+/// by default: epoch seconds in a JSON body, RFC 3339 in an XML body or a form, an HTTP date
+/// in a header, RFC 3339 in a query parameter or a label. The other types travel in their
+/// one form wherever they are. Every timestamp of an awsJson service is in a JSON body,
+/// where `epoch-seconds` is the default. CBOR has one form for a timestamp, and the
+/// rpcv2Cbor protocol does not look at the format a model asks for.
+priv fn timestamp_type(format: str, by: str, times: Times) -> str fails { Error } {
+    if format.is_empty() || times == .Cbor { return WIRE_TIME }
+    if format == "date-time" { return WIRE_DATE_TIME }
+    if format == "http-date" { return WIRE_HTTP_DATE }
+    if format == "epoch-seconds" { return if times == .Places { WIRE_EPOCH } else { WIRE_TIME } }
+    fail refuse("`${by}` asks for the timestamp format `${format}`, which is not supported")
+}
+
+/// The type a member is declared as: `wire`, the type it travels as, with
+/// `std.time.Timestamp` in the place of each wire type of an instant.
+priv fn plain_type(wire: str) -> str {
+    let out = std.text.replace(wire, WIRE_DATE_TIME, TIME)
+    out = std.text.replace(out, WIRE_HTTP_DATE, TIME)
+    out = std.text.replace(out, WIRE_EPOCH, TIME)
+    std.text.replace(out, WIRE_TIME, TIME)
+}
+
+priv fn has_time(fields: Vec<Field>) -> bool {
+    for f in fields {
+        if !f.wire_ty.is_empty() { return true }
+    }
+    false
+}
+
+/// The widest structure `@derive(std.Json)` is asked to expand. What Blood's JSON deriver
+/// writes nests deeper with every member, and the compiler takes an expression no deeper than
+/// 512 levels (`MAX_WIRE_DEPTH` in `compiler/codec/codec.blood`): on Blood 0.0.23 a structure
+/// of 250 members is derived, one of 260 is refused when its members are required, and one of
+/// 500 when they are optional. Nothing in generated code can raise that. On 0.0.22 a structure
+/// of 240 members was derived and one of 250 refused, whatever its members were. A wider
+/// structure gets its `impl std.Json` written out. This bound leaves room below. Up to Blood
+/// 0.0.20 the deriver's step budget stopped it near a hundred members, and the bound was 90.
+priv const MAX_JSON_MEMBERS: u64 = 200
+
+/// The first of the authentication schemes `offered` the runtime knows, as `aws.Api.auth`
+/// names it; empty when it knows none of them.
+priv fn auth_of(offered: Vec<str>) -> str {
+    for scheme in offered {
+        if scheme == "aws.auth#sigv4" { return "sigv4" }
+        if scheme == "smithy.api#httpBearerAuth" { return "bearer" }
+    }
+    ""
+}
+
+/// The headers the service called `sdk_id` wants on every request and its model does not
+/// give it, as `aws.Api.headers` takes them. The official SDKs add them by hand; botocore
+/// does it in `handlers.py`, as `add_glacier_version` and `add_accept_header`.
+///
+/// - Amazon S3 Glacier refuses a request that does not say which version of its API it
+///   speaks.
+/// - Amazon API Gateway answers in HAL (`application/hal+json`) unless it is asked for JSON,
+///   and the generated readers expect the JSON of the model.
+priv fn fixed_headers(sdk_id: str, version: str) -> str {
+    if sdk_id == "Glacier" { return "x-amz-glacier-version: ${version}" }
+    if sdk_id == "API Gateway" { return "accept: application/json" }
+    ""
+}
+
+/// The type a union member without data has: `smithy.api#Unit` as a member target.
+priv const UNIT_TYPE: str = "Unit"
+
+/// The kind of the shape `id` names, prelude shapes included.
+priv fn kind_at(model: Model, id: str) -> Option<Kind> {
+    if prelude_kind(id) is .Some(kind) { return .Some(kind) }
+    let .Some(at) = find_shape(model, id) else { return .None }
+    .Some(model.shapes[at].kind)
+}
+
+priv fn missing(id: str, by: str) -> Error {
+    refuse("`${by}` refers to `${id}`, which the model does not define")
+}
+
+/// The Blood type for the shape `id`, which `by` refers to. `names` holds the type name of
+/// each generated structure, union and enum, by its place in `model.shapes`; `times` says
+/// how the service's protocol types a timestamp.
+priv fn type_ref(model: Model, names: Vec<str>, times: Times, id: str, by: str, depth: u64) -> str fails { Error } {
+    if depth > 64 { fail refuse("`${by}` nests lists and maps without end") }
+    if id == UNIT { return UNIT_TYPE }
+    if prelude_kind(id) is .Some(kind) { return scalar_type(kind) }
+    let .Some(at) = find_shape(model, id) else { fail missing(id, by) }
+    let shape = model.shapes[at]
+    match shape.kind {
+        .Structure | .Union | .Enum => names[at].clone(),
+        .List => {
+            let item = element_type(model, names, times, shape, depth)?
+            if shape.sparse { "Vec<Option<${item}>>" } else { "Vec<${item}>" }
+        }
+        .Map => {
+            let value = element_type(model, names, times, shape, depth)?
+            if shape.sparse { "Map<str, Option<${value}>>" } else { "Map<str, ${value}>" }
+        }
+        .Service | .Resource | .Operation | .Other => fail refuse("`${by}` has a member of shape `${id}`, which is not a data shape"),
+        .Timestamp => timestamp_type(shape.timestamp_format, shape.id, times)?,
+        _ => scalar_type(shape.kind),
+    }
+}
+
+/// The type of the elements of the list or of the values of the map `shape`. A timestamp
+/// format on the `member` or the `value` wins over the one of the shape it targets, as it
+/// does on the member of a structure.
+priv fn element_type(model: Model, names: Vec<str>, times: Times, shape: Shape, depth: u64) -> str fails { Error } {
+    if !shape.element_timestamp_format.is_empty() && kind_at(model, shape.element) is .Some(.Timestamp) {
+        return timestamp_type(shape.element_timestamp_format, shape.id, times)?
+    }
+    type_ref(model, names, times, shape.element, shape.id, depth + 1)?
+}
+
+/// Whether `ty` is a float behind any lists, maps and the `Option`s of sparse ones.
+priv fn is_float_type(ty: str) -> bool {
+    let rest: str = ty.clone()
+    loop {
+        let skip: u64 = if rest.starts_with("Vec<") { 4 } else if rest.starts_with("Option<") { 7 } else if rest.starts_with("Map<str, ") { 9 } else { break }
+        rest = rest[skip..rest.len() - 1].clone()
+    }
+    rest == "f32" || rest == "f64"
+}
+
+priv fn has_float(fields: Vec<Field>) -> bool {
+    for f in fields {
+        if f.float { return true }
+    }
+    false
+}
+
+/// `text` is a JSON number written as digits, with a sign and a fraction at most.
+priv fn is_plain_number(text: str, fraction: bool) -> bool {
+    let digits: u64 = 0
+    let dots: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c >= '0' && c <= '9' {
+            digits = digits + 1
+        } else if c == '.' && fraction && digits > 0 {
+            dots = dots + 1
+        } else if c != '-' || i != 0 {
+            return false
+        }
+    }
+    digits > 0 && dots <= 1 && !text.ends_with(".")
+}
+
+/// Whether the integer `text`, written as digits, is one the type `ty` can hold.
+priv fn int_fits(text: str, ty: str) -> bool {
+    let .Some(value) = (try std.json.decode<i64>(text)).ok() else { return false }
+    match ty {
+        "i8" => value >= -128 && value <= 127,
+        "i16" => value >= -32768 && value <= 32767,
+        "i32" => value >= std.i32.MIN.to_i64() && value <= std.i32.MAX.to_i64(),
+        _ => true,
+    }
+}
+
+/// The same for a float: a number of more digits than the type has room for is infinite.
+priv fn float_fits(value: f64, ty: str) -> bool {
+    if !std.f64.is_finite(value) { return false }
+    ty != "f32" || std.f64.abs(value) <= std.f32.MAX.to_f64()
+}
+
+/// What a required member whose model default is `default` (JSON, as `Member.default` holds
+/// it) starts at, as an initializer of its field; empty where that is the zero value of its
+/// type, which the field starts at without one. `ty` is the member's type as written.
+///
+/// A list and a map can only default to empty, which is their zero value. A timestamp, a
+/// blob and a document keep the zero value whatever the model says, and so does a number
+/// that is not written as plain digits or that its type cannot hold: the models of AWS give
+/// none of them such a default. Empty for those too: `default_dropped` says which case it
+/// is, so that the report of the generator names the member.
+priv fn default_init(kind: Kind, ty: str, default: str) -> str {
+    if default.is_empty() { return "" }
+    match kind {
+        .Boolean => if default == "true" { "true" } else { "" },
+        .Byte | .Short | .Integer | .IntEnum | .Long | .BigInteger => {
+            if !is_plain_number(default, false) || default == "0" || default == "-0" { return "" }
+            // Written as it is, a number too large would not compile.
+            if !int_fits(default, ty) { return "" }
+            default.clone()
+        },
+        .Float | .Double | .BigDecimal => {
+            if !is_plain_number(default, true) { return "" }
+            let value: f64 = (try std.json.decode<f64>(default)).ok() ?? 0.0
+            if value == 0.0 || !float_fits(value, ty) { return "" }
+            // A float literal has a fraction.
+            if std.text.contains(default, ".") { default.clone() } else { "${default}.0" }
+        },
+        .String | .Enum => {
+            let value = (try std.json.decode<str>(default)).ok() ?? ""
+            if value.is_empty() { return "" }
+            if kind == .Enum { "${ty} { value: ${string_literal(value)} }" } else { string_literal(value) }
+        },
+        _ => "",
+    }
+}
+
+/// A default as a report shows it: the start of a long one.
+priv fn shown_default(default: str) -> str {
+    if default.len() <= 40 { return "`${default}`" }
+    "`${default[0..std.text.floor_char_boundary(default, 40)]}...`"
+}
+
+/// Why the model default `default` of a required member is not written, where `default_init`
+/// gave no initializer for it and the default is not the zero value of the type: the member
+/// then starts at zero, and is sent as zero, although the model says otherwise. Empty when
+/// nothing was lost. The generator says it in its report (`summary`), beside the operations
+/// it skipped, so that a model that brings such a default does not pass unnoticed.
+priv fn default_dropped(kind: Kind, ty: str, default: str) -> str {
+    if default.is_empty() || !default_init(kind, ty, default).is_empty() { return "" }
+    match kind {
+        .Boolean => if default == "false" { "" } else { "${shown_default(default)} is no boolean" },
+        .Byte | .Short | .Integer | .IntEnum | .Long | .BigInteger => {
+            if default == "0" || default == "-0" { return "" }
+            if !is_plain_number(default, false) { return "${shown_default(default)} is not an integer written as digits" }
+            "${shown_default(default)} does not fit `${ty}`"
+        },
+        .Float | .Double | .BigDecimal => {
+            if !is_plain_number(default, true) { return "${shown_default(default)} is not a number written as digits, with a fraction at most" }
+            let value: f64 = (try std.json.decode<f64>(default)).ok() ?? 0.0
+            if value == 0.0 { "" } else { "${shown_default(default)} does not fit `${ty}`" }
+        },
+        .String | .Enum => if (try std.json.decode<str>(default)).ok() is .Some(_) { "" } else { "${shown_default(default)} is no string" },
+        .Timestamp => {
+            let zero = is_plain_number(default, true) && ((try std.json.decode<f64>(default)).ok() ?? 1.0) == 0.0
+            if zero { "" } else { "the default of a timestamp is not written" }
+        },
+        .Blob => if default == "\"\"" { "" } else { "the default of a blob is not written" },
+        .Document => "the default of a document is not written",
+        .List => if default == "[]" { "" } else { "the default of a list is not written" },
+        .Map => if default == "{}" { "" } else { "the default of a map is not written" },
+        _ => "",
+    }
+}
+
+priv fn falses(n: u64) -> Vec<bool> {
+    let out: Vec<bool> = Vec.with_capacity<bool>(n)
+    for _ in 0..n {
+        out.push(false)
+    }
+    out
+}
+
+/// Puts the place of the shape `id` on `stack`; a prelude shape has none.
+priv fn push_shape(model: Model, id: str, by: str, mut stack: Vec<u64>) fails { Error } {
+    if id.starts_with("smithy.api#") { return }
+    let .Some(at) = find_shape(model, id) else { fail missing(id, by) }
+    stack.push(at)
+}
+
+/// Which shapes `roots` reach through members, list elements, map keys and map values. The
+/// members in `dropped`, as `member_key`s, are not generated and lead nowhere.
+priv fn reach(model: Model, roots: Vec<u64>, dropped: Set<u64>) -> Vec<bool> fails { Error } {
+    let seen = falses(model.shapes.len())
+    let stack = roots.clone()
+    while (try stack.pop()).ok() is .Some(at) {
+        if seen[at] { continue }
+        seen[at] = true
+        let shape = model.shapes[at]
+        if shape.kind == .Structure || shape.kind == .Union {
+            for mi in 0..shape.members.len() {
+                if dropped.contains(member_key(at, mi)) { continue }
+                push_shape(model, shape.members[mi].target, shape.id, mut stack)?
+            }
+        } else if shape.kind == .List {
+            push_shape(model, shape.element, shape.id, mut stack)?
+        } else if shape.kind == .Map {
+            push_shape(model, shape.key, shape.id, mut stack)?
+            push_shape(model, shape.element, shape.id, mut stack)?
+        }
+    }
+    seen
+}
+
+/// The ids of every operation of the service: its own and, recursively, its resources'.
+priv fn operation_ids(model: Model, service: u64) -> Vec<str> fails { Error } {
+    let out: Vec<str> = []
+    let seen_ops: Set<str> = []
+    let seen_owners: Set<u64> = []
+    let stack: Vec<u64> = [service]
+    while (try stack.pop()).ok() is .Some(at) {
+        if !seen_owners.insert(at) { continue }
+        let owner = model.shapes[at]
+        for id in owner.operations {
+            if seen_ops.insert(id.clone()) { out.push(id.clone()) }
+        }
+        for id in owner.resources {
+            let .Some(resource) = find_shape(model, id) else { fail missing(id, owner.id) }
+            stack.push(resource)
+        }
+    }
+    out
+}
+
+priv fn cmp_shapes(a: Shape, b: Shape) -> Ordering {
+    let by_name = std.text.cmp(a.name, b.name)
+    if by_name != .Equal { return by_name }
+    std.text.cmp(a.id, b.id)
+}
+
+/// The places `ats` sorted by shape name, then id.
+priv fn sorted_by_name(model: Model, move ats: Vec<u64>) -> Vec<u64> {
+    ats.sort_by { a, b => cmp_shapes(model.shapes[a], model.shapes[b]) }
+    ats
+}
+
+/// Why an operation whose input or output is `id` cannot be generated; empty when it can. An
+/// event stream is not looked at here: `send_reason` does for one in the input, and
+/// `answer_reason` for one in the output.
+priv fn stream_reason(model: Model, id: str, role: str) -> str {
+    if id == UNIT { return "" }
+    let .Some(at) = find_shape(model, id) else { return "" }
+    let shape = model.shapes[at]
+    if shape.streaming { return "its ${role} `${shape.name}` is a stream" }
+    for m in shape.members {
+        let .Some(target) = find_shape(model, m.target) else { continue }
+        let member = model.shapes[target]
+        if !member.streaming { continue }
+        if member.kind == .Union { continue }
+        return "its ${role} member `${m.name}` is a streaming blob (`${member.name}`)"
+    }
+    ""
+}
+
+/// The event stream an operation answers with, or the one it is sent: where its output, or
+/// its input, has it.
+@derive(Copy)
+priv struct StreamAt {
+    /// The places of the output (or input) structure in `model.shapes` and of its member that
+    /// is the stream.
+    priv output: u64
+    priv member: u64
+    /// The place of the union of the events.
+    priv union: u64
+}
+
+/// The member of the structure `id` that is an event stream.
+priv fn event_stream_of(model: Model, id: str) -> Option<StreamAt> {
+    let .Some(at) = find_shape(model, id) else { return .None }
+    let shape = model.shapes[at]
+    if shape.kind != .Structure { return .None }
+    for mi in 0..shape.members.len() {
+        let .Some(target) = find_shape(model, shape.members[mi].target) else { continue }
+        if model.shapes[target].streaming && model.shapes[target].kind == .Union {
+            return .Some(StreamAt { output: at, member: mi, union: target })
+        }
+    }
+    .None
+}
+
+/// Whether the member `m` of the union of an event stream is an error of the model, which
+/// ends the stream, and no event.
+priv fn is_exception(model: Model, m: Member) -> bool {
+    shape_at(model, m.target) is .Some(target) && target.error
+}
+
+/// Whether a member of the kind `kind` can travel as a header of the message of an event: the
+/// format has a header for a boolean, a whole number of up to eight bytes, bytes, a text and
+/// a timestamp. An enum is its text, and an enum of integers its number.
+priv fn header_kind_ok(kind: Option<Kind>) -> bool {
+    match kind {
+        .Some(.Boolean) | .Some(.Byte) | .Some(.Short) | .Some(.Integer) | .Some(.Long) => true,
+        .Some(.Blob) | .Some(.String) | .Some(.Timestamp) | .Some(.Enum) | .Some(.IntEnum) => true,
+        _ => false,
+    }
+}
+
+/// Why the events of the stream whose union is `union` cannot be read, or with `sent` cannot
+/// be written; empty when they can. The members of an event that the model marks as headers
+/// travel as headers of its message. The rest is the payload: one member that the model marks
+/// as such, or the members together, in the body format of the protocol. An error of the
+/// model ends a stream that is read, and has no place in one that is sent.
+priv fn events_reason(model: Model, union: Shape, sent: bool) -> str {
+    let what = if sent { "its input event" } else { "its event" }
+    for m in union.members {
+        if is_exception(model, m) {
+            if sent { return "${what} `${m.name}` is an error of the model, which a program does not send" }
+            continue
+        }
+        if prelude_kind(m.target) is .Some(_) { return "${what} `${m.name}` is not a structure (`${m.target}`)" }
+        // An event that carries nothing (`smithy.api#Unit`) is read without looking at its
+        // payload, and written without one. Any other shape the model does not define is
+        // reported when its type is asked for.
+        let .Some(event) = shape_at(model, m.target) else { continue }
+        if event.kind != .Structure { return "${what} `${m.name}` is not a structure (`${event.name}`)" }
+        let payloads: u64 = 0
+        let headers: u64 = 0
+        for part in event.members {
+            if part.event_header {
+                if part.event_payload { return "${what} `${m.name}` has a member that is both a header and the payload of the message (`${part.name}`)" }
+                let streamed = shape_at(model, part.target) is .Some(target) && target.streaming
+                if streamed || !header_kind_ok(kind_at(model, part.target)) {
+                    return "${what} `${m.name}` has a header that is neither a boolean, a whole number, a blob, a string nor a timestamp (`${part.name}`)"
+                }
+                headers += 1
+                continue
+            }
+            if !part.event_payload { continue }
+            payloads += 1
+            let kind = kind_at(model, part.target)
+            if !(kind is .Some(.Blob) || kind is .Some(.String) || kind is .Some(.Structure)) {
+                return "${what} `${m.name}` has a payload that is neither a blob, a string nor a structure (`${part.name}`)"
+            }
+        }
+        if payloads > 1 || (payloads == 1 && event.members.len() != 1 + headers) {
+            return "${what} `${m.name}` has members beside its payload"
+        }
+    }
+    ""
+}
+
+/// Why the operation `op`, whose input has the event stream `stream`, cannot be generated;
+/// empty when it can. `answered` says the output has an event stream too: events are sent
+/// while events answer (`aws.Duplex`), in restJson1, which is where the models have them.
+priv fn send_reason(model: Model, stream: StreamAt, answered: bool, protocol: str) -> str {
+    let union = model.shapes[stream.union]
+    let member = model.shapes[stream.output].members[stream.member]
+    let what = "its input member `${member.name}` is an event stream"
+    if protocol != "restJson1" { return "${what}, which only a restJson1 operation sends (`${union.name}`)" }
+    if member.http_place != "payload" { return "${what} outside the payload (`${union.name}`)" }
+    if !answered { return "${what}, and its output has none to answer with (`${union.name}`)" }
+    events_reason(model, union, true)
+}
+
+/// Why the operation `op`, which answers with the event stream `stream`, cannot be generated;
+/// empty when it can. `protocol` is the one the client speaks, and `http2_only` says the
+/// service sends the event streams of that protocol over HTTP/2 only, which an awsJson call
+/// can ask for (`aws.internal.call_json_events_h2`); a call that sends events as well goes
+/// over HTTP/2 anyway, and is not asked about here.
+priv fn answer_reason(model: Model, op: Shape, stream: StreamAt, protocol: str, http2_only: bool) -> str {
+    let union = model.shapes[stream.union]
+    let member = model.shapes[stream.output].members[stream.member]
+    let what = "its output member `${member.name}` is an event stream"
+    if is_query(protocol) { return "${what}, which ${protocol} has no form for (`${union.name}`)" }
+    if http2_only && !is_json_rpc(protocol) { return "${what} the service sends over HTTP/2 only (`${union.name}`)" }
+    if is_rest(protocol) && member.http_place != "payload" { return "${what} outside the payload (`${union.name}`)" }
+    if op.input == UNIT { return "${what}, and the operation has no input (`${union.name}`)" }
+    events_reason(model, union, false)
+}
+
+/// Why an operation whose input or output (`role`) is the shape `id` cannot be generated;
+/// empty when it can.
+priv fn role_reason(model: Model, id: str, role: str) -> str {
+    if id != UNIT {
+        let .Some(kind) = kind_at(model, id) else { return "its ${role} `${id}` is not defined" }
+        if kind != .Structure { return "its ${role} `${id}` is not a structure" }
+    }
+    stream_reason(model, id, role)
+}
+
+/// Why the operation of an awsJson or an rpcv2Cbor service cannot be generated; empty when
+/// it can.
+priv fn skip_reason(model: Model, op: Shape) -> str {
+    if (try op.host_prefix.find("{")).ok() is .Some(_) { return "its host prefix `${op.host_prefix}` has labels" }
+    let reason = role_reason(model, op.input, "input")
+    if !reason.is_empty() { return reason }
+    role_reason(model, op.output, "output")
+}
+
+/// Whether a value of the kind travels as one text: in a label, a query parameter or a header.
+priv fn is_text(kind: Kind) -> bool {
+    match kind {
+        .String | .Enum | .IntEnum | .Boolean | .Byte | .Short | .Integer | .Long | .BigInteger | .Float | .Double | .BigDecimal | .Timestamp => true,
+        _ => false,
+    }
+}
+
+/// The shape `id` when the model defines it; a prelude shape is not one of the model's.
+priv fn shape_at(model: Model, id: str) -> Option<Shape> {
+    let .Some(at) = find_shape(model, id) else { return .None }
+    .Some(model.shapes[at].clone())
+}
+
+/// Whether the shape `id` is one text, or a list of them.
+priv fn is_text_or_list(model: Model, id: str) -> bool {
+    let .Some(kind) = kind_at(model, id) else { return false }
+    if is_text(kind) { return true }
+    if kind != .List { return false }
+    let .Some(list) = shape_at(model, id) else { return false }
+    let .Some(item) = kind_at(model, list.element) else { return false }
+    is_text(item)
+}
+
+/// Whether the shape `id` is a map of strings, or when `lists` of lists of strings.
+priv fn is_text_map(model: Model, id: str, lists: bool) -> bool {
+    let .Some(map) = shape_at(model, id) else { return false }
+    if map.kind != .Map { return false }
+    let .Some(value) = kind_at(model, map.element) else { return false }
+    if value == .String || value == .Enum { return true }
+    if !lists || value != .List { return false }
+    let .Some(list) = shape_at(model, map.element) else { return false }
+    let .Some(item) = kind_at(model, list.element) else { return false }
+    item == .String || item == .Enum
+}
+
+/// Why the member `m` of the input or output (`role`) of a REST operation cannot travel
+/// where the model puts it; empty when it can. `xml` says the body is XML.
+priv fn binding_reason(model: Model, m: Member, role: str, xml: bool) -> str {
+    // A shape the model does not define is reported when its type is asked for.
+    let .Some(kind) = kind_at(model, m.target) else { return "" }
+    let what = "its ${role} member `${m.name}`"
+    let target = shape_at(model, m.target)
+    if target is .Some(shape) && shape.streaming {
+        // An event stream is looked at with the operation: `send_reason`, `answer_reason`.
+        if kind == .Union { return "" }
+        if m.http_place != "payload" { return "${what} is a stream outside the payload (`${shape.name}`)" }
+    }
+    if m.http_place == "label" {
+        if !is_text(kind) { return "${what} is a label of the path, but not a simple value" }
+    } else if m.http_place == "query" {
+        if !is_text_or_list(model, m.target) { return "${what} is a query parameter, but neither a simple value nor a list of them" }
+    } else if m.http_place == "header" {
+        if !is_text_or_list(model, m.target) { return "${what} is a header, but neither a simple value nor a list of them" }
+        if target is .Some(shape) {
+            // One document in a header is its base64. Smithy does not say what a list of
+            // them is.
+            if shape.kind == .List && shape_at(model, shape.element) is .Some(item) && !item.media_type.is_empty() {
+                return "${what} is a header that lists documents (`${item.media_type}`)"
+            }
+        }
+    } else if m.http_place == "query_map" {
+        if !is_text_map(model, m.target, true) { return "${what} gives the query parameters, but is not a map of strings" }
+    } else if m.http_place == "prefix_headers" {
+        if !is_text_map(model, m.target, false) { return "${what} gives headers, but is not a map of strings" }
+    } else if m.http_place == "status" {
+        if !(kind == .Integer || kind == .Short || kind == .Long || kind == .Byte) { return "${what} is the status code, but not an integer" }
+    } else if m.http_place == "payload" {
+        let ok = kind == .Structure || kind == .Union || kind == .Document || kind == .Blob || kind == .String
+        if !ok { return "${what} is the payload, but neither a structure, a blob nor a string" }
+    } else if xml {
+        // A member of the XML body's root element: what `@aws.Http(body: ...)` can say of it.
+        if m.xml_attribute { return "${what} is an attribute of the body's root element" }
+        if !m.xml_ns_uri.is_empty() { return "${what} declares a namespace in the body's root element" }
+        if target is .Some(shape) && shape.kind == .Map && (!shape.key_xml_name.is_empty() || !shape.element_xml_name.is_empty()) {
+            return "${what} is a map in the body's root element whose entries have names of their own"
+        }
+    }
+    ""
+}
+
+/// Why an operation of a REST service whose input or output (`role`) is the shape `id`
+/// cannot be generated; empty when it can.
+priv fn rest_role_reason(model: Model, id: str, role: str, xml: bool) -> str {
+    if id == UNIT { return "" }
+    let .Some(kind) = kind_at(model, id) else { return "its ${role} `${id}` is not defined" }
+    if kind != .Structure { return "its ${role} `${id}` is not a structure" }
+    let .Some(shape) = shape_at(model, id) else { return "its ${role} `${id}` is not defined" }
+    if shape.streaming { return "its ${role} `${shape.name}` is a stream" }
+    for m in shape.members {
+        let reason = binding_reason(model, m, role, xml)
+        if !reason.is_empty() { return reason }
+    }
+    ""
+}
+
+/// Why the operation of a REST service cannot be generated; empty when it can.
+priv fn rest_skip_reason(model: Model, op: Shape, xml: bool) -> str {
+    if op.http_method.is_empty() || op.http_uri.is_empty() { return "it has no `smithy.api#http` trait: no method and no path" }
+    let reason = rest_role_reason(model, op.input, "input", xml)
+    if !reason.is_empty() { return reason }
+    rest_role_reason(model, op.output, "output", xml)
+}
+
+/// A member of a structure that holds another structure or union directly, not through a
+/// list or a map.
+@derive(Copy)
+priv struct Edge {
+    /// The places of both structures in `model.shapes`.
+    priv from: u64
+    priv to: u64
+    /// Which member of `from`.
+    priv member: u64
+    priv required: bool
+    priv boxed: bool = false
+}
+
+/// Which of `edges` lie on a cycle of unboxed edges. `n` is `model.shapes.len()`.
+priv fn on_cycle(n: u64, edges: Vec<Edge>) -> Vec<bool> {
+    // A structure with no edge in, or none out, is on no cycle; removing it can strand
+    // others. What survives is the cycles and the paths between them.
+    let alive: Vec<bool> = Vec.with_capacity<bool>(n)
+    let ins: Vec<u64> = Vec.with_capacity<u64>(n)
+    let outs: Vec<u64> = Vec.with_capacity<u64>(n)
+    for _ in 0..n {
+        alive.push(true)
+        ins.push(0)
+        outs.push(0)
+    }
+    loop {
+        for i in 0..n {
+            ins[i] = 0
+            outs[i] = 0
+        }
+        for e in edges {
+            if e.boxed || !alive[e.from] || !alive[e.to] { continue }
+            outs[e.from] += 1
+            ins[e.to] += 1
+        }
+        let removed = false
+        for i in 0..n {
+            if alive[i] && (ins[i] == 0 || outs[i] == 0) {
+                alive[i] = false
+                removed = true
+            }
+        }
+        if !removed { break }
+    }
+    let live: Vec<u64> = []
+    for k in 0..edges.len() {
+        let e = edges[k]
+        if !e.boxed && alive[e.from] && alive[e.to] { live.push(k) }
+    }
+    // An edge that survived is on a cycle when its end leads back to its start.
+    let out = falses(edges.len())
+    for k in live {
+        let e = edges[k]
+        let seen = falses(n)
+        let stack: Vec<u64> = [e.to]
+        while (try stack.pop()).ok() is .Some(at) {
+            if seen[at] { continue }
+            seen[at] = true
+            if at == e.from { break }
+            for j in live {
+                let next = edges[j]
+                if next.from == at && !seen[next.to] { stack.push(next.to) }
+            }
+        }
+        out[k] = seen[e.from]
+    }
+    out
+}
+
+/// Names one member of one shape: the shape's place in `model.shapes` and the member's place
+/// in the shape.
+priv fn member_key(shape: u64, member: u64) -> u64 {
+    (shape << 20) | member
+}
+
+/// How the cycles of structures that hold each other directly are broken, as `member_key`s.
+priv struct Breaks {
+    /// The members typed `aws.Boxed<T>`.
+    priv boxed: Set<u64>
+    /// The required members generated as optional ones.
+    priv optional: Set<u64>
+}
+
+/// Decides which members are boxed so that every generated structure has a finite size:
+/// every optional member on a cycle of structures that hold each other directly. A cycle of
+/// required members alone has no finite value at all, so one of its members is boxed and
+/// generated as optional.
+priv fn break_cycles(model: Model, generated: Vec<bool>) -> Breaks {
+    let edges: Vec<Edge> = []
+    for at in 0..model.shapes.len() {
+        let shape = model.shapes[at]
+        if !generated[at] || !(shape.kind == .Structure || shape.kind == .Union) { continue }
+        for mi in 0..shape.members.len() {
+            let m = shape.members[mi]
+            let .Some(to) = find_shape(model, m.target) else { continue }
+            let kind = model.shapes[to].kind
+            if kind == .Structure || kind == .Union {
+                edges.push(Edge { from: at, to, member: mi, required: m.required && shape.kind == .Structure })
+            }
+        }
+    }
+    let out = Breaks { boxed: [], optional: [] }
+    let n = model.shapes.len()
+    let cyclic = on_cycle(n, edges)
+    for k in 0..edges.len() {
+        if cyclic[k] && !edges[k].required {
+            edges[k].boxed = true
+            let _ = out.boxed.insert(member_key(edges[k].from, edges[k].member))
+        }
+    }
+    loop {
+        let rest = on_cycle(n, edges)
+        let .Some(k) = rest.find_index { hit => hit } else { break }
+        edges[k].boxed = true
+        let key = member_key(edges[k].from, edges[k].member)
+        let _ = out.boxed.insert(key)
+        let _ = out.optional.insert(key)
+    }
+    out
+}
+
+/// What a structure is for, which decides what it derives.
+@derive(Copy)
+priv struct Role {
+    /// How the service's protocol types a timestamp.
+    priv times: Times
+    /// Whether member names follow `smithy.api#jsonName`: restJson1 only.
+    priv json_names: bool
+    /// Whether bodies are XML: restXml, and the answers of awsQuery and ec2Query.
+    priv xml: bool
+    /// The structure travels in the form of an awsQuery or ec2Query request.
+    priv query: bool
+    /// The service speaks ec2Query.
+    priv ec2: bool
+    /// Whether bodies are CBOR: rpcv2Cbor.
+    priv cbor: bool
+    priv in_body: bool
+    priv is_input: bool
+    priv is_output: bool
+    /// The output of an operation with `aws.customizations#s3UnwrappedXmlOutput`.
+    priv unwrapped: bool
+}
+
+/// What kind of payload a member of the shape `id` is: `blob`, `text`, or `data` for one
+/// written in the body's own format.
+priv fn payload_kind(model: Model, id: str) -> str {
+    match kind_at(model, id) {
+        .Some(.Blob) => "blob",
+        .Some(.String) => "text",
+        _ => "data",
+    }
+}
+
+/// The root element of the XML document a payload member is: what `smithy.api#xmlName` calls
+/// the member, or else its structure, or else the structure's own name.
+priv fn payload_root(model: Model, m: Member) -> str {
+    if !m.xml_name.is_empty() { return m.xml_name.clone() }
+    let .Some(target) = shape_at(model, m.target) else { return m.name.clone() }
+    if !target.xml_name.is_empty() { return target.xml_name.clone() }
+    target.name.clone()
+}
+
+/// What XML cannot carry, or this generator cannot write: fails for a member that is a
+/// document, a sparse list or map, or a list or a map of lists or maps.
+priv fn check_xml_member(model: Model, owner: Shape, m: Member) fails { Error } {
+    let by = "${owner.id}$$${m.name}"
+    if kind_at(model, m.target) is .Some(.Document) { fail refuse("`${by}` is a document, which an XML body cannot carry") }
+    let .Some(target) = shape_at(model, m.target) else { return }
+    if target.kind != .List && target.kind != .Map { return }
+    if target.sparse { fail refuse("`${by}` is a sparse list or map, which is not supported in an XML body") }
+    let inner = kind_at(model, target.element)
+    if inner is .Some(.List) || inner is .Some(.Map) { fail refuse("`${by}` nests lists or maps directly, which is not supported in an XML body") }
+    if inner is .Some(.Document) { fail refuse("`${by}` holds documents, which an XML body cannot carry") }
+}
+
+/// Fails for the shape `id`, which `by` holds, when CBOR cannot carry it or this generator
+/// does not write it: the protocol has no form for a document, and a big integer or a big
+/// decimal travels under a tag of its own.
+priv fn check_cbor_kind(model: Model, id: str, by: str) fails { Error } {
+    let .Some(kind) = kind_at(model, id) else { return }
+    if kind == .Document { fail refuse("`${by}` is a document, which the rpcv2Cbor protocol cannot carry") }
+    if kind == .BigInteger || kind == .BigDecimal { fail refuse("`${by}` is a big number, which is not supported in a CBOR body") }
+}
+
+/// Checks every shape an rpcv2Cbor service's operations reach with `check_cbor_kind`.
+priv fn check_cbor(model: Model, reached: Vec<bool>) fails { Error } {
+    for at in 0..model.shapes.len() {
+        if !reached[at] { continue }
+        let shape = model.shapes[at]
+        if shape.kind == .Structure || shape.kind == .Union {
+            for m in shape.members {
+                check_cbor_kind(model, m.target, "${shape.id}$$${m.name}")?
+            }
+        } else if shape.kind == .List || shape.kind == .Map {
+            check_cbor_kind(model, shape.element, shape.id)?
+        }
+    }
+}
+
+/// The structure for the shape at `at`. A member in `dropped` is no field of it: the event
+/// stream of an output, which the operation hands over apart, and in the union of a stream
+/// the errors, which end it.
+priv fn struct_def(model: Model, names: Vec<str>, breaks: Breaks, dropped: Set<u64>, at: u64, role: Role) -> StructDef fails { Error } {
+    let shape = model.shapes[at]
+    let top = role.is_input || role.is_output
+    let fields: Vec<Field> = []
+    let taken: Set<str> = []
+    let variants: Set<str> = ["Unknown", "Self"]
+    for mi in 0..shape.members.len() {
+        let m = shape.members[mi]
+        let key = member_key(at, mi)
+        if dropped.contains(key) { continue }
+        let name = unique_snake(field_name(m.name), taken)
+        let _ = taken.insert(name.clone())
+        let variant = if shape.kind == .Union { unique_variant(variant_name(m.name), variants) } else { "" }
+        let _ = variants.insert(variant.clone())
+        let ty = type_ref(model, names, role.times, m.target, shape.id, 0)?
+        // Only what travels in the XML body has to fit XML: a header may be a map. What a
+        // form can carry is what XML can.
+        let in_xml = role.xml && (role.in_body || role.query || m.http_place.is_empty() || m.http_place == "payload")
+        if in_xml && payload_kind(model, m.target) == "data" { check_xml_member(model, shape, m)? }
+        // A format on the member wins over the one on its shape.
+        if !m.timestamp_format.is_empty() && kind_at(model, m.target) is .Some(.Timestamp) {
+            ty = timestamp_type(m.timestamp_format, "${shape.id}$$${m.name}", role.times)?
+        }
+        if breaks.boxed.contains(key) { ty = "aws.Boxed<${ty}>" }
+        // A timestamp is declared as a `std.time.Timestamp`; the type worked out so far is
+        // the one it travels as.
+        let wire_ty = ""
+        if plain_type(ty) != ty {
+            wire_ty = ty
+            ty = plain_type(wire_ty)
+        }
+        let document = kind_at(model, m.target) is .Some(.Document)
+        let place_name = if m.http_place == "label" {
+            m.name.clone()
+        } else if m.http_place == "payload" {
+            payload_kind(model, m.target)
+        } else {
+            m.http_name.clone()
+        }
+        let media_type = ""
+        if m.http_place == "payload" && shape_at(model, m.target) is .Some(target) { media_type = target.media_type.clone() }
+        let base64 = m.http_place == "header" && shape_at(model, m.target) is .Some(target) && target.kind == .String && !target.media_type.is_empty()
+        let wire = if role.xml && m.http_place == "payload" && payload_kind(model, m.target) == "data" {
+            payload_root(model, m)
+        } else if role.xml && !m.xml_name.is_empty() {
+            m.xml_name.clone()
+        } else if role.json_names && !m.json_name.is_empty() {
+            m.json_name.clone()
+        } else {
+            m.name.clone()
+        }
+        // How a list or a map is laid out in an XML body.
+        let xml_list = ""
+        let xml_key = ""
+        let xml_value = ""
+        if role.xml && shape_at(model, m.target) is .Some(target) {
+            if target.kind == .List && !m.xml_flattened {
+                xml_list = if target.element_xml_name.is_empty() { "member" } else { target.element_xml_name.clone() }
+            } else if target.kind == .Map {
+                xml_key = target.key_xml_name.clone()
+                xml_value = target.element_xml_name.clone()
+            }
+        }
+        // The client makes the idempotency token a caller leaves unset, so the member is
+        // optional whatever the model says. In a REST input it travels as a label, a query
+        // parameter, a header or a member of the body.
+        let token = is_token(model, m)
+        let token_place = m.http_place.is_empty() || m.http_place == "label" || m.http_place == "query" || m.http_place == "header"
+        // The member of a REST input or output is read without `std.Json`'s help, and what
+        // stands for a missing one is its default: a document has none.
+        let required = m.required && shape.kind == .Structure && !breaks.optional.contains(key) && !(top && document) && !token
+        // An optional member stays unset, and is not sent, whatever default its model has:
+        // the service applies it.
+        let init = if required && kind_at(model, m.target) is .Some(kind) { default_init(kind, ty, m.default) } else { "" }
+        let default_dropped = if required && kind_at(model, m.target) is .Some(kind) { default_dropped(kind, ty, m.default) } else { "" }
+        fields.push(Field {
+            name,
+            member: m.name.clone(),
+            variant,
+            wire,
+            float: is_float_type(ty),
+            ty,
+            wire_ty,
+            required,
+            document,
+            init,
+            default_dropped,
+            doc: m.doc.clone(),
+            place: m.http_place.clone(),
+            place_name,
+            host_label: if m.host_label { m.name.clone() } else { "" },
+            rule_param: m.context_param.clone(),
+            token: token && role.is_input && token_place && !m.host_label,
+            media_type,
+            union: m.http_place == "payload" && kind_at(model, m.target) is .Some(.Union),
+            base64,
+            xml_list,
+            xml_flattened: role.xml && m.xml_flattened,
+            xml_attribute: role.xml && m.xml_attribute,
+            xml_ns_prefix: if role.xml { m.xml_ns_prefix.clone() } else { "" },
+            xml_ns_uri: if role.xml { m.xml_ns_uri.clone() } else { "" },
+            xml_key,
+            xml_value,
+            query: if role.query { query_name(m, role.ec2) } else { "" },
+        })
+    }
+    StructDef {
+        name: names[at].clone(),
+        doc: shape.doc.clone(),
+        is_union: shape.kind == .Union,
+        fields,
+        in_body: role.in_body,
+        is_input: role.is_input,
+        is_output: role.is_output,
+        xml: role.xml,
+        query: role.query,
+        ec2: role.ec2,
+        xml_root: if !role.xml { "" } else if shape.xml_name.is_empty() { shape.name.clone() } else { shape.xml_name.clone() },
+        unwrapped: role.unwrapped,
+        cbor: role.cbor,
+    }
+}
+
+/// The operations that take a presigned URL of themselves, by the `sdkId` of their service
+/// and their name: the copies from one region into another, where the service of the region
+/// the copy is for shows the URL to the region of the source. No trait of the models marks
+/// them. Every AWS SDK lists them by hand, and this is the list of botocore
+/// (`inject_presigned_url_ec2` and `inject_presigned_url_rds` in `handlers.py`). `plan` holds
+/// each against its model (`presigned_copy`) and the list against what it planned
+/// (`listed_copies_marked`), so a model that stops fitting stops the generator instead of
+/// producing a client that fills nothing.
+priv const PRESIGNED_COPIES: [(str, str); 10] = [
+    ("EC2", "CopySnapshot"),
+    ("RDS", "CopyDBClusterSnapshot"),
+    ("RDS", "CopyDBSnapshot"),
+    ("RDS", "CreateDBCluster"),
+    ("RDS", "CreateDBInstanceReadReplica"),
+    ("RDS", "StartDBInstanceAutomatedBackupsReplication"),
+    ("Neptune", "CopyDBClusterSnapshot"),
+    ("Neptune", "CreateDBCluster"),
+    ("DocDB", "CopyDBClusterSnapshot"),
+    ("DocDB", "CreateDBCluster"),
+]
+
+/// The members such an operation names its regions by, in the model or in the client.
+priv const SOURCE_REGION: str = "SourceRegion"
+priv const DESTINATION_REGION: str = "DestinationRegion"
+
+priv fn is_presigned_copy(sdk_id: str, operation: str) -> bool {
+    for (service, name) in PRESIGNED_COPIES {
+        if service == sdk_id && name == operation { return true }
+    }
+    false
+}
+
+/// Holds what was planned for the service `sdk_id` against `PRESIGNED_COPIES`: every
+/// operation the list names for the service is there, has a call, and is marked as one that
+/// takes the URL. A model that lost such an operation, one the client has no call for, and a
+/// service that is generated for a protocol the URL is not filled in, each stop the generator:
+/// the client would be one that fills nothing, and nobody would be told.
+priv fn listed_copies_marked(sdk_id: str, protocol: str, ops: Vec<OpDef>) fails { Error } {
+    for (service, name) in PRESIGNED_COPIES {
+        if service != sdk_id { continue }
+        let listed = "`${name}` of ${sdk_id} is listed as an operation that takes a presigned URL of itself"
+        let found = false
+        for o in ops {
+            if o.wire != name { continue }
+            found = true
+            if !is_query(protocol) { fail refuse("${listed}, and the client of the service speaks ${protocol}: the URL is filled in the form of an awsQuery or ec2Query call only") }
+            if !o.skipped.is_empty() { fail refuse("${listed}, and the client has no call for it: ${o.skipped}") }
+            if o.presigned_url.is_empty() { fail refuse("${listed}, and it was not marked as one") }
+        }
+        if !found { fail refuse("${listed}, and the model of the service has no such operation") }
+    }
+}
+
+/// For the operation `op` of `PRESIGNED_COPIES`: the key of the member that takes the URL in
+/// the form of the request, and whether the model has the two regions as members. Refuses a
+/// model that has no such member, has one region without the other, or calls them by keys the
+/// runtime does not look for.
+priv fn presigned_copy(model: Model, op: Shape, ec2: bool) -> (str, bool) fails { Error } {
+    let .Some(input) = shape_at(model, op.input) else { fail missing(op.input, op.id) }
+    let url = ""
+    let source = false
+    let destination = false
+    for m in input.members {
+        let key = query_name(m, ec2)
+        if std.text.ascii_lower_str(m.name) == "presignedurl" && kind_at(model, m.target) is .Some(.String) { url = key.clone() }
+        if m.name == SOURCE_REGION || key == SOURCE_REGION {
+            if m.name != SOURCE_REGION || key != SOURCE_REGION { fail refuse("`${op.id}` takes a presigned URL of itself, and its member `${m.name}` travels as `${key}`: the client reads the source region from `${SOURCE_REGION}`") }
+            source = true
+        }
+        if m.name == DESTINATION_REGION || key == DESTINATION_REGION {
+            if m.name != DESTINATION_REGION || key != DESTINATION_REGION { fail refuse("`${op.id}` takes a presigned URL of itself, and its member `${m.name}` travels as `${key}`: the client says the region of the copy in `${DESTINATION_REGION}`") }
+            destination = true
+        }
+    }
+    if url.is_empty() { fail refuse("`${op.id}` is listed as an operation that takes a presigned URL of itself, and its input `${op.input}` has no string member `PresignedUrl` or `PreSignedUrl`") }
+    if source != destination { fail refuse("`${op.id}` takes a presigned URL of itself, and its input `${op.input}` has one of `${SOURCE_REGION}` and `${DESTINATION_REGION}` without the other") }
+    (url, source)
+}
+
+/// The member the client adds to the input of an operation of `PRESIGNED_COPIES` whose model
+/// has no `SourceRegion`, as the AWS SDKs add it.
+priv fn source_region_field() -> Field {
+    Field {
+        name: "source_region",
+        member: SOURCE_REGION,
+        wire: SOURCE_REGION,
+        ty: "str",
+        required: false,
+        document: false,
+        doc: "<p>The region the source is in, when that is not the region of the call. The service has no such parameter: this member is the client's, as in the AWS SDKs, and it is not sent. With it, and with <code>PreSignedUrl</code> left unset, the client presigns this operation for the source region and sends the URL in <code>PreSignedUrl</code>, which is what the service wants for a copy from another region.</p>",
+        query: SOURCE_REGION,
+    }
+}
+
+/// Whether `m` is an idempotency token: `smithy.api#idempotencyToken` on a string.
+priv fn is_token(model: Model, m: Member) -> bool {
+    m.idempotency_token && kind_at(model, m.target) is .Some(.String)
+}
+
+/// The member of the shape `input` that is its idempotency token, by its key: its name in
+/// the JSON body of an awsJson operation or in the CBOR map of an rpcv2Cbor one, or what the
+/// form of an awsQuery or ec2Query operation calls it. Empty when the input has none.
+priv fn token_member(model: Model, input: str, protocol: str) -> str {
+    let .Some(shape) = shape_at(model, input) else { return "" }
+    for m in shape.members {
+        if is_token(model, m) {
+            return if is_query(protocol) { query_name(m, protocol == "ec2Query") } else { m.name.clone() }
+        }
+    }
+    ""
+}
+
+/// Whether the endpoint rule set `rules`, as `rule_set_text` writes it, looks at its
+/// parameter `name`: in a reference or in a template.
+priv fn rules_use(rules: str, name: str) -> bool {
+    std.text.contains(rules, "{\"ref\":\"${name}\"}") || std.text.contains(rules, "{${name}}") || std.text.contains(rules, "{${name}#")
+}
+
+/// What the endpoint rules take from the input structure `input` of an operation: its string
+/// members the model binds to a parameter the rules look at. The S3 bucket named by the
+/// label `bucket` is not among them: it travels apart (`aws.Request.bucket`).
+priv fn bound_params(structs: Vec<StructDef>, input: str, rules: str, bucket: str) -> Vec<RuleParam> {
+    let out: Vec<RuleParam> = []
+    if rules.is_empty() || input.is_empty() { return out }
+    for d in structs {
+        if d.name != input { continue }
+        for f in d.fields {
+            if f.rule_param.is_empty() || f.ty != "str" || !rules_use(rules, f.rule_param) { continue }
+            if !bucket.is_empty() && f.place == "label" && f.place_name == bucket { continue }
+            out.push(RuleParam { name: f.rule_param.clone(), field: f.name.clone(), required: f.required })
+        }
+    }
+    out
+}
+
+/// Whether the host prefix `prefix` of an operation repeats what its endpoint rules already
+/// do: one of its labels is a member the rules take as a parameter. S3 Control's
+/// `{AccountId}.` is the case: its rules put the account in front of the host themselves, so
+/// a client that also applied the prefix would send to `account.account.s3-control...`.
+priv fn rules_place_prefix(structs: Vec<StructDef>, input: str, prefix: str, params: Vec<RuleParam>) -> bool {
+    if prefix.is_empty() || params.is_empty() { return false }
+    for d in structs {
+        if d.name != input { continue }
+        for f in d.fields {
+            if f.host_label.is_empty() || !std.text.contains(prefix, "{${f.host_label}}") { continue }
+            for p in params {
+                if p.field == f.name { return true }
+            }
+        }
+    }
+    false
+}
+
+/// The label of the path pattern `uri` that names the S3 bucket of the operation whose input
+/// is the shape `input`: the member the endpoint rules know as `Bucket`, when it is the first
+/// segment of the path. Empty when there is none.
+priv fn bucket_label(model: Model, input: str, uri: str) -> str {
+    let .Some(shape) = shape_at(model, input) else { return "" }
+    for m in shape.members {
+        if m.context_param == "Bucket" && m.http_place == "label" {
+            let first = "/{${m.name}}"
+            if uri == first || uri.starts_with("${first}/") || uri.starts_with("${first}?") { return m.name.clone() }
+        }
+    }
+    ""
+}
+
+/// The header the member `member` of the shape `input` travels in; empty when there is no such
+/// member, or it is no header.
+priv fn header_of_member(model: Model, input: str, member: str) -> str {
+    if member.is_empty() { return "" }
+    let .Some(shape) = shape_at(model, input) else { return "" }
+    for m in shape.members {
+        if m.name == member && m.http_place == "header" { return m.http_name.clone() }
+    }
+    ""
+}
+
+priv fn enum_def(model: Model, names: Vec<str>, at: u64, query: bool, xml: bool) -> EnumDef {
+    let shape = model.shapes[at]
+    let members: Vec<ConstDef> = []
+    let taken: Set<str> = []
+    for m in shape.members {
+        let name = unique_snake(upper_snake(m.name), taken)
+        let _ = taken.insert(name.clone())
+        // A member without `smithy.api#enumValue` stands for its own name.
+        let value = if m.enum_value.is_empty() { m.name.clone() } else { m.enum_value.clone() }
+        members.push(ConstDef { name, value, doc: m.doc.clone() })
+    }
+    EnumDef { name: names[at].clone(), doc: shape.doc.clone(), members, query, xml }
+}
+
+/// What the service calls the error `shape` in an answer, which is what `aws.Error.code`
+/// holds: the name of the shape, unless awsQuery gives it a code of its own. The trait is
+/// awsQuery's alone: an ec2Query error is called as its shape is.
+priv fn error_code(shape: Shape, aws_query: bool) -> str {
+    if aws_query && !shape.query_error_code.is_empty() { shape.query_error_code.clone() } else { shape.name.clone() }
+}
+
+/// Adds the codes of the errors `ids` of the operation `by` to its `codes`, and the errors not
+/// seen before to the places `ats`.
+priv fn note_errors(model: Model, ids: Vec<str>, by: str, aws_query: bool, mut codes: Vec<str>, mut seen: Set<str>, mut ats: Vec<u64>) fails { Error } {
+    for id in ids {
+        let .Some(at) = find_shape(model, id) else { fail missing(id, by) }
+        let code = error_code(model.shapes[at], aws_query)
+        if !codes.contains(code) { codes.push(code) }
+        if seen.insert(id.clone()) { ats.push(at) }
+    }
+}
+
+priv fn join_names(names: Vec<str>) -> str {
+    std.text.join(names, ", ")
+}
+
+/// The place in `structs` of the structure called `name`.
+priv fn find_struct(structs: Vec<StructDef>, name: str) -> Option<u64> {
+    for i in 0..structs.len() {
+        if structs[i].name == name { return .Some(i) }
+    }
+    .None
+}
+
+/// The format the payloads of a protocol's events are in.
+priv fn event_format(protocol: str) -> str {
+    if is_cbor(protocol) { return "cbor" }
+    if protocol == "restXml" { "xml" } else { "json" }
+}
+
+/// Makes the union at `union` the events of a stream: says how each of its members is read
+/// from a message, and which errors end the stream. With `sent` the stream is one a program
+/// sends, and each member is written into a message the same way. The fields of a `StructDef`
+/// are in the order of the members it was made from, less those in `dropped`.
+priv fn note_events(model: Model, names: Vec<str>, dropped: Set<u64>, union: u64, protocol: str, sent: bool, mut structs: Vec<StructDef>) fails { Error } {
+    let shape = model.shapes[union]
+    let .Some(at) = find_struct(structs, names[union]) else { return }
+    if sent {
+        if structs[at].is_sent { return }
+        structs[at].is_sent = true
+    } else {
+        if structs[at].is_events { return }
+        structs[at].is_events = true
+    }
+    let events: Vec<EventDef> = []
+    let exceptions: Vec<ExceptionDef> = []
+    let fi: u64 = 0
+    for mi in 0..shape.members.len() {
+        let m = shape.members[mi]
+        if dropped.contains(member_key(union, mi)) {
+            let .Some(error_at) = find_shape(model, m.target) else { fail missing(m.target, shape.id) }
+            let error = model.shapes[error_at]
+            exceptions.push(ExceptionDef { name: m.name.clone(), code: error_code(error, protocol == "awsQuery"), status: error.error_status, retryable: error.retryable })
+            continue
+        }
+        let field = structs[at].fields[fi]
+        fi += 1
+        let event = EventDef { wire: m.name.clone(), variant: field.variant.clone(), ty: field.ty.clone() }
+        if m.target == UNIT { event.payload_kind = "unit" }
+        if find_shape(model, m.target) is .Some(event_at) {
+            let target = model.shapes[event_at]
+            for pi in 0..target.members.len() {
+                if target.members[pi].event_header {
+                    let .Some(def) = find_struct(structs, names[event_at]) else { continue }
+                    let part = structs[def].fields[pi]
+                    event.headers.push(HeaderDef {
+                        wire: target.members[pi].name.clone(),
+                        key: part.wire.clone(),
+                        field: part.name.clone(),
+                        ty: part.ty.clone(),
+                        wire_ty: part.wire_ty.clone(),
+                        required: part.required,
+                        is_enum: kind_at(model, target.members[pi].target) is .Some(.Enum),
+                    })
+                    continue
+                }
+                if !target.members[pi].event_payload { continue }
+                let .Some(def) = find_struct(structs, names[event_at]) else { continue }
+                let part = structs[def].fields[pi]
+                event.payload_field = part.name.clone()
+                event.payload_kind = payload_kind(model, target.members[pi].target)
+                event.payload_ty = part.ty.clone()
+                event.payload_required = part.required
+            }
+            event.bare = !event.headers.is_empty() && event.headers.len() == target.members.len()
+        }
+        events.push(event)
+    }
+    // It is in no body: nothing of a format is derived for it, or said of its members.
+    structs[at].in_body = false
+    structs[at].xml = false
+    structs[at].cbor = false
+    structs[at].query = false
+    structs[at].events = events
+    // A stream that is sent has no errors in it: what a stream that is read ends with stays.
+    if !sent { structs[at].exceptions = exceptions }
+    structs[at].event_format = event_format(protocol)
+}
+
+/// The ids of the errors that end the stream whose union is at `union`.
+priv fn exception_ids(model: Model, union: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for m in model.shapes[union].members {
+        if is_exception(model, m) { out.push(m.target.clone()) }
+    }
+    out
+}
+
+/// Whether the answer whose structure is `id` holds a stream of bytes. In the answer of a REST
+/// operation that is generated, such a member is the payload: `binding_reason` refuses it
+/// anywhere else.
+priv fn answers_bytes(model: Model, id: str) -> bool {
+    let .Some(shape) = shape_at(model, id) else { return false }
+    for m in shape.members {
+        if shape_at(model, m.target) is .Some(target) && target.streaming && target.kind == .Blob { return true }
+    }
+    false
+}
+
+/// Adds the places of the errors `ids` of the operation `by` to `ats`, each once.
+priv fn note_error_roots(model: Model, ids: Vec<str>, by: str, mut seen: Set<u64>, mut ats: Vec<u64>) fails { Error } {
+    for id in ids {
+        let .Some(at) = find_shape(model, id) else { fail missing(id, by) }
+        if seen.insert(at) { ats.push(at) }
+    }
+}
+
+/// Why the structure of the error at `at` is not written; empty when it is. Such an error
+/// keeps its code and has no variant in `error.Modeled`: no operation is lost to what one of
+/// its errors holds, and neither is the model.
+priv fn error_reason(model: Model, at: u64, protocol: str, dropped: Set<u64>) -> str fails { Error } {
+    let shape = model.shapes[at]
+    if shape.kind != .Structure { return "it is not a structure" }
+    if protocol == "restJson1" {
+        let reason = rest_role_reason(model, shape.id, "error", false)
+        if !reason.is_empty() { return reason }
+    }
+    let held = reach(model, [at], dropped)?
+    if is_cbor(protocol) {
+        let checked = try check_cbor(model, held)
+        if checked is .Err(e) { return e.message.clone() }
+    }
+    if protocol == "restXml" || is_query(protocol) {
+        for i in 0..model.shapes.len() {
+            if !held[i] { continue }
+            let part = model.shapes[i]
+            if part.kind != .Structure && part.kind != .Union { continue }
+            for m in part.members {
+                if payload_kind(model, m.target) != "data" { continue }
+                let checked = try check_xml_member(model, part, m)
+                if checked is .Err(e) { return e.message.clone() }
+            }
+        }
+    }
+    ""
+}
+
+/// Decides what to generate for `model`, which was read from the file called `source`.
+/// The field of the structure `ty` that is the member `member` of its shape.
+priv fn member_field(structs: Vec<StructDef>, ty: str, member: str) -> Option<Field> {
+    let .Some(at) = find_struct(structs, ty) else { return .None }
+    for f in structs[at].fields {
+        if f.member == member { return .Some(f.clone()) }
+    }
+    .None
+}
+
+/// The token of an answer, read from `from` along the members `path` names, as an `Option`:
+/// `page.next_token`, or for `Result.NextToken` a look into the member that may not be there.
+/// Fails with why it cannot be written. `depth` numbers the names it binds.
+priv fn token_read(model: Model, structs: Vec<StructDef>, names: Vec<str>, shape: str, path: str, from: str, depth: u64) -> (str, str) fails { Error } {
+    let cut = (try path.find(".")).ok()
+    let head: str = if cut is .Some(at) { path[0..at].clone() } else { path.clone() }
+    let .Some(at) = find_shape(model, shape) else { fail refuse("the answer has no member `${head}`") }
+    if model.shapes[at].kind != .Structure { fail refuse("`${head}` is asked of what is no structure") }
+    let .Some(f) = member_field(structs, names[at], head) else { fail refuse("the answer has no member `${head}`") }
+    if f.ty.starts_with("aws.Boxed<") { fail refuse("`${head}` is held in a box") }
+    let .Some(cut_at) = cut else {
+        // Only what is read out of a member that may not be there has to be a copy.
+        let read = if f.required { ".Some(${from}.${f.name}.clone())" } else if depth == 0 { "${from}.${f.name}" } else { "${from}.${f.name}.clone()" }
+        return (read, f.ty.clone())
+    }
+    let target = ""
+    for m in model.shapes[at].members {
+        if m.name == head { target = m.target.clone() }
+    }
+    let rest: str = path[cut_at + 1..].clone()
+    if f.required { return token_read(model, structs, names, target, rest, "${from}.${f.name}", depth)? }
+    let inner = "inner${depth}"
+    let (read, ty) = token_read(model, structs, names, target, rest, inner, depth + 1)?
+    ("if ${from}.${f.name} is .Some(${inner}) { ${read} } else { .None }", ty)
+}
+
+/// Decides how the pages of the paginated operation `op` are asked for, or why they are not.
+priv fn plan_pages(model: Model, structs: Vec<StructDef>, names: Vec<str>, protocol: str, shape: Shape, paging: Paging, mut op: OpDef) {
+    op.paginated = true
+    if !op.skipped.is_empty() {
+        op.pages_skipped = "the operation is not generated"
+        return
+    }
+    if !op.answer.is_empty() || op.input.is_empty() || op.output.is_empty() {
+        op.pages_skipped = "the operation has no input and answer that come whole"
+        return
+    }
+    if paging.input_token.is_empty() || paging.output_token.is_empty() {
+        op.pages_skipped = "the model names no token"
+        return
+    }
+    let .Some(sent) = member_field(structs, op.input, paging.input_token) else {
+        op.pages_skipped = "the input has no member `${paging.input_token}`"
+        return
+    }
+    if sent.required || sent.ty.starts_with("aws.Boxed<") {
+        op.pages_skipped = "the token `${paging.input_token}` of the input is not optional"
+        return
+    }
+    let read = try token_read(model, structs, names, shape.output, paging.output_token, "page", 0)
+    let (got, ty) = match read {
+        .Ok(found) => found,
+        .Err(e) => {
+            op.pages_skipped = e.message.clone()
+            return
+        }
+    }
+    if ty != sent.ty {
+        op.pages_skipped = "the token is a `${sent.ty}` in the input and a `${ty}` in the answer"
+        return
+    }
+    // A token that is no string is held against the last one by its JSON.
+    if ty != "str" && (is_rest(protocol) && protocol != "restJson1" || is_query(protocol) || is_cbor(protocol)) {
+        op.pages_skipped = "the token is a `${ty}`, and only a service that speaks JSON can tell two of them apart"
+        return
+    }
+    op.token_field = sent.name.clone()
+    op.token_sent = paging.input_token.clone()
+    op.token_got = paging.output_token.clone()
+    op.next_token = got
+    op.last_page = if ty == "str" { "last_page" } else { "last_page_of" }
+    // The flag is looked for beside the token: `DistributionList.IsTruncated` for
+    // `DistributionList.NextMarker`.
+    let beside: str = if (try paging.output_token.rfind(".")).ok() is .Some(dot) { paging.output_token[0..dot + 1].clone() } else { "" }
+    let flag = try token_read(model, structs, names, shape.output, "${beside}IsTruncated", "page", 0)
+    if flag is .Ok((more, flag_ty)) {
+        // A `bool` copies on its own: the copy `token_read` writes for a token is left out.
+        if flag_ty == "bool" { op.truncated = std.text.replace(more, ".clone()", "") }
+    }
+}
+
+/// Where a walk along a waiter's path stands: at a value of the shape `shape`, reached by
+/// `path` (member names and `*` for the items of a list or the values of a map, each after a
+/// `/`); `lists` deep in lists that the expression made, not the model. `computed` is a
+/// value no shape describes: a literal, a comparison, a count.
+priv struct Reached {
+    priv shape: str
+    priv path: str
+    priv lists: u64 = 0
+    priv computed: bool = false
+}
+
+priv fn computed() -> Reached {
+    Reached { shape: "", path: "", computed: true }
+}
+
+/// The items of the list at `at`: one list the expression made less, or the members of a
+/// list of the model.
+priv fn items_reached(model: Model, at: Reached) -> Reached fails { Error } {
+    if at.computed { return computed() }
+    if at.lists > 0 { return Reached { shape: at.shape.clone(), path: at.path.clone(), lists: at.lists - 1 } }
+    let .Some(shape) = shape_at(model, at.shape) else { fail refuse("it takes the items of what is no list") }
+    if shape.kind != .List { fail refuse("it takes the items of `${shape.name}`, which is no list") }
+    Reached { shape: shape.element.clone(), path: "${at.path}/*" }
+}
+
+/// Walks the expression `e` from `at`, notes every member it names in `paths`, and says
+/// where it ends. Fails with why no answer can be written down for it.
+priv fn walk_path(model: Model, e: aws.jmespath.Expr, at: Reached, mut paths: Set<str>) -> Reached fails { Error } {
+    match e {
+        .Current => at.clone(),
+        .Field { name } => {
+            if at.computed || at.lists > 0 { fail refuse("it asks `${name}` of what is no structure") }
+            let .Some(shape) = shape_at(model, at.shape) else { fail refuse("it asks `${name}` of what is no structure") }
+            if shape.kind != .Structure { fail refuse("it asks `${name}` of `${shape.name}`, which is no structure") }
+            for m in shape.members {
+                if m.name != name { continue }
+                let path = "${at.path}/${name}"
+                let _ = paths.insert(path.clone())
+                return Reached { shape: m.target.clone(), path }
+            }
+            fail refuse("`${shape.name}` has no member `${name}`")
+        }
+        .Sub { left, right } => walk_path(model, right, walk_path(model, left, at, mut paths)?, mut paths)?,
+        .Flatten { of } => {
+            let list = walk_path(model, of, at, mut paths)?
+            if list.computed { return list }
+            // One level of lists goes: of those the expression made, or of the model's.
+            if list.lists > 1 { return Reached { shape: list.shape.clone(), path: list.path.clone(), lists: list.lists - 1 } }
+            let items = items_reached(model, list)?
+            if list.lists == 0 && shape_at(model, items.shape) is .Some(inner) && inner.kind == .List {
+                return Reached { shape: inner.element.clone(), path: "${items.path}/*", lists: 1 }
+            }
+            if list.lists == 1 && shape_at(model, list.shape) is .Some(inner) && inner.kind == .List {
+                return Reached { shape: inner.element.clone(), path: "${list.path}/*", lists: 1 }
+            }
+            if list.lists == 1 { return list }
+            Reached { shape: items.shape.clone(), path: items.path.clone(), lists: 1 }
+        }
+        .Project { of, each } => {
+            let items = items_reached(model, walk_path(model, of, at, mut paths)?)?
+            let end = walk_path(model, each, items, mut paths)?
+            if end.computed { return end }
+            Reached { shape: end.shape.clone(), path: end.path.clone(), lists: end.lists + 1 }
+        }
+        .Values { of, each } => {
+            let map = walk_path(model, of, at, mut paths)?
+            if map.computed || map.lists > 0 { fail refuse("it takes the values of what is no map") }
+            let .Some(shape) = shape_at(model, map.shape) else { fail refuse("it takes the values of what is no map") }
+            if shape.kind != .Map { fail refuse("it takes the values of `${shape.name}`, which is no map") }
+            let end = walk_path(model, each, Reached { shape: shape.element.clone(), path: "${map.path}/*" }, mut paths)?
+            if end.computed { return end }
+            Reached { shape: end.shape.clone(), path: end.path.clone(), lists: end.lists + 1 }
+        }
+        .Filter { of, keep, each } => {
+            let items = items_reached(model, walk_path(model, of, at, mut paths)?)?
+            let _ = walk_path(model, keep, items, mut paths)?
+            let end = walk_path(model, each, items, mut paths)?
+            if end.computed { return end }
+            Reached { shape: end.shape.clone(), path: end.path.clone(), lists: end.lists + 1 }
+        }
+        .List { items } => {
+            for item in items {
+                let _ = walk_path(model, item, at, mut paths)?
+            }
+            computed()
+        }
+        .Literal { .. } => computed(),
+        .Compare { left, right, .. } => {
+            let _ = walk_path(model, left, at, mut paths)?
+            let _ = walk_path(model, right, at, mut paths)?
+            computed()
+        }
+        .And { left, right } => {
+            let _ = walk_path(model, left, at, mut paths)?
+            let _ = walk_path(model, right, at, mut paths)?
+            computed()
+        }
+        .Or { left, right } => {
+            let _ = walk_path(model, left, at, mut paths)?
+            let _ = walk_path(model, right, at, mut paths)?
+            computed()
+        }
+        .Not { of } => {
+            let _ = walk_path(model, of, at, mut paths)?
+            computed()
+        }
+        .Call { args, .. } => {
+            for arg in args {
+                let _ = walk_path(model, arg, at, mut paths)?
+            }
+            computed()
+        }
+    }
+}
+
+/// How the value of the shape `id` at `path` is written down, with the members under it
+/// that `paths` holds. Fails with why it cannot be.
+priv fn view_of(model: Model, structs: Vec<StructDef>, names: Vec<str>, id: str, path: str, paths: Set<str>, key: str, field: str, required: bool) -> ViewDef fails { Error } {
+    let simple = match kind_at(model, id) {
+        .Some(.String) => "text",
+        .Some(.Enum) => "enum",
+        .Some(.Boolean) => "bool",
+        .Some(.Byte) | .Some(.Short) | .Some(.Integer) | .Some(.IntEnum) | .Some(.Long) | .Some(.BigInteger) | .Some(.Float) => "number",
+        .Some(.Double) | .Some(.BigDecimal) => "double",
+        .Some(.Structure) | .Some(.List) | .Some(.Map) => "",
+        _ => fail refuse("it looks at `${shape_name(id)}`, which is no text, number, boolean, structure, list or map"),
+    }
+    if !simple.is_empty() { return ViewDef { key: key.clone(), field: field.clone(), required, kind: simple, inner: [] } }
+    let .Some(at) = find_shape(model, id) else { fail missing(id, key) }
+    let shape = model.shapes[at]
+    let inner: Vec<ViewDef> = []
+    if shape.kind != .Structure {
+        if shape.sparse { fail refuse("it looks into `${shape.name}`, whose values may be null") }
+        inner.push(view_of(model, structs, names, shape.element, "${path}/*", paths, "", "", true)?)
+        return ViewDef { key: key.clone(), field: field.clone(), required, kind: if shape.kind == .List { "list" } else { "map" }, inner }
+    }
+    for m in shape.members {
+        let below = "${path}/${m.name}"
+        if !paths.contains(below) { continue }
+        let .Some(f) = member_field(structs, names[at], m.name) else { fail refuse("`${shape.name}` is generated without its member `${m.name}`") }
+        if f.ty.starts_with("aws.Boxed<") { fail refuse("`${m.name}` of `${shape.name}` is held in a box") }
+        inner.push(view_of(model, structs, names, m.target, below, paths, m.name, f.name, f.required)?)
+    }
+    ViewDef { key: key.clone(), field: field.clone(), required, kind: "object", inner }
+}
+
+/// `stringEquals` as `StringEquals`; empty for a word that is not among `known`.
+priv fn known_variant(word: str, known: Vec<str>) -> str {
+    for k in known {
+        if k == word { return capitalized(word) }
+    }
+    ""
+}
+
+/// The code of the error among `ids` whose shape is called `name`.
+priv fn code_named(model: Model, ids: Vec<str>, name: str, aws_query: bool) -> Option<str> {
+    for id in ids {
+        if shape_at(model, id) is .Some(error) {
+            if error.name == name { return .Some(error_code(error, aws_query)) }
+        }
+    }
+    .None
+}
+
+/// One acceptor as it is written. Fails with why its waiter cannot be written; notes the
+/// members its path names in `paths`.
+priv fn acceptor_def(model: Model, op: Shape, service_errors: Vec<str>, aws_query: bool, a: AcceptorModel, mut paths: Set<str>) -> AcceptorDef fails { Error } {
+    let state = known_variant(a.state, ["success", "failure", "retry"])
+    if state.is_empty() { fail refuse("an acceptor has the state `${a.state}`") }
+    if a.matcher == "success" { return AcceptorDef { state, matcher: "answered", flag: a.flag } }
+    if a.matcher == "errorType" {
+        // The model names the error by its shape, or by what the service calls it: the
+        // second is what `aws.Error.code` holds, and what the first is turned into.
+        let code = if (try a.text.find("#")).ok() is .Some(hash) { a.text[hash + 1..].clone() } else { a.text.clone() }
+        let known = code_named(model, op.errors, code, aws_query) ?? (code_named(model, service_errors, code, aws_query) ?? code)
+        return AcceptorDef { state, matcher: "failed", text: known }
+    }
+    if a.matcher != "output" { fail refuse("an acceptor matches with `${a.matcher}`, and only `success`, `errorType` and `output` are written") }
+    let how = known_variant(a.comparator, ["stringEquals", "booleanEquals", "allStringEquals", "anyStringEquals"])
+    if how.is_empty() { fail refuse("an acceptor compares with `${a.comparator}`") }
+    let read = try aws.jmespath.parse(a.path)
+    let e = match read {
+        .Ok(e) => e,
+        .Err(b) => fail refuse("the path `${a.path}` is not read: ${b.reason}"),
+    }
+    let walked = try walk_path(model, e, Reached { shape: op.output.clone(), path: "" }, mut paths)
+    if walked is .Err(why) { fail refuse("the path `${a.path}` cannot be followed: ${why.message}") }
+    AcceptorDef { state, matcher: "output", text: a.text.clone(), path: a.path.clone(), how }
+}
+
+/// Decides the waiters of the operation `shape`: the functions and what each looks at.
+priv fn plan_waiters(model: Model, structs: Vec<StructDef>, names: Vec<str>, shape: Shape, service_errors: Vec<str>, aws_query: bool, mut taken: Set<str>, mut op: OpDef) {
+    let all: Set<str> = []
+    for w in shape.waiters {
+        let acceptors: Vec<AcceptorDef> = []
+        let paths: Set<str> = []
+        let skipped = if !op.skipped.is_empty() {
+            "its operation ${op.wire} is not generated"
+        } else if !op.answer.is_empty() {
+            "its operation ${op.wire} answers with events"
+        } else {
+            ""
+        }
+        for a in w.acceptors {
+            if !skipped.is_empty() { break }
+            let made = try acceptor_def(model, shape, service_errors, aws_query, a, mut paths)
+            match made {
+                .Ok(def) => acceptors.push(def),
+                .Err(e) => { skipped = e.message.clone() },
+            }
+        }
+        // What the paths name has to be something that can be written down.
+        if skipped.is_empty() && !paths.is_empty() {
+            let viewed = try view_of(model, structs, names, shape.output, "", paths, "", "", true)
+            if viewed is .Err(e) { skipped = e.message.clone() }
+        }
+        let name = ""
+        if skipped.is_empty() {
+            name = unique_snake(field_name(w.name), taken)
+            let _ = taken.insert(name.clone())
+            for path in paths.items_view() {
+                let _ = all.insert(path.clone())
+            }
+        }
+        op.waiters.push(WaiterDef { name, wire: w.name.clone(), doc: w.doc.clone(), min_delay: w.min_delay, max_delay: w.max_delay, acceptors, skipped })
+    }
+    if all.is_empty() { return }
+    // Every path was written down once already, for its own waiter.
+    let viewed = try view_of(model, structs, names, shape.output, "", all, "", "", true)
+    if viewed is .Ok(whole) { op.view = whole.inner.clone() }
+}
+
+/// Decides what the paths of the operation `shape` give its endpoint rules `rules`
+/// (`smithy.rules#operationContextParams`): the paths the runtime can follow through the
+/// input, for the parameters the rules look at, and the members of the input they name.
+priv fn plan_rule_paths(model: Model, structs: Vec<StructDef>, names: Vec<str>, shape: Shape, rules: str, mut op: OpDef) {
+    if rules.is_empty() || op.input.is_empty() { return }
+    let all: Set<str> = []
+    for c in shape.context_paths {
+        if !rules_use(rules, c.name) { continue }
+        let paths: Set<str> = []
+        let why = ""
+        let read = try aws.jmespath.parse(c.path)
+        match read {
+            .Ok(e) => {
+                let walked = try walk_path(model, e, Reached { shape: shape.input.clone(), path: "" }, mut paths)
+                if walked is .Err(e) { why = "it cannot be followed: ${e.message}" }
+            },
+            .Err(b) => { why = "it is not read: ${b.reason}" },
+        }
+        if why.is_empty() {
+            let viewed = try view_of(model, structs, names, shape.input, "", paths, "", "", true)
+            if viewed is .Err(e) { why = e.message.clone() }
+        }
+        if !why.is_empty() {
+            op.rule_paths_skipped.push("`${c.name}` from the path `${c.path}`: ${why}")
+            continue
+        }
+        op.rule_paths.push(c.clone())
+        for path in paths.items_view() {
+            let _ = all.insert(path.clone())
+        }
+    }
+    if op.rule_paths.is_empty() { return }
+    // Every path was written down once already, on its own.
+    let viewed = try view_of(model, structs, names, shape.input, "", all, "", "", true)
+    if viewed is .Ok(whole) { op.rule_view = whole.inner.clone() }
+}
+
+/// `op` for a variant of it: the pages and the waiters belong to the operation itself.
+priv fn without_helpers(op: OpDef) -> OpDef {
+    let variant = op.clone()
+    variant.paginated = false
+    variant.pages_skipped = ""
+    variant.token_field = ""
+    variant.waiters = []
+    variant.view = []
+    variant
+}
+
+/// The names the other forms of the operations at `op_ats` have, whichever operations the
+/// model has besides: `{operation}_stream` for a REST operation whose answer holds a stream
+/// of bytes, `{operation}_upload` for one whose input holds one. An operation of the model
+/// that would be called so takes a number behind its name instead (`unique_operation`).
+///
+/// The other helpers of an operation cannot meet an operation's name: the pages
+/// (`pages.list_tables`) and the presigned form (`presign.get_object`) are called as their
+/// operation is, in a namespace of their own, and so are the waiters (`waiters.table_exists`),
+/// which are named among themselves. An operation that answers with events, or takes them,
+/// has one form, under its own name.
+priv fn reserved_variants(model: Model, op_ats: Vec<u64>, rest: bool) -> Set<str> {
+    let out: Set<str> = []
+    if !rest { return out }
+    for at in op_ats {
+        let op = model.shapes[at]
+        let base = snake_case(op.name)
+        if answers_bytes(model, op.output) { let _ = out.insert("${base}_stream") }
+        if answers_bytes(model, op.input) { let _ = out.insert("${base}_upload") }
+    }
+    out
+}
+
+/// The name of an operation of the model: `name`, or with the first number behind it that
+/// makes a name neither `taken` by an earlier operation nor `reserved` for another form of
+/// one (`reserved_variants`).
+priv fn unique_operation(name: str, taken: Set<str>, reserved: Set<str>) -> str {
+    let bare: str = if name.starts_with("r#") { name[2..].clone() } else { name.clone() }
+    if !taken.contains(name) && !reserved.contains(bare) { return name.clone() }
+    loop (n: u64 = 2) {
+        let candidate = "${bare}_${n}"
+        if !taken.contains(candidate) && !reserved.contains(candidate) { break candidate }
+        continue(n + 1)
+    }
+}
+
+/// The function that writes down the answer of the operation `op` for its waiters:
+/// `answer_of_describe_table`, unless a waiter is called that (`OpDef.view_name`).
+priv fn view_fn(op: str) -> str {
+    let base: str = if op.starts_with("r#") { op[2..].clone() } else { op.clone() }
+    "answer_of_${base}"
+}
+
+priv fn plan(model: Model, source: str) -> Plan fails { Error } {
+    plan_as(model, source, "")?
+}
+
+/// `plan`, with the name the package's namespaces start with: `name_space`, or when that is
+/// empty the name the sdkId gives, `aws.sqs`. `add` names one when the client is written
+/// into a project that fetches the runtime, where no name under `aws.` is free.
+priv fn plan_as(model: Model, source: str, name_space: str) -> Plan fails { Error } {
+    if model.services.is_empty() { fail refuse("it defines no service") }
+    if model.services.len() > 1 { fail refuse("it defines ${model.services.len()} services; a model must define one") }
+    let service_at = model.services[0]
+    let service_shape = model.shapes[service_at]
+    let traits = model.service
+
+    let protocol = ""
+    for known in PROTOCOLS {
+        if protocol.is_empty() && traits.protocols.contains(known) { protocol = known.clone() }
+    }
+    if protocol.is_empty() {
+        let declared = if traits.protocols.is_empty() { "no protocol" } else { join_names(traits.protocols) }
+        fail refuse("service `${service_shape.name}` speaks ${declared}; only ${supported_protocols()} are supported")
+    }
+    let rest = is_rest(protocol)
+    let xml = protocol == "restXml"
+    let query = is_query(protocol)
+    let cbor = is_cbor(protocol)
+    let times = times_of(protocol)
+    if traits.sdk_id.is_empty() { fail refuse("service `${service_shape.name}` has no `aws.api#service` sdkId to name the package after") }
+    let package = if name_space.is_empty() { package_name(traits.sdk_id) } else { name_space.clone() }
+    // The two names the files are written under are looked at here, where they are made.
+    if name_space.is_empty() {
+        let segment = package_segment(traits.sdk_id)
+        if is_keyword(segment) { fail refuse("its sdkId `${one_line(traits.sdk_id)}` names the package `${package}`, and `${segment}` is a keyword of Blood") }
+    } else {
+        let fault = namespace_fault(name_space)
+        if !fault.is_empty() { fail refuse("`${one_line(name_space)}` cannot be the namespace of a client: ${fault}") }
+    }
+    let service_auth = auth_of(traits.auth)
+    if service_auth.is_empty() {
+        let declared = if traits.auth.is_empty() { "nothing" } else { join_names(traits.auth) }
+        fail refuse("service `${service_shape.name}` authenticates with ${declared}; only `aws.auth#sigv4` and `smithy.api#httpBearerAuth` are supported")
+    }
+    if service_auth == "sigv4" && traits.signing_name.is_empty() {
+        fail refuse("service `${service_shape.name}` has no `aws.auth#sigv4` name to sign for")
+    }
+    // A service that takes a token has no name to sign for: its tokens are found under the
+    // name its endpoint has, as the SDKs find them.
+    let signing_name = if !traits.signing_name.is_empty() {
+        traits.signing_name.clone()
+    } else if !traits.endpoint_prefix.is_empty() {
+        traits.endpoint_prefix.clone()
+    } else {
+        traits.arn_namespace.clone()
+    }
+    let endpoint_prefix = if !traits.endpoint_prefix.is_empty() {
+        traits.endpoint_prefix.clone()
+    } else if !traits.arn_namespace.is_empty() {
+        traits.arn_namespace.clone()
+    } else {
+        signing_name.clone()
+    }
+    let service = service_name(traits.sdk_id)
+    if is_reserved_type(service) { fail refuse("its sdkId `${one_line(traits.sdk_id)}` names the service `${service}`, a name Blood or the runtime has taken") }
+
+    // Operations, by name.
+    let op_ats: Vec<u64> = []
+    for id in operation_ids(model, service_at)? {
+        let .Some(at) = find_shape(model, id) else { fail missing(id, service_shape.id) }
+        if model.shapes[at].kind != .Operation { fail refuse("service `${service_shape.name}` lists `${id}` as an operation, which it is not") }
+        op_ats.push(at)
+    }
+    op_ats = sorted_by_name(model, move op_ats)
+
+    // The shapes the generated operations' inputs and outputs reach. In a REST service the
+    // input and the output are taken apart, so only what their members reach is in a body.
+    let reasons: Vec<str> = []
+    let roots: Vec<u64> = []
+    let inner_roots: Vec<u64> = []
+    // What an awsQuery or ec2Query service sends is a form and what it answers is XML: a
+    // structure derives one, the other or both.
+    let sent_roots: Vec<u64> = []
+    let answered_roots: Vec<u64> = []
+    let is_input = falses(model.shapes.len())
+    let is_output = falses(model.shapes.len())
+    let unwrapped = falses(model.shapes.len())
+    // The event stream each generated operation answers with, and the members that are no
+    // fields for it: the stream in the output, and the errors in the union of the stream.
+    let streams: Vec<Option<StreamAt>> = []
+    // The event stream each generated operation is sent, whose member is no field of the input.
+    let sends: Vec<Option<StreamAt>> = []
+    let dropped: Set<u64> = []
+    // The errors of the generated operations, each once, in the order the operations name them.
+    let error_seen: Set<u64> = []
+    let error_roots: Vec<u64> = []
+    let http2_events = traits.http2_events.contains(protocol)
+    for at in op_ats {
+        let op = model.shapes[at]
+        let stream = event_stream_of(model, op.output)
+        let sent = event_stream_of(model, op.input)
+        let reason = if rest { rest_skip_reason(model, op, xml) } else { skip_reason(model, op) }
+        if reason.is_empty() && sent is .Some(found) { reason = send_reason(model, found, stream is .Some(_), protocol) }
+        // A call that sends events goes over HTTP/2 whatever the service says of its streams.
+        if reason.is_empty() && stream is .Some(found) { reason = answer_reason(model, op, found, protocol, http2_events && sent is .None) }
+        if reason.is_empty() && op.auth_given && !op.auth.is_empty() && auth_of(op.auth).is_empty() {
+            reason = "it authenticates with ${join_names(op.auth)}, which is not supported"
+        }
+        streams.push(if reason.is_empty() { stream } else { .None })
+        sends.push(if reason.is_empty() { sent } else { .None })
+        if reason.is_empty() {
+            if sent is .Some(found) {
+                let _ = dropped.insert(member_key(found.output, found.member))
+                // The input no longer leads to the events: they are types all the same.
+                roots.push(found.union)
+            }
+            if stream is .Some(found) {
+                let _ = dropped.insert(member_key(found.output, found.member))
+                let union = model.shapes[found.union]
+                for mi in 0..union.members.len() {
+                    if is_exception(model, union.members[mi]) {
+                        let _ = dropped.insert(member_key(found.union, mi))
+                    }
+                }
+                // The output no longer leads to the events: they are types all the same.
+                roots.push(found.union)
+            }
+            note_error_roots(model, op.errors, op.id, mut error_seen, mut error_roots)?
+            if stream is .Some(found) { note_error_roots(model, exception_ids(model, found.union), op.id, mut error_seen, mut error_roots)? }
+            note_error_roots(model, service_shape.errors, op.id, mut error_seen, mut error_roots)?
+            push_shape(model, op.input, op.id, mut roots)?
+            push_shape(model, op.output, op.id, mut roots)?
+            if query {
+                push_shape(model, op.input, op.id, mut sent_roots)?
+                push_shape(model, op.output, op.id, mut answered_roots)?
+            }
+            if rest && find_shape(model, op.input) is .Some(input) {
+                is_input[input] = true
+                for m in model.shapes[input].members {
+                    push_shape(model, m.target, op.input, mut inner_roots)?
+                }
+            }
+            if rest && find_shape(model, op.output) is .Some(output) {
+                is_output[output] = true
+                if xml && op.unwrapped_output { unwrapped[output] = true }
+                for m in model.shapes[output].members {
+                    push_shape(model, m.target, op.output, mut inner_roots)?
+                }
+            }
+        }
+        reasons.push(reason)
+    }
+    // What the operations reach, and beside it what only their errors do: the structure of
+    // each error, which travels as an answer does. A restJson1 error is read as an output is,
+    // since a member of it can travel in a header; in XML its members are the children of
+    // one element, as those of any structure in a body are.
+    let reached_ops = reach(model, roots, dropped)?
+    if cbor { check_cbor(model, reached_ops)? }
+    let error_typed = falses(model.shapes.len())
+    for at in error_roots {
+        if !error_reason(model, at, protocol, dropped)?.is_empty() { continue }
+        error_typed[at] = true
+        roots.push(at)
+        if query { answered_roots.push(at) }
+        if xml { inner_roots.push(at) }
+        if protocol == "restJson1" {
+            is_output[at] = true
+            for m in model.shapes[at].members {
+                push_shape(model, m.target, model.shapes[at].id, mut inner_roots)?
+            }
+        }
+    }
+    let reached = reach(model, roots, dropped)?
+    let in_body = if rest { reach(model, inner_roots, dropped)? } else if query { reach(model, answered_roots, dropped)? } else { reached.clone() }
+    let sent = if query { reach(model, sent_roots, dropped)? } else { falses(model.shapes.len()) }
+
+    // Type names, given out in name order so that the same model always gets the same ones.
+    let typed: Vec<u64> = []
+    let needs_unit = false
+    for at in 0..model.shapes.len() {
+        if !reached[at] { continue }
+        let shape = model.shapes[at]
+        if shape.kind == .Structure || shape.kind == .Union || shape.kind == .Enum { typed.push(at) }
+        if shape.kind == .Structure || shape.kind == .Union {
+            for m in shape.members {
+                if m.target == UNIT { needs_unit = true }
+            }
+        }
+    }
+    typed = sorted_by_name(model, move typed)
+    // What only an error leads to is named last, so that no type an operation reaches is
+    // called otherwise for it.
+    let named: Vec<u64> = []
+    for at in typed {
+        if reached_ops[at] { named.push(at) }
+    }
+    for at in typed {
+        if !reached_ops[at] { named.push(at) }
+    }
+    let names: Vec<str> = Vec.with_capacity<str>(model.shapes.len())
+    for _ in 0..model.shapes.len() {
+        names.push("")
+    }
+    let taken: Set<str> = []
+    let _ = taken.insert(service.clone())
+    // The structure generated for members without data takes its name before any shape does.
+    if needs_unit {
+        let _ = taken.insert(UNIT_TYPE.clone())
+    }
+    for at in named {
+        // `load_model` refused such a name already; a model that came another way stops here.
+        if !is_identifier(model.shapes[at].name) { fail refuse(shape_id_fault(model.shapes[at].id)) }
+        let name = unique_type(model.shapes[at].name, taken)
+        let _ = taken.insert(name.clone())
+        names[at] = name
+    }
+
+    let breaks = break_cycles(model, reached)
+    let structs: Vec<StructDef> = []
+    let enums: Vec<EnumDef> = []
+    let error_size: u64 = 0
+    for at in typed {
+        if !reached_ops[at] { error_size += 1 }
+        if model.shapes[at].kind == .Enum {
+            enums.push(enum_def(model, names, at, sent[at], query && in_body[at]))
+        } else {
+            if !reached_ops[at] { error_size += model.shapes[at].members.len() }
+            let role = Role {
+                times,
+                json_names: protocol == "restJson1",
+                xml: xml || query,
+                query: sent[at],
+                ec2: protocol == "ec2Query",
+                cbor,
+                in_body: in_body[at],
+                is_input: is_input[at],
+                is_output: is_output[at],
+                unwrapped: unwrapped[at],
+            }
+            structs.push(struct_def(model, names, breaks, dropped, at, role)?)
+        }
+    }
+    if needs_unit {
+        structs.push(StructDef {
+            name: UNIT_TYPE,
+            doc: if xml || query {
+                "The value of a union member that carries no data. On the wire it is an empty element."
+            } else if cbor {
+                "The value of a union member that carries no data. On the wire it is an empty map."
+            } else {
+                "The value of a union member that carries no data. On the wire it is an empty object."
+            },
+            is_union: false,
+            fields: [],
+            xml: xml || query,
+            query,
+            cbor,
+        })
+    }
+    structs.sort_by { a, b => std.text.cmp(a.name, b.name) }
+    enums.sort_by { a, b => std.text.cmp(a.name, b.name) }
+    for stream in streams {
+        if stream is .Some(found) { note_events(model, names, dropped, found.union, protocol, false, mut structs)? }
+    }
+    for stream in sends {
+        if stream is .Some(found) { note_events(model, names, dropped, found.union, protocol, true, mut structs)? }
+    }
+    for d in mut structs {
+        let json = d.in_body && !d.is_events && !d.is_sent && !d.xml && !d.cbor
+        d.wide = json && d.fields.len() > MAX_JSON_MEMBERS
+        d.floats = json && has_float(d.fields)
+        d.times = json && has_time(d.fields)
+    }
+
+    // Operations and the errors of the generated ones.
+    let ops: Vec<OpDef> = []
+    // What the model fixes for the endpoint of single operations, by operation name.
+    let fixed = ""
+    let fn_names: Set<str> = []
+    // `@derive(aws.Client)` writes `fn {T}.api`.
+    let _ = fn_names.insert("api")
+    // The names of the other forms of the operations are theirs before any operation is
+    // named: `get_object_stream` is the form of `GetObject` that hands its payload over as it
+    // arrives, whether or not the model has an operation `GetObjectStream`, and whichever
+    // came first. The operation of the model is the one that takes a number behind its name
+    // (`get_object_stream_2`), so a model that gains such an operation renames nothing that
+    // was generated before. What decides is the model alone, not what the generator makes of
+    // it: a REST operation with a stream of bytes in its answer has its `_stream`, one with a
+    // stream of bytes in its input its `_upload`.
+    let variant_names = reserved_variants(model, op_ats, rest)
+    let error_ids: Set<str> = []
+    let error_ats: Vec<u64> = []
+    for k in 0..op_ats.len() {
+        let op = model.shapes[op_ats[k]]
+        let name = unique_operation(field_name(op.name), fn_names, variant_names)
+        let _ = fn_names.insert(name.clone())
+        let error_names: Vec<str> = []
+        if reasons[k].is_empty() {
+            note_errors(model, op.errors, op.id, protocol == "awsQuery", mut error_names, mut error_ids, mut error_ats)?
+            // The errors a stream of events can end with are errors of the operation.
+            if streams[k] is .Some(found) {
+                note_errors(model, exception_ids(model, found.union), op.id, protocol == "awsQuery", mut error_names, mut error_ids, mut error_ats)?
+            }
+            note_errors(model, service_shape.errors, op.id, protocol == "awsQuery", mut error_names, mut error_ids, mut error_ats)?
+        }
+        if reasons[k].is_empty() && !op.static_params.is_empty() {
+            if !fixed.is_empty() { fixed.push(",\n") }
+            fixed.push("${std.json.encode(op.name)}:${op.static_params}")
+        }
+        let input = if reasons[k].is_empty() && op.input != UNIT { type_ref(model, names, times, op.input, op.id, 0)? } else { "" }
+        let output = if reasons[k].is_empty() && op.output != UNIT { type_ref(model, names, times, op.output, op.id, 0)? } else { "" }
+        // Only S3 has buckets, and only its endpoints take one in the host name.
+        let bucket = if rest && traits.sdk_id == "S3" { bucket_label(model, op.input, op.http_uri) } else { "" }
+        let rule_params = bound_params(structs, input, traits.endpoint_rules, bucket)
+        let params_fn = if rule_params.is_empty() { "" } else { "${package}.endpoint.${name}" }
+        let host_prefix = if rules_place_prefix(structs, input, op.host_prefix, rule_params) { "" } else { op.host_prefix.clone() }
+        let op_auth = if !op.auth_given { service_auth.clone() } else if op.auth.is_empty() { "none" } else { auth_of(op.auth) }
+        let planned = OpDef {
+            name,
+            wire: op.name.clone(),
+            doc: op.doc.clone(),
+            input,
+            output,
+            errors: error_names,
+            skipped: reasons[k].clone(),
+            method: if rest { op.http_method.clone() } else { "" },
+            uri: if rest { op.http_uri.clone() } else { "" },
+            host_prefix,
+            bucket,
+            rule_params,
+            params_fn,
+            checksum: rest && op.checksum_required,
+            checksum_algorithm: if rest { header_of_member(model, op.input, op.checksum_algorithm_member) } else { "" },
+            checksum_mode: if rest { header_of_member(model, op.input, op.checksum_mode_member) } else { "" },
+            checksum_answers: if rest && !op.checksum_mode_member.is_empty() { std.text.join(op.checksum_answers, " ") } else { "" },
+            unsigned_payload: rest && op.unsigned_payload,
+            token: if !rest && reasons[k].is_empty() { token_member(model, op.input, protocol) } else { "" },
+            auth: if op_auth == service_auth { "" } else { op_auth },
+            discovered: reasons[k].is_empty() && op.discovered,
+            discoverable: reasons[k].is_empty() && op.discoverable,
+            answer: if sends[k] is .Some(_) { "duplex" } else if streams[k] is .Some(_) { "events" } else { "" },
+            events: if streams[k] is .Some(found) { names[found.union].clone() } else { "" },
+            sends: if sends[k] is .Some(found) { names[found.union].clone() } else { "" },
+            http2: http2_events && streams[k] is .Some(_) && sends[k] is .None,
+        }
+        // What the operation says of its pages wins over what the service says of all.
+        let paging = Paging {
+            input_token: if op.paging.input_token.is_empty() { traits.paging.input_token.clone() } else { op.paging.input_token.clone() },
+            output_token: if op.paging.output_token.is_empty() { traits.paging.output_token.clone() } else { op.paging.output_token.clone() },
+        }
+        if op.paging.present {
+            plan_pages(model, structs, names, protocol, op, paging, mut planned)
+        }
+        if reasons[k].is_empty() && query && is_presigned_copy(traits.sdk_id, op.name) {
+            let (url, regions) = presigned_copy(model, op, protocol == "ec2Query")?
+            if planned.output.is_empty() { fail refuse("`${op.id}` takes a presigned URL of itself and has no output: the client has no call for such an operation") }
+            planned.presigned_url = url
+            planned.sends_regions = regions
+            if !regions {
+                // The member is added to the input of this operation and of no other.
+                for other in 0..op_ats.len() {
+                    if other != k && model.shapes[op_ats[other]].input == op.input {
+                        fail refuse("`${op.id}` takes a presigned URL of itself and shares its input `${op.input}` with `${model.shapes[op_ats[other]].id}`: the client's `source_region` would go to both")
+                    }
+                }
+                let .Some(at) = find_struct(structs, planned.input) else { fail missing(op.input, op.id) }
+                let added = source_region_field()
+                for f in structs[at].fields {
+                    if f.name == added.name { fail refuse("`${op.id}` takes a presigned URL of itself, and its input `${op.input}` has a member `${f.member}` where the client's `source_region` goes") }
+                }
+                structs[at].fields.push(added)
+            }
+        }
+        if reasons[k].is_empty() && !op.context_paths.is_empty() {
+            plan_rule_paths(model, structs, names, op, traits.endpoint_rules, mut planned)
+            if !planned.rule_paths.is_empty() { planned.params_fn = "${package}.endpoint.${planned.name}" }
+        }
+        ops.push(planned)
+    }
+    listed_copies_marked(traits.sdk_id, protocol, ops)?
+    // The waiters are named first, among themselves, and the private function that writes an
+    // answer down for them after: it is the one that takes a number behind its name should a
+    // waiter be called as it is, so a model that gains an operation renames no waiter.
+    let waiter_names: Set<str> = []
+    for k in 0..ops.len() {
+        plan_waiters(model, structs, names, model.shapes[op_ats[k]], service_shape.errors, protocol == "awsQuery", mut waiter_names, mut ops[k])
+    }
+    for op in mut ops {
+        let name = unique_snake(view_fn(op.name), waiter_names)
+        let _ = waiter_names.insert(name.clone())
+        op.view_name = name
+    }
+    // The operation that tells where the others go is known once every name is.
+    let finder = ""
+    if !traits.discovery_operation.is_empty() {
+        let wire = shape_name(traits.discovery_operation)
+        for o in ops {
+            if o.wire == wire && o.skipped.is_empty() { finder = o.name.clone() }
+        }
+    }
+    // What `aws.Call.Discovery` asks is an awsJson call, as the three services that have
+    // endpoint discovery speak it.
+    let finder_wire = if finder.is_empty() || !(protocol == "awsJson1_0" || protocol == "awsJson1_1") { "" } else { shape_name(traits.discovery_operation) }
+    let discovered: Vec<str> = []
+    let discoverable: Vec<str> = []
+    for k in 0..ops.len() {
+        if ops[k].discoverable {
+            // Nothing is said of an address that nobody here can ask for: the operation goes
+            // to the regional endpoint, which handles it.
+            ops[k].discoverable = !finder_wire.is_empty()
+            if ops[k].discoverable {
+                ops[k].discovery = finder.clone()
+                discoverable.push(ops[k].wire.clone())
+            }
+            continue
+        }
+        if !ops[k].discovered { continue }
+        ops[k].discovery = finder.clone()
+        if finder_wire.is_empty() { continue }
+        ops[k].discovery_handled = true
+        discovered.push(ops[k].wire.clone())
+    }
+
+    // An operation of a REST service whose answer has a stream of bytes for its payload is
+    // there a second time, to hand the payload over as it arrives. The names of the variants
+    // were kept for them before the operations were named (`reserved_variants`).
+    let whole_ops = ops
+    ops = []
+    for k in 0..whole_ops.len() {
+        let whole = whole_ops[k].clone()
+        // A skipped operation has no variant, and neither has one without an input: the
+        // function that reads an answer as it arrives takes one.
+        let streams = rest && whole.skipped.is_empty() && !whole.input.is_empty() && answers_bytes(model, model.shapes[op_ats[k]].output)
+        // An answer has one payload.
+        let payload_field = ""
+        let payload_required = false
+        if streams && find_struct(structs, whole.output) is .Some(def) {
+            for f in structs[def].fields {
+                if f.place != "payload" { continue }
+                payload_field = f.name.clone()
+                payload_required = f.required
+            }
+        }
+        // And one whose input has such a payload is there once more, to take it as it comes.
+        let body_field = ""
+        if rest && whole.skipped.is_empty() && answers_bytes(model, model.shapes[op_ats[k]].input) && find_struct(structs, whole.input) is .Some(def) {
+            for f in structs[def].fields {
+                if f.place == "payload" { body_field = f.name.clone() }
+            }
+        }
+        let base: str = if whole.name.starts_with("r#") { whole.name[2..].clone() } else { whole.name.clone() }
+        let variants: Vec<OpDef> = []
+        if !payload_field.is_empty() {
+            let name = unique_snake("${base}_stream", fn_names)
+            let _ = fn_names.insert(name.clone())
+            let variant = without_helpers(whole)
+            variant.name = name.clone()
+            variant.answer = "bytes"
+            variant.whole = whole.name.clone()
+            variant.payload_field = payload_field
+            variant.payload_required = payload_required
+            // The operation says where its other form is.
+            whole.streamed = name
+            variants.push(variant)
+        }
+        if !body_field.is_empty() {
+            let name = unique_snake("${base}_upload", fn_names)
+            let _ = fn_names.insert(name.clone())
+            let variant = without_helpers(whole)
+            variant.name = name.clone()
+            variant.streamed = ""
+            variant.sends_whole = whole.name.clone()
+            variant.body_field = body_field
+            // The services `aws.sigv4.signs_like_s3` names.
+            variant.unhashed = whole.unsigned_payload || signing_name == "s3" || signing_name == "s3express" || signing_name == "s3-outposts" || signing_name == "s3-object-lambda"
+            whole.uploaded = name
+            variants.push(variant)
+        }
+        ops.push(whole)
+        for variant in variants {
+            ops.push(variant.clone())
+        }
+    }
+
+    error_ats = sorted_by_name(model, move error_ats)
+    let errors: Vec<ConstDef> = []
+    let error_consts: Set<str> = []
+    // The marks of the model, which say what no status and no code the runtime knows may say.
+    let retryable: Vec<str> = []
+    let throttling: Vec<str> = []
+    for at in error_ats {
+        let shape = model.shapes[at]
+        let name = unique_snake(upper_snake(shape.name), error_consts)
+        let _ = error_consts.insert(name.clone())
+        let code = error_code(shape, protocol == "awsQuery")
+        if shape.retryable && !retryable.contains(code) { retryable.push(code.clone()) }
+        if shape.throttling && !throttling.contains(code) { throttling.push(code.clone()) }
+        errors.push(ConstDef { name, value: code, doc: shape.doc.clone() })
+    }
+    // A code names one variant: a second error the service calls the same has none.
+    let modeled: Vec<ModeledDef> = []
+    let variants: Set<str> = ["Unknown", "Self"]
+    let codes: Set<str> = []
+    for at in error_ats {
+        let shape = model.shapes[at]
+        let code = error_code(shape, protocol == "awsQuery")
+        if !error_typed[at] || !codes.insert(code.clone()) { continue }
+        let variant = unique_variant(variant_name(shape.name), variants)
+        let _ = variants.insert(variant.clone())
+        modeled.push(ModeledDef { variant, code, ty: names[at].clone() })
+    }
+
+    // The rule set ends in `}`: the table goes in as its last member.
+    let endpoint_rules = traits.endpoint_rules.clone()
+    if !endpoint_rules.is_empty() && !fixed.is_empty() {
+        endpoint_rules = "${endpoint_rules[0..endpoint_rules.len() - 1]},\n\"operationParams\":{\n${fixed}}}"
+    }
+
+    Plan {
+        source: source.clone(),
+        package,
+        endpoint_rules,
+        service,
+        title: if traits.title.is_empty() { traits.sdk_id.clone() } else { traits.title.clone() },
+        doc: service_shape.doc.clone(),
+        sdk_id: traits.sdk_id.clone(),
+        endpoint_prefix,
+        signing_name,
+        auth: service_auth,
+        xml_namespace: if xml { traits.xml_namespace.clone() } else { "" },
+        headers: fixed_headers(traits.sdk_id, traits.version),
+        retryable: std.text.join(retryable, " "),
+        throttling: std.text.join(throttling, " "),
+        discovery: if discovered.is_empty() && discoverable.is_empty() { "" } else { finder_wire },
+        discovered: std.text.join(discovered, " "),
+        discoverable: std.text.join(discoverable, " "),
+        protocol,
+        target_prefix: if rest || query { "" } else { service_shape.name.clone() },
+        version: traits.version.clone(),
+        ops,
+        structs,
+        enums,
+        errors,
+        modeled,
+        error_size,
+    }
+}

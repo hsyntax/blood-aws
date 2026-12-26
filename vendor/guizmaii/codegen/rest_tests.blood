@@ -1,0 +1,917 @@
+/// The REST protocols: a made-up restJson1 service with a member in every place an HTTP
+/// message has, and what the generator makes of it.
+namespace aws.codegen
+
+priv const REST_MODEL: str = r#"{
+    "smithy": "2.0",
+    "shapes": {
+        "com.example#Shelves": {
+            "type": "service",
+            "version": "2021-01-01",
+            "operations": [
+                {"target": "com.example#PutThing"},
+                {"target": "com.example#GetThingData"},
+                {"target": "com.example#ListThings"},
+                {"target": "com.example#PutNote"},
+                {"target": "com.example#PutConfig"},
+                {"target": "com.example#Listen"},
+                {"target": "com.example#Attach"},
+                {"target": "com.example#Untracked"},
+                {"target": "com.example#Reset"}
+            ],
+            "errors": [{"target": "com.example#NoSuchThing"}],
+            "traits": {
+                "aws.api#service": {"sdkId": "Shelf Store", "endpointPrefix": "shelves"},
+                "aws.auth#sigv4": {"name": "shelves"},
+                "aws.protocols#restJson1": {},
+                "smithy.api#title": "Shelf Store"
+            }
+        },
+        "com.example#PutThing": {
+            "type": "operation",
+            "input": {"target": "com.example#PutThingRequest"},
+            "output": {"target": "com.example#PutThingResult"},
+            "traits": {
+                "smithy.api#http": {"method": "PUT", "uri": "/shelves/{Shelf}/things/{Name+}?kind=thing", "code": 200},
+                "smithy.api#httpChecksumRequired": {}
+            }
+        },
+        "com.example#PutThingRequest": {
+            "type": "structure",
+            "members": {
+                "Shelf": {"target": "smithy.api#String", "traits": {"smithy.api#httpLabel": {}, "smithy.api#required": {}}},
+                "Name": {"target": "smithy.api#String", "traits": {"smithy.api#httpLabel": {}, "smithy.api#required": {}}},
+                "Version": {"target": "smithy.api#Integer", "traits": {"smithy.api#httpQuery": "version"}},
+                "Tags": {"target": "com.example#Words", "traits": {"smithy.api#httpQuery": "tag"}},
+                "Extra": {"target": "com.example#Texts", "traits": {"smithy.api#httpQueryParams": {}}},
+                "Mode": {"target": "com.example#Mode", "traits": {"smithy.api#httpHeader": "x-mode"}},
+                "NewerThan": {"target": "smithy.api#Timestamp", "traits": {"smithy.api#httpHeader": "x-if-newer-than"}},
+                "Since": {"target": "smithy.api#Timestamp", "traits": {"smithy.api#httpQuery": "since", "smithy.api#timestampFormat": "epoch-seconds"}},
+                "Meta": {"target": "com.example#Texts", "traits": {"smithy.api#httpPrefixHeaders": "x-meta-"}},
+                "Description": {"target": "smithy.api#String", "traits": {"smithy.api#jsonName": "description"}},
+                "Thing": {"target": "com.example#Thing", "traits": {"smithy.api#required": {}}},
+                "Spec": {"target": "smithy.api#Document", "traits": {"smithy.api#required": {}}},
+                "Due": {"target": "smithy.api#Timestamp", "traits": {"smithy.api#timestampFormat": "date-time"}}
+            }
+        },
+        "com.example#PutThingResult": {
+            "type": "structure",
+            "members": {
+                "Status": {"target": "smithy.api#Integer", "traits": {"smithy.api#httpResponseCode": {}}},
+                "ETag": {"target": "smithy.api#String", "traits": {"smithy.api#httpHeader": "ETag"}},
+                "Thing": {"target": "com.example#Thing"},
+                "Previous": {"target": "com.example#ThingRef"}
+            }
+        },
+        "com.example#Thing": {
+            "type": "structure",
+            "members": {
+                "Label": {"target": "smithy.api#String", "traits": {"smithy.api#jsonName": "label", "smithy.api#required": {}}},
+                "Mode": {"target": "com.example#Mode"},
+                "Made": {"target": "smithy.api#Timestamp"}
+            }
+        },
+        "com.example#GetThingData": {
+            "type": "operation",
+            "input": {"target": "com.example#ThingRef"},
+            "output": {"target": "com.example#ThingData"},
+            "errors": [{"target": "com.example#Gone"}],
+            "traits": {"smithy.api#http": {"method": "GET", "uri": "/shelves/{Shelf}/things/{Name+}/data"}}
+        },
+        "com.example#ThingRef": {
+            "type": "structure",
+            "members": {
+                "Shelf": {"target": "smithy.api#String", "traits": {"smithy.api#httpLabel": {}, "smithy.api#required": {}}},
+                "Name": {"target": "smithy.api#String", "traits": {"smithy.api#httpLabel": {}, "smithy.api#required": {}}},
+                "Range": {"target": "smithy.api#String", "traits": {"smithy.api#httpHeader": "Range"}}
+            }
+        },
+        "com.example#ThingData": {
+            "type": "structure",
+            "members": {
+                "Data": {"target": "com.example#Bytes", "traits": {"smithy.api#httpPayload": {}, "smithy.api#required": {}}},
+                "ContentType": {"target": "smithy.api#String", "traits": {"smithy.api#httpHeader": "Content-Type"}}
+            }
+        },
+        "com.example#Bytes": {"type": "blob", "traits": {"smithy.api#streaming": {}}},
+        "com.example#ListThings": {
+            "type": "operation",
+            "input": {"target": "com.example#ShelfRef"},
+            "output": {"target": "smithy.api#Unit"},
+            "traits": {"smithy.api#http": {"method": "GET", "uri": "/{Shelf}?list-type=2"}}
+        },
+        "com.example#ShelfRef": {
+            "type": "structure",
+            "members": {
+                "Shelf": {"target": "smithy.api#String", "traits": {"smithy.api#httpLabel": {}, "smithy.api#required": {}, "smithy.rules#contextParam": {"name": "Bucket"}}}
+            }
+        },
+        "com.example#PutNote": {
+            "type": "operation",
+            "input": {"target": "com.example#Note"},
+            "output": {"target": "com.example#Note"},
+            "traits": {"smithy.api#http": {"method": "PUT", "uri": "/notes/{Id}"}, "smithy.api#endpoint": {"hostPrefix": "{Id}.notes."}}
+        },
+        "com.example#Note": {
+            "type": "structure",
+            "members": {
+                "Id": {"target": "smithy.api#String", "traits": {"smithy.api#httpLabel": {}, "smithy.api#hostLabel": {}, "smithy.api#required": {}}},
+                "Text": {"target": "com.example#Markdown", "traits": {"smithy.api#httpPayload": {}}}
+            }
+        },
+        "com.example#Markdown": {"type": "string", "traits": {"smithy.api#mediaType": "text/markdown"}},
+        "com.example#PutConfig": {
+            "type": "operation",
+            "input": {"target": "com.example#ConfigRequest"},
+            "output": {"target": "smithy.api#Unit"},
+            "traits": {"smithy.api#http": {"method": "PUT", "uri": "/config"}, "aws.protocols#httpChecksum": {"requestChecksumRequired": true}}
+        },
+        "com.example#ConfigRequest": {
+            "type": "structure",
+            "members": {
+                "Config": {"target": "com.example#Thing", "traits": {"smithy.api#httpPayload": {}}}
+            }
+        },
+        "com.example#Listen": {
+            "type": "operation",
+            "input": {"target": "com.example#ShelfRef"},
+            "output": {"target": "com.example#ListenResult"},
+            "errors": [{"target": "com.example#Gone"}],
+            "traits": {"smithy.api#http": {"method": "POST", "uri": "/{Shelf}/events"}}
+        },
+        "com.example#ListenResult": {
+            "type": "structure",
+            "members": {
+                "Session": {"target": "smithy.api#String", "traits": {"smithy.api#httpHeader": "x-session"}},
+                "Events": {"target": "com.example#Events", "traits": {"smithy.api#httpPayload": {}}}
+            }
+        },
+        "com.example#Events": {
+            "type": "union",
+            "members": {
+                "Tick": {"target": "com.example#Tick"},
+                "chunk": {"target": "com.example#Chunk"},
+                "Line": {"target": "com.example#Line"},
+                "Detail": {"target": "com.example#Detail"},
+                "Idle": {"target": "smithy.api#Unit"},
+                "lost": {"target": "com.example#Lost"},
+                "Gone": {"target": "com.example#Gone"}
+            },
+            "traits": {"smithy.api#documentation": "<p>What a shelf tells.</p>", "smithy.api#streaming": {}}
+        },
+        "com.example#Tick": {"type": "structure", "members": {"At": {"target": "smithy.api#Timestamp"}}},
+        "com.example#Chunk": {"type": "structure", "members": {"Bytes": {"target": "smithy.api#Blob", "traits": {"smithy.api#eventPayload": {}}}}},
+        "com.example#Line": {"type": "structure", "members": {"Text": {"target": "smithy.api#String", "traits": {"smithy.api#eventPayload": {}, "smithy.api#required": {}}}}},
+        "com.example#Detail": {"type": "structure", "members": {"Thing": {"target": "com.example#Thing", "traits": {"smithy.api#eventPayload": {}}}}},
+        "com.example#Lost": {"type": "structure", "members": {"message": {"target": "smithy.api#String"}}, "traits": {"smithy.api#error": "server"}},
+        "com.example#Attach": {
+            "type": "operation",
+            "input": {"target": "com.example#AttachRequest"},
+            "output": {"target": "smithy.api#Unit"},
+            "traits": {"smithy.api#http": {"method": "POST", "uri": "/attach"}}
+        },
+        "com.example#AttachRequest": {
+            "type": "structure",
+            "members": {"Policy": {"target": "com.example#JsonTexts", "traits": {"smithy.api#httpHeader": "x-policy"}}}
+        },
+        "com.example#JsonTexts": {"type": "list", "member": {"target": "com.example#JsonText"}},
+        "com.example#JsonText": {"type": "string", "traits": {"smithy.api#mediaType": "application/json"}},
+        "com.example#Untracked": {
+            "type": "operation",
+            "input": {"target": "smithy.api#Unit"},
+            "output": {"target": "smithy.api#Unit"}
+        },
+        "com.example#Reset": {
+            "type": "operation",
+            "input": {"target": "smithy.api#Unit"},
+            "output": {"target": "smithy.api#Unit"},
+            "traits": {"smithy.api#http": {"method": "POST", "uri": "/reset"}, "smithy.api#endpoint": {"hostPrefix": "control-"}}
+        },
+        "com.example#Words": {"type": "list", "member": {"target": "smithy.api#String"}},
+        "com.example#Texts": {"type": "map", "key": {"target": "smithy.api#String"}, "value": {"target": "smithy.api#String"}},
+        "com.example#Mode": {
+            "type": "enum",
+            "members": {
+                "FAST": {"target": "smithy.api#Unit", "traits": {"smithy.api#enumValue": "fast"}},
+                "SLOW": {"target": "smithy.api#Unit", "traits": {"smithy.api#enumValue": "slow"}}
+            }
+        },
+        "com.example#NoSuchThing": {"type": "structure", "members": {"message": {"target": "smithy.api#String"}}, "traits": {"smithy.api#error": "client", "smithy.api#httpError": 404}},
+        "com.example#Gone": {"type": "structure", "members": {}, "traits": {"smithy.api#error": "client", "smithy.api#httpError": 410}}
+    }
+}"#
+
+priv fn rest_model() -> Model {
+    // The model is a constant that parses; a failure here fails every test that asks for it.
+    (try load_model(REST_MODEL)).ok() ?? Model { shapes: [], index: [], services: [], service: ServiceTraits {} }
+}
+
+priv fn rest_with(from: str, to: str) -> str {
+    assert (try REST_MODEL.find(from)).is_ok()
+    std.text.replace(REST_MODEL, from, to)
+}
+
+priv fn rest_plan() -> Plan {
+    (try plan(rest_model(), "shelves.json")).ok() ?? empty_plan()
+}
+
+priv fn rest_member(model: Model, shape: str, member: str) -> Member {
+    for m in sample_shape(model, shape).members {
+        if m.name == member { return m.clone() }
+    }
+    Member { name: "" }
+}
+
+priv fn rest_file(name: str) -> str {
+    for f in render(rest_plan()) {
+        if f.name == name { return f.text.clone() }
+    }
+    ""
+}
+
+priv fn the_field(p: Plan, name: str, wire: str) -> Field {
+    for f in the_struct(p, name).fields {
+        if f.wire == wire { return f.clone() }
+    }
+    Field { name: "", wire: "", ty: "", required: false, document: false, doc: "" }
+}
+
+test "the HTTP traits of an operation are read" {
+    let model = rest_model()
+    let put = sample_shape(model, "com.example#PutThing")
+    assert put.http_method == "PUT"
+    assert put.http_uri == "/shelves/{Shelf}/things/{Name+}?kind=thing"
+    assert put.checksum_required
+    assert put.host_prefix == ""
+    // The other trait that asks for a checksum.
+    assert sample_shape(model, "com.example#PutConfig").checksum_required
+    let note = sample_shape(model, "com.example#PutNote")
+    assert note.host_prefix == "{Id}.notes."
+    assert !note.checksum_required
+    let untracked = sample_shape(model, "com.example#Untracked")
+    assert untracked.http_method == "" && untracked.http_uri == ""
+    assert sample_shape(model, "com.example#Markdown").media_type == "text/markdown"
+}
+
+test "the trait that binds a member says where it travels" {
+    let model = rest_model()
+    let request = "com.example#PutThingRequest"
+    let shelf = rest_member(model, request, "Shelf")
+    assert shelf.http_place == "label" && shelf.http_name == ""
+    let version = rest_member(model, request, "Version")
+    assert version.http_place == "query" && version.http_name == "version"
+    assert rest_member(model, request, "Extra").http_place == "query_map"
+    let mode = rest_member(model, request, "Mode")
+    assert mode.http_place == "header" && mode.http_name == "x-mode"
+    let meta = rest_member(model, request, "Meta")
+    assert meta.http_place == "prefix_headers" && meta.http_name == "x-meta-"
+    let description = rest_member(model, request, "Description")
+    assert description.http_place == "" && description.json_name == "description"
+    assert rest_member(model, "com.example#PutThingResult", "Status").http_place == "status"
+    assert rest_member(model, "com.example#ThingData", "Data").http_place == "payload"
+    let id = rest_member(model, "com.example#Note", "Id")
+    assert id.http_place == "label" && id.host_label
+    assert !shelf.host_label
+    assert rest_member(model, "com.example#ShelfRef", "Shelf").context_param == "Bucket"
+    assert shelf.context_param == ""
+}
+
+test "a REST operation carries its method, its path and what goes with them" {
+    let p = rest_plan()
+    assert p.protocol == "restJson1"
+    assert p.target_prefix == ""
+    let put = the_op(p, "PutThing")
+    assert put.method == "PUT"
+    assert put.uri == "/shelves/{Shelf}/things/{Name+}?kind=thing"
+    assert put.checksum
+    assert put.host_prefix == "" && put.bucket == ""
+    let note = the_op(p, "PutNote")
+    assert note.host_prefix == "{Id}.notes."
+    assert !note.checksum
+    assert the_op(p, "Reset").host_prefix == "control-"
+    assert the_op(p, "Reset").input == "" && the_op(p, "Reset").output == ""
+}
+
+test "an awsJson operation has neither method nor path, but keeps its host prefix" {
+    let ping = "\"traits\": {\"smithy.api#documentation\": \"Answers.\"}"
+    let .Ok(p) = plan_text(sample_with(ping, "\"traits\": {\"smithy.api#documentation\": \"Answers.\", \"smithy.api#endpoint\": {\"hostPrefix\": \"data-\"}, \"smithy.api#http\": {\"method\": \"GET\", \"uri\": \"/ping\"}, \"smithy.api#httpChecksumRequired\": {}}")) else {
+        assert false
+        return
+    }
+    let op = the_op(p, "Ping")
+    assert op.method == "" && op.uri == "" && !op.checksum
+    assert op.host_prefix == "data-"
+    assert render_op(op).contains("@aws.op(name: \"Ping\", host_prefix: \"data-\")")
+
+    let .Ok(labelled) = plan_text(sample_with(ping, "\"traits\": {\"smithy.api#endpoint\": {\"hostPrefix\": \"{Id}.\"}}")) else {
+        assert false
+        return
+    }
+    assert the_op(labelled, "Ping").skipped == "its host prefix `{Id}.` has labels"
+}
+
+test "only S3 has a bucket, and only as the first segment of the path" {
+    let model = rest_model()
+    assert bucket_label(model, "com.example#ShelfRef", "/{Shelf}?list-type=2") == "Shelf"
+    assert bucket_label(model, "com.example#ShelfRef", "/{Shelf}") == "Shelf"
+    assert bucket_label(model, "com.example#ShelfRef", "/{Shelf}/{Key+}") == "Shelf"
+    assert bucket_label(model, "com.example#ShelfRef", "/shelves/{Shelf}") == ""
+    assert bucket_label(model, "com.example#ShelfRef", "/{Shelves}") == ""
+    // No member the endpoint rules know as the bucket.
+    assert bucket_label(model, "com.example#ThingRef", "/{Shelf}") == ""
+    assert bucket_label(model, "smithy.api#Unit", "/{Shelf}") == ""
+
+    assert the_op(rest_plan(), "ListThings").bucket == ""
+    let .Ok(s3) = plan_text(rest_with("\"sdkId\": \"Shelf Store\"", "\"sdkId\": \"S3\"")) else {
+        assert false
+        return
+    }
+    assert the_op(s3, "ListThings").bucket == "Shelf"
+    assert the_op(s3, "PutThing").bucket == ""
+    assert render_op(the_op(s3, "ListThings")).contains("@aws.op(name: \"ListThings\", method: \"GET\", uri: \"/{Shelf}?list-type=2\", bucket: \"Shelf\")")
+}
+
+test "two services get the header their SDKs add by hand to every request" {
+    assert fixed_headers("Glacier", "2012-06-01") == "x-amz-glacier-version: 2012-06-01"
+    assert fixed_headers("API Gateway", "2015-07-09") == "accept: application/json"
+    assert fixed_headers("ApiGatewayV2", "2018-11-29") == ""
+    assert fixed_headers("S3", "2006-03-01") == ""
+
+    assert rest_plan().headers == ""
+    assert !std.text.contains(render_service(rest_plan()), "headers:")
+    let .Ok(glacier) = plan_text(rest_with("\"sdkId\": \"Shelf Store\"", "\"sdkId\": \"Glacier\"")) else {
+        assert false
+        return
+    }
+    assert glacier.headers == "x-amz-glacier-version: ${glacier.version}"
+    assert !glacier.version.is_empty()
+    assert std.text.contains(render_service(glacier), ", version: \"${glacier.version}\", headers: \"x-amz-glacier-version: ${glacier.version}\"")
+    // Written out for a service too large to derive, it says the same.
+    assert std.text.contains(render_client(glacier), ", headers: \"x-amz-glacier-version: ${glacier.version}\" }\n")
+    assert !std.text.contains(render_client(rest_plan()), "headers:")
+}
+
+test "a structure derives what it is used for" {
+    let p = rest_plan()
+    let request = the_struct(p, "PutThingRequest")
+    assert request.is_input && !request.is_output && !request.in_body
+    let result = the_struct(p, "PutThingResult")
+    assert !result.is_input && result.is_output && !result.in_body
+    // Both ways round one operation.
+    let note = the_struct(p, "Note")
+    assert note.is_input && note.is_output && !note.in_body
+    // Only ever inside a body: a member, and a payload.
+    let thing = the_struct(p, "Thing")
+    assert !thing.is_input && !thing.is_output && thing.in_body
+    // An input that is also a member of an output.
+    let reference = the_struct(p, "ThingRef")
+    assert reference.is_input && !reference.is_output && reference.in_body
+
+    // In an awsJson service everything is a JSON document.
+    for d in sample_plan().structs {
+        assert d.in_body && !d.is_input && !d.is_output
+    }
+}
+
+test "a member's place and name come from its binding" {
+    let p = rest_plan()
+    let shelf = the_field(p, "PutThingRequest", "Shelf")
+    assert shelf.place == "label" && shelf.place_name == "Shelf" && shelf.required
+    let tags = the_field(p, "PutThingRequest", "Tags")
+    assert tags.place == "query" && tags.place_name == "tag" && tags.ty == "Vec<str>"
+    let extra = the_field(p, "PutThingRequest", "Extra")
+    assert extra.place == "query_map" && extra.ty == "Map<str, str>"
+    let meta = the_field(p, "PutThingRequest", "Meta")
+    assert meta.place == "prefix_headers" && meta.place_name == "x-meta-"
+    assert the_field(p, "PutThingResult", "Status").place == "status"
+    // The key of a body member follows `smithy.api#jsonName`, in a nested structure too.
+    let description = the_field(p, "PutThingRequest", "description")
+    assert description.place == "" && description.name == "description"
+    assert the_field(p, "Thing", "label").name == "label"
+    // A payload is named after what it is.
+    let data = the_field(p, "ThingData", "Data")
+    assert data.place == "payload" && data.place_name == "blob" && data.ty == "aws.Blob" && data.required
+    let text = the_field(p, "Note", "Text")
+    assert text.place == "payload" && text.place_name == "text" && text.media_type == "text/markdown"
+    let config = the_field(p, "ConfigRequest", "Config")
+    assert config.place == "payload" && config.place_name == "data" && config.media_type == ""
+    assert the_field(p, "Note", "Id").host_label == "Id"
+    assert shelf.host_label == ""
+
+    // awsJson has no `jsonName`.
+    let named = sample_with("\"ATimestamp\": {\"target\": \"smithy.api#Timestamp\"}", "\"ATimestamp\": {\"target\": \"smithy.api#Timestamp\", \"traits\": {\"smithy.api#jsonName\": \"aTimestamp\"}}")
+    let .Ok(q) = plan_text(named) else {
+        assert false
+        return
+    }
+    assert the_field(q, "Numbers", "ATimestamp").name == "a_timestamp"
+}
+
+test "a timestamp of a REST service keeps the format its member asks for" {
+    let p = rest_plan()
+    // Without a format, `aws.internal.WireTime` writes what its place wants.
+    assert the_field(p, "PutThingRequest", "NewerThan").wire_ty == "aws.internal.WireTime"
+    assert the_field(p, "Thing", "Made").wire_ty == "aws.internal.WireTime"
+    // Epoch seconds in a query parameter are not the default there.
+    assert the_field(p, "PutThingRequest", "Since").wire_ty == "aws.internal.WireEpoch"
+    assert the_field(p, "PutThingRequest", "Due").wire_ty == "aws.internal.WireDateTime"
+}
+
+test "a required document of an input or an output is generated as optional" {
+    let p = rest_plan()
+    let spec = the_field(p, "PutThingRequest", "Spec")
+    assert spec.document && !spec.required
+    assert render_field(spec, the_struct(p, "PutThingRequest")) == r#"    @aws.Http(body: "Spec")
+    pub spec: Option<std.json.Value> = .None
+"#
+}
+
+test "an operation whose members cannot travel where the model puts them is skipped" {
+    let p = rest_plan()
+    assert the_op(p, "Attach").skipped == "its input member `Policy` is a header that lists documents (`application/json`)"
+    assert the_op(p, "Untracked").skipped == "it has no `smithy.api#http` trait: no method and no path"
+    // What only a skipped operation reaches is not generated.
+    let names = struct_names(p)
+    assert !names.contains("AttachRequest") && names.contains("ListenResult")
+    assert generated_ops(p) == 7
+
+    let label = "\"Version\": {\"target\": \"smithy.api#Integer\", \"traits\": {\"smithy.api#httpQuery\": \"version\"}}"
+    let cases: Vec<(str, str)> = [
+        ("\"Version\": {\"target\": \"com.example#Words\", \"traits\": {\"smithy.api#httpLabel\": {}}}", "its input member `Version` is a label of the path, but not a simple value"),
+        ("\"Version\": {\"target\": \"com.example#Thing\", \"traits\": {\"smithy.api#httpQuery\": \"version\"}}", "its input member `Version` is a query parameter, but neither a simple value nor a list of them"),
+        ("\"Version\": {\"target\": \"smithy.api#Blob\", \"traits\": {\"smithy.api#httpHeader\": \"x-version\"}}", "its input member `Version` is a header, but neither a simple value nor a list of them"),
+        ("\"Version\": {\"target\": \"com.example#Words\", \"traits\": {\"smithy.api#httpQueryParams\": {}}}", "its input member `Version` gives the query parameters, but is not a map of strings"),
+        ("\"Version\": {\"target\": \"smithy.api#String\", \"traits\": {\"smithy.api#httpPrefixHeaders\": \"x-\"}}", "its input member `Version` gives headers, but is not a map of strings"),
+        ("\"Version\": {\"target\": \"smithy.api#String\", \"traits\": {\"smithy.api#httpResponseCode\": {}}}", "its input member `Version` is the status code, but not an integer"),
+        ("\"Version\": {\"target\": \"com.example#Words\", \"traits\": {\"smithy.api#httpPayload\": {}}}", "its input member `Version` is the payload, but neither a structure, a blob nor a string"),
+        ("\"Version\": {\"target\": \"com.example#Bytes\"}", "its input member `Version` is a stream outside the payload (`Bytes`)"),
+    ]
+    for (member, reason) in cases {
+        let .Ok(q) = plan_text(rest_with(label, member)) else {
+            assert false
+            return
+        }
+        assert the_op(q, "PutThing").skipped == reason
+    }
+}
+
+test "a union that is the payload is marked: not set, it sends no body" {
+    // `Events` without its stream is a union like any other, and the payload of `ListenResult`.
+    let told = "\"smithy.api#documentation\": \"<p>What a shelf tells.</p>\""
+    let .Ok(p) = plan_text(rest_with("${told}, \"smithy.api#streaming\": {}", told)) else {
+        assert false
+        return
+    }
+    assert the_op(p, "Listen").skipped == "" && the_op(p, "Listen").answer == ""
+    let choice = the_field(p, "ListenResult", "Events")
+    assert choice.place == "payload" && choice.place_name == "data" && choice.union
+    assert render_field(choice, the_struct(p, "ListenResult")) == "    @aws.Http(payload: \"data\", union: true)\n    pub events: Option<Events> = .None\n"
+    // A structure is not: not set, it is the empty object.
+    let whole = the_field(rest_plan(), "ConfigRequest", "Config")
+    assert whole.place_name == "data" && !whole.union
+}
+
+test "a header whose string is a document of its own is marked to travel in base64" {
+    // `smithy.api#mediaType` on the string a header targets, in an input and in an output.
+    let range = "\"Range\": {\"target\": \"smithy.api#String\", \"traits\": {\"smithy.api#httpHeader\": \"Range\"}}"
+    let etag = "\"ETag\": {\"target\": \"smithy.api#String\", \"traits\": {\"smithy.api#httpHeader\": \"ETag\"}}"
+    let text = std.text.replace(rest_with(range, "\"Range\": {\"target\": \"com.example#JsonText\", \"traits\": {\"smithy.api#httpHeader\": \"x-range\", \"smithy.api#required\": {}}}"), etag, "\"ETag\": {\"target\": \"com.example#JsonText\", \"traits\": {\"smithy.api#httpHeader\": \"x-etag\"}}")
+    let .Ok(p) = plan_text(text) else {
+        assert false
+        return
+    }
+    assert the_op(p, "GetThingData").skipped == "" && the_op(p, "PutThing").skipped == ""
+    let asked = the_field(p, "ThingRef", "Range")
+    assert asked.base64 && asked.ty == "str" && asked.place == "header"
+    // `ThingRef` is also a member of a JSON body, where the string is the text it is.
+    assert render_field(asked, the_struct(p, "ThingRef")) == "    @aws.Http(header: \"x-range\", base64: true)\n    @std.Json(rename: \"Range\", default: true)\n    pub range: str\n"
+    let answered = the_field(p, "PutThingResult", "ETag")
+    assert answered.base64
+    assert render_field(answered, the_struct(p, "PutThingResult")) == "    @aws.Http(header: \"x-etag\", base64: true)\n    pub etag: Option<str> = .None\n"
+
+    // Only in a header: the same string is a payload as it is, and plain text in a body.
+    let plain = rest_plan()
+    assert !the_field(plain, "ThingRef", "Range").base64
+    assert !the_field(plain, "Note", "Text").base64 && the_field(plain, "Note", "Text").media_type == "text/markdown"
+    let body = rest_with("\"Description\": {\"target\": \"smithy.api#String\", \"traits\": {\"smithy.api#jsonName\": \"description\"}}", "\"Description\": {\"target\": \"com.example#JsonText\"}")
+    let .Ok(q) = plan_text(body) else {
+        assert false
+        return
+    }
+    assert !the_field(q, "PutThingRequest", "Description").base64
+    assert render_field(the_field(q, "PutThingRequest", "Description"), the_struct(q, "PutThingRequest")) == "    @aws.Http(body: \"Description\")\n    pub description: Option<str> = .None\n"
+}
+
+test "the service file of a REST service gives each operation its method and path" {
+    assert rest_file("service.blood") == r#"// Generated by aws.codegen from shelves.json. Do not edit.
+namespace aws.shelfstore
+
+@derive(aws.Client)
+@aws.api(sdk_id: "Shelf Store", endpoint_prefix: "shelves", signing_name: "shelves", protocol: "restJson1", version: "2021-01-01")
+pub shareable service ShelfStore {
+    // skipped: Attach: its input member `Policy` is a header that lists documents (`application/json`)
+
+    /// The answer comes whole, its payload in memory. `get_thing_data_stream` hands the payload
+    /// over as it arrives.
+    ///
+    /// Errors: `Gone`, `NoSuchThing`.
+    @aws.op(name: "GetThingData", method: "GET", uri: "/shelves/{Shelf}/things/{Name+}/data")
+    fn get_thing_data(input: ThingRef) -> ThingData fails { aws.Error } { fail aws.internal.not_provided("aws.shelfstore.ShelfStore.get_thing_data") }
+
+    /// `get_thing_data` with its answer as it arrives, an `aws.Streamed`: the payload is read piece
+    /// by piece and is not kept in memory, and `data` is empty in the output. The answer has to be
+    /// closed.
+    ///
+    /// Errors: `Gone`, `NoSuchThing`.
+    @aws.op(name: "GetThingData", method: "GET", uri: "/shelves/{Shelf}/things/{Name+}/data")
+    fn get_thing_data_stream(input: ThingRef) -> aws.Streamed<ThingData> fails { aws.Error } { fail aws.internal.not_provided("aws.shelfstore.ShelfStore.get_thing_data_stream") }
+
+    /// Errors: `NoSuchThing`.
+    @aws.op(name: "ListThings", method: "GET", uri: "/{Shelf}?list-type=2")
+    fn list_things(input: ShelfRef) fails { aws.Error } { fail aws.internal.not_provided("aws.shelfstore.ShelfStore.list_things") }
+
+    /// The answer is a stream of events, an `aws.Events`: `next` hands them over one at a time, as
+    /// the service sends them, and the answer has to be closed.
+    ///
+    /// Errors: `Gone`, `Lost`, `NoSuchThing`.
+    @aws.op(name: "Listen", method: "POST", uri: "/{Shelf}/events")
+    fn listen(input: ShelfRef) -> aws.Events<ListenResult, Events> fails { aws.Error } { fail aws.internal.not_provided("aws.shelfstore.ShelfStore.listen") }
+
+    /// Errors: `NoSuchThing`.
+    @aws.op(name: "PutConfig", method: "PUT", uri: "/config", checksum: true)
+    fn put_config(input: ConfigRequest) fails { aws.Error } { fail aws.internal.not_provided("aws.shelfstore.ShelfStore.put_config") }
+
+    /// Errors: `NoSuchThing`.
+    @aws.op(name: "PutNote", method: "PUT", uri: "/notes/{Id}", host_prefix: "{Id}.notes.")
+    fn put_note(input: Note) -> Note fails { aws.Error } { fail aws.internal.not_provided("aws.shelfstore.ShelfStore.put_note") }
+
+    /// Errors: `NoSuchThing`.
+    @aws.op(name: "PutThing", method: "PUT", uri: "/shelves/{Shelf}/things/{Name+}?kind=thing", checksum: true)
+    fn put_thing(input: PutThingRequest) -> PutThingResult fails { aws.Error } { fail aws.internal.not_provided("aws.shelfstore.ShelfStore.put_thing") }
+
+    /// Errors: `NoSuchThing`.
+    @aws.op(name: "Reset", method: "POST", uri: "/reset", host_prefix: "control-")
+    fn reset() fails { aws.Error } { fail aws.internal.not_provided("aws.shelfstore.ShelfStore.reset") }
+
+    // skipped: Untracked: it has no `smithy.api#http` trait: no method and no path
+}
+"#
+}
+
+test "the types file of a REST service says where each member travels" {
+    assert rest_file("types.blood") == r#"// Generated by aws.codegen from shelves.json. Do not edit.
+namespace aws.shelfstore
+
+@derive(std.Json, Default)
+pub struct Chunk {
+    @std.Json(rename: "Bytes", omit_empty: true)
+    pub bytes: Option<aws.Blob> = .None
+}
+
+@derive(aws.RestInput, Default)
+pub struct ConfigRequest {
+    @aws.Http(payload: "data")
+    pub config: Option<Thing> = .None
+}
+
+@derive(std.Json, Default)
+pub struct Detail {
+    @std.Json(rename: "Thing", omit_empty: true)
+    pub thing: Option<Thing> = .None
+}
+
+/// What a shelf tells.
+///
+/// The events of a stream, as an `aws.Events` hands them over: each is one variant. An
+/// error the model has in this union ends the stream as the failure of `next`, and an
+/// event this client does not know is passed over.
+pub enum Events {
+    Tick(Tick),
+    Chunk(Chunk),
+    Line(Line),
+    Detail(Detail),
+    Idle(Unit),
+    /// A member this client does not know: the service has it and the model this was
+    /// generated from does not. Its `name` is empty for a value of which no member is set,
+    /// which is the default. It cannot be sent: a call whose input holds one fails.
+    Unknown(aws.UnknownMember),
+}
+
+impl std.Default for Events {
+    fn default() -> Events { .Unknown(aws.UnknownMember {}) }
+}
+
+impl aws.EventUnion for Events {
+    fn from_event(name: str, payload: [u8]) -> Option<Events> fails { aws.Error } {
+        match name {
+            "Tick" => .Some(.Tick(aws.internal.event_json<Tick>(payload)?)),
+            "chunk" => .Some(.Chunk(Chunk { bytes: .Some(aws.Blob.from_bytes(payload)) })),
+            "Line" => .Some(.Line(Line { text: std.text.from_utf8_lossy(payload) })),
+            "Detail" => .Some(.Detail(Detail { thing: .Some(aws.internal.event_json<Thing>(payload)?) })),
+            "Idle" => .Some(.Idle(Unit {})),
+            _ => .None,
+        }
+    }
+
+    fn error_code(name: str) -> str {
+        match name {
+            "lost" => "Lost",
+            "Gone" => "Gone",
+            _ => name.clone(),
+        }
+    }
+
+    fn error_status(name: str) -> u16 {
+        match name {
+            "lost" => 500,
+            "Gone" => 410,
+            _ => 0,
+        }
+    }
+}
+
+@derive(aws.RestOutput, Default)
+pub struct Gone {}
+
+@derive(std.Json, Default)
+pub struct Line {
+    @std.Json(rename: "Text", default: true)
+    pub text: str
+}
+
+@derive(aws.RestOutput, Default)
+pub struct ListenResult {
+    @aws.Http(header: "x-session")
+    pub session: Option<str> = .None
+}
+
+@derive(aws.RestOutput, Default)
+pub struct Lost {
+    @aws.Http(body: "message")
+    pub message: Option<str> = .None
+}
+
+@derive(aws.RestOutput, Default)
+pub struct NoSuchThing {
+    @aws.Http(body: "message")
+    pub message: Option<str> = .None
+}
+
+@derive(aws.RestInput, aws.RestOutput, Default)
+pub struct Note {
+    @aws.Http(label: "Id", host_label: "Id")
+    pub id: str
+    @aws.Http(payload: "text", media_type: "text/markdown")
+    pub text: Option<str> = .None
+}
+
+@derive(aws.RestInput, Default)
+pub struct PutThingRequest {
+    @aws.Http(label: "Shelf")
+    pub shelf: str
+    @aws.Http(label: "Name")
+    pub name: str
+    @aws.Http(query: "version")
+    pub version: Option<i32> = .None
+    @aws.Http(query: "tag")
+    pub tags: Option<Vec<str>> = .None
+    @aws.Http(query_map: true)
+    pub extra: Option<Map<str, str>> = .None
+    @aws.Http(header: "x-mode")
+    pub mode: Option<Mode> = .None
+    @aws.Http(header: "x-if-newer-than")
+    pub newer_than: Option<std.time.Timestamp> = .None
+    @aws.Http(query: "since", time: "epoch-seconds")
+    pub since: Option<std.time.Timestamp> = .None
+    @aws.Http(prefix_headers: true, prefix: "x-meta-")
+    pub meta: Option<Map<str, str>> = .None
+    @aws.Http(body: "description")
+    pub description: Option<str> = .None
+    @aws.Http(body: "Thing")
+    pub thing: Thing
+    @aws.Http(body: "Spec")
+    pub spec: Option<std.json.Value> = .None
+    @aws.Http(body: "Due", time: "date-time")
+    pub due: Option<std.time.Timestamp> = .None
+}
+
+@derive(aws.RestOutput, Default)
+pub struct PutThingResult {
+    @aws.Http(status: true)
+    pub status: Option<i32> = .None
+    @aws.Http(header: "ETag")
+    pub etag: Option<str> = .None
+    @aws.Http(body: "Thing")
+    pub thing: Option<Thing> = .None
+    @aws.Http(body: "Previous")
+    pub previous: Option<ThingRef> = .None
+}
+
+@derive(aws.RestInput, Default)
+pub struct ShelfRef {
+    @aws.Http(label: "Shelf")
+    pub shelf: str
+}
+
+@derive(Default)
+pub struct Thing {
+    pub label: str
+    pub mode: Option<Mode> = .None
+    pub made: Option<std.time.Timestamp> = .None
+}
+
+// Written out, not derived: `std.Json` has no form for a `std.time.Timestamp`.
+impl std.Json for Thing {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let more = false
+        std.json.put(mut out, mut at, "{")
+        aws.internal.json_member<str>(mut out, mut at, mut more, "label", x.label)
+        aws.internal.json_member_opt<Mode>(mut out, mut at, mut more, "Mode", x.mode)
+        aws.internal.json_member_opt<aws.internal.WireTime>(mut out, mut at, mut more, "Made", aws.internal.Wire.of(x.made))
+        std.json.put(mut out, mut at, "}")
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Thing fails { std.json.Bad } {
+        Thing.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Thing fails { std.json.Bad } {
+        let out: Thing = std.Default.default()
+        aws.internal.json_open(bytes, mut at, depth)?
+        let first = true
+        let found: u64 = 0
+        let seen0: u64 = 0
+        loop {
+            let .Some(key) = aws.internal.json_key_at(bytes, mut at, mut first, mut found)? else { break }
+            match key {
+                "label" => out.label = aws.internal.json_field<str>(bytes, mut at, depth, key, found, mut seen0, 0)?,
+                "Mode" => out.mode = aws.internal.json_field<Option<Mode>>(bytes, mut at, depth, key, found, mut seen0, 1)?,
+                "Made" => out.made = aws.internal.Wire.plain(aws.internal.json_field<Option<aws.internal.WireTime>>(bytes, mut at, depth, key, found, mut seen0, 2)?),
+                _ => aws.internal.json_skip(bytes, mut at, depth)?,
+            }
+        }
+        out
+    }
+
+    fn absent() -> Thing fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, field: .None, expected: "Thing", found: .Missing }
+    }
+}
+
+@derive(aws.RestOutput, Default)
+pub struct ThingData {
+    @aws.Http(payload: "blob")
+    pub data: aws.Blob
+    @aws.Http(header: "Content-Type")
+    pub content_type: Option<str> = .None
+}
+
+@derive(std.Json, aws.RestInput, Default)
+pub struct ThingRef {
+    @aws.Http(label: "Shelf")
+    @std.Json(rename: "Shelf", default: true)
+    pub shelf: str
+    @aws.Http(label: "Name")
+    @std.Json(rename: "Name", default: true)
+    pub name: str
+    @aws.Http(header: "Range")
+    @std.Json(rename: "Range", omit_empty: true)
+    pub range: Option<str> = .None
+}
+
+@derive(Default)
+pub struct Tick {
+    pub at: Option<std.time.Timestamp> = .None
+}
+
+// Written out, not derived: `std.Json` has no form for a `std.time.Timestamp`.
+impl std.Json for Tick {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let more = false
+        std.json.put(mut out, mut at, "{")
+        aws.internal.json_member_opt<aws.internal.WireTime>(mut out, mut at, mut more, "At", aws.internal.Wire.of(x.at))
+        std.json.put(mut out, mut at, "}")
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Tick fails { std.json.Bad } {
+        Tick.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Tick fails { std.json.Bad } {
+        let out: Tick = std.Default.default()
+        aws.internal.json_open(bytes, mut at, depth)?
+        let first = true
+        let found: u64 = 0
+        let seen0: u64 = 0
+        loop {
+            let .Some(key) = aws.internal.json_key_at(bytes, mut at, mut first, mut found)? else { break }
+            match key {
+                "At" => out.at = aws.internal.Wire.plain(aws.internal.json_field<Option<aws.internal.WireTime>>(bytes, mut at, depth, key, found, mut seen0, 0)?),
+                _ => aws.internal.json_skip(bytes, mut at, depth)?,
+            }
+        }
+        out
+    }
+
+    fn absent() -> Tick fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, field: .None, expected: "Tick", found: .Missing }
+    }
+}
+
+/// The value of a union member that carries no data. On the wire it is an empty object.
+@derive(std.Json, Default)
+pub struct Unit {}
+"#
+}
+
+test "an enum of a REST service travels as text too" {
+    assert rest_file("enums.blood") == r#"// Generated by aws.codegen from shelves.json. Do not edit.
+namespace aws.shelfstore
+
+@derive(aws.HttpValue, Eq, Default)
+pub struct Mode {
+    pub value: str
+}
+
+pub const Mode.FAST: Mode = Mode { value: "fast" }
+pub const Mode.SLOW: Mode = Mode { value: "slow" }
+
+impl std.Json for Mode {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.Json.to_json(x.value, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Mode fails { std.json.Bad } { Mode.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Mode fails { std.json.Bad } { Mode { value: std.Json.from_json_at(bytes, mut at, depth)? } }
+    fn absent() -> Mode fails { std.json.Bad } { Mode { value: std.Json.absent()? } }
+}
+"#
+}
+
+test "the summary of a REST service names its protocol" {
+    assert summary(rest_plan()) == "aws.shelfstore: service ShelfStore (Shelf Store 2021-01-01), protocol restJson1, 7 operations, 18 structures, 1 enum, 3 errors, 2 skipped (Attach, Untracked)"
+}
+
+test "a REST input marks its idempotency token, wherever it travels" {
+    // In the body, under its JSON name. The model requires it; the caller may leave it out.
+    let description = "\"Description\": {\"target\": \"smithy.api#String\", \"traits\": {\"smithy.api#jsonName\": \"description\"}},"
+    let in_body = "\"Description\": {\"target\": \"smithy.api#String\", \"traits\": {\"smithy.api#jsonName\": \"description\", \"smithy.api#required\": {}, \"smithy.api#idempotencyToken\": {}}},"
+    let .Ok(p) = plan_text(rest_with(description, in_body)) else {
+        assert false
+        return
+    }
+    let body = the_field(p, "PutThingRequest", "description")
+    assert body.token && !body.required
+    assert render_field(body, the_struct(p, "PutThingRequest")).ends_with("    @aws.Http(body: \"description\", token: true)\n    pub description: Option<str> = .None\n")
+    // The operation says nothing about it: the member does.
+    assert the_op(p, "PutThing").token == ""
+    assert !render_op(the_op(p, "PutThing")).contains("token")
+    assert !the_field(rest_plan(), "PutThingRequest", "description").token
+
+    // In the query.
+    let version = "\"Version\": {\"target\": \"smithy.api#Integer\", \"traits\": {\"smithy.api#httpQuery\": \"version\"}},"
+    let in_query = "\"Version\": {\"target\": \"smithy.api#String\", \"traits\": {\"smithy.api#httpQuery\": \"version\", \"smithy.api#idempotencyToken\": {}}},"
+    let .Ok(q) = plan_text(rest_with(version, in_query)) else {
+        assert false
+        return
+    }
+    let query = the_field(q, "PutThingRequest", "Version")
+    assert query.token
+    assert render_field(query, the_struct(q, "PutThingRequest")).ends_with("    @aws.Http(query: \"version\", token: true)\n    pub version: Option<str> = .None\n")
+
+    // In a header, of a structure that is an input and a member of an output too.
+    let range = "\"Range\": {\"target\": \"smithy.api#String\", \"traits\": {\"smithy.api#httpHeader\": \"Range\"}}"
+    let in_header = "\"Range\": {\"target\": \"smithy.api#String\", \"traits\": {\"smithy.api#httpHeader\": \"Range\", \"smithy.api#idempotencyToken\": {}}}"
+    let .Ok(r) = plan_text(rest_with(range, in_header)) else {
+        assert false
+        return
+    }
+    assert render_field(the_field(r, "ThingRef", "Range"), the_struct(r, "ThingRef")).contains("    @aws.Http(header: \"Range\", token: true)\n")
+}
+
+test "only a string member of an input, in a place a token can travel, is marked as one" {
+    // A whole payload is not such a place.
+    let text = "\"Text\": {\"target\": \"com.example#Markdown\", \"traits\": {\"smithy.api#httpPayload\": {}}}"
+    let payload = "\"Text\": {\"target\": \"com.example#Markdown\", \"traits\": {\"smithy.api#httpPayload\": {}, \"smithy.api#idempotencyToken\": {}}}"
+    let .Ok(p) = plan_text(rest_with(text, payload)) else {
+        assert false
+        return
+    }
+    assert !the_field(p, "Note", "Text").token
+
+    // An output has no token to make.
+    let etag = "\"ETag\": {\"target\": \"smithy.api#String\", \"traits\": {\"smithy.api#httpHeader\": \"ETag\"}},"
+    let in_output = "\"ETag\": {\"target\": \"smithy.api#String\", \"traits\": {\"smithy.api#httpHeader\": \"ETag\", \"smithy.api#idempotencyToken\": {}}},"
+    let .Ok(q) = plan_text(rest_with(etag, in_output)) else {
+        assert false
+        return
+    }
+    assert !the_field(q, "PutThingResult", "ETag").token
+    assert !render_struct(the_struct(q, "PutThingResult")).contains("token")
+
+    // Neither has a number.
+    let version = "\"Version\": {\"target\": \"smithy.api#Integer\", \"traits\": {\"smithy.api#httpQuery\": \"version\"}},"
+    let number = "\"Version\": {\"target\": \"smithy.api#Integer\", \"traits\": {\"smithy.api#httpQuery\": \"version\", \"smithy.api#idempotencyToken\": {}}},"
+    let .Ok(r) = plan_text(rest_with(version, number)) else {
+        assert false
+        return
+    }
+    assert !the_field(r, "PutThingRequest", "Version").token
+}

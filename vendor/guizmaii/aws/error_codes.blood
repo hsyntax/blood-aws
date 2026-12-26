@@ -1,0 +1,343 @@
+/// The codes this client gives an error itself, in two sections.
+///
+/// The first and long one: what `aws.Error.code` holds when the failure is not an answer of
+/// the service, so of every kind but `ErrorKind.Service`. The runtime, `aws.crt` and
+/// `aws.s3transfer` make these and no others for such a failure, and compare with these
+/// constants. A program asks for one with `Error.failed_as`:
+/// `e.failed_as(aws.error.TIMEOUT)`. `Error.is` is never true for them: it asks for an error
+/// response.
+///
+/// The second, at the end of the file: the names this client gives an error response of the
+/// service that carries no code, from its HTTP status (`NOT_FOUND`, `FORBIDDEN`). Those are
+/// `ErrorKind.Service` like every error response, and a program asks for one with `Error.is`:
+/// `e.is(aws.error.NOT_FOUND)`. Every other code of an error response is the service's, and
+/// its constants are in the `error` namespace of each generated package (`aws.sqs.error`).
+///
+/// A constant is named after its value: `aws.error.TIMEOUT` is `"Timeout"`. Each comment
+/// starts with the kind the error has (`aws.ErrorKind`) and says which promise the code has:
+///
+///   - **Stable.** A program may react to it. For the whole of a major version the code keeps
+///     its value and its meaning, and the failure it names keeps this code.
+///   - **Diagnostic.** It tells a person what went wrong, and a test what it provoked. A
+///     minor version may rename it, split it or make the failure another code.
+///
+/// A new code may appear in a minor version, so compare with the codes you handle and treat
+/// every other one by its kind.
+///
+/// ```blood
+/// let quiet = e.failed_as(aws.error.TIMEOUT)
+/// let absent = e.is(aws.error.NOT_FOUND)
+/// ```
+namespace aws.error
+
+/// Stable. `Transport`: the transport waited as long as it waits
+/// (`aws.crt.Options.connect_timeout_ms`, `request_timeout_ms`) and nothing came. Retryable.
+pub const TIMEOUT: str = "Timeout"
+
+/// Stable. `Transport`: no connection was made, or the one the call was on broke: DNS, TCP,
+/// TLS, a reset. Retryable.
+pub const CONNECTION_ERROR: str = "ConnectionError"
+
+/// Stable. `Transport`: the task of the call was cancelled, or a timeout around the call ran
+/// out, before the call was over. Not retried.
+pub const CANCELLED: str = "Cancelled"
+
+/// Stable. `Transport`: an answer that is read whole is larger than what is kept in memory at
+/// once: read it as it arrives, with the `_stream` form of the operation.
+pub const RESPONSE_TOO_LARGE: str = "ResponseTooLarge"
+
+/// Stable. `Transport`: the checksum the service states of a body is not that of the bytes that
+/// came, or, in `aws.s3transfer`, the checksum of what was stored is not that of what was sent.
+pub const CHECKSUM_MISMATCH: str = "ChecksumMismatch"
+
+/// Stable. `Credentials`: no credentials were found, or the provider that was asked for them
+/// failed or did not answer in time.
+pub const NO_CREDENTIALS: str = "NoCredentials"
+
+/// Stable. `Credentials`: no bearer token was found for a service that authenticates with one.
+pub const NO_TOKEN: str = "NoToken"
+
+/// Stable. `Credentials`: the credentials changed while a stream of events was being sent: its
+/// events are signed with the key of its request, so the call ends and is begun again.
+pub const CREDENTIALS_CHANGED: str = "CredentialsChanged"
+
+/// Stable. `Config`: `Config.from_env` found no region: `AWS_REGION` and `AWS_DEFAULT_REGION`
+/// are not set.
+pub const NO_REGION: str = "NoRegion"
+
+/// Stable. `Transport`: the service ended a call that goes both ways (`aws.Duplex`) before the
+/// program had sent all its events.
+pub const STREAM_ENDED: str = "StreamEnded"
+
+/// Stable. `Transport`: the service answered a call whose body is written piece by piece
+/// (`aws.Upload`) with a success before the body was all written.
+pub const UPLOAD_CUT: str = "UploadCut"
+
+/// Stable. `Wait`: a waiter ran out of time (`aws.WaitOptions.max_wait_s`) before what it waits
+/// for came.
+pub const WAITER_TIMEOUT: str = "WaiterTimeout"
+
+/// Stable. `Wait`: a waiter saw an answer that says what it waits for will not come.
+pub const WAITER_FAILED: str = "WaiterFailed"
+
+/// Stable. `Config`: `aws.Call.Offline` was called: a test reached a call its fake does not
+/// answer.
+pub const OFFLINE: str = "Offline"
+
+/// Stable. `Config`: an operation of a generated service was called on a layer that does not
+/// give it: a fake of a client in a test gives the operations the test uses, and every other
+/// one fails so. The message names the operation.
+pub const NOT_PROVIDED: str = "NotProvided"
+
+/// Diagnostic. `Config`: a region name, or a set of regions to sign for, is not one.
+pub const INVALID_REGION: str = "InvalidRegion"
+
+/// Diagnostic. `Config`: an endpoint is not a URL a call can go to: `Config.endpoint_url`, the
+/// URL the endpoint rules gave, or a discovered address.
+pub const INVALID_ENDPOINT: str = "InvalidEndpoint"
+
+/// Diagnostic. `Config`: `AWS_REQUEST_CHECKSUM_CALCULATION` or
+/// `AWS_RESPONSE_CHECKSUM_VALIDATION` holds something else than its two values.
+pub const INVALID_CHECKSUM_SETTING: str = "InvalidChecksumSetting"
+
+/// Diagnostic. `Config`: `AWS_ACCOUNT_ID_ENDPOINT_MODE` holds something else than its three
+/// values.
+pub const INVALID_ACCOUNT_ID_ENDPOINT_MODE: str = "InvalidAccountIdEndpointMode"
+
+/// Diagnostic. `Config`: `AWS_ENDPOINT_DISCOVERY_ENABLED` holds something else than its three
+/// values.
+pub const INVALID_ENDPOINT_DISCOVERY: str = "InvalidEndpointDiscovery"
+
+/// Diagnostic. `Config`: `AWS_STS_REGIONAL_ENDPOINTS` or `AWS_S3_US_EAST_1_REGIONAL_ENDPOINT`
+/// holds something else than its two values.
+pub const INVALID_REGIONAL_ENDPOINTS: str = "InvalidRegionalEndpoints"
+
+/// Diagnostic. `Credentials`: the credentials hold a control character, and they are written
+/// into a header as they are: nothing is signed with them.
+pub const INVALID_CREDENTIALS: str = "InvalidCredentials"
+
+/// Diagnostic. `Config`: a header of a request has an empty name or holds a line break.
+pub const INVALID_HEADER: str = "InvalidHeader"
+
+/// Diagnostic. `Config` (`Signing` from a signer): the request cannot be sent as the program
+/// wrote it: a union with no known member set, a read of no bytes, a body longer or shorter
+/// than its stated length, a request that cannot be presigned, a checksum that cannot be sent.
+/// The message says which.
+pub const INVALID_REQUEST: str = "InvalidRequest"
+
+/// Diagnostic. `Serialization`: a member of an input cannot be written where the operation
+/// carries it: an empty label of a path, a checksum that is not one.
+pub const INVALID_INPUT: str = "InvalidInput"
+
+/// Diagnostic. `Config`: the call is authenticated in a way this client does not have for it:
+/// an unknown scheme, a presigned URL for a call that is not signed with Signature Version 4,
+/// events to an endpoint that takes Signature Version 4A alone.
+pub const UNSUPPORTED_AUTH: str = "UnsupportedAuth"
+
+/// Diagnostic. `Config`: the system gave no random bytes to make an idempotency token from.
+pub const NO_RANDOM_BYTES: str = "NoRandomBytes"
+
+/// Diagnostic. `Config`: a waiter's path cannot be read: a fault of the generated waiter, not
+/// of the program.
+pub const BAD_WAITER: str = "BadWaiter"
+
+/// Diagnostic. `Config`: the endpoint rules of the service end in an error for these
+/// parameters: no endpoint exists for them. The message is the rule set's own.
+pub const NO_ENDPOINT: str = "NoEndpoint"
+
+/// Diagnostic. `Config`: the endpoint rule set of a service is one this client's interpreter
+/// cannot evaluate.
+pub const INVALID_ENDPOINT_RULES: str = "InvalidEndpointRules"
+
+/// Diagnostic. `Config`: a call has to go to a discovered endpoint and was given none:
+/// `aws.Call.Discovery` is not provided, or the service speaks a protocol discovery is not
+/// written for.
+pub const NO_ENDPOINT_DISCOVERY: str = "NoEndpointDiscovery"
+
+/// Diagnostic. `Config`: a call has to go to a discovered endpoint while the settings turn
+/// endpoint discovery off (`Config.endpoint_discovery`).
+pub const ENDPOINT_DISCOVERY_REQUIRED: str = "EndpointDiscoveryRequired"
+
+/// Diagnostic. `Serialization`: the discovery operation of a service answered without an
+/// address.
+pub const ENDPOINT_DISCOVERY_FAILED: str = "EndpointDiscoveryFailed"
+
+/// Diagnostic. `Config`: a call to a directory bucket was given no session:
+/// `aws.Call.S3Express` is not provided.
+pub const NO_S3_EXPRESS_SESSION: str = "NoS3ExpressSession"
+
+/// Diagnostic. `Serialization`: `CreateSession` answered without credentials.
+pub const S3_EXPRESS_SESSION_FAILED: str = "S3ExpressSessionFailed"
+
+/// Diagnostic. `Config`: a call carries a region for its bucket (`Request.bucket_region`) and
+/// is not a call that is sent to one.
+pub const INVALID_BUCKET_REGION: str = "InvalidBucketRegion"
+
+/// Diagnostic. `Config`: a call whose body is written piece by piece was begun on an `aws.Call`
+/// or an `aws.Transport` that takes the body of a call whole (`uploads()` says so).
+pub const NO_UPLOADS: str = "NoUploads"
+
+/// Diagnostic. `Config`: a piece was written to, or an end or an answer asked of, a call that
+/// is not being written: it was closed, never begun, or begun on a layer that begins none.
+pub const UPLOAD_CLOSED: str = "UploadClosed"
+
+/// Diagnostic. `Config`: a read from a response that is not open: it was closed, never opened,
+/// or the layer hands no response over as it arrives.
+pub const RESPONSE_CLOSED: str = "ResponseClosed"
+
+/// Diagnostic. `Config`: a call whose body is a stream of events was begun, or an event framed,
+/// on an `aws.Call` that sends no events: `aws.Call.Live` over `aws.crt.Live` does.
+pub const NO_EVENT_STREAMS: str = "NoEventStreams"
+
+/// Diagnostic. `Config`: a URL was asked of an `aws.Call` or an `aws.Signer` that presigns
+/// nothing.
+pub const NO_PRESIGNING: str = "NoPresigning"
+
+/// Diagnostic. `Config`: the endpoint takes Signature Version 4A alone, and the signer signs
+/// with Signature Version 4 only (`aws.Signer.SigV4`).
+pub const NO_SIGV4A: str = "NoSigV4A"
+
+/// Diagnostic. `Config`: the signer does not sign with the credentials of an S3 Express
+/// session.
+pub const NO_SESSION_SIGNING: str = "NoSessionSigning"
+
+/// Diagnostic. `Config`: the signer signs requests and no events.
+pub const NO_EVENT_SIGNING: str = "NoEventSigning"
+
+/// Diagnostic. `Config`: two tasks wrote to one call at once: a body that ends with a checksum
+/// is written by one task at a time.
+pub const CONCURRENT_WRITE: str = "ConcurrentWrite"
+
+/// Diagnostic. `Signing`: the signer could not sign the request, or left no signature in it.
+pub const SIGNING_FAILED: str = "SigningFailed"
+
+/// Diagnostic. `Serialization`: an answer is not what the model of the service says it is: its
+/// body, a header, its status.
+pub const MALFORMED_RESPONSE: str = "MalformedResponse"
+
+/// Diagnostic. `Serialization`: a message of an event stream cannot be read: its framing, its
+/// checksums, its headers.
+pub const MALFORMED_EVENT: str = "MalformedEvent"
+
+/// Diagnostic. `Transport`: the transport failed in a way that has no code of its own; the
+/// message is the transport's. Before 1.0.0 this was `CrtFailure`.
+pub const TRANSPORT_FAILED: str = "TransportFailed"
+
+/// Diagnostic. `Config`: the native runtime under `aws.crt.Live` did not start. Before 1.0.0
+/// this was `CrtStartFailed`.
+pub const RUNTIME_START_FAILED: str = "RuntimeStartFailed"
+
+/// Diagnostic. `Config`: a task used `aws.crt.Live` after the `provide` that gave it was left.
+pub const RUNTIME_CLOSED: str = "RuntimeClosed"
+
+/// Diagnostic. `Config`: `aws.s3transfer`: an option of a transfer is out of its range
+/// (`part_size`, `concurrency`, `multipart_threshold`, `range_size`).
+pub const INVALID_OPTIONS: str = "InvalidOptions"
+
+/// Diagnostic. `Config`: `aws.s3transfer`: the body is larger than an object of Amazon S3 can
+/// be.
+pub const OBJECT_TOO_LARGE: str = "ObjectTooLarge"
+
+/// Diagnostic. `Config`: `aws.s3transfer.upload_file` was given a path that is no regular file.
+pub const NOT_A_REGULAR_FILE: str = "NotARegularFile"
+
+/// Diagnostic. `Serialization`: `aws.s3transfer`: the source of a body ended before the length
+/// it was said to have.
+pub const INCOMPLETE_BODY: str = "IncompleteBody"
+
+/// Diagnostic. `Serialization`: `aws.s3transfer`: a body of unknown length turned out longer
+/// than a multipart upload holds.
+pub const TOO_MANY_PARTS: str = "TooManyParts"
+
+/// Diagnostic. `Transport`: `aws.s3transfer`: a file could not be read, written or renamed; the
+/// message is the system's.
+pub const FILE_ERROR: str = "FileError"
+
+/// Diagnostic. `Transport`: `aws.s3transfer`: Amazon S3 answered a download with another number
+/// of bytes than was asked for.
+pub const RANGE_MISMATCH: str = "RangeMismatch"
+
+/// Diagnostic. `Transport`: `aws.s3transfer`: fewer parts of a multipart upload were answered
+/// than were sent.
+pub const PARTS_LOST: str = "PartsLost"
+
+/// Diagnostic. `Serialization`: `aws.s3transfer`: `HeadObject` answered without the length of
+/// the object.
+pub const NO_CONTENT_LENGTH: str = "NoContentLength"
+
+/// Diagnostic. `Serialization`: `aws.s3transfer`: Amazon S3 answered without an ETag where a
+/// transfer needs one.
+pub const NO_ETAG: str = "NoETag"
+
+/// Diagnostic. `Serialization`: `aws.s3transfer`: `CreateMultipartUpload` answered without an
+/// upload id.
+pub const NO_UPLOAD_ID: str = "NoUploadId"
+
+// The names of an error response that carries no code.
+//
+// These are service-kind codes (`ErrorKind.Service`), unlike every constant above: the service
+// answered with an error status and sent no code with it, in a body or in a header, so the
+// client names the error after the HTTP status. It is what the answer to a `HEAD` request
+// gives, which has no body: a missing object of Amazon S3 is `NotFound`, one the caller may
+// not see `Forbidden`, a failed `If-Match` `PreconditionFailed`. A program matches them with
+// `e.is(...)`, as it matches a code the service sent: `e.is(aws.error.NOT_FOUND)`. An error
+// that ends a stream of events without a code is `UnknownError` as well.
+//
+// The name of a status stays what it is for the whole of a major version. An error response
+// that carries a code has that code and none of these, whatever its status.
+
+/// Stable. `Service`: HTTP 301 without a code.
+pub const MOVED_PERMANENTLY: str = "MovedPermanently"
+
+/// Stable. `Service`: HTTP 304 without a code: the answer to a conditional request whose
+/// condition (`If-None-Match`, `If-Modified-Since`) says the caller has the current state.
+pub const NOT_MODIFIED: str = "NotModified"
+
+/// Stable. `Service`: HTTP 400 without a code.
+pub const BAD_REQUEST: str = "BadRequest"
+
+/// Stable. `Service`: HTTP 401 without a code.
+pub const UNAUTHORIZED: str = "Unauthorized"
+
+/// Stable. `Service`: HTTP 403 without a code: what Amazon S3 answers a `HeadObject` or
+/// `HeadBucket` with that the caller is not allowed.
+pub const FORBIDDEN: str = "Forbidden"
+
+/// Stable. `Service`: HTTP 404 without a code: what Amazon S3 answers a `HeadObject` or
+/// `HeadBucket` with for an object or a bucket that is not there.
+pub const NOT_FOUND: str = "NotFound"
+
+/// Stable. `Service`: HTTP 405 without a code.
+pub const METHOD_NOT_ALLOWED: str = "MethodNotAllowed"
+
+/// Stable. `Service`: HTTP 409 without a code.
+pub const CONFLICT: str = "Conflict"
+
+/// Stable. `Service`: HTTP 412 without a code: a condition of the request (`If-Match`,
+/// `If-Unmodified-Since`) did not hold.
+pub const PRECONDITION_FAILED: str = "PreconditionFailed"
+
+/// Stable. `Service`: HTTP 416 without a code: the range asked for is outside the object.
+pub const REQUESTED_RANGE_NOT_SATISFIABLE: str = "RequestedRangeNotSatisfiable"
+
+/// Stable. `Service`: HTTP 429 without a code. Retryable.
+pub const TOO_MANY_REQUESTS: str = "TooManyRequests"
+
+/// Stable. `Service`: HTTP 500 without a code. Retryable.
+pub const INTERNAL_SERVER_ERROR: str = "InternalServerError"
+
+/// Stable. `Service`: HTTP 501 without a code.
+pub const NOT_IMPLEMENTED: str = "NotImplemented"
+
+/// Stable. `Service`: HTTP 502 without a code. Retryable.
+pub const BAD_GATEWAY: str = "BadGateway"
+
+/// Stable. `Service`: HTTP 503 without a code. Retryable.
+pub const SERVICE_UNAVAILABLE: str = "ServiceUnavailable"
+
+/// Stable. `Service`: HTTP 504 without a code. Retryable.
+pub const GATEWAY_TIMEOUT: str = "GatewayTimeout"
+
+/// Stable. `Service`: an error response of any other status without a code, or an error that
+/// ends a stream of events without one.
+pub const UNKNOWN_ERROR: str = "UnknownError"

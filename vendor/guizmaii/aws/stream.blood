@@ -1,0 +1,240 @@
+namespace aws
+
+/// Support. How many bytes `Body.next` asks for at a time.
+pub const PIECE: u64 = 65_536
+
+/// Support. The most `Body.rest` keeps in memory of a body, in bytes: 1 GiB, which is what the
+/// transport takes of a response that comes whole.
+pub const MOST_AT_ONCE: u64 = 1_073_741_824
+
+/// The body of a response, read piece by piece.
+///
+/// An operation whose answer is a stream of bytes hands one over in an `aws.Streamed`. The
+/// bytes are on the wire until they are asked for: a transport that hands responses over as
+/// they arrive, as `aws.crt` does, reads no further ahead than a fixed amount, so an answer of
+/// any size passes through a program that keeps a piece at a time.
+///
+/// ```blood
+/// let object = aws.s3.S3.get_object_stream(aws.s3.GetObjectRequest { bucket: "logs", key: "2026.gz" })?
+/// defer object.close()
+/// loop {
+///     let .Some(piece) = object.next()? else { break }
+///     std.sys.Fs.write_all(file, piece)?
+/// }
+/// ```
+///
+/// It is linear: an open response holds a connection, so it is closed on every path, and the
+/// compiler says where one is not. `defer body.close()` right after it is had does that.
+/// Closing before the end is how to stop reading early; the connection is then not used again.
+///
+/// Reading needs `aws.Call`, the service the generated clients send through: the one in scope
+/// where the body is read is asked for the bytes. A body stays with the task that has it.
+pub linear struct Body {
+    /// Not 0: the body is on the wire, under this number.
+    priv stream: u64
+    /// A body that came whole: its bytes, of which those from `at` on are still to hand over.
+    priv held: Vec<u8>
+    priv at: u64
+    /// What the response called its request: a read that fails says so.
+    priv request_id: str
+    /// The checksum the response states of its body, and that of the bytes handed over so far.
+    priv stated: Option<aws.checksum.Stated>
+    priv running: Option<aws.checksum.Running>
+}
+
+/// Support. The body of `resp`: what is still on the wire when the response is open, and the
+/// bytes it came with when it is whole. An open response is closed by closing its body.
+pub fn Body.new(move resp: HttpResponse) -> Body {
+    let request_id = aws.internal.request_id(resp)
+    let HttpResponse { body, stream, .. } = resp
+    Body { stream, held: body, at: 0, request_id, stated: .None, running: .None }
+}
+
+/// Support. `Body.new` for a response that states a checksum of its body
+/// (`aws.checksum.to_check`): the bytes are summed as they are handed over, and the read that
+/// would say that the body is over fails instead, as `ChecksumMismatch`, when the sum is not
+/// the one that was stated. That failure is not `retryable`: no retry layer sees it, and a
+/// caller that asks again reads again from the first byte.
+///
+/// So a reader learns of damaged bytes at the end and no sooner: what `next` handed over
+/// before is not known to be right until `next` has answered `.None`. A reader that acts on
+/// the bytes as they come, and cannot take that back, reads the body whole first (`rest`).
+/// A body that is closed before its end is not checked at all.
+pub fn Body.checked(move resp: HttpResponse, stated: Option<aws.checksum.Stated>) -> Body {
+    let body = Body.new(move resp)
+    if stated is .Some(said) {
+        body.running = aws.checksum.Running.new(said.algorithm)
+        body.stated = .Some(said.clone())
+    }
+    body
+}
+
+/// At the end of a body: fails when the response stated a checksum that the bytes do not have.
+/// It fails again each time it is asked.
+priv fn Body.verify(b: Body) fails { Error } {
+    let .Some(said) = b.stated else { return }
+    let .Some(running) = b.running else { return }
+    let found = running.value()
+    if found != said.value {
+        // The bytes were handed over already: no layer can send the call again and take them back.
+        let failure = aws.checksum.mismatch(said, found, b.request_id)
+        failure.retryable = false
+        fail failure
+    }
+}
+
+priv fn Body.sum(mut b: Body, piece: [u8]) {
+    let .Some(running) = std.mem.replace(mut b.running, .None) else { return }
+    running.update(piece)
+    b.running = .Some(running)
+}
+
+/// A body that is `bytes` and nothing else: what a fake of a generated client answers with.
+pub fn Body.from_bytes(bytes: [u8]) -> Body {
+    Body { stream: 0, held: bytes.to_vec(), at: 0, request_id: "", stated: .None, running: .None }
+}
+
+/// The next bytes of the body: at most `most` of them, which is at least 1, and at least one.
+/// `.None` when the body is over.
+///
+/// The body of a response that stated a checksum of it (`Body.checked`) fails at its end, as
+/// `ChecksumMismatch`, in place of the `.None`, when the bytes do not have that checksum.
+///
+/// It waits for as long as the transport waits for more (`aws.crt.Options.request_timeout_ms`)
+/// and then fails as `Timeout`; the body is still open then, and reading again waits again. It
+/// fails as well when the connection broke before the end, after everything that came before
+/// the break was handed over. Such a failure carries the request id of the response.
+pub fn Body.read(mut b: Body, most: u64) -> Option<Vec<u8>> needs { Call } fails { Error } {
+    if most == 0 {
+        fail Error { kind: .Config, code: aws.error.INVALID_REQUEST, message: "a read asks for at least one byte" }
+    }
+    if b.stream != 0 {
+        let read = try Call.read(b.stream, most)
+        let piece = match read {
+            .Ok(bytes) => bytes,
+            .Err(e) => fail aws.internal.in_request(e, b.request_id),
+        }
+        if piece.is_empty() {
+            b.verify()?
+            return .None
+        }
+        b.sum(piece)
+        return .Some(piece)
+    }
+    if b.at >= b.held.len() {
+        b.verify()?
+        return .None
+    }
+    let end = if b.held.len() - b.at > most { b.at + most } else { b.held.len() }
+    let piece = b.held[b.at..end].to_vec()
+    b.at = end
+    b.sum(piece)
+    .Some(piece)
+}
+
+/// The next piece of the body, of `aws.PIECE` bytes at most: `.None` when the body is over.
+pub fn Body.next(mut b: Body) -> Option<Vec<u8>> needs { Call } fails { Error } {
+    b.read(PIECE)?
+}
+
+/// Everything that is left of the body, in memory, and the body closed: for an answer that is
+/// known to be small. More than `MOST_AT_ONCE` bytes fail as `ResponseTooLarge`, as a response
+/// that comes whole does.
+///
+/// A failure closes the body too, a wait that ran out among them: what was read until then is
+/// gone, and the body cannot be asked again. `next` is what reads on after a `Timeout`.
+pub fn Body.rest(move b: Body) -> Vec<u8> needs { Call } fails { Error } {
+    b.rest_within(MOST_AT_ONCE)?
+}
+
+/// `rest` with a bound of the caller's: everything that is left of the body if that is `most`
+/// bytes at most, and `ResponseTooLarge` if it is more. The body is closed either way.
+pub fn Body.rest_within(move b: Body, most: u64) -> Vec<u8> needs { Call } fails { Error } {
+    if b.stream == 0 && b.stated is .None {
+        // A body that came whole is its bytes already: nothing to ask for, and nothing to close.
+        let Body { held, at, request_id, .. } = b
+        if held.len() - at > most { fail too_large(most, request_id) }
+        if at == 0 { return held }
+        return held[at..].to_vec()
+    }
+    defer b.close()
+    let out: Vec<u8> = []
+    loop {
+        let .Some(piece) = b.next()? else { break }
+        if out.len() + piece.len() > most { fail too_large(most, b.request_id) }
+        out.push_bytes(piece)
+    }
+    out
+}
+
+priv fn too_large(most: u64, request_id: str) -> Error {
+    Error {
+        kind: .Transport,
+        code: aws.error.RESPONSE_TOO_LARGE,
+        message: "the rest of the body is more than the ${most} bytes that are kept in memory at once: `next` reads it piece by piece",
+        request_id: request_id.clone(),
+    }
+}
+
+/// Closes the body. Before its end, the exchange ends here and its connection with it.
+pub fn Body.close(move b: Body) needs { Call } {
+    let Body { stream, .. } = b
+    if stream != 0 { Call.close(stream) }
+}
+
+/// The answer of an operation whose output holds a stream of bytes: the rest of the output,
+/// which the headers of the response gave, and the bytes.
+///
+/// ```blood
+/// let object = aws.s3.S3.get_object_stream(req)?
+/// defer object.close()
+/// let length = object.output.content_length ?? 0
+/// loop {
+///     let .Some(piece) = object.next()? else { break }
+///     ...
+/// }
+/// ```
+///
+/// It is linear, as its body is: close it on every path.
+pub linear struct Streamed<O> {
+    /// The output of the operation, without the member that is the stream.
+    pub output: O
+    /// The payload, as it arrives: read it with `next`, `read` or `rest`, here or through the
+    /// `Streamed` itself.
+    pub body: Body
+}
+
+/// The answer that is `output` and `body`: what the generated clients build, and what a fake of
+/// one answers with.
+///
+/// ```blood
+/// fn get_object_stream(input: GetObjectRequest) -> aws.Streamed<GetObjectOutput> fails { aws.Error } {
+///     aws.Streamed.new(GetObjectOutput { content_length: .Some(5) }, aws.Body.from_bytes(std.bytes.of_str("hello")))
+/// }
+/// ```
+pub fn Streamed.new<O>(move output: O, move body: Body) -> Streamed<O> {
+    Streamed { output, body }
+}
+
+/// The next piece of the body: `Body.next`.
+pub fn Streamed.next<O>(mut s: Streamed<O>) -> Option<Vec<u8>> needs { Call } fails { Error } {
+    s.body.next()?
+}
+
+/// The next bytes of the body, `most` at most: `Body.read`.
+pub fn Streamed.read<O>(mut s: Streamed<O>, most: u64) -> Option<Vec<u8>> needs { Call } fails { Error } {
+    s.body.read(most)?
+}
+
+/// Everything that is left of the body, in memory, and the answer closed, whether it succeeds
+/// or fails: `Body.rest`.
+pub fn Streamed.rest<O>(move s: Streamed<O>) -> Vec<u8> needs { Call } fails { Error } {
+    let Streamed { body, .. } = s
+    body.rest()?
+}
+
+/// Closes the answer: `Body.close`.
+pub fn Streamed.close<O>(move s: Streamed<O>) needs { Call } {
+    let Streamed { body, .. } = s
+    body.close()
+}

@@ -1,0 +1,463 @@
+/// Vectors from the AWS Signature Version 4 test suite (`aws-sig-v4-test-suite`, as vendored in
+/// aws-c-auth under `tests/aws-signing-test-suite/v4`). The key below is the suite's published
+/// example, not a credential.
+namespace aws.sigv4
+
+priv const EMPTY_SHA256: str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+priv fn suite(method: str, url: str, headers: Vec<aws.Header>, token: str) -> Trace fails { aws.Error, std.Malformed } {
+    let creds = aws.Credentials {
+        access_key_id: "AKIDEXAMPLE",
+        secret_access_key: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+        session_token: token.clone(),
+    }
+    let now = std.time.parse_rfc3339("2015-08-30T12:36:00Z")?
+    let req = aws.HttpRequest { method: method.clone(), url: url.clone(), headers: headers.clone() }
+    let (_, trace) = sign_traced(req, creds, "us-east-1", "service", now)?
+    trace
+}
+
+test "suite get-vanilla" {
+    let t = suite("GET", "https://example.amazonaws.com/", [], "")?
+    assert t.canonical_request == "GET\n/\n\nhost:example.amazonaws.com\nx-amz-date:20150830T123600Z\n\nhost;x-amz-date\n${EMPTY_SHA256}"
+    assert t.signature == "5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31"
+    assert t.authorization == "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31"
+}
+
+test "suite get-vanilla-query-order-key-case" {
+    let t = suite("GET", "https://example.amazonaws.com/?Param2=value2&Param1=value1", [], "")?
+    assert t.canonical_request == "GET\n/\nParam1=value1&Param2=value2\nhost:example.amazonaws.com\nx-amz-date:20150830T123600Z\n\nhost;x-amz-date\n${EMPTY_SHA256}"
+    assert t.signature == "b97d918cfa904a5beff61c982a1b6f458b799221646efd99d3219ec94cdf2500"
+}
+
+test "suite post-vanilla-query" {
+    let t = suite("POST", "https://example.amazonaws.com/?Param1=value1", [], "")?
+    assert t.signature == "28038455d6de14eafc1f9222cf5aa6f1a96197d7deb8263271d420d138af7f11"
+}
+
+test "suite get-header-value-trim" {
+    let headers: Vec<aws.Header> = [
+        aws.Header { name: "My-Header1", value: " value1" },
+        aws.Header { name: "My-Header2", value: " \"a   b   c\"" },
+    ]
+    let t = suite("GET", "https://example.amazonaws.com/", headers, "")?
+    assert t.canonical_request == "GET\n/\n\nhost:example.amazonaws.com\nmy-header1:value1\nmy-header2:\"a b c\"\nx-amz-date:20150830T123600Z\n\nhost;my-header1;my-header2;x-amz-date\n${EMPTY_SHA256}"
+    assert t.signature == "acc3ed3afb60bb290fc8d2dd0098b9911fcaa05412b367055dee359757a9c736"
+}
+
+test "suite get-header-key-duplicate" {
+    let headers: Vec<aws.Header> = [
+        aws.Header { name: "My-Header1", value: "value2" },
+        aws.Header { name: "My-Header1", value: "value2" },
+        aws.Header { name: "My-Header1", value: "value1" },
+    ]
+    let t = suite("GET", "https://example.amazonaws.com/", headers, "")?
+    assert t.signature == "c9d5ea9f3f72853aea855b47ea873832890dbdd183b4468f858259531a5138ea"
+}
+
+test "suite get-vanilla-with-session-token" {
+    let t = suite("GET", "https://example.amazonaws.com/", [], "6e86291e8372ff2a2260956d9b8aae1d763fbf315fa00fa31553b73ebf194267")?
+    assert t.signature == "07ec1639c89043aa0e3e2de82b96708f198cceab042d4a97044c66dd9f74e7f8"
+}
+
+test "suite get-unreserved" {
+    let t = suite("GET", "https://example.amazonaws.com/-._~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", [], "")?
+    assert t.signature == "07ef7494c76fa4850883e2b006601f940f8a34d404d0cfa977f52a65bbf5f24f"
+}
+
+test "suite: the path is tidied, and each of its segments encoded once" {
+    let none: Vec<aws.Header> = []
+    // get-relative, get-relative-relative, get-slash-dot-slash and get-slash all sign `/`, as
+    // get-vanilla does.
+    let root = "5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31"
+    assert suite("GET", "https://example.amazonaws.com/example/..", none, "")?.signature == root
+    assert suite("GET", "https://example.amazonaws.com/example1/example2/../..", none, "")?.signature == root
+    assert suite("GET", "https://example.amazonaws.com/./", none, "")?.signature == root
+    assert suite("GET", "https://example.amazonaws.com//", none, "")?.signature == root
+
+    // get-slash-pointless-dot
+    let dot = suite("GET", "https://example.amazonaws.com/./example", none, "")?
+    assert std.text.starts_with(dot.canonical_request, "GET\n/example\n\n")
+    assert dot.signature == "ef75d96142cf21edca26f06005da7988e4f8dc83a165a80865db7089db637ec5"
+
+    // get-space and get-utf8: what a path is written with is encoded once, not twice.
+    let space = suite("GET", "https://example.amazonaws.com/example space/", none, "")?
+    assert std.text.starts_with(space.canonical_request, "GET\n/example%20space/\n\n")
+    assert space.signature == "652487583200325589f1fba4c7e578f72c47cb61beeca81406b39ddec1366741"
+    let utf8 = suite("GET", "https://example.amazonaws.com/ሴ", none, "")?
+    assert std.text.starts_with(utf8.canonical_request, "GET\n/%E1%88%B4\n\n")
+    assert utf8.signature == "8318018e0b0f223aa2bbf98705b62bb787dc9c0e678f255a891fd03141be5d85"
+}
+
+test "suite: the query vectors" {
+    let none: Vec<aws.Header> = []
+    // get-vanilla-empty-query-key
+    assert suite("GET", "https://example.amazonaws.com/?Param1=value1", none, "")?.signature == "a67d582fa61cc504c4bae71f336f98b97f1ea3c7a6bfe1b6e45aec72011b9aeb"
+    // get-vanilla-query-order-encoded: the keys are sorted as they are encoded.
+    let ordered = suite("GET", "https://example.amazonaws.com/?Param-3=Value3&Param=Value2&%E1%88%B4=Value1", none, "")?
+    assert std.text.starts_with(ordered.canonical_request, "GET\n/\n%E1%88%B4=Value1&Param=Value2&Param-3=Value3\n")
+    assert ordered.signature == "371d3713e185cc334048618a97f809c9ffe339c62934c032af5a0e595648fcac"
+    // get-vanilla-query-unreserved
+    let unreserved = "-._~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    assert suite("GET", "https://example.amazonaws.com/?${unreserved}=${unreserved}", none, "")?.signature == "9c3e54bfcdf0b19771a7f523ee5669cdf59bc7cc0884027167c21bb143a40197"
+    // get-vanilla-utf8-query
+    let utf8 = suite("GET", "https://example.amazonaws.com/?ሴ=bar", none, "")?
+    assert std.text.starts_with(utf8.canonical_request, "GET\n/\n%E1%88%B4=bar\n")
+    assert utf8.signature == "2cdec8eed098649ff3a119c94853b13c643bcf08f8b0a1d91e12c9027818dd04"
+    // post-vanilla-empty-query-value is post-vanilla-query, above.
+}
+
+test "suite: the header vectors" {
+    // get-header-value-multiline: a value folded over three lines is one line, one space between.
+    let folded: Vec<aws.Header> = [aws.Header { name: "My-Header1", value: "value1\n  value2\n     value3" }]
+    let multiline = suite("GET", "https://example.amazonaws.com/", folded, "")?
+    assert std.text.contains(multiline.canonical_request, "\nmy-header1:value1 value2 value3\n")
+    assert multiline.signature == "cfd34249e4b1c8d6b91ef74165d41a32e5fab3306300901bb65a51a73575eefd"
+
+    // get-header-value-order: the values of one name stay in the order they were given.
+    let four: Vec<aws.Header> = [
+        aws.Header { name: "My-Header1", value: "value4" },
+        aws.Header { name: "My-Header1", value: "value1" },
+        aws.Header { name: "My-Header1", value: "value3" },
+        aws.Header { name: "My-Header1", value: "value2" },
+    ]
+    let ordered = suite("GET", "https://example.amazonaws.com/", four, "")?
+    assert std.text.contains(ordered.canonical_request, "\nmy-header1:value4,value1,value3,value2\n")
+    assert ordered.signature == "08c7e5a9acfcfeb3ab6b2185e75ce8b1deb5e634ec47601a50643f830c755c01"
+
+    // post-vanilla, which post-header-key-case signs like; post-header-key-sort; post-header-value-case.
+    let none: Vec<aws.Header> = []
+    assert suite("POST", "https://example.amazonaws.com/", none, "")?.signature == "5da7c1a2acd57cee7505fc6676e4e544621c30862966e37dddb68e92efbe5d6b"
+    let one: Vec<aws.Header> = [aws.Header { name: "My-Header1", value: "value1" }]
+    assert suite("POST", "https://example.amazonaws.com/", one, "")?.signature == "c5410059b04c1ee005303aed430f6e6645f61f4dc9e1461ec8f8916fdf18852c"
+    let upper: Vec<aws.Header> = [aws.Header { name: "My-Header1", value: "VALUE1" }]
+    assert suite("POST", "https://example.amazonaws.com/", upper, "")?.signature == "cdbc9802e29d2942e5e10b5bccfdd67c5f22c7c4e8ae67b53629efa58b974b7d"
+
+    // post-sts-header-before, with the session token the suite publishes for it.
+    let token = "AQoDYXdzEPT//////////wEXAMPLEtc764bNrC9SAPBSM22wDOk4x4HIZ8j4FZTwdQWLWsKWHGBuFqwAeMicRXmxfpSPfIeoIYRqTflfKD8YUuwthAx7mSEI/qkPpKPi/kMcGdQrmGdeehM4IC1NtBmUpp2wUE8phUZampKsburEDy0KPkyQDYwT7WZ0wq5VSXDvp75YU9HFvlRd8Tx6q6fE8YQcHNVXAkiY9q6d+xo0rKwT38xVqr7ZD0u0iPPkUL64lIZbqBAz+scqKmlzm8FDrypNC9Yjc8fPOLn9FX9KSYvKTr4rvx3iSIlTJabIQwj2ICCR/oLxBA=="
+    assert suite("POST", "https://example.amazonaws.com/", none, token)?.signature == "85d96828115b5dc0cfc3bd16ad9e210dd772bbebba041836c64533a82be05ead"
+}
+
+test "what the suite leaves open is signed the way the CRT signs it" {
+    // A tab is folded like a space.
+    let tabbed: Vec<aws.Header> = [aws.Header { name: "My-Header1", value: "\ta\t \tb " }]
+    assert std.text.contains(suite("GET", "https://example.amazonaws.com/", tabbed, "")?.canonical_request, "\nmy-header1:a b\n")
+    // A plus sign in a query is a plus sign, not a space.
+    let plus = suite("GET", "https://example.amazonaws.com/?q=a+b&r=a%20b&s=a%2Bb", [], "")?
+    assert std.text.starts_with(plus.canonical_request, "GET\n/\nq=a%2Bb&r=a%20b&s=a%2Bb\n")
+    // `Expect` stays out of the signature, like `Connection`.
+    let expecting: Vec<aws.Header> = [
+        aws.Header { name: "Expect", value: "100-continue" },
+        aws.Header { name: "Connection", value: "keep-alive" },
+    ]
+    assert std.text.contains(suite("PUT", "https://example.amazonaws.com/", expecting, "")?.canonical_request, "\n\nhost;x-amz-date\n")
+    // A path that ends in a dot segment ends where the segment before it ends.
+    let dots = suite("GET", "https://example.amazonaws.com/a/b/..", [], "")?
+    assert std.text.starts_with(dots.canonical_request, "GET\n/a\n\n")
+    let dot = suite("GET", "https://example.amazonaws.com/a/./", [], "")?
+    assert std.text.starts_with(dot.canonical_request, "GET\n/a/\n\n")
+    let above = suite("GET", "https://example.amazonaws.com/../a", [], "")?
+    assert std.text.starts_with(above.canonical_request, "GET\n/a\n\n")
+}
+
+test "an unsigned header stays out of the signature and signing twice is stable" {
+    let headers: Vec<aws.Header> = [aws.Header { name: "User-Agent", value: "blood-aws" }]
+    let t = suite("GET", "https://example.amazonaws.com/", headers, "")?
+    assert t.signature == "5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31"
+
+    let creds = aws.Credentials { access_key_id: "AKIDEXAMPLE", secret_access_key: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY" }
+    let now = std.time.parse_rfc3339("2015-08-30T12:36:00Z")?
+    let once = sign(aws.HttpRequest { method: "GET", url: "https://example.amazonaws.com/" }, creds, "us-east-1", "service", now)?
+    let twice = sign(once, creds, "us-east-1", "service", now)?
+    assert once.headers.len() == 3
+    assert twice.headers.len() == 3
+    assert (twice.header("authorization") ?? "") == t.authorization
+}
+
+/// The examples of "Signature Calculations for the Authorization Header" in the Amazon S3 API
+/// reference: bucket `examplebucket`, 24 May 2013, and the key pair that page publishes, which
+/// opens nothing.
+priv fn s3_example(method: str, url: str, headers: Vec<aws.Header>, body: str) -> (aws.HttpRequest, Trace) fails { aws.Error, std.Malformed } {
+    let creds = aws.Credentials { access_key_id: "AKIAIOSFODNN7EXAMPLE", secret_access_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" }
+    let now = std.time.parse_rfc3339("2013-05-24T00:00:00Z")?
+    let req = aws.HttpRequest { method: method.clone(), url: url.clone(), headers: headers.clone(), body: std.bytes.of_str(body) }
+    sign_traced(req, creds, "us-east-1", "s3", now)?
+}
+
+test "S3 example: GET Object, with the hash of the body in a header" {
+    let headers: Vec<aws.Header> = [aws.Header { name: "Range", value: "bytes=0-9" }]
+    let (signed, t) = s3_example("GET", "https://examplebucket.s3.amazonaws.com/test.txt", headers, "")?
+    assert t.canonical_request == "GET\n/test.txt\n\nhost:examplebucket.s3.amazonaws.com\nrange:bytes=0-9\nx-amz-content-sha256:${EMPTY_SHA256}\nx-amz-date:20130524T000000Z\n\nhost;range;x-amz-content-sha256;x-amz-date\n${EMPTY_SHA256}"
+    assert t.string_to_sign == "AWS4-HMAC-SHA256\n20130524T000000Z\n20130524/us-east-1/s3/aws4_request\n7344ae5b7ee6c3e7e6b0fe0640412a37625d1fbfff95c48bbb2dc43964946972"
+    assert t.signature == "f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
+    assert (signed.header("x-amz-content-sha256") ?? "") == EMPTY_SHA256
+    assert t.authorization == "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
+}
+
+test "S3 example: PUT Object, whose path is signed as it is sent" {
+    let headers: Vec<aws.Header> = [
+        aws.Header { name: "Date", value: "Fri, 24 May 2013 00:00:00 GMT" },
+        aws.Header { name: "x-amz-storage-class", value: "REDUCED_REDUNDANCY" },
+    ]
+    // The object is `test$file.text`: its `$` is `%24` on the wire and in the signature, where
+    // every other service would sign `%2524`.
+    let (signed, t) = s3_example("PUT", "https://examplebucket.s3.amazonaws.com/test%24file.text", headers, "Welcome to Amazon S3.")?
+    assert std.text.starts_with(t.canonical_request, "PUT\n/test%24file.text\n\ndate:Fri, 24 May 2013 00:00:00 GMT\n")
+    assert (signed.header("x-amz-content-sha256") ?? "") == "44ce7dd67c959e0d3524ffac1771dfbba87d2b6b4b4e99e42034a8b803f8b072"
+    assert t.signature == "98ad721746da40c64f1a55b78f14c238d841ea1380cd77a1b5971af0ece108bd"
+}
+
+test "S3 examples: GET Bucket Lifecycle and Get Bucket (List Objects)" {
+    let none: Vec<aws.Header> = []
+    let (_, lifecycle) = s3_example("GET", "https://examplebucket.s3.amazonaws.com/?lifecycle", none, "")?
+    assert lifecycle.signature == "fea454ca298b7da1c68078a5d1bdbfbbe0d65c699e0f91ac7a200a0136783543"
+    let (_, list) = s3_example("GET", "https://examplebucket.s3.amazonaws.com/?max-keys=2&prefix=J", none, "")?
+    assert list.signature == "34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7"
+}
+
+test "an S3 key keeps its dots and its encoding in the signature" {
+    // The signature botocore's S3 signer gives the same request.
+    let none: Vec<aws.Header> = []
+    let (_, t) = s3_example("GET", "https://examplebucket.s3.amazonaws.com/a%20b/c%2Bd/..%2F/e%3Df/%E6%97%A5.txt?versionId=x%2Fy", none, "")?
+    assert std.text.starts_with(t.canonical_request, "GET\n/a%20b/c%2Bd/..%2F/e%3Df/%E6%97%A5.txt\nversionId=x%2Fy\n")
+    assert t.signature == "fe960fcb748754df18f9aa1b42130cd9fd59f15e65151de27e0b2f84ad740c9b"
+}
+
+test "signing an S3 request twice keeps one hash header" {
+    let creds = aws.Credentials { access_key_id: "AKIAIOSFODNN7EXAMPLE", secret_access_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" }
+    let now = std.time.parse_rfc3339("2013-05-24T00:00:00Z")?
+    let once = sign(aws.HttpRequest { method: "GET", url: "https://examplebucket.s3.amazonaws.com/?lifecycle" }, creds, "us-east-1", "s3", now)?
+    let twice = sign(once, creds, "us-east-1", "s3", now)?
+    assert once.headers.len() == 4
+    assert twice.headers.len() == 4
+    assert (twice.header("authorization") ?? "") == (once.header("authorization") ?? "x")
+    assert signs_like_s3("s3") && signs_like_s3("s3-outposts") && signs_like_s3("s3express") && signs_like_s3("s3-object-lambda")
+    assert !signs_like_s3("s3tables") && !signs_like_s3("sqs") && !signs_like_s3("")
+}
+
+test "an S3 key with dot segments and doubled slashes is signed as it is sent" {
+    let none: Vec<aws.Header> = []
+    let (_, t) = s3_example("GET", "https://examplebucket.s3.amazonaws.com/a/./b/../c//d/?versions", none, "")?
+    assert std.text.starts_with(t.canonical_request, "GET\n/a/./b/../c//d/\nversions=\n")
+    let (_, root) = s3_example("GET", "https://examplebucket.s3.amazonaws.com", none, "")?
+    assert std.text.starts_with(root.canonical_request, "GET\n/\n\n")
+    let (_, bare_query) = s3_example("GET", "http://127.0.0.1:9000?list-type=2", none, "")?
+    assert std.text.starts_with(bare_query.canonical_request, "GET\n/\nlist-type=2\n")
+}
+
+test "every other service signs the tidied path, each segment encoded once more" {
+    let t = suite("GET", "https://example.amazonaws.com/a/./b/../c//d%20e/", [], "")?
+    assert std.text.starts_with(t.canonical_request, "GET\n/a/c/d%2520e/\n\n")
+    // `get-slashes` of the suite's `normalize-path` group.
+    let slashes = suite("GET", "https://example.amazonaws.com//example//", [], "")?
+    assert std.text.starts_with(slashes.canonical_request, "GET\n/example/\n\n")
+    assert slashes.signature == "9a624bd73a37c9a373b5312afbebe7a714a789de108f0bdfe846570885f57e84"
+}
+
+// The events of a request, signed one after the other: the vector of the AWS Common Runtime
+// (aws-c-auth, tests/test_event_signing.c), whose signer is the one the SDKs ship.
+
+priv fn at_second(second: i64) -> std.time.Timestamp {
+    // 1981-01-16T06:30:00Z is 348474600 seconds after 1970.
+    std.time.Timestamp { ns: (348_474_600 + second) * 1_000_000_000 }
+}
+
+test "the events of a stream are signed as the AWS Common Runtime signs them" {
+    let creds = aws.Credentials { access_key_id: "access", secret_access_key: "secret" }
+    let req = aws.HttpRequest {
+        method: "POST",
+        url: "https://demo.us-east-1.amazonaws.com/streaming",
+        headers: [
+            aws.Header { name: "host", value: "demo.us-east-1.amazonaws.com" },
+            aws.Header { name: "Content-Encoding", value: "application/vnd.amazon.eventstream" },
+        ],
+        payload: aws.STREAMING_EVENTS,
+    }
+    let (signed, trace) = aws.sigv4.sign_traced(req, creds, "us-east-1", "demo", at_second(0))?
+    assert trace.authorization == "AWS4-HMAC-SHA256 Credential=access/19810116/us-east-1/demo/aws4_request, SignedHeaders=content-encoding;host;x-amz-content-sha256;x-amz-date, Signature=e1d8e8c8815e60969f2a34765c9a15945ffc0badbaa4b7e3b163ea19131e949b"
+    assert aws.find_header(signed.headers, "x-amz-content-sha256") == .Some("STREAMING-AWS4-HMAC-SHA256-EVENTS")
+    let seed = aws.sigv4.signature_of(signed)
+    assert seed == "e1d8e8c8815e60969f2a34765c9a15945ffc0badbaa4b7e3b163ea19131e949b"
+
+    let first = aws.sigv4.sign_event(seed, std.bytes.of_str("A"), creds, "us-east-1", "demo", at_second(1))?
+    assert first.signature == "7aabf85b765e6a4d0d500b6e968657b14726fa3e1eb7e839302728ffd77629a5"
+    let second = aws.sigv4.sign_event(first.signature, std.bytes.of_str("B"), creds, "us-east-1", "demo", at_second(2))?
+    assert second.signature == "f72aa9642f571d24a6e1ae42f10f073ad9448d8a028b6bcd82da081335adda02"
+    let third = aws.sigv4.sign_event(second.signature, std.bytes.of_str("C"), creds, "us-east-1", "demo", at_second(3))?
+    assert third.signature == "632af120435b57ec241d8bfbb12e496dfd5e2730a1a02ac0ab6eaa230ae02e9a"
+    let none: Vec<u8> = []
+    let last = aws.sigv4.sign_event(third.signature, none, creds, "us-east-1", "demo", at_second(4))?
+    assert last.signature == "c6f679ddb3af68f5e82f0cf6761244cb2338cf11e7d01a24130aea1b7c17e53e"
+
+    // What goes out is a message around the event: the time, the signature, and the event.
+    let outer = try { aws.eventstream.decode(first.bytes)? } catch {
+        aws.eventstream.Bad { reason, .. } => fail aws.Error { kind: .Serialization, code: "Bad", message: reason },
+    }
+    assert outer.payload == std.bytes.of_str("A") && outer.headers.len() == 2
+    assert outer.headers[0].name == ":date" && outer.headers[1].name == ":chunk-signature"
+    match outer.headers[1].value {
+        aws.eventstream.Value.Bytes { value } => assert std.enc.hex_str(value) == first.signature,
+        _ => assert false,
+    }
+}
+
+test "an event is not signed without the signature before it" {
+    let creds = aws.Credentials { access_key_id: "access", secret_access_key: "secret" }
+    let outcome = try aws.sigv4.sign_event("", std.bytes.of_str("A"), creds, "us-east-1", "demo", at_second(1))
+    assert outcome is .Err(e) && e.kind == .Signing
+}
+
+test "the events of a stream are signed with the key of its request, or not at all" {
+    let creds = aws.Credentials { access_key_id: "access", secret_access_key: "secret" }
+    let req = aws.HttpRequest { method: "POST", url: "https://demo.us-east-1.amazonaws.com/streaming", headers: [aws.Header { name: "host", value: "demo.us-east-1.amazonaws.com" }], payload: aws.STREAMING_EVENTS }
+    let signed = aws.sigv4.sign(req, creds, "us-east-1", "demo", at_second(0))?
+    assert aws.sigv4.key_id_of(signed) == "access"
+    assert aws.sigv4.key_id_of(req) == "" && aws.sigv4.signature_of(req) == ""
+    aws.sigv4.same_key(creds, "access")?
+    aws.sigv4.same_key(creds, "")?
+    let rotated = aws.Credentials { access_key_id: "access-2", secret_access_key: "secret-2" }
+    let outcome = try aws.sigv4.same_key(rotated, "access")
+    assert outcome is .Err(e) && e.kind == .Credentials && e.code == "CredentialsChanged"
+}
+
+/// The same suite, signed into the query string: `query-canonical-request.txt` and
+/// `query-signature.txt` of each case, which aws-c-auth checks its own signer against, with
+/// the suite's `expiration_in_seconds` of 3600.
+priv fn suite_presigned(method: str, url: str, headers: Vec<aws.Header>, token: str, body: str) -> (aws.Presigned, Trace) fails { aws.Error, std.Malformed } {
+    let creds = aws.Credentials {
+        access_key_id: "AKIDEXAMPLE",
+        secret_access_key: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+        session_token: token.clone(),
+    }
+    let now = std.time.parse_rfc3339("2015-08-30T12:36:00Z")?
+    let req = aws.HttpRequest { method: method.clone(), url: url.clone(), headers: headers.clone(), body: std.bytes.of_str(body) }
+    presign_traced(req, creds, "us-east-1", "service", now, 3600)?
+}
+
+priv const SUITE_QUERY: str = "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIDEXAMPLE%2F20150830%2Fus-east-1%2Fservice%2Faws4_request&X-Amz-Date=20150830T123600Z&X-Amz-Expires=3600&X-Amz-SignedHeaders="
+
+test "the suite presigned: the signature goes into the query string" {
+    let none: Vec<aws.Header> = []
+    // get-vanilla
+    let (vanilla, t) = suite_presigned("GET", "https://example.amazonaws.com/", none, "", "")?
+    assert t.canonical_request == "GET\n/\n${SUITE_QUERY}host\nhost:example.amazonaws.com\n\nhost\n${EMPTY_SHA256}"
+    assert t.signature == "e93c787ed7f371d5c6b165c1b38ede9550f4dce4144713e844b25b7192d3865d"
+    assert vanilla.url == "https://example.amazonaws.com/?${SUITE_QUERY}host&X-Amz-Signature=e93c787ed7f371d5c6b165c1b38ede9550f4dce4144713e844b25b7192d3865d"
+    assert vanilla.method == "GET"
+    assert vanilla.headers.is_empty()
+
+    // get-vanilla-query-order-key-case: the parameters of the request are sorted in among
+    // those of the signature, and stay where they were in the URL.
+    let (ordered, t) = suite_presigned("GET", "https://example.amazonaws.com/?Param2=value2&Param1=value1", none, "", "")?
+    assert t.canonical_request == "GET\n/\nParam1=value1&Param2=value2&${SUITE_QUERY}host\nhost:example.amazonaws.com\n\nhost\n${EMPTY_SHA256}"
+    assert t.signature == "86012e2c9ad4d77369f5d81c11f75158aae4f895a085212cc6d3f923d300bed5"
+    assert ordered.url.starts_with("https://example.amazonaws.com/?Param2=value2&Param1=value1&X-Amz-Algorithm=")
+
+    // get-vanilla-query-order-encoded and get-vanilla-utf8-query.
+    let (_, t) = suite_presigned("GET", "https://example.amazonaws.com/?Param-3=Value3&Param=Value2&%E1%88%B4=Value1", none, "", "")?
+    assert t.signature == "c5f1848ceec943ac2ca68ee720460c23aaae30a2300586597ada94c4a65e4787"
+    let (_, t) = suite_presigned("GET", "https://example.amazonaws.com/?%E1%88%B4=bar", none, "", "")?
+    assert t.signature == "0bdd809b1519ac4f0c1dc3540e2cc46bd0c7f778eda408b2ebf3b913d21ff600"
+
+    // get-utf8 and get-space-normalized: the path is encoded once more, as in a header signature.
+    let (_, t) = suite_presigned("GET", "https://example.amazonaws.com/ሴ", none, "", "")?
+    assert t.signature == "10eae3f14a260bd3911cc6d008d3c576d143b05b62f09782a7a4b37f52178e44"
+    let (_, t) = suite_presigned("GET", "https://example.amazonaws.com/example space/", none, "", "")?
+    assert t.signature == "7a1f416954786484c9824d93c1f26ef64acb9b1b6c9154d08c9f07d0e394abf6"
+
+    // get-header-key-duplicate and get-header-value-multiline: signed headers are named in the
+    // query string, and handed back for whoever sends the request.
+    let twice: Vec<aws.Header> = [aws.Header { name: "My-Header1", value: "value2" }, aws.Header { name: "My-Header1", value: "value2" }, aws.Header { name: "My-Header1", value: "value1" }]
+    let (duplicate, t) = suite_presigned("GET", "https://example.amazonaws.com/", twice, "", "")?
+    assert t.canonical_request == "GET\n/\n${SUITE_QUERY}host%3Bmy-header1\nhost:example.amazonaws.com\nmy-header1:value2,value2,value1\n\nhost;my-header1\n${EMPTY_SHA256}"
+    assert t.signature == "3349ee0b81b4b589da0ff28a395c3591e04de515651dd74f298fa992d1507a97"
+    assert duplicate.headers == twice
+    let lines: Vec<aws.Header> = [aws.Header { name: "My-Header1", value: "value1\n  value2\n     value3" }]
+    let (_, t) = suite_presigned("GET", "https://example.amazonaws.com/", lines, "", "")?
+    assert t.signature == "e6f5def831211aca02987a44b96826706278c7bc078112ae0263659c5b2f2d56"
+
+    // post-vanilla.
+    let (post, t) = suite_presigned("POST", "https://example.amazonaws.com/", none, "", "")?
+    assert t.signature == "2ce6e6d2e0cf2f9d1b55fafec88cd20574c31dc2e7631979f71ba2310083e95b"
+    assert post.method == "POST"
+
+    // post-x-www-form-urlencoded-parameters, whose context says `sign_body`: the signature
+    // covers the body of a request that is not for Amazon S3.
+    let form: Vec<aws.Header> = [aws.Header { name: "Content-Type", value: "application/x-www-form-urlencoded; charset=utf-8" }, aws.Header { name: "Content-Length", value: "13" }]
+    let (_, t) = suite_presigned("POST", "https://example.amazonaws.com/", form, "", "Param1=value1")?
+    assert t.canonical_request == "POST\n/\n${SUITE_QUERY}content-length%3Bcontent-type%3Bhost\ncontent-length:13\ncontent-type:application/x-www-form-urlencoded; charset=utf-8\nhost:example.amazonaws.com\n\ncontent-length;content-type;host\n9095672bbd1f56dfc5b65f3e153adc8731a4a654192329106275f4c7b24d0b6e"
+    assert t.signature == "0dbeb9b026c7b6675f266b8427efec9b4fa8b1f6ef1477d717aea231106eab4d"
+
+    // get-vanilla-with-session-token: the token is a parameter the signature covers.
+    let token = "6e86291e8372ff2a2260956d9b8aae1d763fbf315fa00fa31553b73ebf194267"
+    let (temporary, t) = suite_presigned("GET", "https://example.amazonaws.com/", none, token, "")?
+    assert t.canonical_request == "GET\n/\nX-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIDEXAMPLE%2F20150830%2Fus-east-1%2Fservice%2Faws4_request&X-Amz-Date=20150830T123600Z&X-Amz-Expires=3600&X-Amz-Security-Token=${token}&X-Amz-SignedHeaders=host\nhost:example.amazonaws.com\n\nhost\n${EMPTY_SHA256}"
+    assert t.signature == "7ff2b50b376cb4d151970630573d6291dc128cc5c2a12ffb237f73cc53f67b6c"
+    assert temporary.url.ends_with("&X-Amz-Security-Token=${token}&X-Amz-Signature=${t.signature}")
+}
+
+// A body that ends with its checksum, as botocore 1.45.8 signs it: a streamed `PutObject` of
+// 10 bytes to `examplebucket` over HTTPS with the keys of the S3 examples, its clock held at
+// 2013-05-24T00:00:00Z. The headers are the ones botocore's signature covers, and the
+// signature is the one it sent.
+test "a body that ends with its checksum is signed as botocore signs it" {
+    let creds = aws.Credentials { access_key_id: "AKIAIOSFODNN7EXAMPLE", secret_access_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" }
+    let now = std.time.parse_rfc3339("2013-05-24T00:00:00Z")?
+    let req = aws.HttpRequest {
+        method: "PUT",
+        url: "https://examplebucket.s3.amazonaws.com/test%24file.text",
+        headers: [
+            aws.Header { name: "host", value: "examplebucket.s3.amazonaws.com" },
+            aws.Header { name: "content-encoding", value: "aws-chunked" },
+            aws.Header { name: "x-amz-sdk-checksum-algorithm", value: "CRC32" },
+            aws.Header { name: "x-amz-trailer", value: "x-amz-checksum-crc32" },
+            aws.Header { name: "x-amz-decoded-content-length", value: "10" },
+        ],
+        payload: aws.STREAMING_UNSIGNED_TRAILER,
+    }
+    let (signed, t) = sign_traced(req, creds, "us-east-1", "s3", now)?
+    assert t.canonical_request == "PUT\n/test%24file.text\n\ncontent-encoding:aws-chunked\nhost:examplebucket.s3.amazonaws.com\nx-amz-content-sha256:STREAMING-UNSIGNED-PAYLOAD-TRAILER\nx-amz-date:20130524T000000Z\nx-amz-decoded-content-length:10\nx-amz-sdk-checksum-algorithm:CRC32\nx-amz-trailer:x-amz-checksum-crc32\n\ncontent-encoding;host;x-amz-content-sha256;x-amz-date;x-amz-decoded-content-length;x-amz-sdk-checksum-algorithm;x-amz-trailer\nSTREAMING-UNSIGNED-PAYLOAD-TRAILER"
+    assert t.authorization == "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=content-encoding;host;x-amz-content-sha256;x-amz-date;x-amz-decoded-content-length;x-amz-sdk-checksum-algorithm;x-amz-trailer, Signature=d829584e9423bc0169a965835c8140c4d4df960474ebd2cf6acbde1a031cb6d1"
+    assert aws.find_header(signed.headers, "x-amz-content-sha256") == .Some("STREAMING-UNSIGNED-PAYLOAD-TRAILER")
+
+    // A service that is not S3 is told as well, as it is told of `UNSIGNED-PAYLOAD`.
+    let other = sign(req, creds, "us-east-1", "service", now)?
+    assert aws.find_header(other.headers, "x-amz-content-sha256") == .Some("STREAMING-UNSIGNED-PAYLOAD-TRAILER")
+    // The word of a trailer that is signed chunk by chunk is none this client says.
+    let chunk_signed = aws.HttpRequest { method: "PUT", url: "https://examplebucket.s3.amazonaws.com/a", payload: "STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER" }
+    let refused = try sign(chunk_signed, creds, "us-east-1", "s3", now)
+    assert refused is .Err(e) && e.kind == .Signing && e.code == "SigningFailed"
+}
+
+/// The example of "Authenticating Requests: Using Query Parameters" in the Amazon S3 API
+/// reference: a GET of `test.txt` in `examplebucket`, good for 86400 seconds.
+test "S3 example: a presigned GET Object" {
+    let creds = aws.Credentials { access_key_id: "AKIAIOSFODNN7EXAMPLE", secret_access_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" }
+    let now = std.time.parse_rfc3339("2013-05-24T00:00:00Z")?
+    // A body is no part of what S3 is presigned: the request says `UNSIGNED-PAYLOAD` whatever it holds.
+    let req = aws.HttpRequest { method: "GET", url: "https://examplebucket.s3.amazonaws.com/test.txt", body: std.bytes.of_str("ignored") }
+    let (presigned, t) = presign_traced(req, creds, "us-east-1", "s3", now, 86400)?
+    assert t.canonical_request == "GET\n/test.txt\nX-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host\nhost:examplebucket.s3.amazonaws.com\n\nhost\nUNSIGNED-PAYLOAD"
+    assert t.string_to_sign == "AWS4-HMAC-SHA256\n20130524T000000Z\n20130524/us-east-1/s3/aws4_request\n3bfa292879f6447bbcda7001decf97f4a54dc650c8942174ae0a9121cf58ad04"
+    assert t.signature == "aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404"
+    assert presigned.url == "https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404"
+    assert presigned.headers.is_empty()
+}
+
+test "what is not presigned: too long a time, a URL presigned before, a URL with a name in it" {
+    let creds = aws.Credentials { access_key_id: "AKIDEXAMPLE", secret_access_key: "secret" }
+    let now = std.time.parse_rfc3339("2015-08-30T12:36:00Z")?
+    let req = aws.HttpRequest { method: "GET", url: "https://example.amazonaws.com/" }
+    assert (try presign(req, creds, "us-east-1", "s3", now, 604800)).is_ok()
+    for refused in [0u64, 604801] {
+        let .Some(e) = (try presign(req, creds, "us-east-1", "s3", now, refused)).err() else { fail std.NotFound {} }
+        assert e.kind == .Signing
+        assert std.text.contains(e.message, "1 to 604800 seconds")
+    }
+    let again = presign(req, creds, "us-east-1", "s3", now, 60)?
+    let .Some(e) = (try presign(aws.HttpRequest { method: "GET", url: again.url }, creds, "us-east-1", "s3", now, 60)).err() else { fail std.NotFound {} }
+    assert std.text.contains(e.message, "presigned already")
+    let .Some(e) = (try presign(aws.HttpRequest { method: "GET", url: "https://me:pw@example.amazonaws.com/" }, creds, "us-east-1", "s3", now, 60)).err() else { fail std.NotFound {} }
+    assert std.text.contains(e.message, "user information")
+    assert !std.text.contains(e.message, "pw")
+}

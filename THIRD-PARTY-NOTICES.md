@@ -42,3 +42,11 @@ Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 The [generator's partition DNS suffixes](codegen/endpoint_rules.blood) are
 adapted from [AWS SDK for Go v2 v1.49.1](https://github.com/aws/aws-sdk-go-v2/blob/v1.49.1/internal/endpoints/awsrulesfn/partitions.json)
 under the [Apache 2.0 license](models/LICENSE).
+
+## Generator evaluation
+
+[The isolated snapshot](vendor/guizmaii/) comes from
+[guizmaii-opensource/blood-aws](https://github.com/guizmaii-opensource/blood-aws/tree/0dba515f041e0038d2b4e97ae1ecf1697a3bf86b).
+Copyright 2026 The blood-aws authors. Distributed under the
+[Apache 2.0 license](vendor/guizmaii/LICENSE) with the original
+[notices for models, protocol cases and test vectors](vendor/guizmaii/NOTICE).

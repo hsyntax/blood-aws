@@ -1,0 +1,406 @@
+/// Uploads under the real client `aws.s3.S3.Live`, with a fake of `aws.Call` beneath it: what
+/// goes over the wire, and what a retry layer makes of a part that fails.
+namespace aws.s3transfer
+
+priv shareable service WireSent {
+    fn requests() -> Vec<aws.Request>
+}
+
+priv struct WireScript {
+    answers: Vec<Result<aws.HttpResponse, aws.Error>>
+    requests: Vec<aws.Request>
+}
+
+priv fn new_wire(answers: Vec<Result<aws.HttpResponse, aws.Error>>) -> std.sync.Mutex<WireScript> {
+    std.sync.Mutex.new(WireScript { answers: answers.clone(), requests: [] })
+}
+
+priv fn wire_answer(mut script: WireScript, req: aws.Request) -> Result<aws.HttpResponse, aws.Error> {
+    let at = script.requests.len()
+    script.requests.push(req.clone())
+    if at >= script.answers.len() {
+        return .Err(aws.Error { kind: .Config, code: "NoAnswer", message: "the script holds no answer for request ${at + 1}, ${req.operation}" })
+    }
+    script.answers[at].clone()
+}
+
+/// Stands in for AWS under the real client. It gives `answers` in order, fails a request
+/// there is no answer for, and keeps the requests it was sent.
+priv layer Wire(answers: Vec<Result<aws.HttpResponse, aws.Error>>): aws.Call, WireSent {
+    let script: std.sync.Mutex<WireScript> = new_wire(answers)
+
+    fn send(req: aws.Request) -> aws.HttpResponse fails { aws.Error } {
+        let answer = script.with { mut s => wire_answer(mut s, req) }
+        match answer {
+            .Ok(response) => response,
+            .Err(e) => fail e,
+        }
+    }
+
+    fn token() -> str fails { aws.Error } {
+        "token-1"
+    }
+
+    fn requests() -> Vec<aws.Request> {
+        script.with { mut s => s.requests.clone() }
+    }
+}
+
+priv fn answered(body: str) -> Result<aws.HttpResponse, aws.Error> {
+    .Ok(aws.HttpResponse { status: 200, body: std.bytes.of_str(body) })
+}
+
+/// The answer to a part: its ETag, and the CRC32 S3 says the part has.
+priv fn stored_as(etag: str, crc32: str) -> Result<aws.HttpResponse, aws.Error> {
+    .Ok(aws.HttpResponse {
+        status: 200,
+        headers: [aws.Header { name: "ETag", value: etag.clone() }, aws.Header { name: "x-amz-checksum-crc32", value: crc32.clone() }],
+        body: [],
+    })
+}
+
+priv fn unavailable() -> Result<aws.HttpResponse, aws.Error> {
+    .Err(aws.Error { kind: .Service, code: "ServiceUnavailable", message: "refused by the test", status: 503, request_id: "req-1", retryable: true })
+}
+
+priv fn created() -> Result<aws.HttpResponse, aws.Error> {
+    answered("<InitiateMultipartUploadResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Bucket>bucket</Bucket><Key>big.bin</Key><UploadId>u-9</UploadId></InitiateMultipartUploadResult>")
+}
+
+/// The method and the path of each request, one line each.
+priv fn lines(requests: Vec<aws.Request>) -> Vec<str> {
+    let out: Vec<str> = []
+    for req in requests {
+        out.push("${req.method} ${req.path}")
+    }
+    out
+}
+
+test "a part that fails is sent again by the retry layer, by itself" {
+    provide {
+        std.tasks.Tasks = std.tasks.PoolTasks,
+        // Sleeping moves this clock's reading and returns at once.
+        std.sys.Clock.Test,
+        Wire([
+            created(),
+            stored_as("\"p1\"", "crc-1"),
+            unavailable(),
+            stored_as("\"p2\"", "crc-2"),
+            stored_as("\"p3\"", "crc-3"),
+            answered("<CompleteMultipartUploadResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Bucket>bucket</Bucket><Key>big.bin</Key><ETag>\"whole-3\"</ETag></CompleteMultipartUploadResult>"),
+        ]),
+        aws.Call.Retry.Simple(aws.RetryPolicy { max_attempts: 3 }),
+        aws.s3.S3.Live,
+    } {
+        let body = letters(10)
+        let stored = send(small(4, 1), to("big.bin"), body)?
+        assert stored.etag == .Some("\"whole-3\"") && stored.parts == 3 && stored.size == 10
+
+        let sent = WireSent.requests()
+        // Part 2 went twice, and nothing else did.
+        assert lines(sent) == [
+            "POST /big.bin?uploads",
+            "PUT /big.bin?x-id=UploadPart&partNumber=1&uploadId=u-9",
+            "PUT /big.bin?x-id=UploadPart&partNumber=2&uploadId=u-9",
+            "PUT /big.bin?x-id=UploadPart&partNumber=2&uploadId=u-9",
+            "PUT /big.bin?x-id=UploadPart&partNumber=3&uploadId=u-9",
+            "POST /big.bin?uploadId=u-9",
+        ]
+        // The second try of the part has the bytes of the first.
+        assert sent[2].body == body[4..8].to_vec() && sent[3].body == body[4..8].to_vec()
+        assert sent[4].body == body[8..10].to_vec()
+
+        // The upload is created for a CRC32 of the whole object, each part names CRC32 for
+        // `aws.Call.Live` to compute, and the completion states the checksum and the size.
+        assert (aws.find_header(sent[0].headers, "x-amz-checksum-algorithm") ?? "") == "CRC32"
+        assert (aws.find_header(sent[0].headers, "x-amz-checksum-type") ?? "") == "FULL_OBJECT"
+        assert (aws.find_header(sent[1].headers, "x-amz-sdk-checksum-algorithm") ?? "") == "CRC32"
+        let whole = aws.checksum.of(aws.checksum.CRC32, body) ?? ""
+        assert (aws.find_header(sent[5].headers, "x-amz-checksum-crc32") ?? "") == whole
+        assert (aws.find_header(sent[5].headers, "x-amz-checksum-type") ?? "") == "FULL_OBJECT"
+        assert (aws.find_header(sent[5].headers, "x-amz-mp-object-size") ?? "") == "10"
+        // The parts are listed in their order, each with the ETag and the checksum S3
+        // answered it with.
+        let listed = std.text.from_utf8_lossy(sent[5].body)
+        let wanted = "<CompleteMultipartUpload xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">"
+        wanted.push("<Part><ETag>\"p1\"</ETag><ChecksumCRC32>crc-1</ChecksumCRC32><PartNumber>1</PartNumber></Part>")
+        wanted.push("<Part><ETag>\"p2\"</ETag><ChecksumCRC32>crc-2</ChecksumCRC32><PartNumber>2</PartNumber></Part>")
+        wanted.push("<Part><ETag>\"p3\"</ETag><ChecksumCRC32>crc-3</ChecksumCRC32><PartNumber>3</PartNumber></Part>")
+        wanted.push("</CompleteMultipartUpload>")
+        assert listed == wanted
+    }
+}
+
+test "a part that keeps failing ends the upload, which is aborted, and nothing else is sent" {
+    provide {
+        std.tasks.Tasks = std.tasks.PoolTasks,
+        std.sys.Clock.Test,
+        Wire([
+            created(),
+            stored_as("\"p1\"", "crc-1"),
+            unavailable(),
+            unavailable(),
+            unavailable(),
+            .Ok(aws.HttpResponse { status: 204, body: [] }),
+        ]),
+        aws.Call.Retry.Simple(aws.RetryPolicy { max_attempts: 3 }),
+        aws.s3.S3.Live,
+    } {
+        let e = failure_of(try send(small(4, 1), to("big.bin"), letters(20)))
+        assert e.code == "ServiceUnavailable" && e.status == 503
+        // Part 2 went three times, which is all the policy allows. Then the abort, and that
+        // is all: no part 3, 4 or 5, and no completion.
+        assert lines(WireSent.requests()) == [
+            "POST /big.bin?uploads",
+            "PUT /big.bin?x-id=UploadPart&partNumber=1&uploadId=u-9",
+            "PUT /big.bin?x-id=UploadPart&partNumber=2&uploadId=u-9",
+            "PUT /big.bin?x-id=UploadPart&partNumber=2&uploadId=u-9",
+            "PUT /big.bin?x-id=UploadPart&partNumber=2&uploadId=u-9",
+            "DELETE /big.bin?x-id=AbortMultipartUpload&uploadId=u-9",
+        ]
+    }
+}
+
+// From here on the whole client is real, `aws.Call.Live` and the signer included, and this
+// file plays the transport: what is looked at is what would go over the wire.
+
+priv shareable service NetSent {
+    fn sent() -> Vec<aws.HttpRequest>
+}
+
+priv struct NetScript {
+    answers: Vec<aws.HttpResponse>
+    sent: Vec<aws.HttpRequest>
+}
+
+priv fn new_net(answers: Vec<aws.HttpResponse>) -> std.sync.Mutex<NetScript> {
+    std.sync.Mutex.new(NetScript { answers: answers.clone(), sent: [] })
+}
+
+priv fn net_answer(mut script: NetScript, req: aws.HttpRequest) -> Result<aws.HttpResponse, aws.Error> {
+    let at = script.sent.len()
+    script.sent.push(req.clone())
+    if at >= script.answers.len() {
+        return .Err(aws.Error { kind: .Config, code: "NoAnswer", message: "the script holds no answer for request ${at + 1}, ${req.method} ${req.url}" })
+    }
+    .Ok(script.answers[at].clone())
+}
+
+/// A transport that gives `answers` in order, and keeps the requests it was sent.
+priv layer Net(answers: Vec<aws.HttpResponse>): aws.Transport, NetSent {
+    let script: std.sync.Mutex<NetScript> = new_net(answers)
+
+    fn send(req: aws.HttpRequest) -> aws.HttpResponse fails { aws.Error } {
+        let answer = script.with { mut s => net_answer(mut s, req) }
+        match answer {
+            .Ok(response) => response,
+            .Err(e) => fail e,
+        }
+    }
+
+    fn sent() -> Vec<aws.HttpRequest> {
+        script.with { mut s => s.sent.clone() }
+    }
+}
+
+priv fn net_creds() -> aws.Credentials {
+    aws.Credentials { access_key_id: "AKIDEXAMPLE", secret_access_key: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY" }
+}
+
+/// The configuration nobody changed: a checksum goes wherever an operation takes one.
+priv fn as_it_comes() -> aws.Config {
+    aws.Config { region_name: "eu-west-1" }
+}
+
+/// The configuration for a store that refuses the checksum headers.
+priv fn when_required() -> aws.Config {
+    aws.Config { region_name: "eu-west-1", request_checksums: .WhenRequired, response_checksums: .WhenRequired }
+}
+
+priv fn net_xml(body: str) -> aws.HttpResponse {
+    aws.HttpResponse { status: 200, body: std.bytes.of_str(body) }
+}
+
+priv fn net_created() -> aws.HttpResponse {
+    net_xml("<InitiateMultipartUploadResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Bucket>bucket</Bucket><Key>big.bin</Key><UploadId>u-9</UploadId></InitiateMultipartUploadResult>")
+}
+
+priv fn net_completed() -> aws.HttpResponse {
+    net_xml("<CompleteMultipartUploadResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Bucket>bucket</Bucket><Key>big.bin</Key><ETag>\"whole-3\"</ETag></CompleteMultipartUploadResult>")
+}
+
+/// The answer to a part: its ETag and, where S3 keeps one, the CRC32 of the part.
+priv fn net_stored(etag: str, crc32: str) -> aws.HttpResponse {
+    let headers: Vec<aws.Header> = [aws.Header { name: "ETag", value: etag.clone() }]
+    if !crc32.is_empty() { headers.push(aws.Header { name: "x-amz-checksum-crc32", value: crc32.clone() }) }
+    aws.HttpResponse { status: 200, headers, body: [] }
+}
+
+/// The headers of `req` that say something of a checksum, or of the size of the object, in
+/// the order they were added.
+priv fn said_of_checksums(req: aws.HttpRequest) -> str {
+    let out = ""
+    for h in req.headers {
+        let lower = std.text.ascii_lower_str(h.name)
+        if lower != "content-md5" && !lower.starts_with("x-amz-checksum-") && lower != "x-amz-sdk-checksum-algorithm" && lower != "x-amz-mp-object-size" && lower != "x-amz-trailer" { continue }
+        if !out.is_empty() { out.push(" | ") }
+        out.push("${lower}: ${h.value}")
+    }
+    out
+}
+
+test "each part goes with the CRC32 of its bytes, and the completion with that of the whole body" {
+    // The body is `abcdefghij` in parts of four bytes. The checksums below were computed
+    // apart from this client, with zlib: `base64(struct.pack(">I", zlib.crc32(b"abcd")))` is
+    // `7YLNEQ==`, and so on for `efgh`, `ij` and the whole.
+    provide {
+        std.tasks.Tasks = std.tasks.PoolTasks,
+        std.sys.Random.Fixed,
+        std.sys.Clock.Test,
+        aws.CredentialsProvider.Static(net_creds()),
+        aws.Signer.SigV4,
+        Net([net_created(), net_stored("\"p1\"", "7YLNEQ=="), net_stored("\"p2\"", "CDN7tQ=="), net_stored("\"p3\"", "WIFKVw=="), net_completed()]),
+        aws.Call.Live(as_it_comes()),
+        aws.s3.S3.Live,
+    } {
+        let body = std.bytes.of_str("abcdefghij")
+        let stored = send(small(4, 1), to("big.bin"), body)?
+        assert stored.etag == .Some("\"whole-3\"") && stored.parts == 3 && stored.size == 10
+
+        let sent = NetSent.sent()
+        assert sent.len() == 5
+        assert said_of_checksums(sent[0]) == "x-amz-checksum-algorithm: CRC32 | x-amz-checksum-type: FULL_OBJECT"
+        assert sent[1].body == std.bytes.of_str("abcd") && sent[2].body == std.bytes.of_str("efgh") && sent[3].body == std.bytes.of_str("ij")
+        assert said_of_checksums(sent[1]) == "x-amz-sdk-checksum-algorithm: CRC32 | x-amz-checksum-crc32: 7YLNEQ=="
+        assert said_of_checksums(sent[2]) == "x-amz-sdk-checksum-algorithm: CRC32 | x-amz-checksum-crc32: CDN7tQ=="
+        assert said_of_checksums(sent[3]) == "x-amz-sdk-checksum-algorithm: CRC32 | x-amz-checksum-crc32: WIFKVw=="
+        // The signature of a part covers its checksum.
+        assert (sent[1].header("authorization") ?? "").contains("x-amz-checksum-crc32")
+        // The completion states the CRC32 of the whole body, `OYFwOg==`, and its size.
+        assert said_of_checksums(sent[4]) == "x-amz-checksum-crc32: OYFwOg== | x-amz-checksum-type: FULL_OBJECT | x-amz-mp-object-size: 10"
+        let wanted = "<CompleteMultipartUpload xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">"
+        wanted.push("<Part><ETag>\"p1\"</ETag><ChecksumCRC32>7YLNEQ==</ChecksumCRC32><PartNumber>1</PartNumber></Part>")
+        wanted.push("<Part><ETag>\"p2\"</ETag><ChecksumCRC32>CDN7tQ==</ChecksumCRC32><PartNumber>2</PartNumber></Part>")
+        wanted.push("<Part><ETag>\"p3\"</ETag><ChecksumCRC32>WIFKVw==</ChecksumCRC32><PartNumber>3</PartNumber></Part>")
+        wanted.push("</CompleteMultipartUpload>")
+        assert std.text.from_utf8_lossy(sent[4].body) == wanted
+    }
+}
+
+test "an upload that states no checksum still has the checksums the client adds, until the configuration says otherwise" {
+    let none = UploadOptions { multipart_threshold: 4, part_size: 4, concurrency: 1, checksum: ObjectChecksum.None }
+    // The configuration nobody changed: the transfer adds nothing, and `aws.Call.Live` gives
+    // each part a CRC32 all the same. That is what `ObjectChecksum.None` is written to say.
+    provide {
+        std.tasks.Tasks = std.tasks.PoolTasks,
+        std.sys.Random.Fixed,
+        std.sys.Clock.Test,
+        aws.CredentialsProvider.Static(net_creds()),
+        aws.Signer.SigV4,
+        Net([net_created(), net_stored("\"p1\"", ""), net_stored("\"p2\"", ""), net_stored("\"p3\"", ""), net_completed()]),
+        aws.Call.Live(as_it_comes()),
+        aws.s3.S3.Live,
+    } {
+        let _ = send(none, to("big.bin"), std.bytes.of_str("abcdefghij"))?
+        let sent = NetSent.sent()
+        assert sent.len() == 5
+        assert said_of_checksums(sent[0]) == ""
+        assert said_of_checksums(sent[1]) == "x-amz-sdk-checksum-algorithm: CRC32 | x-amz-checksum-crc32: 7YLNEQ=="
+        assert said_of_checksums(sent[2]) == "x-amz-sdk-checksum-algorithm: CRC32 | x-amz-checksum-crc32: CDN7tQ=="
+        assert said_of_checksums(sent[3]) == "x-amz-sdk-checksum-algorithm: CRC32 | x-amz-checksum-crc32: WIFKVw=="
+        // Neither a checksum nor the size of the object, and the parts are listed by their
+        // ETags alone.
+        assert said_of_checksums(sent[4]) == ""
+        let wanted = "<CompleteMultipartUpload xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">"
+        wanted.push("<Part><ETag>\"p1\"</ETag><PartNumber>1</PartNumber></Part>")
+        wanted.push("<Part><ETag>\"p2\"</ETag><PartNumber>2</PartNumber></Part>")
+        wanted.push("<Part><ETag>\"p3\"</ETag><PartNumber>3</PartNumber></Part>")
+        wanted.push("</CompleteMultipartUpload>")
+        assert std.text.from_utf8_lossy(sent[4].body) == wanted
+    }
+    // With `request_checksums: .WhenRequired` as well, no request says anything of a checksum.
+    provide {
+        std.tasks.Tasks = std.tasks.PoolTasks,
+        std.sys.Random.Fixed,
+        std.sys.Clock.Test,
+        aws.CredentialsProvider.Static(net_creds()),
+        aws.Signer.SigV4,
+        Net([net_created(), net_stored("\"p1\"", ""), net_stored("\"p2\"", ""), net_stored("\"p3\"", ""), net_completed()]),
+        aws.Call.Live(when_required()),
+        aws.s3.S3.Live,
+    } {
+        let _ = send(none, to("big.bin"), std.bytes.of_str("abcdefghij"))?
+        let sent = NetSent.sent()
+        assert sent.len() == 5
+        for req in sent {
+            assert said_of_checksums(req) == ""
+        }
+    }
+}
+
+/// The answer to a `HeadObject` of an object of `size` bytes.
+priv fn net_head(size: u64) -> aws.HttpResponse {
+    aws.HttpResponse { status: 200, headers: [aws.Header { name: "ETag", value: "\"v1\"" }, aws.Header { name: "Content-Length", value: "${size}" }], body: [] }
+}
+
+priv fn net_object(body: str) -> aws.HttpResponse {
+    aws.HttpResponse { status: 200, headers: [aws.Header { name: "ETag", value: "\"v1\"" }], body: std.bytes.of_str(body) }
+}
+
+test "a download that does not verify asks for no checksum itself, and the client asks until the configuration says otherwise" {
+    let unverified = DownloadOptions { range_size: 16, concurrency: 1, verify: false }
+    provide {
+        std.tasks.Tasks = std.tasks.PoolTasks,
+        std.sys.Random.Fixed,
+        std.sys.Clock.Test,
+        aws.CredentialsProvider.Static(net_creds()),
+        aws.Signer.SigV4,
+        Net([net_head(10), net_object("abcdefghij")]),
+        aws.Call.Live(as_it_comes()),
+        aws.s3.S3.Live,
+    } {
+        let (got, done) = download_bytes(from("small"), unverified)?
+        assert got == std.bytes.of_str("abcdefghij") && done.checked.is_none()
+        let sent = NetSent.sent()
+        // The head asks for nothing: that request is the transfer's. The one `GetObject` of
+        // the whole object is made to ask by `aws.Call.Live`.
+        assert sent[0].method == "HEAD" && said_of_checksums(sent[0]) == ""
+        assert sent[1].method == "GET" && said_of_checksums(sent[1]) == "x-amz-checksum-mode: ENABLED"
+    }
+    provide {
+        std.tasks.Tasks = std.tasks.PoolTasks,
+        std.sys.Random.Fixed,
+        std.sys.Clock.Test,
+        aws.CredentialsProvider.Static(net_creds()),
+        aws.Signer.SigV4,
+        Net([net_head(10), net_object("abcdefghij")]),
+        aws.Call.Live(when_required()),
+        aws.s3.S3.Live,
+    } {
+        let (got, _) = download_bytes(from("small"), unverified)?
+        assert got == std.bytes.of_str("abcdefghij")
+        for req in NetSent.sent() {
+            assert said_of_checksums(req) == ""
+        }
+    }
+    // A download in ranges asks for no checksum of a range under any configuration.
+    provide {
+        std.tasks.Tasks = std.tasks.PoolTasks,
+        std.sys.Random.Fixed,
+        std.sys.Clock.Test,
+        aws.CredentialsProvider.Static(net_creds()),
+        aws.Signer.SigV4,
+        Net([net_head(10), net_object("abcde"), net_object("fghij")]),
+        aws.Call.Live(as_it_comes()),
+        aws.s3.S3.Live,
+    } {
+        let (got, _) = download_bytes(from("big"), DownloadOptions { range_size: 5, concurrency: 1, verify: false })?
+        assert got == std.bytes.of_str("abcdefghij")
+        let sent = NetSent.sent()
+        assert sent.len() == 3
+        assert (sent[1].header("range") ?? "") == "bytes=0-4" && (sent[2].header("range") ?? "") == "bytes=5-9"
+        for req in sent {
+            assert said_of_checksums(req) == ""
+        }
+    }
+}

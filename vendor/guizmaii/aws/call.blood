@@ -1,0 +1,1423 @@
+namespace aws
+
+/// What the Smithy model says about a service: the generator writes it as `@aws.api(...)`,
+/// `{Service}.api()` returns it, and every `Request` carries the one of its service.
+///
+/// A layer of `aws.Call` reads it to tell whose call it has in hand (`req.api.sdk_id`,
+/// `req.api.signing_name`, `req.api.protocol`). The members after `version` are what the
+/// generator writes down for the runtime: each has a default, so a description written by
+/// hand, as an `@aws.api(...)` or as a literal, names the first four and what it means
+/// besides.
+pub struct Api {
+    /// `SQS`, `DynamoDB`.
+    pub sdk_id: str
+    /// First DNS label of the regional endpoint: `sqs`, `dynamodb`.
+    pub endpoint_prefix: str
+    /// The SigV4 service name: `sqs`, `dynamodb`.
+    pub signing_name: str
+    /// `awsJson1_0`, `awsJson1_1`, `restJson1`, `restXml`, `awsQuery`, `ec2Query` or
+    /// `rpcv2Cbor`.
+    pub protocol: str
+    /// The API version: `2012-11-05`. The awsQuery and ec2Query protocols send it with
+    /// every call; no other protocol sends it.
+    pub version: str = ""
+    /// The name of the service's shape in its model. An awsJson service is told its
+    /// operations with it, in `X-Amz-Target` (`AmazonSQS`, `DynamoDB_20120810`), and an
+    /// rpcv2Cbor service in the path (`/service/{target_prefix}/operation/{Operation}`).
+    pub target_prefix: str = ""
+    /// The XML namespace of a restXml service's request bodies.
+    pub xml_namespace: str = ""
+    /// Headers every call of the service carries, as lines of `name: value`: what the service
+    /// wants on each request and its model does not say, so that the official SDKs add it by
+    /// hand. Amazon S3 Glacier wants its API version (`x-amz-glacier-version: 2012-06-01`),
+    /// and Amazon API Gateway answers in JSON only when asked (`accept: application/json`).
+    /// A header of that name the call already has is left as it is.
+    pub headers: str = ""
+    /// The endpoint rule set of the service, a JSON document: the model's
+    /// `smithy.rules#endpointRuleSet`, to which the generator adds the parameters the model
+    /// fixes for single operations. `Call.Live` parses it once (`aws.rules.RuleSet`) and
+    /// evaluates it for every call to learn where the call goes and what it is signed for. Without one the service is taken to live
+    /// at `https://{endpoint_prefix}.{region}.{partition suffix}`.
+    pub endpoint_rules: str = ""
+    /// Support. What one call adds to the parameters of the endpoint rules: the members of its input
+    /// that the model binds to one (`smithy.rules#contextParam`), such as the account of an
+    /// S3 Control call or the ARN of a Kinesis stream. `{Service}.api()` leaves it empty; a
+    /// generated client fills it for the calls that have such members.
+    pub endpoint_params: Vec<aws.rules.Param> = []
+    /// How a request shows who sends it, one of `aws.AUTH_SIGV4`, `aws.AUTH_BEARER` and
+    /// `aws.AUTH_NONE`:
+    ///
+    /// - `sigv4`: signed with Signature Version 4 by `aws.Signer`, as almost every service
+    ///   wants;
+    /// - `bearer`: a token in the `Authorization` header, which `aws.Call.Bearer` supplies.
+    ///   CodeCatalyst takes nothing else, and `aws.Call.Bearer` can send the calls of a
+    ///   service that takes either, such as Amazon Bedrock, with a token as well;
+    /// - `none`: sent as it is. A generated client says so for the operations a caller makes
+    ///   before having credentials, such as STS `AssumeRoleWithWebIdentity`.
+    pub auth: str = AUTH_SIGV4
+    /// The codes of the errors the model marks as ones another try can get past
+    /// (`smithy.api#retryable`), with a space between them: `ConflictException
+    /// InternalServerException`. Such an error is `Error.retryable` whatever its status is.
+    pub retryable: str = ""
+    /// Those of them the model marks as throttling (`throttling: true`), written the same
+    /// way: `aws.Call.Retry.Adaptive` slows down for them.
+    pub throttling: str = ""
+    /// The operation of the service that says where the operations in `discovered` go:
+    /// `DescribeEndpoints` (`aws.api#clientEndpointDiscovery`). Empty for a service without
+    /// endpoint discovery, which is almost every one.
+    pub discovery: str = ""
+    /// The operations the regional endpoint does not handle, with a space between them:
+    /// each goes to an address that the operation `discovery` returns
+    /// (`aws.api#clientDiscoveredEndpoint`, required). `aws.Call.Discovery` looks the address
+    /// up; without it `Call.Live` refuses such a call, unless `Config.endpoint_url` is set.
+    pub discovered: str = ""
+    /// The operations the regional endpoint handles and that can go to an address the
+    /// operation `discovery` returns as well, written the same way
+    /// (`aws.api#clientDiscoveredEndpoint`, not required: most operations of Amazon
+    /// DynamoDB). `aws.Call.Discovery` looks the address up when
+    /// `Config.endpoint_discovery` is `.Enabled`; otherwise such a call goes to the endpoint
+    /// of its rules like any other.
+    pub discoverable: str = ""
+}
+
+/// A value of `Api.auth`: the calls of the service are signed with Signature Version 4, by
+/// `aws.Signer`. The default.
+pub const AUTH_SIGV4: str = "sigv4"
+/// A value of `Api.auth`: the calls carry a token in the `Authorization` header, which
+/// `aws.Call.Bearer` supplies.
+pub const AUTH_BEARER: str = "bearer"
+/// A value of `Api.auth`: the calls are sent as they are, unsigned.
+pub const AUTH_NONE: str = "none"
+
+/// One operation call, before endpoint resolution and signing.
+///
+/// A layer of `aws.Call` reads it: whose call it is (`api`), which (`operation`), and what
+/// goes out (`method`, `path`, `headers`, `body`). One written by hand names `api`,
+/// `operation`, `method` and `path`, and what it means besides: every other member has a
+/// default. The members whose doc comment starts with `Support.` are how the layers of this
+/// package hand things to `Call.Live`: a program passes them on with the request and neither
+/// reads nor writes them.
+pub struct Request {
+    /// The service the call is for: what `{Service}.api()` returns.
+    pub api: Api
+    /// The operation's name in the model: `SendMessage`.
+    pub operation: str
+    /// The HTTP method: `POST`, `GET`.
+    pub method: str
+    /// The path and the query string, percent-encoded: `/queues?max=10`.
+    pub path: str
+    /// The headers of the request as the operation states them, before `Call.Live` adds its
+    /// own (`host`, `user-agent`, the checksum, the signature). The first header of a name is
+    /// the one `aws.find_header` returns.
+    pub headers: Vec<Header> = []
+    /// The body, whole. Not sent for a call that is begun (`Call.begin`), whose body comes
+    /// afterwards.
+    pub body: Vec<u8> = []
+    /// Goes in front of the endpoint's host name: `data-`. Not used with `Config.endpoint_url`.
+    pub host_prefix: str = ""
+    /// The S3 bucket the call is about. It is not in `path`: `Call.Live` puts it in the host
+    /// name (`bucket.s3.eu-west-1.amazonaws.com`) or, when it cannot be part of one or
+    /// `Config.endpoint_url` is set, in front of the path.
+    pub bucket: str = ""
+    /// Asks for the body of the response as it arrives: what `HttpRequest.streamed` asks of a
+    /// transport. The operations whose answer is a stream of bytes or of events set it, when
+    /// `Call.streams` says that the layers beneath hand such a response over.
+    pub streamed: bool = false
+    /// Of a call that is begun (`Call.begin`): what its signature says of the body that comes
+    /// afterwards, as `HttpRequest.payload` says it.
+    pub payload: str = ""
+    /// The call goes over HTTP/2 or not at all, as `HttpRequest.http2` says it.
+    pub http2: bool = false
+    /// The service can answer this call with a status of success and an error document as the
+    /// body, as Amazon S3 does for `CopyObject` or `CompleteMultipartUpload`, and the output
+    /// of the call is read from that body, so the document is its failure. A retry layer sees
+    /// the answer before it is read: it looks for such a document in a whole answer to a call
+    /// that says this, and sends the call again as it would after any other error.
+    pub late_errors: bool = false
+    /// Support. Where the call goes instead of the endpoint its rules give: the address endpoint
+    /// discovery found for it, over HTTPS. `aws.Call.Discovery` sets it, from what the
+    /// discovery operation of the service answered, and nobody else can: what is in an
+    /// `aws.DiscoveredAddress` is written inside this package only, so a request names no
+    /// host of its own. `Call.Live` refuses, as `InvalidEndpoint` and before the call is
+    /// signed, a call that carries the address of another service, or one of an operation
+    /// that has no discovered endpoint (`Request.discovered`, and `Request.discoverable`
+    /// where `Config.endpoint_discovery` is `.Enabled`): no other call is sent anywhere but
+    /// where its rules say. Not used with `Config.endpoint_url`.
+    pub address: DiscoveredAddress = DiscoveredAddress {}
+    /// Support. The call copies from another region and takes a presigned URL of itself for it: what
+    /// `Call.Live.send` presigns for the region of the source and adds to the form in `body`.
+    /// A generated client sets it for the few operations that work so; see `PresignedCopy`.
+    /// `begin` and `presign` do not look at it.
+    pub copy: Option<PresignedCopy> = .None
+    /// Not empty: the operation takes a checksum of the request body, the request has none,
+    /// and this is the header that names the algorithm of one (`x-amz-sdk-checksum-algorithm`).
+    /// `Call.Live` adds a CRC32 and names it there, unless `Config.request_checksums` says
+    /// that only a service that requires a checksum is sent one. A request that names an
+    /// algorithm in that header itself and has no checksum yet, as that of a call that is
+    /// begun does, is given the checksum of that algorithm whatever the settings say.
+    pub checksum_algorithm: str = ""
+    /// The service refuses the request without a checksum of its body, and the request has
+    /// none yet: `Call.Live` gives it one whatever `Config.request_checksums` says. Set for a
+    /// call that is begun (`Call.begin`), whose body is not at hand where the request is put
+    /// together; a request that is sent whole has its checksum by then.
+    pub checksum_required: bool = false
+    /// Not empty: the service states a checksum of the body of its answer when this header
+    /// says `ENABLED` (`x-amz-checksum-mode`), and the request does not say it. `Call.Live`
+    /// adds it, unless `Config.response_checksums` says not to ask.
+    pub checksum_mode: str = ""
+    /// Not empty: the algorithms of the checksums the answer can state of its body, with a
+    /// space between them (`RestOp.checksum_answers`). `Call.Live` holds an answer that comes
+    /// whole against the one it states (`aws.checksum.to_check`), and fails the try as
+    /// `ChecksumMismatch` when the body does not have it: a failure the retry layers above send
+    /// the call again for. An operation that reads its answer as it arrives leaves this empty,
+    /// and `aws.Body` checks at the end of the body.
+    pub checksum_answers: str = ""
+    /// Support. The session the call is signed with, for a call to a directory bucket of S3 Express
+    /// One Zone, which is signed with the credentials of a session of the bucket and not with
+    /// the caller's own. `aws.Call.S3Express` sets it, and nobody else can: what is in an
+    /// `aws.S3ExpressSession`, a secret key, is neither written nor read outside this package,
+    /// so a layer that writes requests down cannot write it down. `Call.Live` looks at it only
+    /// for an endpoint whose rules ask for the signature of a session (`sigv4-s3express`),
+    /// refuses such a call without one as `NoS3ExpressSession`, and refuses one that carries
+    /// the session of another bucket the same way.
+    pub session: Option<S3ExpressSession> = .None
+    /// Support. The region the call goes to in place of `Config.region_name`, for a call to a bucket of
+    /// Amazon S3 that is in another region. `aws.Call.S3Redirect` sets it, from what Amazon S3
+    /// answered a call to that bucket with, and nobody else can make one: what is in an
+    /// `aws.BucketRegion` is written inside this package only, though one that was taken from
+    /// a request can be put on another. `Call.Live` resolves the endpoint of the call in that
+    /// region and signs for it, and refuses, as `InvalidBucketRegion`, a call that carries one
+    /// and is not a call of Amazon S3 to that same bucket by its name, to a region of the
+    /// partition the settings are in, under settings without an address of their own.
+    pub bucket_region: Option<BucketRegion> = .None
+}
+
+/// Sends operation calls: the one service every generated `Live` layer needs.
+///
+/// `Call.Live` resolves the endpoint, signs and sends. Wrapping layers add behaviour to every
+/// service at once: `provide { .., aws.Call.Live(config), aws.Call.Retry(policy), aws.Call.Logged }`.
+pub shareable service Call {
+    /// The response of a successful call. An error response fails with `kind: .Service`.
+    ///
+    /// The response of a `streamed` request can come back open (`HttpResponse.stream`), with
+    /// its body still on the wire. Whoever takes it reads it with `read` and closes it with
+    /// `close`, as `aws.Body` does: an open response that nobody closes holds a connection.
+    fn send(req: Request) -> HttpResponse fails { Error }
+
+    /// A fresh idempotency token: the text of a random UUID. A client asks for one when an
+    /// operation has an idempotency token and the caller left it unset. It asks once for a
+    /// call, before `send`, so every try of the call carries the same token and the service
+    /// can tell a retry from a second call.
+    fn token() -> str fails { Error }
+
+    /// Whether a `streamed` request may be sent here: whether the response of one can come
+    /// back open, and `read` and `close` then act on it. The operations that read an answer as
+    /// it arrives ask this before they send, and take the answer whole on a no.
+    ///
+    /// This and the two operations below have bodies here: a layer of `Call` that answers every
+    /// call whole, as a fake in a test does, gives `send` and `token` and nothing else. The
+    /// answer here is no for that reason, and for one more: a layer that wraps another `Call`
+    /// and passes on `send` and `token` alone would hand over an open response that it neither
+    /// reads nor closes. A layer that wraps another one ends in `..`, which passes the rest on.
+    fn streams() -> bool { false }
+
+    /// The next bytes of the open response `stream`, as `Transport.read` gives them.
+    fn read(stream: u64, most: u64) -> Vec<u8> fails { Error } {
+        fail Error {
+            kind: .Config,
+            code: aws.error.RESPONSE_CLOSED,
+            message: "this `aws.Call` hands no response over as it arrives, so it has no open response ${stream} to read from: a layer that wraps `aws.Call` passes `read` and `close` on, which ending in `..` does",
+        }
+    }
+
+    /// Closes the open response `stream`, as `Transport.close` does, or the call `begin` began
+    /// under that number.
+    fn close(stream: u64) {}
+
+    /// Whether a call may be begun here: whether the body of a request can be written piece by
+    /// piece, with `begin`, `write` and `finish`. `aws.Upload` asks this first, and on a no
+    /// keeps the pieces and sends them whole, with `send`. The answer here is no, for the
+    /// reasons `streams` gives.
+    fn uploads() -> bool { false }
+
+    /// Starts the call `req`, whose body comes afterwards, and returns the number it has until
+    /// it is closed: `Transport.begin`, after the endpoint is resolved and the request signed.
+    /// `req.body` is not sent; `req.payload` is what the signature says of the body, and a
+    /// `content-length` among `req.headers` how long it is.
+    ///
+    /// `Call.Live` sends the body with a checksum behind it where the operation takes one
+    /// (`Request.checksum_algorithm`, `Request.checksum_required`), and refuses a call whose
+    /// checksum was asked for and cannot come behind its body: see `Call.Live`.
+    ///
+    /// A call that is begun is sent once. No layer sends it again: the bytes that went out are
+    /// not kept.
+    fn begin(req: Request) -> u64 fails { Error } {
+        fail Error {
+            kind: .Config,
+            code: aws.error.NO_UPLOADS,
+            message: "this `aws.Call` takes the body of a call whole (${req.api.sdk_id} ${req.operation}): `uploads` says so, and a layer that wraps `aws.Call` passes `begin`, `write` and `finish` on, which ending in `..` does",
+        }
+    }
+
+    /// Writes the next bytes of the body of the call `upload`, as `Transport.write` does.
+    fn write(upload: u64, piece: Vec<u8>) -> bool fails { Error } {
+        fail Error { kind: .Config, code: aws.error.UPLOAD_CLOSED, message: "this `aws.Call` has no call ${upload} to write ${piece.len()} bytes to: it takes the body of a call whole" }
+    }
+
+    /// Ends the body of the call `upload` and returns the response, whatever its status: an
+    /// error response is a response here, and `aws.Upload` is what reads the error in it.
+    fn finish(upload: u64) -> HttpResponse fails { Error } {
+        fail Error { kind: .Config, code: aws.error.UPLOAD_CLOSED, message: "this `aws.Call` has no call ${upload} to finish: it takes the body of a call whole" }
+    }
+
+    /// Says that the body of the call `upload` is over, as `Transport.end` does.
+    fn end(upload: u64) fails { Error } {
+        fail Error { kind: .Config, code: aws.error.UPLOAD_CLOSED, message: "this `aws.Call` has no call ${upload} to end: it takes the body of a call whole" }
+    }
+
+    /// Waits for the response of the call `upload` without ending its body, as
+    /// `Transport.answer` does, and returns it whatever its status.
+    fn answer(upload: u64) -> HttpResponse fails { Error } {
+        fail Error { kind: .Config, code: aws.error.UPLOAD_CLOSED, message: "this `aws.Call` has no call ${upload} to answer: it takes the body of a call whole" }
+    }
+
+    /// Support. Starts the call `req`, whose body is a stream of events, as `begin` does, and
+    /// returns with its number what the events are signed after. `aws.Duplex` is what calls
+    /// this: a program does not, and a layer that wraps `aws.Call` passes it on with `..`.
+    fn begin_events(req: Request) -> EventsBegun fails { Error } {
+        fail Error {
+            kind: .Config,
+            code: aws.error.NO_EVENT_STREAMS,
+            message: "this `aws.Call` takes the body of a call whole, and the body of ${req.api.sdk_id} ${req.operation} is a stream of events: a layer that wraps `aws.Call` passes `begin_events` and `frame` on, which ending in `..` does",
+        }
+    }
+
+    /// Support. The bytes that go out for one event of a call `begin_events` began: `message`, an
+    /// encoded event-stream message, signed after `chain` where the call is signed, and as it
+    /// is where it is not. An empty `message` is the end of the events. The chain that comes
+    /// back is the one the next event is framed with.
+    fn frame(chain: EventChain, message: Vec<u8>) -> EventFramed fails { Error } {
+        fail Error { kind: .Config, code: aws.error.NO_EVENT_STREAMS, message: "this `aws.Call` frames no events (${message.len()} bytes for ${chain.signing_name}): it takes the body of a call whole" }
+    }
+
+    /// The call `req` as a request that carries its signature in its URL, good for `expires_s`
+    /// seconds, which is 604800 (seven days) at most: nothing is sent. Whoever is handed the
+    /// URL can send the request in that time without credentials of their own, so it is a
+    /// secret for as long as it is good. The `presign` functions of a generated client call
+    /// this (`aws.s3.presign.get_object(input, 900)`); a request written by hand can be given
+    /// to it as well.
+    ///
+    /// `Call.Live` resolves the endpoint as it does for `send` and asks `aws.Signer`. The
+    /// request is not given the checksum a sent one gets by default, and its body is not part
+    /// of what comes back: whoever sends the request sends the body. A request marked as one
+    /// whose body comes afterwards (`Request.payload`) or that goes over HTTP/2 is refused, as
+    /// `InvalidRequest`. A layer that answers every call itself, as a fake does, presigns
+    /// nothing: the answer here is `NoPresigning`.
+    fn presign(req: Request, expires_s: u64) -> Presigned fails { Error } {
+        fail Error {
+            kind: .Config,
+            code: aws.error.NO_PRESIGNING,
+            message: "this `aws.Call` presigns nothing (${req.api.sdk_id} ${req.operation}, ${expires_s} seconds): `aws.Call.Live` does, and a layer that wraps `aws.Call` passes `presign` on, which ending in `..` does",
+        }
+    }
+}
+
+/// Support. What the events of one call are signed after: nothing a program reads or writes.
+pub struct EventChain {
+    /// The signature before the next event, in hex. Empty where events are not signed: the
+    /// call authenticates with a token, or not at all.
+    pub prior: str = ""
+    pub signing_region: str = ""
+    pub signing_name: str = ""
+    /// The access key id the request was signed with: its events are signed with that key.
+    pub key_id: str = ""
+}
+
+/// Support. What `Call.begin_events` returns: the number of the call, and its chain.
+pub struct EventsBegun {
+    pub upload: u64
+    pub chain: EventChain
+}
+
+/// Support. What `Call.frame` returns: the bytes to write, and the chain of the next event.
+pub struct EventFramed {
+    pub bytes: Vec<u8>
+    pub chain: EventChain
+}
+
+priv fn host_of(url: str) -> str fails { Error } {
+    let parsed = try { std.url.parse(url)? } catch {
+        std.Malformed { .. } => fail Error { kind: .Config, code: aws.error.INVALID_ENDPOINT, message: "`${url}` is not a URL" },
+    }
+    let host = parsed.host.clone()
+    if parsed.port is .Some(p) { host.push(":${p}") }
+    host
+}
+
+/// Adds the headers `api.headers` lists to `headers`, but for those already there.
+priv fn add_fixed_headers(api: Api, mut headers: Vec<Header>) {
+    if api.headers.is_empty() { return }
+    for line in api.headers.split("\n") {
+        let colon = std.text.find_byte_in(line, 0, line.len(), ':')
+        if colon == line.len() { continue }
+        let name = std.text.trim(line[0..colon].clone())
+        if name.is_empty() || find_header(headers, name) is .Some(_) { continue }
+        headers.push(Header { name, value: std.text.trim(line[colon + 1..line.len()].clone()) })
+    }
+}
+
+/// Adds the headers the endpoint of `target` asks for to `headers`, in place of those of the
+/// same name the request has already, as the AWS SDKs do (botocore: `request_dict['headers']
+/// .update(headers)`). The rules of Amazon S3 Control name the account of an ARN in
+/// `x-amz-account-id`, which is also where the input of the call says its account: the
+/// request carries that header once.
+priv fn add_endpoint_headers(target: Target, mut headers: Vec<Header>) {
+    if target.headers.is_empty() { return }
+    let kept: Vec<Header> = []
+    for h in headers {
+        if find_header(target.headers, h.name) is .None { kept.push(h.clone()) }
+    }
+    for wanted in target.headers {
+        kept.push(Header { name: wanted.name.clone(), value: wanted.value.clone() })
+    }
+    headers = kept
+}
+
+priv fn user_agent(config: Config) -> str {
+    let ua = "blood-aws/${VERSION}"
+    if !config.app_id.is_empty() { ua.push(" app/${config.app_id}") }
+    ua
+}
+
+/// Whether `bucket` can be a label of a host name that a wildcard certificate covers.
+priv fn fits_host(bucket: str) -> bool {
+    if bucket.len() < 3 || bucket.len() > 63 { return false }
+    for i in 0..bucket.len() {
+        let c = bucket.byte(i)
+        let ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'
+        if !ok { return false }
+    }
+    bucket.byte(0) != '-' && bucket.byte(bucket.len() - 1) != '-'
+}
+
+/// Puts `in_front` before the host name of `url`.
+priv fn with_host_prefix(url: str, in_front: str) -> str fails { Error } {
+    if in_front.is_empty() { return url.clone() }
+    let .Some(scheme) = (try url.find("://")).ok() else {
+        fail Error { kind: .Config, code: aws.error.INVALID_ENDPOINT, message: "`${url}` is not a URL" }
+    }
+    "${url[0..scheme + 3]}${in_front}${url[scheme + 3..]}"
+}
+
+/// The URL of a call to a service without endpoint rules: the regional endpoint, the
+/// request's host prefix and bucket, its path and query.
+priv fn patterned(config: Config, req: Request) -> str fails { Error } {
+    // The pattern knows one endpoint for a region. Asked for another it says so, and nothing
+    // is sent to the one it knows.
+    if config.use_fips || config.use_dual_stack {
+        fail Error { kind: .Config, code: aws.error.NO_ENDPOINT, message: "${req.api.sdk_id} has no endpoint rules, so its FIPS and dual-stack endpoints are not known" }
+    }
+    let custom = !config.endpoint_url.is_empty()
+    let discovered = discovered_base(config, req)?
+    let base = if discovered.is_empty() { config.endpoint(req.api.endpoint_prefix)? } else { discovered }
+    let path = req.path.clone()
+    let in_front = if custom { "" } else { req.host_prefix.clone() }
+    if !req.bucket.is_empty() {
+        if !custom && fits_host(req.bucket) {
+            in_front = "${req.bucket}.${in_front}"
+        } else {
+            // Path style: the bucket is the first segment.
+            let first = "/"
+            std.url.encode_component(mut first, req.bucket)
+            path = if path == "/" { first } else if path.starts_with("/?") { "${first}${path[1..]}" } else { "${first}${path}" }
+        }
+    }
+    with_host_prefix("${base}${path}", in_front)?
+}
+
+/// Support. Where a call goes and what it is signed for.
+pub struct Target {
+    /// The whole URL: endpoint, path and query.
+    pub url: str
+    pub signing_region: str
+    pub signing_name: str
+    /// Headers the endpoint asks every request to carry.
+    pub headers: Vec<Header> = []
+    /// How the endpoint is signed: `sigv4`, Signature Version 4, as almost every endpoint is;
+    /// `sigv4a`, Signature Version 4A, for the regions in `region_set`; or `sigv4-s3express`,
+    /// Signature Version 4 with the credentials of a session of the bucket.
+    pub scheme: str = SCHEME_SIGV4
+    /// Of `sigv4a`: the regions the signature holds in, with commas between them, or `*`.
+    /// `Config.sigv4a_signing_region_set` when it is set, else what the endpoint names.
+    pub region_set: str = ""
+}
+
+priv const SCHEME_SIGV4: str = "sigv4"
+priv const SCHEME_SIGV4A: str = "sigv4a"
+priv const SCHEME_S3EXPRESS: str = "sigv4-s3express"
+
+priv fn text_param(name: str, value: str) -> aws.rules.Param {
+    aws.rules.Param { name: name.clone(), value: aws.rules.Value.Text { value: value.clone() } }
+}
+
+priv fn flag_param(name: str, value: bool) -> aws.rules.Param {
+    aws.rules.Param { name: name.clone(), value: aws.rules.Value.Flag { value } }
+}
+
+/// The built-in of the endpoint rules that takes the account of the credentials.
+priv const ACCOUNT_BUILT_IN: str = "AWS::Auth::AccountId"
+
+/// The built-ins the SDKs supply to the endpoint rules, from the settings of `config`, and
+/// the account of the caller where it is known: `account` is empty where it is not. `bucket`
+/// is the S3 bucket of the call, empty where it has none.
+priv fn built_ins_of(config: Config, bucket: str, account: str) -> Vec<aws.rules.Param> {
+    let built_ins: Vec<aws.rules.Param> = []
+    built_ins.push(text_param("AWS::Auth::AccountIdEndpointMode", config.account_id_endpoint_mode.text()))
+    // The rules take an account that is there for a real one: one that is not known is left out.
+    if !account.is_empty() { built_ins.push(text_param(ACCOUNT_BUILT_IN, account)) }
+    if !config.region_name.is_empty() { built_ins.push(text_param("AWS::Region", config.region_name)) }
+    built_ins.push(flag_param("AWS::UseFIPS", config.use_fips))
+    built_ins.push(flag_param("AWS::UseDualStack", config.use_dual_stack))
+    if !config.endpoint_url.is_empty() { built_ins.push(text_param("SDK::Endpoint", config.endpoint_url)) }
+    // What Amazon S3, S3 Control and STS take from settings of their own.
+    service_built_ins(config, bucket, mut built_ins)
+    built_ins
+}
+
+/// The parameters this call gives the endpoint rules by name.
+priv fn rule_params_of(config: Config, req: Request) -> Vec<aws.rules.Param> {
+    let params = req.api.endpoint_params.clone()
+    if !req.bucket.is_empty() { params.push(text_param("Bucket", req.bucket)) }
+    // A parameter of the rules of S3 and no built-in. It is given only to turn sessions off:
+    // given as off it would turn them on for the operations the model turns them off for.
+    if config.s3_disable_express_session_auth { params.push(flag_param("DisableS3ExpressSessionAuth", true)) }
+    params
+}
+
+/// Refuses a region name that cannot be one, before the rules put it in a host name.
+priv fn region_checked(config: Config) fails { Error } {
+    if config.endpoint_url.is_empty() && !config.region_name.is_empty() && !region_ok(config.region_name) {
+        fail Error { kind: .Config, code: aws.error.INVALID_REGION, message: "`${config.region_name}` is not a region name" }
+    }
+}
+
+/// Support. Whether the call `req` has to go to an address its service's discovery operation
+/// returns.
+pub fn Request.discovered(req: Request) -> bool {
+    !req.api.discovery.is_empty() && aws.internal.marked(req.api.discovered, req.operation)
+}
+
+/// Support. Whether the call `req` can go to an address its service's discovery operation
+/// returns, and is handled at the regional endpoint as well.
+pub fn Request.discoverable(req: Request) -> bool {
+    !req.api.discovery.is_empty() && aws.internal.marked(req.api.discoverable, req.operation)
+}
+
+/// Refuses a call the regional endpoint does not handle when nobody found out where it goes,
+/// or when the settings say that nobody shall: then also when it carries an address.
+priv fn discovery_checked(config: Config, req: Request) fails { Error } {
+    if !config.endpoint_url.is_empty() || !req.discovered() { return }
+    if config.endpoint_discovery == .Disabled {
+        fail Error {
+            kind: .Config,
+            code: aws.error.ENDPOINT_DISCOVERY_REQUIRED,
+            message: "${req.api.sdk_id} ${req.operation} goes to an address that ${req.api.discovery} returns and nowhere else, and endpoint discovery is turned off (`Config.endpoint_discovery`, AWS_ENDPOINT_DISCOVERY_ENABLED)",
+        }
+    }
+    if !req.address.is_empty() { return }
+    fail Error {
+        kind: .Config,
+        code: aws.error.NO_ENDPOINT_DISCOVERY,
+        message: "${req.api.sdk_id} ${req.operation} goes to an address that ${req.api.discovery} returns, and nobody asked for it: provide `aws.Call.Discovery(config)` after `aws.Call.Live`",
+    }
+}
+
+/// The rule sets one `Call.Live` has parsed.
+priv fn new_rule_cache() -> std.sync.Mutex<aws.rules.Cache> {
+    std.sync.Mutex.new(aws.rules.Cache.new())
+}
+
+/// `Config.target` with the rule set of the service taken from `cache`, where it is parsed
+/// once. The rules are evaluated while the cache is held: that takes microseconds, and a
+/// parsed rule set is too large to copy out for every call.
+///
+/// A rule set that asks for the account of the caller (`AWS::Auth::AccountId`, as DynamoDB's
+/// does) is given the one the signer's credentials name, unless `config` turns the endpoints
+/// of an account off.
+priv fn target_cached(cache: std.sync.Mutex<aws.rules.Cache>, config: Config, req: Request) -> Target needs { Signer } fails { Error } {
+    if req.api.endpoint_rules.is_empty() { return config.target(req)? }
+    region_checked(config)?
+    discovery_checked(config, req)?
+    let account = ""
+    let mode = config.account_id_endpoint_mode
+    let params = rule_params_of(config, req)
+    // With an address of your own the rules answer it whatever the account is: nobody is asked.
+    if mode != .Disabled && req.api.auth == AUTH_SIGV4 && config.endpoint_url.is_empty() {
+        // One look answers the many rule sets that take no account.
+        let without = built_ins_of(config, req.bucket, "")
+        let first = cache.with { mut c => try c.resolve_unless(req.api.sdk_id, req.api.endpoint_rules, req.operation, params, without, ACCOUNT_BUILT_IN) }
+        match first {
+            .Ok(.Some(endpoint)) => return config.aimed(req, endpoint)?,
+            .Ok(.None) => {},
+            .Err(e) => fail e,
+        }
+        account = match try Signer.account_id() {
+            .Ok(known) => known,
+            // A signer without credentials has none to sign with either: the call fails here
+            // with their error, once, instead of waiting for them a second time. Any other
+            // failure only fails a call that must go to the endpoint of its account.
+            .Err(e) => if mode == .Required || e.kind == .Credentials { fail e } else { "" },
+        }
+    }
+    let built_ins = built_ins_of(config, req.bucket, account)
+    let found = cache.with { mut c => try c.resolve(req.api.sdk_id, req.api.endpoint_rules, req.operation, params, built_ins) }
+    match found {
+        .Ok(endpoint) => config.aimed(req, endpoint)?,
+        .Err(e) => fail e,
+    }
+}
+
+/// Whether `url` has a path of its own behind the host name.
+priv fn has_path(url: str) -> bool {
+    let .Some(scheme) = (try url.find("://")).ok() else { return false }
+    std.text.contains(url[scheme + 3..], "/")
+}
+
+/// Support. Where the call `req` goes and what it is signed for.
+///
+/// With endpoint rules (`Api.endpoint_rules`) they decide: the URL, the region and the name
+/// to sign for when the endpoint names them, the headers it wants. `Config.region_name`,
+/// `endpoint_url`, `use_fips`, `use_dual_stack`, `account_id_endpoint_mode` and the settings
+/// of Amazon S3 and STS (`s3_accelerate` and its like, `sts_regional_endpoints`) are their
+/// built-in parameters (the account of the credentials is known to `Call.Live` only), the bucket
+/// of an S3 call is their `Bucket`, and `Api.endpoint_params` are the parameters the call
+/// takes from its input. Without rules it is the regional pattern of `Config.endpoint`. A
+/// host prefix goes in front of the host either way, except with `endpoint_url`.
+///
+/// This is not always where `Call.Live` sends the call. It knows nothing of the credentials,
+/// so for a service with an endpoint for each account, such as DynamoDB, it answers the
+/// regional endpoint where `Call.Live` goes to the one of the caller's account (and under
+/// `.Required` it fails where `Call.Live` finds the account). It also parses the rule set
+/// every time it is asked, about a millisecond for the rules of S3, where `Call.Live` keeps
+/// it parsed: ask it for a URL to show, not once for every call.
+pub fn Config.target(config: Config, req: Request) -> Target fails { Error } {
+    discovery_checked(config, req)?
+    if req.api.endpoint_rules.is_empty() {
+        return Target { url: patterned(config, req)?, signing_region: config.region_name.clone(), signing_name: req.api.signing_name.clone() }
+    }
+    region_checked(config)?
+    let endpoint = aws.rules.resolve(req.api.endpoint_rules, req.operation, rule_params_of(config, req), built_ins_of(config, req.bucket, ""))?
+    config.aimed(req, endpoint)?
+}
+
+/// The target of the call `req` at the endpoint its rules resolved to.
+priv fn Config.aimed(config: Config, req: Request, endpoint: aws.rules.Endpoint) -> Target fails { Error } {
+    let custom = !config.endpoint_url.is_empty()
+    // A discovered address stands in for the URL of the rules; what they say of signing stays.
+    let discovered = discovered_base(config, req)?
+    let base = std.text.trim_matches(if discovered.is_empty() { endpoint.url } else { discovered }, "/")
+    // S3 in path style: the rules end the URL with the bucket, and an operation on the bucket
+    // itself adds no slash to it.
+    let on_bucket = !req.bucket.is_empty() && has_path(base)
+    let url = if on_bucket && req.path == "/" {
+        base.clone()
+    } else if on_bucket && req.path.starts_with("/?") {
+        "${base}${req.path[1..]}"
+    } else {
+        "${base}${req.path}"
+    }
+    let target = Target {
+        url: if custom { url } else { with_host_prefix(url, req.host_prefix)? },
+        signing_region: config.region_name.clone(),
+        signing_name: req.api.signing_name.clone(),
+        headers: endpoint.headers.clone(),
+    }
+
+    // Only a signature has a scope to learn from the endpoint.
+    if req.api.auth != AUTH_SIGV4 { return target }
+
+    // The first way of signing this client knows, as the AWS SDKs take it, but for one thing:
+    // Signature Version 4A is taken only where the endpoint offers nothing else that is known.
+    // Signature Version 4 is what every signer has, and it holds in one region.
+    let schemes = endpoint.properties.member("authSchemes")
+    let offered = ""
+    let other: i64 = -1
+    let i: i64 = 0
+    loop {
+        let scheme = schemes.item(i)
+        if scheme is .Unset { break }
+        let name = scheme.member("name").as_text() ?? ""
+        if name == "sigv4" {
+            if scheme.member("signingRegion").as_text() is .Some(signed_for) { target.signing_region = signed_for }
+            if scheme.member("signingName").as_text() is .Some(signed_as) { target.signing_name = signed_as }
+            return target
+        }
+        if name == SCHEME_S3EXPRESS { return config.signed_otherwise(target, scheme)? }
+        if other < 0 && name == SCHEME_SIGV4A { other = i }
+        if !offered.is_empty() { offered.push(", ") }
+        offered.push(name)
+        i += 1
+    }
+    if other >= 0 { return config.signed_otherwise(target, schemes.item(other))? }
+    if !offered.is_empty() {
+        fail Error {
+            kind: .Config,
+            code: aws.error.UNSUPPORTED_AUTH,
+            message: "${target.url} is signed with ${offered}, and this client signs with sigv4, sigv4a and sigv4-s3express only",
+        }
+    }
+    target
+}
+
+/// `target` signed the way `scheme` says, an entry of the `authSchemes` of an endpoint that is
+/// `sigv4a` or `sigv4-s3express`.
+priv fn Config.signed_otherwise(config: Config, target: Target, scheme: aws.rules.Value) -> Target fails { Error } {
+    let out = target.clone()
+    out.scheme = scheme.member("name").as_text() ?? ""
+    if scheme.member("signingName").as_text() is .Some(signed_as) { out.signing_name = signed_as }
+    if out.scheme == SCHEME_S3EXPRESS {
+        if scheme.member("signingRegion").as_text() is .Some(signed_for) { out.signing_region = signed_for }
+        return out
+    }
+    // The regions of the settings before those of the endpoint, as the AWS SDKs have it; and
+    // every region where neither names one.
+    let set = config.sigv4a_signing_region_set.clone()
+    if set.is_empty() {
+        let named = scheme.member("signingRegionSet")
+        let j: i64 = 0
+        loop {
+            let .Some(one) = named.item(j).as_text() else { break }
+            if !set.is_empty() { set.push(",") }
+            set.push(one)
+            j += 1
+        }
+    }
+    if set.is_empty() { set = "*" }
+    // It goes into a header that is signed.
+    if !region_set_ok(set) {
+        fail Error { kind: .Config, code: aws.error.INVALID_REGION, message: "`${set}` is no set of regions to sign for: it is `*`, or region names with commas between them" }
+    }
+    out.region_set = set
+    out
+}
+
+/// Support. The URL the call `req` goes to: `Config.target` without the signing, with the same
+/// two limits: the account of the credentials is not known here, and the rule set is parsed
+/// each time.
+pub fn Config.url(config: Config, req: Request) -> str fails { Error } {
+    config.target(req)?.url
+}
+
+/// Refuses a request to a service that takes a bearer token when it has none, or would
+/// carry it in the clear.
+priv fn bearer_checked(api: Api, http: HttpRequest) fails { Error } {
+    if http.header("authorization") is .None {
+        fail Error {
+            kind: .Credentials,
+            code: aws.error.NO_TOKEN,
+            message: "${api.sdk_id} takes a bearer token and the call has none: provide `aws.Call.Bearer(\"${api.signing_name}\", token)` after `aws.Call.Live`",
+        }
+    }
+    if !http.url.starts_with("https://") {
+        fail Error {
+            kind: .Config,
+            code: aws.error.INVALID_ENDPOINT,
+            message: "a bearer token is only sent over HTTPS, and ${http.url} is not",
+        }
+    }
+}
+
+/// `http`, the request of the call `req`, signed the way its endpoint is signed
+/// (`Target.scheme`).
+priv fn signed_as(target: Target, req: Request, http: HttpRequest) -> HttpRequest needs { Signer } fails { Error } {
+    if target.scheme == SCHEME_SIGV4A { return Signer.sign_v4a(http, target.region_set, target.signing_name)? }
+    if target.scheme == SCHEME_S3EXPRESS {
+        let .Some(session) = req.session else {
+            fail Error {
+                kind: .Config,
+                code: aws.error.NO_S3_EXPRESS_SESSION,
+                message: "${req.api.sdk_id} ${req.operation} goes to a directory bucket, whose calls are signed with the credentials of a session of the bucket, and nobody asked for one: provide `aws.Call.S3Express(config)` after `aws.Call.Live`, or set `Config.s3_disable_express_session_auth`",
+            }
+        }
+        return Signer.sign_s3express(http, target.signing_region, target.signing_name, session_keys(req, session)?)?
+    }
+    Signer.sign(http, target.signing_region, target.signing_name)?
+}
+
+/// The HTTP request of the call `req`: where it goes, with the headers every request carries,
+/// and authenticated as `Api.auth` says.
+priv fn authenticated(config: Config, target: Target, req: Request, streamed: bool) -> HttpRequest needs { Signer } fails { Error } {
+    let headers = req.headers.clone()
+    add_fixed_headers(req.api, mut headers)
+    add_endpoint_headers(target, mut headers)
+    headers.push(Header { name: "host", value: host_of(target.url)? })
+    headers.push(Header { name: "user-agent", value: user_agent(config) })
+    let http = HttpRequest { method: req.method.clone(), url: target.url.clone(), headers, body: req.body.clone(), streamed, payload: req.payload.clone(), http2: req.http2 }
+    let signed = if req.api.auth == AUTH_NONE {
+        http
+    } else if req.api.auth == AUTH_BEARER {
+        bearer_checked(req.api, http)?
+        http
+    } else if req.api.auth == AUTH_SIGV4 {
+        signed_as(target, req, http)?
+    } else {
+        fail Error { kind: .Config, code: aws.error.UNSUPPORTED_AUTH, message: "`${req.api.auth}` is no way this client authenticates a request" }
+    }
+    // What a signer hands back is a request of its own making: how the request travels is not
+    // its to keep.
+    signed.streamed = streamed
+    signed.http2 = req.http2
+    signed
+}
+
+/// Whether `headers` state a checksum of the body: an `x-amz-checksum-...` or a `Content-MD5`.
+priv fn states_checksum(headers: Vec<Header>) -> bool {
+    for h in headers {
+        let lower = std.text.ascii_lower_str(h.name)
+        if lower == "content-md5" || lower.starts_with("x-amz-checksum-") { return true }
+    }
+    false
+}
+
+/// The algorithm of the checksum `req` is to be given of its body, or nothing where it is
+/// given none: the one its own header names, else CRC32 where the service requires a checksum
+/// or `config` says that every operation that takes one is sent one. A request that states a
+/// checksum is given no other.
+priv fn checksum_wanted(config: Config, req: Request) -> str fails { Error } {
+    if req.checksum_algorithm.is_empty() && !req.checksum_required { return "" }
+    if states_checksum(req.headers) { return "" }
+    let named: Option<str> = if req.checksum_algorithm.is_empty() { .None } else { find_header(req.headers, req.checksum_algorithm) }
+    if named is .Some(algorithm) {
+        // The failure a generated client has for it where it puts the request together.
+        if !aws.checksum.known(algorithm) { fail aws.checksum.not_computed("${req.api.sdk_id} ${req.operation}", algorithm) }
+        return std.text.ascii_upper_str(algorithm)
+    }
+    if req.checksum_required || config.request_checksums == .WhenSupported { return aws.checksum.CRC32 }
+    ""
+}
+
+/// Names `algorithm` in the header of `req` that names the algorithm of a checksum, where the
+/// operation has such a header and the request does not say it yet.
+priv fn name_algorithm(mut req: Request, algorithm: str) {
+    if req.checksum_algorithm.is_empty() || find_header(req.headers, req.checksum_algorithm) is .Some(_) { return }
+    req.headers.push(Header { name: req.checksum_algorithm.clone(), value: algorithm.clone() })
+}
+
+/// Gives `req`, whose body is at hand, what its operation takes and nobody gave it, where
+/// `config` says so: a checksum of its body (`checksum_wanted`), and the header that asks the
+/// service for a checksum of its answer.
+priv fn add_checksums(config: Config, mut req: Request) fails { Error } {
+    let algorithm = checksum_wanted(config, req)?
+    if !algorithm.is_empty() {
+        name_algorithm(mut req, algorithm)
+        req.headers.push(Header { name: aws.checksum.header_name(algorithm), value: aws.checksum.of(algorithm, req.body) ?? "" })
+    }
+    if !req.checksum_mode.is_empty() && config.response_checksums == .WhenSupported {
+        req.headers.push(Header { name: req.checksum_mode.clone(), value: "ENABLED" })
+    }
+}
+
+/// The checksum that ends the body of one call that is begun, while the body is written.
+priv struct Trailer {
+    /// The number of the call, as `Call.begin` returned it.
+    upload: u64
+    /// The name of the trailer: `x-amz-checksum-crc32`.
+    name: str
+    /// The checksum of the bytes written so far.
+    running: aws.checksum.Running
+    /// The exchange is over before its body: nothing more is written to it.
+    over: bool
+    /// A task is writing a piece: `running` is with that task until its piece is out. The
+    /// entry stays here meanwhile, so that whoever else comes for the call finds it taken and
+    /// does not mistake it for a call without a checksum.
+    busy: bool
+}
+
+/// What a task that writes to a call finds of the checksum of that call.
+priv enum TrailerTurn {
+    /// The call ends with no checksum: its body goes out as it is written.
+    Absent
+    /// Another task is writing a piece of the call.
+    Busy
+    /// There is nothing to write, a piece of no bytes or an exchange that is over: the answer
+    /// of `write`.
+    Idle(bool)
+    /// The checksum so far, to sum the piece into and to hand back (`trailer_back`).
+    Mine(aws.checksum.Running)
+}
+
+/// Marks the trailer of the call `upload` as taken by the task that writes a piece to it,
+/// and hands that task its checksum.
+priv fn trailer_turn(mut all: Vec<Trailer>, upload: u64, nothing: bool) -> TrailerTurn {
+    for i in 0..all.len() {
+        if all[i].upload != upload { continue }
+        if all[i].busy { return .Busy }
+        if nothing || all[i].over { return .Idle(!all[i].over) }
+        all[i].busy = true
+        return .Mine(all[i].running.clone())
+    }
+    .Absent
+}
+
+/// Hands the checksum of the call `upload` back once its piece is out. A call that was closed
+/// meanwhile has no trailer any more, and is given none back.
+priv fn trailer_back(mut all: Vec<Trailer>, upload: u64, running: aws.checksum.Running, over: bool) {
+    for i in 0..all.len() {
+        if all[i].upload == upload && all[i].busy {
+            all[i].running = running.clone()
+            all[i].over = over
+            all[i].busy = false
+            return
+        }
+    }
+}
+
+/// What a task that ends the body of a call finds of the checksum of that call.
+priv enum TrailerEnd {
+    /// Another task is writing a piece of the call: the end cannot come before that piece.
+    Busy
+    /// What ends the body: see `last_chunk_of`.
+    Last(Option<Vec<u8>>)
+}
+
+/// Takes the trailer of the call `upload` out of `all` for the end of its body, unless a task
+/// is writing a piece of it.
+priv fn trailer_end(mut all: Vec<Trailer>, upload: u64) -> TrailerEnd {
+    for i in 0..all.len() {
+        if all[i].upload == upload && all[i].busy { return .Busy }
+    }
+    .Last(last_chunk_of(take_trailer(mut all, upload)))
+}
+
+/// The failure of a task that comes for a call while another writes a piece of it.
+priv fn concurrent_write(upload: u64, what: str) -> Error {
+    Error {
+        kind: .Config,
+        code: aws.error.CONCURRENT_WRITE,
+        message: "the call ${upload} cannot ${what} while another task writes a piece of it: its body ends with a checksum of the pieces in the order they are written, so it is written by one task at a time, and ended once the last piece is out",
+    }
+}
+
+/// The trailers of the calls one `Call.Live` has begun and not closed.
+priv fn new_trailers() -> std.sync.Mutex<Vec<Trailer>> {
+    std.sync.Mutex.new([])
+}
+
+/// Takes the trailer of the call `upload` out of `all`, where it has one.
+priv fn take_trailer(mut all: Vec<Trailer>, upload: u64) -> Option<Trailer> {
+    for i in 0..all.len() {
+        if all[i].upload == upload { return (try all.swap_remove(i)).ok() }
+    }
+    .None
+}
+
+/// Why no checksum can come behind the body of the begun call `req`, which goes to `target`;
+/// empty where one can.
+///
+/// A trailer is for a body the signature does not cover (`UNSIGNED_PAYLOAD`), and then only
+/// over TLS, as in the AWS SDKs: the checksum is all that vouches for such a body, and over
+/// plain HTTP the trailer would be signed chunk by chunk, which this client does not do. A
+/// body whose SHA-256 the caller gave is covered by the signature.
+priv fn no_trailer(target: Target, req: Request) -> str {
+    if req.api.auth != AUTH_SIGV4 { return "a checksum behind a body is for a call that is signed, and this one is not (`${req.api.auth}`)" }
+    if req.payload != UNSIGNED_PAYLOAD { return "a checksum behind a body is for a body the signature does not cover, and the signature of this one covers it (`aws.BodyOptions.sha256`)" }
+    if !std.text.ascii_lower_str(target.url).starts_with("https://") { return "a checksum behind a body goes over HTTPS only, and this call goes over plain HTTP" }
+    ""
+}
+
+/// The algorithm of the checksum that ends the body of the begun call `req`, which goes to
+/// `target`, or nothing where the body goes out as it is written, with no checksum.
+///
+/// It is the one `checksum_wanted` names, where a checksum can come behind the body
+/// (`no_trailer`). Where none can, the checksum nobody asked for is left out: the call is the
+/// one that was sent before bodies ended with checksums. One that was asked for is not left
+/// out in silence: a call that names an algorithm, or whose service requires a checksum, is
+/// refused as `InvalidRequest` before anything is sent.
+priv fn trailer_wanted(config: Config, target: Target, req: Request) -> str fails { Error } {
+    let algorithm = checksum_wanted(config, req)?
+    if algorithm.is_empty() { return "" }
+    let why_not = no_trailer(target, req)
+    if why_not.is_empty() { return algorithm }
+    let named: Option<str> = if req.checksum_algorithm.is_empty() { .None } else { find_header(req.headers, req.checksum_algorithm) }
+    if named is .None && !req.checksum_required { return "" }
+    let asked = if named is .Some(name) { "names the checksum algorithm ${name}" } else { "requires a checksum of its body" }
+    fail Error {
+        kind: .Config,
+        code: aws.error.INVALID_REQUEST,
+        message: "${req.api.sdk_id} ${req.operation} ${asked}, and its body is written piece by piece, so the checksum would come behind it; ${why_not}: state the checksum in the input (`${aws.checksum.header_name(algorithm)}`), or send the body whole, with the operation that takes it in its input",
+    }
+}
+
+/// The begun call `req` as one whose body travels in the chunks of `aws-chunked` and ends
+/// with the checksum of `algorithm`, as the AWS SDKs send it: `content-encoding` says
+/// `aws-chunked`, behind an encoding the body has already; `x-amz-trailer` names the checksum;
+/// the length of the body, where the request says one, moves to
+/// `x-amz-decoded-content-length`, because the chunks are longer than the body; and the
+/// signature says `STREAMING_UNSIGNED_TRAILER` of it.
+priv fn with_trailer(req: Request, algorithm: str) -> Request {
+    let out = req.clone()
+    out.payload = STREAMING_UNSIGNED_TRAILER
+    let headers: Vec<Header> = []
+    let length = ""
+    let encoded = false
+    for h in req.headers {
+        if std.text.eq_ignore_ascii_case(h.name, "content-length") {
+            length = h.value.clone()
+        } else if std.text.eq_ignore_ascii_case(h.name, "content-encoding") && !encoded {
+            encoded = true
+            headers.push(Header { name: h.name.clone(), value: if h.value.is_empty() { AWS_CHUNKED } else { "${h.value},${AWS_CHUNKED}" } })
+        } else {
+            headers.push(h.clone())
+        }
+    }
+    if !encoded { headers.push(Header { name: "content-encoding", value: AWS_CHUNKED }) }
+    out.headers = headers
+    name_algorithm(mut out, algorithm)
+    out.headers.push(Header { name: "x-amz-trailer", value: aws.checksum.header_name(algorithm) })
+    if !length.is_empty() { out.headers.push(Header { name: "x-amz-decoded-content-length", value: length }) }
+    out
+}
+
+/// The content encoding of a body in chunks that ends with a trailer.
+priv const AWS_CHUNKED: str = "aws-chunked"
+
+/// `piece` as one chunk of an `aws-chunked` body: its length in hex, a line break, the bytes
+/// and a line break. A piece of no bytes is no chunk: the chunk of no bytes ends the body.
+priv fn chunk_of(piece: [u8]) -> Vec<u8> {
+    let digits: Vec<u8> = []
+    let left = piece.len()
+    while left > 0 {
+        let digit = (left & 15).to_u8()
+        digits.push(if digit < 10 { 48 + digit } else { 87 + digit })
+        left = left >> 4
+    }
+    digits.reverse()
+    let out: Vec<u8> = std.Vec.with_capacity(digits.len() + piece.len() + 4)
+    out.push_bytes(digits)
+    out.push_bytes("\r\n")
+    out.push_bytes(piece)
+    out.push_bytes("\r\n")
+    out
+}
+
+/// The end of the `aws-chunked` body that `ended` sums: the chunk of no bytes, the trailer and
+/// an empty line. Nothing for a call without a trailer, and for one whose exchange is over.
+priv fn last_chunk_of(ended: Option<Trailer>) -> Option<Vec<u8>> {
+    let .Some(trailer) = ended else { return .None }
+    if trailer.over { return .None }
+    .Some(std.bytes.of_str("0\r\n${trailer.name}:${trailer.running.value()}\r\n\r\n"))
+}
+
+/// Resolves the endpoint, signs and sends. Its idempotency tokens are version 4 UUIDs made
+/// from `std.sys.Random`.
+///
+/// A request of an operation that takes a checksum of its body goes out with a CRC32 when it
+/// has none, and one whose answer can state a checksum asks for it
+/// (`Config.request_checksums`, `Config.response_checksums`).
+///
+/// A call that is begun (`begin`) has no body to compute a checksum from, so the checksum
+/// comes behind the body, as the AWS SDKs send it: the body travels in the chunks of
+/// `aws-chunked`, one for each piece that is written, and ends with the checksum as a trailer
+/// (`x-amz-trailer: x-amz-checksum-crc32`). The request says `content-encoding: aws-chunked`,
+/// its signature says `STREAMING-UNSIGNED-PAYLOAD-TRAILER` of the body, and the length the
+/// caller gave is said in `x-amz-decoded-content-length`, with no `content-length`: the
+/// transport sends the chunks without one. Without a length the request says none at all,
+/// which Amazon S3 documents as required, so an upload to it says its length. The algorithm
+/// is the one the request names, else CRC32 where the service requires a checksum or
+/// `Config.request_checksums` is `.WhenSupported`. This is done for a body the signature
+/// does not cover (`UNSIGNED_PAYLOAD`), over HTTPS only. Over plain HTTP, and for a body
+/// whose SHA-256 the caller gave, no checksum can come behind the body: the one nobody asked
+/// for is left out and the body goes out as it is written, and a call that names an algorithm
+/// or whose service requires a checksum is refused as `InvalidRequest` before anything is
+/// sent, since it would go out without what it asks for. A request that states a checksum in
+/// a header is left as it is, wherever it goes.
+///
+/// A call that ends with a checksum is written by one task at a time: the checksum is of the
+/// pieces in the order they are written. A `write`, `finish` or `end` that comes while
+/// another task writes a piece of the same call fails as `ConcurrentWrite`, and the call goes
+/// on undisturbed.
+///
+/// What `Api.auth` says decides the signing: a `sigv4` request goes through `aws.Signer`, a
+/// `bearer` one is sent with the token `Call.Bearer` gave it, and a `none` one as it is.
+///
+/// It needs `std.sys.Random` for the idempotency tokens, and `std.sys.Clock`, which it does
+/// not read today. The clock is there for what a client has to do with time at this place and
+/// does not do yet: correcting for a local clock that is wrong, as the AWS SDKs do when a
+/// service refuses a signature for its time, and ending what is remembered of a call after a
+/// while. A layer cannot gain a need in a later version without breaking every test that
+/// provides it, so the need is taken now. A `main` that needs `std.sys.Host` has the clock; a
+/// test provides `std.sys.Clock.Test`.
+pub layer Call.Live(config: Config): Call needs { Signer, Transport, std.sys.Random, std.sys.Clock } {
+    // The endpoint rule sets of the services called, parsed once each.
+    let rule_sets: std.sync.Mutex<aws.rules.Cache> = new_rule_cache()
+    // The checksums of the calls that are begun and end with one, by the number of the call.
+    let trailers: std.sync.Mutex<Vec<Trailer>> = new_trailers()
+
+    fn send(req: Request) -> HttpResponse fails { Error } {
+        // A response is asked for as it arrives only of a transport that reads and closes one.
+        let streamed = req.streamed && Transport.streams()
+        // A copy from another region is sent with the presigned URL of itself.
+        let whole = with_copy_url(rule_sets, config, req)?
+        whole.payload = ""
+        add_checksums(config, mut whole)?
+        let signed = authenticated(config, target_for(rule_sets, config, whole)?, whole, streamed)?
+        let resp = Transport.send(signed)?
+        if resp.status >= 200 && resp.status < 300 {
+            // Bytes that are not the ones the service sent fail this try, for a retry layer to
+            // send again.
+            aws.checksum.check(req.checksum_answers, req.path, resp)?
+            return resp
+        }
+        // An error comes whole. A transport that hands one over open all the same is not left
+        // holding it: nobody would read the rest.
+        if resp.stream != 0 { Transport.close(resp.stream) }
+        fail aws.internal.error_for(req.api, move resp)
+    }
+
+    fn token() -> str fails { Error } {
+        let id = try { std.Uuid.v4()? } catch {
+            std.os.Errno { .. } => fail Error { kind: .Config, code: aws.error.NO_RANDOM_BYTES, message: "the system gave no random bytes to make an idempotency token from" },
+        }
+        id.text()
+    }
+
+    fn streams() -> bool {
+        Transport.streams()
+    }
+
+    fn read(stream: u64, most: u64) -> Vec<u8> fails { Error } {
+        Transport.read(stream, most)?
+    }
+
+    fn close(stream: u64) {
+        // A call that is given up leaves no trailer behind, and a task that is still writing a
+        // piece of it puts none back (`trailer_back`).
+        let _ = trailers.with { mut all => take_trailer(mut all, stream) }
+        Transport.close(stream)
+    }
+
+    fn uploads() -> bool {
+        Transport.uploads()
+    }
+
+    fn begin(req: Request) -> u64 fails { Error } {
+        if req.api.auth == AUTH_SIGV4 && req.payload.is_empty() {
+            fail Error {
+                kind: .Config,
+                code: aws.error.INVALID_REQUEST,
+                message: "${req.api.sdk_id} ${req.operation}: this service checks the body of a request against its signature, so an upload says the SHA-256 of the whole body before it starts, in `aws.BodyOptions.sha256`",
+            }
+        }
+        let streamed = req.streamed && Transport.streams()
+        let target = target_for(rule_sets, config, req)?
+        let algorithm = trailer_wanted(config, target, req)?
+        if algorithm.is_empty() {
+            let signed = authenticated(config, target, req, streamed)?
+            signed.body = []
+            return Transport.begin(signed)?
+        }
+        // `checksum_wanted` answers with an algorithm this client computes.
+        let .Some(running) = aws.checksum.Running.new(algorithm) else { fail aws.checksum.not_computed("${req.api.sdk_id} ${req.operation}", algorithm) }
+        let signed = authenticated(config, target, with_trailer(req, algorithm), streamed)?
+        signed.body = []
+        let upload = Transport.begin(signed)?
+        let trailer = Trailer { upload, name: aws.checksum.header_name(algorithm), running, over: false, busy: false }
+        trailers.with { mut all => all.push(trailer) }
+        upload
+    }
+
+    fn write(upload: u64, piece: Vec<u8>) -> bool fails { Error } {
+        // The piece is summed and written outside the lock, so that the calls that are written
+        // at once do not wait for each other; the trailer stays where it is meanwhile, marked
+        // as taken.
+        let turn = trailers.with { mut all => trailer_turn(mut all, upload, piece.is_empty()) }
+        let running = match turn {
+            .Absent => return Transport.write(upload, piece)?,
+            .Busy => fail concurrent_write(upload, "be written to"),
+            .Idle(taken) => return taken,
+            .Mine(sum) => sum,
+        }
+        running.update(piece)
+        let written = try Transport.write(upload, chunk_of(piece))
+        let over = !(written is .Ok(true))
+        trailers.with { mut all => trailer_back(mut all, upload, running, over) }
+        match written {
+            .Ok(taken) => taken,
+            .Err(e) => fail e,
+        }
+    }
+
+    fn finish(upload: u64) -> HttpResponse fails { Error } {
+        // The end of the chunks and the checksum first. An exchange that is over before its
+        // body takes neither, and has its answer already.
+        let ended = trailers.with { mut all => trailer_end(mut all, upload) }
+        let .Last(last) = ended else { fail concurrent_write(upload, "be finished") }
+        if last is .Some(bytes) { let _ = Transport.write(upload, bytes)? }
+        Transport.finish(upload)?
+    }
+
+    fn end(upload: u64) fails { Error } {
+        let ended = trailers.with { mut all => trailer_end(mut all, upload) }
+        let .Last(last) = ended else { fail concurrent_write(upload, "be ended") }
+        if last is .Some(bytes) { let _ = Transport.write(upload, bytes)? }
+        Transport.end(upload)?
+    }
+
+    fn answer(upload: u64) -> HttpResponse fails { Error } {
+        Transport.answer(upload)?
+    }
+
+    fn begin_events(req: Request) -> EventsBegun fails { Error } {
+        let streamed = req.streamed && Transport.streams()
+        let asked = req.clone()
+        asked.payload = if req.api.auth == AUTH_SIGV4 { STREAMING_EVENTS } else { "" }
+        let target = target_for(rule_sets, config, asked)?
+        // The events are signed after the request, each with the key of the signer, in the way
+        // of Signature Version 4: an endpoint that is signed another way is not sent them.
+        if req.api.auth == AUTH_SIGV4 && target.scheme != SCHEME_SIGV4 {
+            fail Error { kind: .Config, code: aws.error.UNSUPPORTED_AUTH, message: "${req.api.sdk_id} ${req.operation} sends a stream of events to an endpoint that is signed with ${target.scheme}, and the events of a stream are signed with sigv4 only" }
+        }
+        let signed = authenticated(config, target, asked, streamed)?
+        signed.body = []
+        let chain = EventChain {}
+        if req.api.auth == AUTH_SIGV4 {
+            chain = EventChain { prior: aws.sigv4.signature_of(signed), signing_region: target.signing_region.clone(), signing_name: target.signing_name.clone(), key_id: aws.sigv4.key_id_of(signed) }
+            if chain.prior.is_empty() {
+                fail Error { kind: .Signing, code: aws.error.SIGNING_FAILED, message: "${req.api.sdk_id} ${req.operation}: the signer left no signature in the request, and the events of the call are signed after it" }
+            }
+        }
+        EventsBegun { upload: Transport.begin(signed)?, chain }
+    }
+
+    fn frame(chain: EventChain, message: Vec<u8>) -> EventFramed fails { Error } {
+        if chain.prior.is_empty() {
+            return EventFramed { bytes: message.clone(), chain: EventChain {} }
+        }
+        let signed = Signer.sign_event(chain.prior, message, chain.signing_region, chain.signing_name, chain.key_id)?
+        EventFramed { bytes: signed.bytes.clone(), chain: EventChain { prior: signed.signature.clone(), signing_region: chain.signing_region.clone(), signing_name: chain.signing_name.clone(), key_id: chain.key_id.clone() } }
+    }
+
+    fn presign(req: Request, expires_s: u64) -> Presigned fails { Error } {
+        if req.api.auth != AUTH_SIGV4 {
+            fail Error { kind: .Config, code: aws.error.UNSUPPORTED_AUTH, message: "${req.api.sdk_id} ${req.operation} is not signed (`${req.api.auth}`), and only a signature can be put into a URL" }
+        }
+        // What is asked of a call that is begun has no meaning for a URL someone else sends.
+        if req.http2 || !req.payload.is_empty() {
+            fail Error { kind: .Config, code: aws.error.INVALID_REQUEST, message: "${req.api.sdk_id} ${req.operation} is marked as a call whose body is written piece by piece, is a stream of events or goes over HTTP/2 (`Request.payload`, `Request.http2`), and such a call is not presigned: a presigned request is one whole HTTP/1.1 request" }
+        }
+        let target = target_for(rule_sets, config, req)?
+        if target.scheme == SCHEME_S3EXPRESS {
+            fail Error { kind: .Config, code: aws.error.NO_S3_EXPRESS_SESSION, message: "${req.api.sdk_id} ${req.operation} goes to a directory bucket, whose URLs are presigned with the credentials of a session of the bucket: provide `aws.Call.S3Express(config)` after `aws.Call.Live`, or set `Config.s3_disable_express_session_auth`" }
+        }
+        if target.scheme != SCHEME_SIGV4 {
+            fail Error { kind: .Config, code: aws.error.UNSUPPORTED_AUTH, message: "${req.api.sdk_id} ${req.operation} goes to an endpoint that is signed with ${target.scheme}, and a URL is presigned with sigv4 only" }
+        }
+        let headers = req.headers.clone()
+        add_fixed_headers(req.api, mut headers)
+        add_endpoint_headers(target, mut headers)
+        headers.push(Header { name: "host", value: host_of(target.url)? })
+        let http = HttpRequest { method: req.method.clone(), url: target.url.clone(), headers, body: req.body.clone() }
+        Signer.presign(http, target.signing_region, target.signing_name, expires_s)?
+    }
+}
+
+/// Gives the calls of one service their bearer token. A request of a service that signs as
+/// `signing_name` (`{Service}.api().signing_name`) goes out with the token in its
+/// `Authorization` header and without a signature. Every other request passes untouched: one
+/// scope can hold clients that sign and clients that take a token, and one `Call.Bearer` for
+/// each service that has one, and no token goes to a service it is not for. Provide it after
+/// `Call.Live`:
+///
+/// ```blood
+/// let token = aws.bearer_token_from_env("codecatalyst")?
+/// provide { ..., aws.Call.Live(config), aws.Call.Bearer("codecatalyst", token), aws.codecatalyst.CodeCatalyst.Live } { ... }
+/// ```
+///
+/// CodeCatalyst takes nothing but a token. A service that takes a signature or a token, as
+/// Amazon Bedrock does with its API keys (`bedrock`), is signed unless this layer names it.
+/// An operation that takes no authentication is sent as it is either way.
+///
+/// The token is the caller's to find: `aws.bearer_token_from_env` reads the variable the AWS
+/// SDKs read. It is sent as it is, only over HTTPS, and never refreshed. For a token that is
+/// asked for at each call, see `Call.Bearer.WithProvider`.
+pub layer Call.Bearer(signing_name: str, token: str): Call needs { Call } {
+    fn send(req: Request) -> HttpResponse fails { Error } {
+        if req.api.signing_name != signing_name || req.api.auth == AUTH_NONE { return Call.send(req)? }
+        let authorized = req.clone()
+        authorized.api.auth = AUTH_BEARER
+        authorized.headers.push(Header { name: "authorization", value: "Bearer ${token}" })
+        Call.send(authorized)?
+    }
+
+    fn begin(req: Request) -> u64 fails { Error } {
+        if req.api.signing_name != signing_name || req.api.auth == AUTH_NONE { return Call.begin(req)? }
+        let authorized = req.clone()
+        authorized.api.auth = AUTH_BEARER
+        authorized.headers.push(Header { name: "authorization", value: "Bearer ${token}" })
+        Call.begin(authorized)?
+    }
+
+    fn begin_events(req: Request) -> EventsBegun fails { Error } {
+        if req.api.signing_name != signing_name || req.api.auth == AUTH_NONE { return Call.begin_events(req)? }
+        let authorized = req.clone()
+        authorized.api.auth = AUTH_BEARER
+        authorized.headers.push(Header { name: "authorization", value: "Bearer ${token}" })
+        Call.begin_events(authorized)?
+    }
+    ..
+}
+
+/// `Call.Bearer` with a token that is asked for: each call of the service that signs as
+/// `signing_name` gets the token `TokenProvider.token()` gives at that moment, so a provider
+/// that renews its token is followed. A provider that has none fails the call with its own
+/// error, and nothing is sent. Provide it after `Call.Live`, and after the provider:
+///
+/// ```blood
+/// provide { aws.crt.Native, aws.crt.Live(options), aws.Call.Live(config), aws.Call.Bearer.WithProvider("codecatalyst"), aws.codecatalyst.CodeCatalyst.Live } { ... }
+/// ```
+///
+/// `aws.crt.Live` provides the token of the IAM Identity Center session of the profile.
+pub layer Call.Bearer.WithProvider(signing_name: str): Call needs { Call, TokenProvider } {
+    fn send(req: Request) -> HttpResponse fails { Error } {
+        if req.api.signing_name != signing_name || req.api.auth == AUTH_NONE { return Call.send(req)? }
+        let authorized = req.clone()
+        authorized.api.auth = AUTH_BEARER
+        authorized.headers.push(Header { name: "authorization", value: "Bearer ${TokenProvider.token()?}" })
+        Call.send(authorized)?
+    }
+
+    fn begin(req: Request) -> u64 fails { Error } {
+        if req.api.signing_name != signing_name || req.api.auth == AUTH_NONE { return Call.begin(req)? }
+        let authorized = req.clone()
+        authorized.api.auth = AUTH_BEARER
+        authorized.headers.push(Header { name: "authorization", value: "Bearer ${TokenProvider.token()?}" })
+        Call.begin(authorized)?
+    }
+
+    fn begin_events(req: Request) -> EventsBegun fails { Error } {
+        if req.api.signing_name != signing_name || req.api.auth == AUTH_NONE { return Call.begin_events(req)? }
+        let authorized = req.clone()
+        authorized.api.auth = AUTH_BEARER
+        authorized.headers.push(Header { name: "authorization", value: "Bearer ${TokenProvider.token()?}" })
+        Call.begin_events(authorized)?
+    }
+    ..
+}
+
+/// Logs one line per call through `std.Log`: service, operation, status and duration.
+pub layer Call.Logged: Call needs { Call, std.Log, std.sys.Clock } {
+    fn send(req: Request) -> HttpResponse fails { Error } {
+        let started = std.sys.Clock.now()
+        let result = try Call.send(req)
+        let ms = (std.sys.Clock.now() - started) / 1_000_000
+        match result {
+            .Ok(resp) => {
+                std.Log.info("aws call", [.Str("service", req.api.sdk_id), .Str("operation", req.operation), .Uint("status", resp.status.to_u64()), .Uint("ms", ms)])
+                resp
+            }
+            .Err(e) => {
+                std.Log.warn("aws call failed", [.Str("service", req.api.sdk_id), .Str("operation", req.operation), .Str("code", e.code), .Uint("status", e.status.to_u64()), .Uint("ms", ms)])
+                fail e
+            }
+        }
+    }
+
+    // A call whose body comes afterwards has one line too, for its beginning: its status is
+    // not known here, and its failure later is the caller's.
+    fn begin(req: Request) -> u64 fails { Error } {
+        let result = try Call.begin(req)
+        match result {
+            .Ok(upload) => {
+                std.Log.info("aws call begun", [.Str("service", req.api.sdk_id), .Str("operation", req.operation)])
+                upload
+            }
+            .Err(e) => {
+                std.Log.warn("aws call failed", [.Str("service", req.api.sdk_id), .Str("operation", req.operation), .Str("code", e.code), .Uint("status", e.status.to_u64()), .Uint("ms", 0)])
+                fail e
+            }
+        }
+    }
+
+    fn begin_events(req: Request) -> EventsBegun fails { Error } {
+        let result = try Call.begin_events(req)
+        match result {
+            .Ok(begun) => {
+                std.Log.info("aws call begun", [.Str("service", req.api.sdk_id), .Str("operation", req.operation)])
+                begun
+            }
+            .Err(e) => {
+                std.Log.warn("aws call failed", [.Str("service", req.api.sdk_id), .Str("operation", req.operation), .Str("code", e.code), .Uint("status", e.status.to_u64()), .Uint("ms", 0)])
+                fail e
+            }
+        }
+    }
+    ..
+}
+
+/// A `Call` that reaches no service: every call fails as `Offline`.
+///
+/// It is what a test provides under a fake of a generated client whose answers hold a body or
+/// events. `aws.Body.from_bytes` and `aws.Events.from_events` read from memory, and ask the `Call`
+/// in scope for nothing; reading them still needs one.
+///
+/// ```blood
+/// provide { FakeBedrock, aws.Call.Offline } {
+///     summarize(prompt)?
+/// }
+/// ```
+pub layer Call.Offline: Call {
+    fn send(req: Request) -> HttpResponse fails { Error } {
+        fail Error { kind: .Config, code: aws.error.OFFLINE, message: "`aws.Call.Offline` sends nothing, and ${req.api.sdk_id} ${req.operation} was called" }
+    }
+
+    fn token() -> str fails { Error } {
+        fail Error { kind: .Config, code: aws.error.OFFLINE, message: "`aws.Call.Offline` sends nothing, and has no token for a call" }
+    }
+}
+
+namespace aws.internal
+
+/// `api` for one call: with the parameters the call's input gives the endpoint rules.
+pub fn addressed(api: aws.Api, params: Vec<aws.rules.Param>) -> aws.Api {
+    let out = api.clone()
+    out.endpoint_params = params.clone()
+    out
+}
+
+/// `api` for one call that authenticates another way than the service does: an operation
+/// sent without a signature in a service that signs.
+pub fn with_auth(api: aws.Api, auth: str) -> aws.Api {
+    let out = api.clone()
+    out.auth = auth.clone()
+    out
+}
+
+/// Adds the member `value` of an input as the parameter `name` of the endpoint rules.
+pub fn endpoint_param(mut params: Vec<aws.rules.Param>, name: str, value: str) {
+    params.push(aws.rules.Param { name: name.clone(), value: aws.rules.Value.Text { value: value.clone() } })
+}
+
+/// `endpoint_param` for an optional member: one the caller left unset is no parameter.
+pub fn endpoint_param_opt(mut params: Vec<aws.rules.Param>, name: str, value: Option<str>) {
+    if value is .Some(text) { endpoint_param(mut params, name, text) }
+}
+
+/// Adds as the parameter `name` what the JMESPath expression `path` finds in `input`, an
+/// operation's input written down for it (`smithy.rules#operationContextParams`): a string,
+/// or the strings of a list, such as the tables a DynamoDB batch names. What the path does
+/// not find is no parameter.
+pub fn endpoint_param_at(mut params: Vec<aws.rules.Param>, name: str, path: str, input: aws.jmespath.Value) {
+    // The generator wrote the path only after reading it with the same parser.
+    let .Some(e) = (try aws.jmespath.parse(path)).ok() else { return }
+    match aws.jmespath.search(e, input) {
+        .Text { value } => endpoint_param(mut params, name, value),
+        .List { items } => {
+            let texts: Vec<aws.rules.Value> = []
+            for item in items {
+                if item is .Text(value) { texts.push(aws.rules.Value.Text { value: value.clone() }) }
+            }
+            params.push(aws.rules.Param { name: name.clone(), value: aws.rules.Value.List { items: texts } })
+        },
+        _ => {},
+    }
+}

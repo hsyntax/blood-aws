@@ -1,0 +1,112 @@
+/// The awsQuery and ec2Query protocols: `POST /` with a form that names the operation in
+/// `Action` and carries the members of the input, answered by an XML document. Generated
+/// code calls the `call_query*` functions; nothing here is meant to be called by hand.
+namespace aws.internal
+
+priv fn query_request(api: aws.Api, operation: str, host_prefix: str, move body: Vec<u8>) -> aws.Request {
+    aws.Request {
+        api: api.clone(),
+        operation: operation.clone(),
+        method: "POST",
+        path: "/",
+        headers: [aws.Header { name: "content-type", value: "application/x-www-form-urlencoded" }],
+        body,
+        host_prefix: host_prefix.clone(),
+    }
+}
+
+/// The form every call starts with: the operation and the version of the API.
+priv fn query_form(api: aws.Api, operation: str) -> aws.query.Writer {
+    let w = aws.query.Writer.new(api.protocol == "ec2Query")
+    w.pair("Action", operation)
+    w.pair("Version", api.version)
+    w
+}
+
+/// The form `input` is sent as. `token` is the key of its idempotency token, empty for an
+/// operation that has none: when the caller left that member unset, it is added with a
+/// fresh token from `aws.Call.token`.
+priv fn query_body<I: aws.Query>(api: aws.Api, operation: str, token: str, input: I) -> Vec<u8> needs { aws.Call } fails { aws.Error } {
+    let w = query_form(api, operation)
+    I.to_query(input, "", mut w)
+    if !w.refused().is_empty() { fail unsendable(w.refused()) }
+    if !token.is_empty() && !w.has(token) { w.pair(token, aws.Call.token()?) }
+    std.bytes.of_str(w.finish())
+}
+
+/// The output an answer carries. Its members are the children of one element: in ec2Query
+/// the root of the document, in awsQuery the `<{Operation}Result>` inside the root. An
+/// answer without that element, or without a body, says no member at all.
+priv fn query_output<O: aws.Xml>(api: aws.Api, operation: str, resp: aws.HttpResponse) -> O fails { aws.Error } {
+    if blank(resp.body) { return get_xml_inner<O>(aws.xml.Node { name: "" })? }
+    let root = xml_document(resp)?
+    if api.protocol == "ec2Query" { return get_xml_inner<O>(root)? }
+    let wanted = "${operation}Result"
+    for child in root.children {
+        if child.name == wanted { return get_xml_inner<O>(child)? }
+    }
+    get_xml_inner<O>(aws.xml.Node { name: wanted })?
+}
+
+/// The same, and a failure to read the answer says which answer it was.
+priv fn query_decoded<O: aws.Xml>(api: aws.Api, operation: str, resp: aws.HttpResponse) -> O fails { aws.Error } {
+    try { query_output<O>(api, operation, resp)? } catch {
+        aws.Error { kind, code, message, retryable, headers, body, .. } => fail aws.Error { kind, code, message, status: resp.status, request_id: request_id(resp), retryable, headers, body },
+    }
+}
+
+/// An operation with an input and an output structure. `host_prefix` goes in front of the
+/// endpoint's host name; most operations have none. `token` is the key of the input's
+/// idempotency token; most operations have none either.
+pub fn call_query<I: aws.Query, O: aws.Xml>(api: aws.Api, operation: str, host_prefix: str, token: str, input: I) -> O needs { aws.Call } fails { aws.Error } {
+    let body = query_body<I>(api, operation, token, input)?
+    let resp = aws.Call.send(query_request(api, operation, host_prefix, move body))?
+    query_decoded<O>(api, operation, resp)?
+}
+
+/// An operation with no output.
+pub fn call_query_unit<I: aws.Query>(api: aws.Api, operation: str, host_prefix: str, token: str, input: I) needs { aws.Call } fails { aws.Error } {
+    let body = query_body<I>(api, operation, token, input)?
+    let _ = aws.Call.send(query_request(api, operation, host_prefix, move body))?
+}
+
+/// An operation with no input.
+pub fn call_query_empty<O: aws.Xml>(api: aws.Api, operation: str, host_prefix: str) -> O needs { aws.Call } fails { aws.Error } {
+    let body = std.bytes.of_str(query_form(api, operation).finish())
+    let resp = aws.Call.send(query_request(api, operation, host_prefix, move body))?
+    query_decoded<O>(api, operation, resp)?
+}
+
+/// An operation with neither input nor output.
+pub fn call_query_bare(api: aws.Api, operation: str, host_prefix: str) needs { aws.Call } fails { aws.Error } {
+    let body = std.bytes.of_str(query_form(api, operation).finish())
+    let _ = aws.Call.send(query_request(api, operation, host_prefix, move body))?
+}
+
+/// `call_query` for an operation that copies something from another region and takes a
+/// presigned URL of itself for it: `CopySnapshot` of Amazon EC2, and `CopyDBSnapshot` and its
+/// like of Amazon RDS, Neptune and DocumentDB. `copy` says how the operation takes the URL:
+/// the key of its member, and whether `SourceRegion` and `DestinationRegion` are members the
+/// service takes, as in EC2. Without that `SourceRegion` is the client's own member, which the
+/// generator adds to the input as the AWS SDKs do, and it is taken out of the form before
+/// anything is sent.
+///
+/// Nothing is presigned here. An input that names a source region and states no URL is sent
+/// as a request that says so (`aws.Request.copy`), and `aws.Call.Live` fills the URL where the
+/// copy comes from another region than the one it sends to: see `aws.PresignedCopy`. A layer
+/// that answers every call itself, as a fake does, is handed the call as the input says it.
+pub fn call_query_presigned<I: aws.Query, O: aws.Xml>(api: aws.Api, operation: str, host_prefix: str, token: str, copy: aws.PresignedCopy, input: I) -> O needs { aws.Call } fails { aws.Error } {
+    let w = query_form(api, operation)
+    I.to_query(input, "", mut w)
+    if !w.refused().is_empty() { fail unsendable(w.refused()) }
+    if !token.is_empty() && !w.has(token) { w.pair(token, aws.Call.token()?) }
+    let source = w.value("SourceRegion") ?? ""
+    if !copy.sends_regions { w.remove("SourceRegion") }
+    let stated = w.has(copy.url_member)
+    let req = query_request(api, operation, host_prefix, std.bytes.of_str(w.finish()))
+    if !source.is_empty() && !stated {
+        req.copy = .Some(aws.PresignedCopy { url_member: copy.url_member.clone(), sends_regions: copy.sends_regions, source_region: source })
+    }
+    let resp = aws.Call.send(req)?
+    query_decoded<O>(api, operation, resp)?
+}

@@ -1,0 +1,203 @@
+namespace aws
+
+/// One header of an HTTP request or response.
+@derive(Eq)
+pub struct Header {
+    /// The name, in whatever case it was written or came in: compare it ignoring ASCII case,
+    /// as `aws.find_header` does.
+    pub name: str
+    /// The value, without the spaces around it.
+    pub value: str
+}
+
+/// An HTTP request with an absolute `url` and a whole in-memory body.
+pub struct HttpRequest {
+    /// The HTTP method: `GET`, `POST`.
+    pub method: str
+    /// The absolute URL, with its query string, percent-encoded:
+    /// `https://sqs.eu-west-1.amazonaws.com/?Action=ListQueues`.
+    pub url: str
+    /// The headers, in the order they go out. A signed request carries its `host` and its
+    /// signature here.
+    pub headers: Vec<Header> = []
+    /// The whole body. Not sent for a request whose body comes afterwards (`Transport.begin`).
+    pub body: Vec<u8> = []
+    /// Asks for the body of a successful response as it arrives, instead of whole: see
+    /// `HttpResponse.stream`. A transport is free not to: it then answers as it always does.
+    pub streamed: bool = false
+    /// What a signature says of the body in place of the hash of `body`, for a body that is not
+    /// at hand when the request is signed (`Transport.begin`): its SHA-256 in 64 lowercase hex
+    /// digits, `aws.UNSIGNED_PAYLOAD` for a service that takes a body its signature does not
+    /// cover, or `aws.STREAMING_UNSIGNED_TRAILER` for such a body that ends with a checksum of
+    /// itself. Empty for every request whose body is `body`: a signer then hashes that.
+    pub payload: str = ""
+    /// The request goes over HTTP/2, or not at all: asked for in the TLS handshake, or spoken
+    /// from the first byte where the URL is `http://`. For an exchange that is read and written
+    /// at once, which HTTP/1.1 cannot carry, and for the services that speak nothing else. A
+    /// transport that has no HTTP/2 fails such a request; without this a request goes over
+    /// HTTP/1.1.
+    pub http2: bool = false
+}
+
+/// What a signature says of a body it does not cover. Amazon S3 takes such a request, and so
+/// do the operations whose model says `aws.auth#unsignedPayload`.
+pub const UNSIGNED_PAYLOAD: str = "UNSIGNED-PAYLOAD"
+
+/// What a signature says of a body that is a stream of events, each signed on its own: every
+/// event carries a signature over itself and over the signature before it, and the first one
+/// over the signature of the request (`Signer.sign_event`).
+pub const STREAMING_EVENTS: str = "STREAMING-AWS4-HMAC-SHA256-EVENTS"
+
+/// What a signature says of a body it does not cover and that carries a checksum of itself
+/// behind its last byte: the body travels in the chunks of `aws-chunked`, each with its length
+/// in front, and the checksum is the trailer after the chunk of no bytes (`x-amz-trailer`).
+/// `Call.Live` sends a body that is written piece by piece this way, over TLS.
+pub const STREAMING_UNSIGNED_TRAILER: str = "STREAMING-UNSIGNED-PAYLOAD-TRAILER"
+
+/// An HTTP response: its status and headers, and its body, whole or still on the wire.
+pub struct HttpResponse {
+    /// The HTTP status: 200, 404.
+    pub status: u16
+    /// The headers, in the order they came.
+    pub headers: Vec<Header> = []
+    /// The whole body. Empty while the body is still on the wire (`stream`).
+    pub body: Vec<u8> = []
+    /// Not 0: the response is open. Its body is not in `body`: it is read piece by piece with
+    /// `Transport.read`, under this number, and the response is closed with `Transport.close`.
+    /// Only a request that was `streamed` is answered this way, and only with a status of
+    /// success (200 to 299): any other response comes whole.
+    pub stream: u64 = 0
+}
+
+/// The first header called `name`, ignoring ASCII case.
+pub fn find_header(headers: Vec<Header>, name: str) -> Option<str> {
+    for h in headers {
+        if std.text.eq_ignore_ascii_case(h.name, name) { return .Some(h.value.clone()) }
+    }
+    .None
+}
+
+/// The first header of the request called `name`, ignoring ASCII case.
+pub fn HttpRequest.header(r: HttpRequest, name: str) -> Option<str> {
+    find_header(r.headers, name)
+}
+
+/// The first header of the response called `name`, ignoring ASCII case.
+pub fn HttpResponse.header(r: HttpResponse, name: str) -> Option<str> {
+    find_header(r.headers, name)
+}
+
+/// The body as text; bytes that are not UTF-8 become U+FFFD.
+pub fn HttpResponse.text(r: HttpResponse) -> str {
+    std.text.from_utf8_lossy(r.body)
+}
+
+/// Sends one HTTP request and returns the response. A response with an error status is still a
+/// response: only a request that produced none fails, with `kind: .Transport`.
+///
+/// The response is whole, unless the request was `streamed` and the transport hands such
+/// responses over as they arrive: then a successful one comes back open (`HttpResponse.stream`),
+/// with its status and headers, and its body is asked for with `read`. A transport that only
+/// answers whole needs neither `read` nor `close`: the operations after `send` have bodies
+/// here, so a layer that gives `send` alone is a whole `Transport`, and one that answers whole.
+///
+/// A layer that wraps another transport ends in `..`, which passes on what it does not give.
+/// One that passes on `send` alone is a whole `Transport` too, and is asked for whole
+/// responses only: see `streams`.
+pub shareable service Transport {
+    /// Sends `req` and returns the response, whatever its status. Fails, with `kind:
+    /// .Transport`, only when no response came: `Timeout`, `ConnectionError`, `Cancelled`.
+    fn send(req: HttpRequest) -> HttpResponse fails { Error }
+
+    /// Whether a `streamed` request may be sent here: whether this transport hands a response
+    /// over as it arrives, and then gives `read` and `close` for it. Whoever wants a response
+    /// that way asks this first, and asks for a whole one on a no, as `Call.Live` does.
+    ///
+    /// The answer here is no. That is right for a layer that answers whole, and it is what
+    /// keeps a layer that wraps another transport and passes on `send` alone from handing over
+    /// an open response of the transport beneath it, which it would neither read nor close.
+    fn streams() -> bool { false }
+
+    /// The next bytes of the body of the open response `stream`: at most `most` of them, which
+    /// is at least 1, and at least one, as soon as there is one. An empty answer is the end of
+    /// the body, which then came whole; asking again says the same.
+    ///
+    /// It fails when the exchange broke before the end of the body, after everything that came
+    /// before the break was handed over, and as `Timeout` when the transport waited as long as
+    /// it waits and nothing came: the response is still open then, and reading again waits
+    /// again. A number that names no open response fails as `ResponseClosed`.
+    fn read(stream: u64, most: u64) -> Vec<u8> fails { Error } {
+        fail Error {
+            kind: .Config,
+            code: aws.error.RESPONSE_CLOSED,
+            message: "this transport hands no response over as it arrives, so it has no open response ${stream} to read from: a layer that wraps a transport passes `read` and `close` on, which ending in `..` does",
+        }
+    }
+
+    /// Closes the open response `stream`. Before the end of its body this ends the exchange,
+    /// and the transport cannot use that connection again; after it, nothing is lost. A number
+    /// that names no open response does nothing, so closing twice is harmless.
+    ///
+    /// Whoever takes an open response from `send` closes it, on every path: an open response
+    /// holds a connection, and what the transport keeps of its body.
+    fn close(stream: u64) {}
+
+    /// Whether a request may be begun here: whether this transport takes the body of a request
+    /// piece by piece (`begin`, `write`, `finish`). Whoever wants to send one that way asks this
+    /// first, and on a no sends the body whole, with `send`, as `aws.Upload` does.
+    ///
+    /// The answer here is no, for the reasons `streams` gives.
+    fn uploads() -> bool { false }
+
+    /// Starts a request whose body comes afterwards, and returns the number its exchange has
+    /// until it is closed. `req.body` is not sent. The headers say how the body travels: with a
+    /// `content-length`, exactly that many bytes are written; without one, the body goes out in
+    /// chunks, which not every service takes.
+    ///
+    /// The request is on its way when this returns, or about to be: a failure to connect shows
+    /// in `write` or in `finish`. Whoever begins a request closes it with `close`, on every
+    /// path, after `finish` as well: before the answer that ends the exchange and costs its
+    /// connection, after it nothing is lost.
+    fn begin(req: HttpRequest) -> u64 fails { Error } {
+        fail Error {
+            kind: .Config,
+            code: aws.error.NO_UPLOADS,
+            message: "this transport takes the body of a request whole (${req.method} ${req.url}): `uploads` says so, and a layer that wraps a transport passes `begin`, `write` and `finish` on, which ending in `..` does",
+        }
+    }
+
+    /// Writes the next bytes of the body of the request `upload`, and returns when the
+    /// transport has taken them: it keeps a bounded amount, so a service that reads slowly
+    /// slows the writer down. `false` says that the exchange is over before its body: the
+    /// service answered early, as one that refuses an upload does, or the exchange failed.
+    /// `finish` then says which, and nothing more is written.
+    ///
+    /// It fails as `Timeout` when the transport waited as long as it waits and the service took
+    /// nothing, and as `InvalidRequest` for more bytes than the `content-length` said.
+    fn write(upload: u64, piece: Vec<u8>) -> bool fails { Error } {
+        fail Error { kind: .Config, code: aws.error.UPLOAD_CLOSED, message: "this transport has no request ${upload} to write ${piece.len()} bytes to: it takes the body of a request whole" }
+    }
+
+    /// Ends the body of the request `upload` and returns the response, as `send` does: whole,
+    /// or open under the number of the upload when the request was `streamed` and the response
+    /// is a success. An end before the bytes the `content-length` said fails as
+    /// `InvalidRequest`. It is `end` and then `answer`.
+    fn finish(upload: u64) -> HttpResponse fails { Error } {
+        fail Error { kind: .Config, code: aws.error.UPLOAD_CLOSED, message: "this transport has no request ${upload} to finish: it takes the body of a request whole" }
+    }
+
+    /// Says that the body of the request `upload` is over, and waits for nothing: the half of
+    /// `finish` that an exchange needs whose answer was taken before, with `answer`.
+    fn end(upload: u64) fails { Error } {
+        fail Error { kind: .Config, code: aws.error.UPLOAD_CLOSED, message: "this transport has no request ${upload} to end: it takes the body of a request whole" }
+    }
+
+    /// Waits for the response of the request `upload` and returns it, as `finish` does, without
+    /// ending the body: for an exchange that goes both ways (`HttpRequest.http2`), where the
+    /// service answers while the request is still being written. The response of a `streamed`
+    /// request is then read with `read` while `write` goes on, each from a task of its own if
+    /// need be, and the body is ended with `end`. An exchange answers once.
+    fn answer(upload: u64) -> HttpResponse fails { Error } {
+        fail Error { kind: .Config, code: aws.error.UPLOAD_CLOSED, message: "this transport has no request ${upload} to answer: it takes the body of a request whole" }
+    }
+}

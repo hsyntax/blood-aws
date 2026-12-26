@@ -1,0 +1,411 @@
+namespace aws
+
+/// Support. Where a member bound to the HTTP message travels.
+@derive(Copy, Eq)
+pub enum Place {
+    Header
+    Query
+    /// A `{Label}` of the request path.
+    Label
+}
+
+/// Support. A value that travels as text in a header, a query parameter or a path label.
+///
+/// `to_http` appends the texts `x` stands for: none for an absent value, one for a scalar,
+/// one for each element of a list. `from_http` reads a value back from the texts a message
+/// carries under one name; no text at all is the absent value.
+///
+/// `@derive(aws.HttpValue)` on a structure with one `str` field, which is what a generated
+/// enum is, makes it travel as that string.
+@deriver(aws.internal.derive_http_value, uses: [aws.internal.put_inner, aws.internal.get_inner])
+pub trait HttpValue {
+    fn to_http(x: Self, at: Place, mut out: Vec<str>)
+    fn from_http(texts: Vec<str>, at: Place) -> Self fails { Error }
+}
+
+namespace aws.internal
+
+/// The failure of reading `text` as `what` ("a number").
+pub fn unreadable(text: str, what: str) -> aws.Error {
+    aws.Error { kind: .Serialization, code: aws.error.MALFORMED_RESPONSE, message: "`${text}` is not ${what}" }
+}
+
+/// The one text a scalar is read from. Several values under one header name are one list.
+priv fn one_text(texts: Vec<str>) -> str {
+    if texts.len() == 1 { return texts[0].clone() }
+    std.text.join(texts, ", ")
+}
+
+priv fn integer(texts: Vec<str>) -> i64 fails { aws.Error } {
+    if texts.is_empty() { return 0 }
+    let text = one_text(texts).trim()
+    try { std.num.parse_i64(text)? } catch {
+        std.Malformed { .. } => fail unreadable(text, "a whole number"),
+        std.Overflow { .. } => fail unreadable(text, "a number that fits in 64 bits"),
+    }
+}
+
+priv fn narrow(value: i64, low: i64, high: i64) -> i64 fails { aws.Error } {
+    if value < low || value > high { fail unreadable("${value}", "a number between ${low} and ${high}") }
+    value
+}
+
+priv fn float(texts: Vec<str>) -> f64 fails { aws.Error } {
+    if texts.is_empty() { return 0.0 }
+    let text = one_text(texts).trim()
+    // The three values a number cannot be have names.
+    if text == "NaN" { return std.f64.NAN }
+    if text == "Infinity" { return std.f64.INFINITY }
+    if text == "-Infinity" { return std.f64.NEG_INFINITY }
+    // The decimal forms a service sends are JSON numbers.
+    try { std.json.decode<f64>(text)? } catch {
+        std.json.Bad { .. } => fail unreadable(text, "a number"),
+    }
+}
+
+/// The text of a number that may not be one: `text` unless `x` is not finite, which the
+/// protocols spell `NaN`, `Infinity` and `-Infinity`.
+pub fn number_text(x: f64, text: str) -> str {
+    if std.f64.is_nan(x) { return "NaN" }
+    if std.f64.is_infinite(x) { return if x > 0.0 { "Infinity" } else { "-Infinity" } }
+    text.clone()
+}
+
+priv const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/// `ns` rounded down to a whole number of `unit` nanoseconds. The first `unit` of what an
+/// `i64` holds has no such number below it, and gives the first one there is.
+pub fn floored_ns(ns: i64, unit: i64) -> i64 {
+    let first = std.i64.div_floor(std.i64.MIN, unit) + 1
+    let whole = std.i64.div_floor(ns, unit)
+    (if whole < first { first } else { whole }) * unit
+}
+
+/// An instant as HTTP writes dates (RFC 7231): `Tue, 29 Apr 2014 18:30:38 GMT`.
+pub fn http_date(ns: i64) -> str {
+    std.time.format_civil(std.time.utc(std.time.Timestamp { ns: floored_ns(ns, 1_000_000_000) }), "%a, %d %b %Y %H:%M:%S GMT")
+}
+
+/// An instant as RFC 3339 in UTC with at most millisecond precision: `2014-04-29T18:30:38Z`.
+pub fn date_time(ns: i64) -> str {
+    std.time.format_rfc3339(std.time.Timestamp { ns: floored_ns(ns, 1_000_000) })
+}
+
+/// An instant as seconds since the Unix epoch, with a fraction when it has one: `1398796238.25`.
+pub fn epoch_seconds(ns: i64) -> str {
+    let ms = std.i64.div_floor(ns, 1_000_000)
+    if ms % 1000 == 0 { return "${ms / 1000}" }
+    // Millisecond precision survives an f64 for any real date.
+    let seconds: f64 = ms.to_f64() / 1000.0
+    "${seconds}"
+}
+
+priv fn http_date_ns(text: str) -> Option<i64> {
+    // weekday, day, month, year, time, zone
+    let words = std.text.split_whitespace(text)
+    if words.len() != 6 { return .None }
+    // An HTTP date is in GMT and says so. Any other zone is no HTTP date: reading its hour as
+    // one of GMT would give an instant that is hours off, and nobody would be told.
+    let zone = words[5]
+    if !(zone == "GMT" || zone == "UTC" || zone == "UT" || zone == "Z" || zone == "+0000" || zone == "-0000") { return .None }
+    let month: u64 = 0
+    for i in 0..12 {
+        if MONTHS[i] == words[2] { month = i + 1 }
+    }
+    if month == 0 { return .None }
+    let day = if words[1].len() == 1 { "0${words[1]}" } else { words[1].clone() }
+    let mm = if month < 10 { "0${month}" } else { "${month}" }
+    ns_of_rfc3339("${words[3]}-${mm}-${day}T${words[4]}Z")
+}
+
+/// Whole `seconds` since the Unix epoch in nanoseconds. Seconds beyond what an `i64` of
+/// nanoseconds holds give the nearest end of its range: see `aws.is_far_future`.
+pub fn ns_of_seconds(seconds: i64) -> i64 {
+    std.i64.saturating_mul(seconds, 1_000_000_000)
+}
+
+/// The same for seconds with a fraction, to the millisecond. NaN is no instant.
+pub fn ns_of_number(seconds: f64) -> Option<i64> {
+    if std.f64.is_nan(seconds) { return .None }
+    let ms: f64 = seconds * 1000.0
+    let rounded: f64 = if ms < 0.0 { ms - 0.5 } else { ms + 0.5 }
+    // The conversion stops at the ends of an `i64`, and so does the product.
+    .Some(std.i64.saturating_mul(rounded.to_i64(), 1_000_000))
+}
+
+/// An RFC 3339 date and time in nanoseconds since the Unix epoch: `.None` when `text` is not
+/// one. A date beyond what the nanoseconds hold, `9999-12-31T23:59:59Z` for one, gives the
+/// nearest end of their range.
+pub fn ns_of_rfc3339(text: str) -> Option<i64> {
+    if (try std.time.parse_rfc3339(text)).ok() is .Some(t) { return .Some(t.ns) }
+    // Not a date, or a date that does not fit? The same text in a year that fits tells the two
+    // apart: a leap year for a leap year, so that a 29th of February is judged as written.
+    if text.len() < 5 || text.byte(4) != '-' { return .None }
+    let year: u64 = 0
+    for i in 0..4 {
+        let c = text.byte(i)
+        if c < '0' || c > '9' { return .None }
+        year = year * 10 + (c - '0').to_u64()
+    }
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    let rest: str = text[4..text.len()].clone()
+    let stand_in = if leap { "2000${rest}" } else { "2001${rest}" }
+    if (try std.time.parse_rfc3339(stand_in)).ok() is .None { return .None }
+    .Some(if year < 1970 { std.i64.MIN } else { std.i64.MAX })
+}
+
+/// Reads an instant in any of the three forms a service may send it in: an HTTP date, an
+/// RFC 3339 date and time, or seconds since the Unix epoch. Nanoseconds since the epoch.
+pub fn instant(text: str) -> i64 fails { aws.Error } {
+    let trimmed = text.trim()
+    if http_date_ns(trimmed) is .Some(ns) { return ns }
+    if ns_of_rfc3339(trimmed) is .Some(ns) { return ns }
+    let seconds = try { std.json.decode<f64>(trimmed)? } catch {
+        std.json.Bad { .. } => fail unreadable(trimmed, "a timestamp"),
+    }
+    ns_of_number(seconds) ?? fail unreadable(trimmed, "a timestamp")
+}
+
+priv fn instant_of(texts: Vec<str>) -> i64 fails { aws.Error } {
+    if texts.is_empty() { return 0 }
+    instant(one_text(texts))?
+}
+
+/// Splits a header value that carries a list: `a, "b, c", d` holds three elements.
+priv fn header_list(value: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let item = ""
+    let quoted = false
+    // Text is copied in runs between the bytes that mean something, all of which are ASCII.
+    let from: u64 = 0
+    let i: u64 = 0
+    let n = value.len()
+    while i < n {
+        let c = value.byte(i)
+        if quoted && c == '\\' && i + 1 < n {
+            // The byte after a backslash stands for itself.
+            item.push(value[from..i])
+            from = i + 1
+            i += 2
+            continue
+        }
+        if c == '"' {
+            item.push(value[from..i])
+            from = i + 1
+            quoted = !quoted
+        } else if c == ',' && !quoted {
+            item.push(value[from..i])
+            from = i + 1
+            out.push(item.trim())
+            item = ""
+        }
+        i += 1
+    }
+    item.push(value[from..n])
+    let last = item.trim()
+    if !last.is_empty() || !out.is_empty() { out.push(last) }
+    out
+}
+
+/// One element of a header list: quoted when it holds a comma or a quote. An HTTP date has a
+/// comma of its own and is sent as it is all the same: that is how Smithy lists dates.
+priv fn header_item(text: str) -> str {
+    if !text.contains(",") && !text.contains("\"") { return text.clone() }
+    if http_date_ns(text) is .Some(ns) && http_date(ns) == text { return text.clone() }
+    let escaped = std.text.replace(std.text.replace(text, "\\", "\\\\"), "\"", "\\\"")
+    "\"${escaped}\""
+}
+
+namespace aws
+
+impl HttpValue for str {
+    fn to_http(x: Self, _at: Place, mut out: Vec<str>) {
+        out.push(x.clone())
+    }
+
+    fn from_http(texts: Vec<str>, _at: Place) -> str fails { Error } {
+        if texts.is_empty() { return "" }
+        aws.internal.one_text(texts)
+    }
+}
+
+impl HttpValue for bool {
+    fn to_http(x: Self, _at: Place, mut out: Vec<str>) {
+        out.push(if x { "true" } else { "false" })
+    }
+
+    fn from_http(texts: Vec<str>, _at: Place) -> bool fails { Error } {
+        if texts.is_empty() { return false }
+        let text = aws.internal.one_text(texts).trim()
+        if std.text.eq_ignore_ascii_case(text, "true") { return true }
+        if std.text.eq_ignore_ascii_case(text, "false") { return false }
+        fail aws.internal.unreadable(text, "`true` or `false`")
+    }
+}
+
+impl HttpValue for i8 {
+    fn to_http(x: Self, _at: Place, mut out: Vec<str>) {
+        out.push("${x}")
+    }
+
+    fn from_http(texts: Vec<str>, _at: Place) -> i8 fails { Error } {
+        aws.internal.narrow(aws.internal.integer(texts)?, -128, 127)?.to_i8()
+    }
+}
+
+impl HttpValue for i16 {
+    fn to_http(x: Self, _at: Place, mut out: Vec<str>) {
+        out.push("${x}")
+    }
+
+    fn from_http(texts: Vec<str>, _at: Place) -> i16 fails { Error } {
+        aws.internal.narrow(aws.internal.integer(texts)?, -32_768, 32_767)?.to_i16()
+    }
+}
+
+impl HttpValue for i32 {
+    fn to_http(x: Self, _at: Place, mut out: Vec<str>) {
+        out.push("${x}")
+    }
+
+    fn from_http(texts: Vec<str>, _at: Place) -> i32 fails { Error } {
+        aws.internal.narrow(aws.internal.integer(texts)?, -2_147_483_648, 2_147_483_647)?.to_i32()
+    }
+}
+
+impl HttpValue for i64 {
+    fn to_http(x: Self, _at: Place, mut out: Vec<str>) {
+        out.push("${x}")
+    }
+
+    fn from_http(texts: Vec<str>, _at: Place) -> i64 fails { Error } {
+        aws.internal.integer(texts)?
+    }
+}
+
+impl HttpValue for f32 {
+    fn to_http(x: Self, _at: Place, mut out: Vec<str>) {
+        out.push(aws.internal.number_text(x.to_f64(), "${x}"))
+    }
+
+    fn from_http(texts: Vec<str>, _at: Place) -> f32 fails { Error } {
+        aws.internal.float(texts)?.to_f32()
+    }
+}
+
+impl HttpValue for f64 {
+    fn to_http(x: Self, _at: Place, mut out: Vec<str>) {
+        out.push(aws.internal.number_text(x, "${x}"))
+    }
+
+    fn from_http(texts: Vec<str>, _at: Place) -> f64 fails { Error } {
+        aws.internal.float(texts)?
+    }
+}
+
+/// A header carries an instant as an HTTP date, a query parameter or a label as RFC 3339,
+/// unless its member asks for another form (`time: "..."`).
+impl HttpValue for aws.internal.WireTime {
+    fn to_http(x: Self, at: Place, mut out: Vec<str>) {
+        out.push(if at == .Header { aws.internal.http_date(x.ns) } else { aws.internal.date_time(x.ns) })
+    }
+
+    fn from_http(texts: Vec<str>, _at: Place) -> aws.internal.WireTime fails { Error } {
+        aws.internal.WireTime { ns: aws.internal.instant_of(texts)? }
+    }
+}
+
+impl HttpValue for aws.internal.WireDateTime {
+    fn to_http(x: Self, _at: Place, mut out: Vec<str>) {
+        out.push(aws.internal.date_time(x.ns))
+    }
+
+    fn from_http(texts: Vec<str>, _at: Place) -> aws.internal.WireDateTime fails { Error } {
+        aws.internal.WireDateTime { ns: aws.internal.instant_of(texts)? }
+    }
+}
+
+impl HttpValue for aws.internal.WireHttpDate {
+    fn to_http(x: Self, _at: Place, mut out: Vec<str>) {
+        out.push(aws.internal.http_date(x.ns))
+    }
+
+    fn from_http(texts: Vec<str>, _at: Place) -> aws.internal.WireHttpDate fails { Error } {
+        aws.internal.WireHttpDate { ns: aws.internal.instant_of(texts)? }
+    }
+}
+
+impl HttpValue for aws.internal.WireEpoch {
+    fn to_http(x: Self, _at: Place, mut out: Vec<str>) {
+        out.push(aws.internal.epoch_seconds(x.ns))
+    }
+
+    fn from_http(texts: Vec<str>, _at: Place) -> aws.internal.WireEpoch fails { Error } {
+        aws.internal.WireEpoch { ns: aws.internal.instant_of(texts)? }
+    }
+}
+
+impl<T: HttpValue> HttpValue for Option<T> {
+    fn to_http(x: Self, at: Place, mut out: Vec<str>) {
+        if x is .Some(value) { T.to_http(value, at, mut out) }
+    }
+
+    fn from_http(texts: Vec<str>, at: Place) -> Option<T> fails { Error } {
+        if texts.is_empty() { return .None }
+        .Some(T.from_http(texts, at)?)
+    }
+}
+
+/// A list is one query parameter for each element, or one header whose value separates the
+/// elements with commas. A list with no element is no query parameter, and a header with an
+/// empty value: Smithy has a client send the header of a list that is set.
+impl<T: HttpValue> HttpValue for Vec<T> {
+    fn to_http(x: Self, at: Place, mut out: Vec<str>) {
+        if at != .Header {
+            for value in x {
+                T.to_http(value, at, mut out)
+            }
+            return
+        }
+        let items: Vec<str> = []
+        for value in x {
+            let texts: Vec<str> = []
+            T.to_http(value, at, mut texts)
+            for text in texts {
+                items.push(aws.internal.header_item(text))
+            }
+        }
+        out.push(std.text.join(items, ", "))
+    }
+
+    fn from_http(texts: Vec<str>, at: Place) -> Vec<T> fails { Error } {
+        let out: Vec<T> = []
+        for text in texts {
+            if at != .Header {
+                let one: Vec<str> = [text.clone()]
+                out.push(T.from_http(one, at)?)
+                continue
+            }
+            let items = aws.internal.header_list(text)
+            let i: u64 = 0
+            while i < items.len() {
+                let one: Vec<str> = [items[i].clone()]
+                let alone = try T.from_http(one, at)
+                match alone {
+                    .Ok(value) => out.push(value),
+                    .Err(e) => {
+                        // An HTTP date has a comma of its own, and a list of dates comes
+                        // without quotes: what reads as nothing alone may read with the
+                        // item after it.
+                        if i + 1 >= items.len() { fail e }
+                        let two: Vec<str> = ["${items[i]}, ${items[i + 1]}"]
+                        out.push((try T.from_http(two, at)).ok() ?? fail e)
+                        i += 1
+                    },
+                }
+                i += 1
+            }
+        }
+        out
+    }
+}

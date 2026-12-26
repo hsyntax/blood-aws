@@ -1,0 +1,1 @@
+Workspace { members: ["aws", "aws/*", "codegen", "conformance"], toolchain: "0.0.23" }

@@ -1,0 +1,429 @@
+/// Unions as the generator writes them, on one written by hand: an `enum` with a variant for
+/// each member and `Unknown`, in every body format; what is read for a member the client does
+/// not know; and that a call whose input holds an `Unknown` fails before anything is sent.
+namespace aws
+
+@derive(std.Json, aws.Cbor, aws.Xml, aws.Query, Default)
+priv struct UnNote {
+    @std.Json(rename: "Text", omit_empty: true)
+    @aws.Cbor(name: "Text")
+    @aws.Xml(name: "Text")
+    @aws.Query(name: "Text")
+    text: Option<str> = .None
+}
+
+priv enum UnShape {
+    Text(str),
+    Sizes(Vec<i32>),
+    Note(UnNote),
+    Ratio(f64),
+    Inner(Boxed<UnShape>),
+    Unknown(aws.UnknownMember),
+}
+
+impl std.Default for UnShape {
+    fn default() -> UnShape { .Unknown(aws.UnknownMember {}) }
+}
+
+impl std.Json for UnShape {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text(v) => aws.internal.json_one<str>(mut out, mut at, "Text", v),
+            .Sizes(v) => aws.internal.json_one<Vec<i32>>(mut out, mut at, "Sizes", v),
+            .Note(v) => aws.internal.json_one<UnNote>(mut out, mut at, "Note", v),
+            .Ratio(v) => aws.internal.json_float_one<f64>(mut out, mut at, "Ratio", v),
+            .Inner(v) => aws.internal.json_one<Boxed<UnShape>>(mut out, mut at, "Inner", v),
+            .Unknown(member) => aws.internal.json_unknown(mut out, mut at, "UnShape", member.name),
+        }
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> UnShape fails { std.json.Bad } {
+        UnShape.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> UnShape fails { std.json.Bad } {
+        let out: UnShape = .Unknown(aws.UnknownMember {})
+        aws.internal.json_open(bytes, mut at, depth)?
+        let first = true
+        let members: u64 = 0
+        loop {
+            let .Some(key) = aws.internal.json_union_member(bytes, mut at, mut first, mut members, depth)? else { break }
+            match key {
+                "Text" => out = .Text(aws.internal.json_value<str>(bytes, mut at, depth, key)?),
+                "Sizes" => out = .Sizes(aws.internal.json_value<Vec<i32>>(bytes, mut at, depth, key)?),
+                "Note" => out = .Note(aws.internal.json_value<UnNote>(bytes, mut at, depth, key)?),
+                "Ratio" => out = .Ratio(aws.internal.json_float_value<f64>(bytes, mut at, depth, key)?),
+                "Inner" => out = .Inner(aws.internal.json_value<Boxed<UnShape>>(bytes, mut at, depth, key)?),
+                _ => {
+                    aws.internal.json_skip(bytes, mut at, depth)?
+                    out = .Unknown(aws.UnknownMember { name: key })
+                },
+            }
+        }
+        out
+    }
+
+    fn absent() -> UnShape fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, field: .None, expected: "UnShape", found: .Missing }
+    }
+}
+
+impl aws.Cbor for UnShape {
+    fn to_cbor(x: Self, mut out: Vec<u8>) {
+        match x {
+            .Text(v) => aws.internal.put_cbor_one<str>(mut out, "Text", v),
+            .Sizes(v) => aws.internal.put_cbor_one<Vec<i32>>(mut out, "Sizes", v),
+            .Note(v) => aws.internal.put_cbor_one<UnNote>(mut out, "Note", v),
+            .Ratio(v) => aws.internal.put_cbor_one<f64>(mut out, "Ratio", v),
+            .Inner(v) => aws.internal.put_cbor_one<Boxed<UnShape>>(mut out, "Inner", v),
+            .Unknown(member) => aws.internal.cbor_unknown(mut out, "UnShape", member.name),
+        }
+    }
+
+    fn from_cbor(v: aws.cbor.Value) -> UnShape fails { aws.Error } {
+        aws.internal.cbor_union_one(v)?
+        if aws.internal.get_cbor_opt<str>(v, "Text")? is .Some(m) { return .Text(m) }
+        if aws.internal.get_cbor_opt<Vec<i32>>(v, "Sizes")? is .Some(m) { return .Sizes(m) }
+        if aws.internal.get_cbor_opt<UnNote>(v, "Note")? is .Some(m) { return .Note(m) }
+        if aws.internal.get_cbor_opt<f64>(v, "Ratio")? is .Some(m) { return .Ratio(m) }
+        if aws.internal.get_cbor_opt<Boxed<UnShape>>(v, "Inner")? is .Some(m) { return .Inner(m) }
+        .Unknown(aws.UnknownMember { name: aws.internal.cbor_union_key(v)? })
+    }
+}
+
+impl aws.Xml for UnShape {
+    fn to_xml(x: Self, mut w: aws.xml.Writer) {
+        match x {
+            .Text(v) => aws.internal.put_xml<str>(mut w, "Text", "", "", v),
+            .Sizes(v) => aws.internal.put_xml_list<i32>(mut w, "Sizes", "Size", v),
+            .Note(v) => aws.internal.put_xml<UnNote>(mut w, "Note", "", "", v),
+            .Ratio(v) => aws.internal.put_xml<f64>(mut w, "Ratio", "", "", v),
+            .Inner(v) => aws.internal.put_xml<Boxed<UnShape>>(mut w, "Inner", "", "", v),
+            .Unknown(member) => aws.internal.xml_unknown(mut w, "UnShape", member.name),
+        }
+    }
+
+    fn from_xml(node: aws.xml.Node) -> UnShape fails { aws.Error } {
+        aws.internal.xml_union_one(node)?
+        if aws.internal.get_xml_opt<str>(node, "Text")? is .Some(m) { return .Text(m) }
+        if aws.internal.get_xml_opt_list<i32>(node, "Sizes", "Size")? is .Some(m) { return .Sizes(m) }
+        if aws.internal.get_xml_opt<UnNote>(node, "Note")? is .Some(m) { return .Note(m) }
+        if aws.internal.get_xml_opt<f64>(node, "Ratio")? is .Some(m) { return .Ratio(m) }
+        if aws.internal.get_xml_opt<Boxed<UnShape>>(node, "Inner")? is .Some(m) { return .Inner(m) }
+        .Unknown(aws.UnknownMember { name: aws.internal.xml_union_child(node) })
+    }
+}
+
+impl aws.Query for UnShape {
+    fn to_query(x: Self, key: str, mut w: aws.query.Writer) {
+        match x {
+            .Text(v) => aws.internal.put_form<str>(mut w, key, "Text", v),
+            .Sizes(v) => aws.internal.put_form_list<i32>(mut w, key, "Sizes", "member", false, v),
+            .Note(v) => aws.internal.put_form<UnNote>(mut w, key, "Note", v),
+            .Ratio(v) => aws.internal.put_form<f64>(mut w, key, "Ratio", v),
+            .Inner(v) => aws.internal.put_form<Boxed<UnShape>>(mut w, key, "Inner", v),
+            .Unknown(member) => aws.internal.form_unknown(mut w, "UnShape", member.name),
+        }
+    }
+}
+
+/// A structure that holds unions: a required one, an optional one, and a list of them.
+@derive(std.Json, aws.Cbor, aws.Xml, aws.Query, Default)
+priv struct UnAsk {
+    @std.Json(rename: "Shape", default: true)
+    @aws.Cbor(name: "Shape")
+    @aws.Xml(name: "Shape")
+    @aws.Query(name: "Shape")
+    shape: UnShape
+    @std.Json(rename: "Other", omit_empty: true)
+    @aws.Cbor(name: "Other")
+    @aws.Xml(name: "Other")
+    @aws.Query(name: "Other")
+    other: Option<UnShape> = .None
+    @std.Json(rename: "More", omit_empty: true)
+    @aws.Cbor(name: "More")
+    @aws.Xml(name: "More")
+    @aws.Query(name: "More")
+    more: Option<Vec<UnShape>> = .None
+}
+
+@derive(aws.RestInput, Default)
+priv struct UnRestAsk {
+    @aws.Http(label: "Id")
+    id: str
+    @aws.Http(body: "shape")
+    shape: Option<UnShape> = .None
+}
+
+@derive(aws.RestInput, Default)
+priv struct UnRestPayload {
+    @aws.Http(payload: "data", union: true)
+    shape: Option<UnShape> = .None
+}
+
+@derive(aws.RestInput, Default)
+@aws.Http(format: "xml", root: "Ask")
+priv struct UnXmlAsk {
+    @aws.Http(body: "Shape")
+    shape: Option<UnShape> = .None
+}
+
+@derive(aws.RestInput, Default)
+@aws.Http(format: "xml")
+priv struct UnXmlPayload {
+    @aws.Http(payload: "data", body: "Shape")
+    shape: Option<UnShape> = .None
+}
+
+priv const UN_NONE: str = "a value of the union `UnShape` has no member set: there is nothing to send"
+priv const UN_NEW: str = "the member `Colour` of the union `UnShape` is one this client does not know: it cannot be sent"
+
+priv fn un_note(text: str) -> UnShape {
+    .Note(UnNote { text: .Some(text.clone()) })
+}
+
+/// The reason a call is refused for before it is sent; the code of any other failure, and
+/// `sent` for a call that went out.
+priv fn un_refused(called: Result<(), Error>) -> str {
+    match called {
+        .Ok(_) => "sent",
+        .Err(e) => if e.kind == .Config && e.code == "InvalidRequest" { e.message.clone() } else { e.code.clone() },
+    }
+}
+
+test "a union in JSON is an object with one member" {
+    assert std.json.encode(UnShape.Text("a")) == "{\"Text\":\"a\"}"
+    assert std.json.encode(UnShape.Sizes([1, 2])) == "{\"Sizes\":[1,2]}"
+    assert std.json.encode(un_note("n")) == "{\"Note\":{\"Text\":\"n\"}}"
+    assert std.json.encode(UnShape.Ratio(std.f64.INFINITY)) == "{\"Ratio\":\"Infinity\"}"
+    assert std.json.encode(UnShape.Inner(Boxed.new(UnShape.Text("deep")))) == "{\"Inner\":{\"Text\":\"deep\"}}"
+
+    assert std.json.decode<UnShape>("{\"Text\":\"a\"}")? is .Text(t) && t == "a"
+    assert std.json.decode<UnShape>(" { \"Sizes\" : [ 1 , 2 ] } ")? is .Sizes(s) && s == [1, 2]
+    assert std.json.decode<UnShape>("{\"Ratio\":\"-Infinity\"}")? is .Ratio(r) && r == std.f64.NEG_INFINITY
+    assert std.json.decode<UnShape>("{\"Inner\":{\"Inner\":{\"Text\":\"deep\"}}}")? is .Inner(one) && one.view() is .Inner(two) && two.view() is .Text(t) && t == "deep"
+
+    let ask = std.json.decode<UnAsk>("{\"Shape\":{\"Text\":\"a\"},\"More\":[{\"Sizes\":[]},{\"Note\":{}}]}")?
+    assert ask.shape is .Text(_) && ask.other is .None
+    assert std.json.encode(ask) == "{\"Shape\":{\"Text\":\"a\"},\"More\":[{\"Sizes\":[]},{\"Note\":{}}]}"
+}
+
+test "a member the client does not know is read as Unknown, with its name" {
+    assert std.json.decode<UnShape>("{\"Colour\":{\"r\":[1,2],\"g\":null}}")? is .Unknown(aws.UnknownMember { name: "Colour" })
+    // No member at all, and members that are null, are a union of which none is set.
+    assert std.json.decode<UnShape>("{}")? is .Unknown(aws.UnknownMember { name: "" })
+    assert std.json.decode<UnShape>("{\"Text\":null}")? is .Unknown(aws.UnknownMember { name: "" })
+    // `__type` is no member, and a null beside the member that is set is not one either.
+    assert std.json.decode<UnShape>("{\"__type\":\"x#UnShape\",\"Note\":null,\"Text\":\"a\"}")? is .Text(_)
+    // What is no object is no union.
+    assert (try std.json.decode<UnShape>("\"Text\"")) is .Err(_)
+    assert (try std.json.decode<UnShape>("{\"Text\":1}")) is .Err(bad) && bad.field == .Some("Text")
+
+    // A required union that is missing is the default: none set.
+    let ask = std.json.decode<UnAsk>("{\"Other\":{\"Colour\":1}}")?
+    assert ask.shape is .Unknown(aws.UnknownMember { name: "" }) && ask.other is .Some(.Unknown(aws.UnknownMember { name: "Colour" }))
+    let unset: UnShape = std.Default.default()
+    assert unset is .Unknown(aws.UnknownMember { name: "" })
+}
+
+test "a union in CBOR is a map with one pair" {
+    assert written_shown<UnShape>(UnShape.Text("a")) == "{\"Text\": \"a\"}"
+    assert written_shown<UnShape>(UnShape.Sizes([1, 2])) == "{\"Sizes\": [1, 2]}"
+    assert written_shown<UnAsk>(UnAsk { shape: un_note("n"), more: .Some([.Ratio(0.5)]) }) == "{\"Shape\": {\"Note\": {\"Text\": \"n\"}}, \"More\": [{\"Ratio\": 0.5}]}"
+    assert read_cbor<UnShape>(cbor_of<UnShape>(UnShape.Text("a")))? is .Text(t) && t == "a"
+    assert read_cbor<UnShape>(cbor_of<UnShape>(UnShape.Inner(Boxed.new(UnShape.Sizes([7])))))? is .Inner(one) && one.view() is .Sizes(s) && s == [7]
+
+    // {"Colour": 3}, {}, {"Text": null, "Colour": 3} and {"__type": "x", "Text": "a"}.
+    assert read_cbor<UnShape>("a166436f6c6f757203")? is .Unknown(aws.UnknownMember { name: "Colour" })
+    assert read_cbor<UnShape>("a0")? is .Unknown(aws.UnknownMember { name: "" })
+    assert read_cbor<UnShape>("a26454657874f666436f6c6f757203")? is .Unknown(aws.UnknownMember { name: "Colour" })
+    assert read_cbor<UnShape>("a2665f5f74797065617864546578746161")? is .Text(_)
+    assert (try read_cbor<UnShape>("03")) is .Err(_)
+    let ask = read_cbor<UnAsk>("a0")?
+    assert ask.shape is .Unknown(aws.UnknownMember { name: "" })
+}
+
+test "a union in XML is the element of its member" {
+    assert written<UnShape>("Shape", UnShape.Text("a")) == "<Shape><Text>a</Text></Shape>"
+    assert written<UnShape>("Shape", UnShape.Sizes([1, 2])) == "<Shape><Sizes><Size>1</Size><Size>2</Size></Sizes></Shape>"
+    assert written<UnAsk>("Ask", UnAsk { shape: un_note("n"), other: .Some(.Ratio(0.5)) }) == "<Ask><Shape><Note><Text>n</Text></Note></Shape><Other><Ratio>0.5</Ratio></Other></Ask>"
+
+    assert read_back<UnShape>("<Shape><Text>a</Text></Shape>")? is .Text(t) && t == "a"
+    assert read_back<UnShape>("<Shape><Sizes><Size>1</Size><Size>2</Size></Sizes></Shape>")? is .Sizes(s) && s == [1, 2]
+    assert read_back<UnShape>("<Shape><Inner><Note><Text>n</Text></Note></Inner></Shape>")? is .Inner(one) && one.view() is .Note(n) && n.text == .Some("n")
+    assert read_back<UnShape>("<Shape><Colour><R>1</R></Colour></Shape>")? is .Unknown(aws.UnknownMember { name: "Colour" })
+    assert read_back<UnShape>("<Shape/>")? is .Unknown(aws.UnknownMember { name: "" })
+    let ask = read_back<UnAsk>("<Ask><Other><Colour/></Other></Ask>")?
+    assert ask.shape is .Unknown(aws.UnknownMember { name: "" }) && ask.other is .Some(.Unknown(aws.UnknownMember { name: "Colour" }))
+}
+
+test "a union with more than one member set is refused in JSON" {
+    // Two members the client knows, in either order.
+    let two = try std.json.decode<UnShape>("{\"Text\":\"a\",\"Sizes\":[1]}")
+    assert two is .Err(bad) && bad.field == .Some("Sizes") && bad.expected == "one member of a union, and no second one" && bad.at == 12
+    assert (try std.json.decode<UnShape>("{\"Sizes\":[1],\"Text\":\"a\"}")) is .Err(bad) && bad.field == .Some("Text")
+    // The same member twice.
+    assert (try std.json.decode<UnShape>("{\"Text\":\"a\",\"Text\":\"b\"}")) is .Err(bad) && bad.field == .Some("Text")
+    // One the client does not know beside one it knows, in either order, and two it does not know.
+    assert (try std.json.decode<UnShape>("{\"Colour\":1,\"Text\":\"a\"}")) is .Err(bad) && bad.field == .Some("Text")
+    assert (try std.json.decode<UnShape>("{\"Text\":\"a\",\"Colour\":1}")) is .Err(bad) && bad.field == .Some("Colour")
+    assert (try std.json.decode<UnShape>("{\"Colour\":1,\"Shade\":2}")) is .Err(bad) && bad.field == .Some("Shade")
+    // Inside a structure, a list and another union.
+    assert (try std.json.decode<UnAsk>("{\"Shape\":{\"Text\":\"a\",\"Ratio\":1}}")) is .Err(_)
+    assert (try std.json.decode<UnAsk>("{\"Shape\":{\"Text\":\"a\"},\"More\":[{\"Sizes\":[]},{\"Note\":{},\"Text\":\"b\"}]}")) is .Err(_)
+    assert (try std.json.decode<UnShape>("{\"Inner\":{\"Text\":\"a\",\"Sizes\":[]}}")) is .Err(_)
+    // What is not set does not count: `null`, and `__type`, wherever they stand.
+    assert std.json.decode<UnShape>("{\"Sizes\":null,\"Text\":\"a\",\"Note\":null,\"__type\":\"x\"}")? is .Text(t) && t == "a"
+    assert std.json.decode<UnShape>("{\"Colour\":null,\"Shade\":2}")? is .Unknown(aws.UnknownMember { name: "Shade" })
+    // As the failure of a call it is the answer that is malformed.
+    provide { Canned("{\"Shape\":{\"Text\":\"a\",\"Sizes\":[1]}}") } {
+        let refused = try aws.internal.call_json_empty<UnAsk>(Api { sdk_id: "Demo", endpoint_prefix: "demo", signing_name: "demo", protocol: "awsJson1_0" }, "Ask", "")
+        assert refused is .Err(e) && e.kind == .Serialization && e.code == aws.error.MALFORMED_RESPONSE && e.message == "the response body is not the JSON the model describes: expected one member of a union, and no second one at byte 21"
+        ()
+    }
+}
+
+test "a union with more than one member set is refused in CBOR" {
+    // {"Text": "a", "Sizes": [1]}, {"Sizes": [1], "Text": "a"}, {"Text": "a", "Text": "b"}.
+    let two = try read_cbor<UnShape>("a2645465787461616553697a65738101")
+    assert two is .Err(e) && e.kind == .Serialization && e.code == aws.error.MALFORMED_RESPONSE && e.message.contains("expected one member of a union, found two: `Text` and `Sizes`")
+    assert (try read_cbor<UnShape>("a26553697a6573810164546578746161")) is .Err(e) && e.code == aws.error.MALFORMED_RESPONSE
+    assert (try read_cbor<UnShape>("a26454657874616164546578746162")) is .Err(e) && e.code == aws.error.MALFORMED_RESPONSE
+    // {"Colour": 3, "Text": "a"}, {"Text": "a", "Colour": 3} and {"Colour": 3, "Shade": 4}.
+    assert (try read_cbor<UnShape>("a266436f6c6f75720364546578746161")) is .Err(e) && e.code == aws.error.MALFORMED_RESPONSE
+    assert (try read_cbor<UnShape>("a26454657874616166436f6c6f757203")) is .Err(e) && e.code == aws.error.MALFORMED_RESPONSE
+    assert (try read_cbor<UnShape>("a266436f6c6f75720365536861646504")) is .Err(e) && e.message.contains("`Colour` and `Shade`")
+    // Inside a structure: {"Shape": {"Text": "a", "Ratio": 1.5}}.
+    assert (try read_cbor<UnAsk>("a1655368617065a26454657874616165526174696ff93e00")) is .Err(e) && e.code == aws.error.MALFORMED_RESPONSE
+    // What is null is not set: {"Sizes": null, "Text": "a", "__type": "x"}.
+    assert read_cbor<UnShape>("a36553697a6573f664546578746161665f5f747970656178")? is .Text(t) && t == "a"
+}
+
+test "a union with more than one member set is refused in XML, as the answers of the query protocols are" {
+    let two = try read_back<UnShape>("<Shape><Text>a</Text><Ratio>1</Ratio></Shape>")
+    assert two is .Err(e) && e.kind == .Serialization && e.code == aws.error.MALFORMED_RESPONSE && e.message.contains("expected one member of a union, found two: `Text` and `Ratio`")
+    assert (try read_back<UnShape>("<Shape><Ratio>1</Ratio><Text>a</Text></Shape>")) is .Err(e) && e.code == aws.error.MALFORMED_RESPONSE
+    // One the client does not know beside one it knows, in either order, and two it does not know.
+    assert (try read_back<UnShape>("<Shape><Colour/><Text>a</Text></Shape>")) is .Err(e) && e.code == aws.error.MALFORMED_RESPONSE
+    assert (try read_back<UnShape>("<Shape><Text>a</Text><Colour/></Shape>")) is .Err(e) && e.code == aws.error.MALFORMED_RESPONSE
+    assert (try read_back<UnShape>("<Shape><Colour/><Shade/></Shape>")) is .Err(e) && e.message.contains("`Colour` and `Shade`")
+    // Inside a structure and another union.
+    assert (try read_back<UnAsk>("<Ask><Shape><Text>a</Text><Sizes/></Shape></Ask>")) is .Err(e) && e.code == aws.error.MALFORMED_RESPONSE
+    assert (try read_back<UnShape>("<Shape><Inner><Text>a</Text><Sizes/></Inner></Shape>")) is .Err(e) && e.code == aws.error.MALFORMED_RESPONSE
+    // Elements of one name are one member: a list the model lays out flat is written so.
+    assert read_back<UnShape>("<Shape><Colour>1</Colour><Colour>2</Colour></Shape>")? is .Unknown(aws.UnknownMember { name: "Colour" })
+    // The name a service chose is shown without its control characters.
+    aws.internal.xml_union_one(aws.xml.Node { name: "Shape", children: [aws.xml.Node { name: "A" }] })?
+    let odd = try aws.internal.xml_union_one(aws.xml.Node { name: "Shape", children: [aws.xml.Node { name: "A" }, aws.xml.Node { name: "B\x1b[2J" }] })
+    assert odd is .Err(e) && e.message.ends_with("`A` and `B?[2J`")
+}
+
+test "a union in a form is the pairs of its member under its key" {
+    let w = aws.query.Writer.new(false)
+    UnAsk.to_query(UnAsk { shape: .Sizes([1, 2]), other: .Some(un_note("a b")), more: .Some([.Text("x"), .Ratio(0.5)]) }, "", mut w)
+    assert w.refused() == ""
+    assert w.finish() == "Shape.Sizes.member.1=1&Shape.Sizes.member.2=2&Other.Note.Text=a%20b&More.member.1.Text=x&More.member.2.Ratio=0.5"
+}
+
+test "in a form a variant whose structure writes no pair is not sent, as the protocol has it" {
+    // awsQuery and ec2Query have no pair for a structure, only for its members: one with no
+    // member set leaves no trace, whether it is a member or the variant of a union. The
+    // request goes out as it would without the union, and nothing is refused.
+    for ec2 in [false, true] {
+        let w = aws.query.Writer.new(ec2)
+        UnAsk.to_query(UnAsk { shape: .Note(UnNote {}), other: .Some(.Note(UnNote {})) }, "", mut w)
+        assert w.refused() == ""
+        assert w.finish() == ""
+    }
+    // The other formats do say it.
+    assert std.json.encode(UnShape.Note(UnNote {})) == "{\"Note\":{}}"
+    let x = aws.xml.Writer.new()
+    x.open("Ask")
+    UnAsk.to_xml(UnAsk { shape: .Note(UnNote {}) }, mut x)
+    assert x.refused() == ""
+    assert x.finish().contains("<Shape><Note></Note></Shape>")
+}
+
+test "an Unknown leaves a mark in what is written, which says why it cannot be sent" {
+    assert aws.internal.json_refused(std.json.encode(UnShape.Text("a"))) == ""
+    assert aws.internal.json_refused(std.json.encode(UnShape.Unknown(aws.UnknownMember { name: "Colour" }))) == UN_NEW
+    assert aws.internal.json_refused(std.json.encode(UnAsk { shape: .Text("a"), more: .Some([.Text("b"), .Unknown(aws.UnknownMember { name: "" }), .Unknown(aws.UnknownMember { name: "Colour" })]) })) == UN_NONE
+    // A text with a NUL in it is no mark: JSON writes the NUL as an escape.
+    assert aws.internal.json_refused(std.json.encode(UnShape.Text("a\0b\0"))) == ""
+    assert (try aws.internal.json_text<UnShape>(UnShape.Unknown(aws.UnknownMember { name: "" }))) is .Err(e) && e.kind == .Config && e.code == "InvalidRequest" && e.message == UN_NONE
+
+    let body: Vec<u8> = []
+    UnAsk.to_cbor(UnAsk { shape: .Text("a"), other: .Some(.Unknown(aws.UnknownMember { name: "Colour" })), more: .Some([.Unknown(aws.UnknownMember { name: "" }), .Sizes([252])]) }, mut body)
+    assert aws.internal.cbor_refused(body) == UN_NEW
+    let fine: Vec<u8> = []
+    UnAsk.to_cbor(UnAsk { shape: .Sizes([252]) }, mut fine)
+    assert aws.internal.cbor_refused(fine) == ""
+
+    let w = aws.xml.Writer.new()
+    w.open("Ask")
+    UnAsk.to_xml(UnAsk { shape: .Unknown(aws.UnknownMember { name: "" }), other: .Some(.Unknown(aws.UnknownMember { name: "Colour" })) }, mut w)
+    assert w.refused() == UN_NONE
+
+    let form = aws.query.Writer.new(true)
+    UnAsk.to_query(UnAsk { shape: .Text("a"), more: .Some([.Unknown(aws.UnknownMember { name: "Colour" })]) }, "", mut form)
+    assert form.refused() == UN_NEW
+}
+
+test "the name of an Unknown is shown without control characters, and cut at 64 bytes" {
+    // The name is the service's choice: what a response said goes into a message and a log.
+    let odd = "Col\nour\0\r\u{1b}[31m\u{7f}\u{85}\u{2028}x"
+    let said = "the member `Col?our???[31m???x` of the union `UnShape` is one this client does not know: it cannot be sent"
+    assert aws.internal.unknown_event("UnShape", odd).message == said
+    assert aws.internal.json_refused(std.json.encode(UnShape.Unknown(aws.UnknownMember { name: odd.clone() }))) == said
+    let body: Vec<u8> = []
+    UnShape.to_cbor(UnShape.Unknown(aws.UnknownMember { name: odd.clone() }), mut body)
+    assert aws.internal.cbor_refused(body) == said
+    let form = aws.query.Writer.new(true)
+    UnAsk.to_query(UnAsk { shape: .Unknown(aws.UnknownMember { name: odd.clone() }) }, "", mut form)
+    assert form.refused() == said
+
+    // 64 bytes are shown whole; a longer name is cut, at a character, and says so.
+    let whole = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl"
+    assert whole.len() == 64
+    assert aws.internal.unknown_event("U", whole).message == "the member `${whole}` of the union `U` is one this client does not know: it cannot be sent"
+    assert aws.internal.unknown_event("U", "${whole}m").message == "the member `${whole}...` of the union `U` is one this client does not know: it cannot be sent"
+    // `é` is two bytes and would straddle the 64th: it is left out whole.
+    let split = "${whole[0..63]}\u{e9}tail"
+    assert aws.internal.unknown_event("U", split).message == "the member `${whole[0..63]}...` of the union `U` is one this client does not know: it cannot be sent"
+
+    // The call fails with the same message.
+    provide { Call.Offline } {
+        let failed = try aws.internal.call_json_unit<UnAsk>(ev_api("awsJson1_0"), "Ask", "", "", UnAsk { shape: .Unknown(aws.UnknownMember { name: odd }) })
+        assert failed is .Err(e) && e.code == "InvalidRequest" && e.message == said
+        ()
+    }
+}
+
+test "a call whose input holds an Unknown fails before anything is sent" {
+    // `aws.Call.Offline` fails every call that reaches it with the code `Offline`.
+    provide { Call.Offline } {
+        let unset: UnAsk = std.Default.default()
+        let unknown = UnAsk { shape: .Text("a"), more: .Some([.Text("b"), .Unknown(aws.UnknownMember { name: "Colour" })]) }
+        assert un_refused(try aws.internal.call_json_unit<UnAsk>(ev_api("awsJson1_0"), "Ask", "", "", unset)) == UN_NONE
+        assert un_refused(try aws.internal.call_json_unit<UnAsk>(ev_api("awsJson1_1"), "Ask", "", "", unknown)) == UN_NEW
+        assert un_refused(try aws.internal.call_cbor_unit<UnAsk>(ev_api("rpcv2Cbor"), "Ask", "", "", unset)) == UN_NONE
+        assert un_refused(try aws.internal.call_cbor_unit<UnAsk>(ev_api("rpcv2Cbor"), "Ask", "", "", unknown)) == UN_NEW
+        assert un_refused(try aws.internal.call_query_unit<UnAsk>(ev_api("awsQuery"), "Ask", "", "", unset)) == UN_NONE
+        assert un_refused(try aws.internal.call_query_unit<UnAsk>(ev_api("ec2Query"), "Ask", "", "", unknown)) == UN_NEW
+
+        let op = RestOp { name: "Ask", method: "PUT", uri: "/asks/{Id}", host_prefix: "", bucket: "", checksum: false }
+        assert un_refused(try aws.internal.call_rest_unit<UnRestAsk>(ev_api("restJson1"), op, UnRestAsk { id: "1", shape: .Some(.Unknown(aws.UnknownMember { name: "Colour" })) })) == UN_NEW
+        let bare = RestOp { name: "Ask", method: "PUT", uri: "/asks", host_prefix: "", bucket: "", checksum: false }
+        assert un_refused(try aws.internal.call_rest_unit<UnRestPayload>(ev_api("restJson1"), bare, UnRestPayload { shape: .Some(.Unknown(aws.UnknownMember { name: "" })) })) == UN_NONE
+        assert un_refused(try aws.internal.call_rest_unit<UnXmlAsk>(ev_api("restXml"), bare, UnXmlAsk { shape: .Some(.Unknown(aws.UnknownMember { name: "Colour" })) })) == UN_NEW
+        assert un_refused(try aws.internal.call_rest_unit<UnXmlPayload>(ev_api("restXml"), bare, UnXmlPayload { shape: .Some(.Unknown(aws.UnknownMember { name: "" })) })) == UN_NONE
+
+        // One that holds none goes out: here, as far as the service that is not there.
+        assert un_refused(try aws.internal.call_json_unit<UnAsk>(ev_api("awsJson1_0"), "Ask", "", "", UnAsk { shape: .Text("a") })) == "Offline"
+        assert un_refused(try aws.internal.call_cbor_unit<UnAsk>(ev_api("rpcv2Cbor"), "Ask", "", "", UnAsk { shape: .Text("a") })) == "Offline"
+        assert un_refused(try aws.internal.call_query_unit<UnAsk>(ev_api("awsQuery"), "Ask", "", "", UnAsk { shape: .Text("a") })) == "Offline"
+        assert un_refused(try aws.internal.call_rest_unit<UnRestPayload>(ev_api("restJson1"), bare, UnRestPayload { shape: .Some(.Text("a")) })) == "Offline"
+        assert un_refused(try aws.internal.call_rest_unit<UnRestPayload>(ev_api("restJson1"), bare, UnRestPayload {})) == "Offline"
+        assert un_refused(try aws.internal.call_rest_unit<UnXmlPayload>(ev_api("restXml"), bare, UnXmlPayload { shape: .Some(.Text("a")) })) == "Offline"
+    }
+}

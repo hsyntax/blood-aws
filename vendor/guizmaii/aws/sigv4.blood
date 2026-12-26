@@ -1,0 +1,708 @@
+namespace aws
+
+/// Adds AWS authentication to an HTTP request for one region and signing name.
+///
+/// The request must already carry its `host` header. A signer owns its credentials: the CRT
+/// layer in `aws.crt` resolves and uses them in C; `Signer.SigV4` asks `CredentialsProvider`.
+pub shareable service Signer {
+    /// `req` signed with Signature Version 4 for `signing_region` and `signing_name`: the
+    /// request with `x-amz-date`, the hash of its body, the session token where the
+    /// credentials have one, and `authorization`. The body is hashed unless `req.payload`
+    /// says what the signature says of it.
+    fn sign(req: HttpRequest, signing_region: str, signing_name: str) -> HttpRequest fails { Error }
+
+    /// The account of the credentials this signer signs with, where they say it
+    /// (`Credentials.account_id`); else empty, which is the answer here. `Call.Live` asks it
+    /// for a service that has an endpoint for each account, such as DynamoDB.
+    fn account_id() -> str fails { Error } { "" }
+
+    /// The access key id of the credentials this signer signs with: no secret, and what tells
+    /// one caller from another. Empty where the signer does not say, which is the answer
+    /// here. `Call.Discovery` keeps the address it found for the caller it found it for, and
+    /// `Call.S3Express` the session of a directory bucket: for a signer that answers nothing
+    /// here it keeps none, and asks for a session with every call.
+    fn key_id() -> str fails { Error } { "" }
+
+    /// Signs `req` with Signature Version 4A (`AWS4-ECDSA-P256-SHA256`), the signature that
+    /// holds in more than one region: what a Multi-Region Access Point of Amazon S3, a global
+    /// endpoint of EventBridge and CloudFront KeyValueStore take and nothing else.
+    /// `region_set` is where it holds, with commas between the regions, or `*` for everywhere:
+    /// it travels in `x-amz-region-set`. `Call.Live` asks this for an endpoint whose rules
+    /// offer `sigv4a` and no `sigv4`.
+    ///
+    /// The layers of `aws.crt` sign so, with a key the CRT derives from the credentials. A
+    /// signer that knows Signature Version 4 alone fails here, as `NoSigV4A`: that is the
+    /// answer here, and the answer of `Signer.SigV4`.
+    fn sign_v4a(req: HttpRequest, region_set: str, signing_name: str) -> HttpRequest fails { Error } {
+        fail Error {
+            kind: .Config,
+            code: aws.error.NO_SIGV4A,
+            message: "this signer signs with Signature Version 4 and not with 4A, which this endpoint takes alone (${req.method} for ${signing_name} in the regions ${region_set}): the layers of `aws.crt` sign both",
+        }
+    }
+
+    /// Signs `req` for a directory bucket of S3 Express One Zone with `session`, the
+    /// credentials of a session of that bucket (`CreateSession`), in place of the signer's
+    /// own: Signature Version 4, with the token of the session in `x-amz-s3session-token`
+    /// and no `x-amz-security-token`. `Call.Live` asks this for a call `aws.Call.S3Express`
+    /// gave a session to.
+    ///
+    /// A signer that only signs with its own credentials fails here, as `NoSessionSigning`.
+    fn sign_s3express(req: HttpRequest, signing_region: str, signing_name: str, session: Credentials) -> HttpRequest fails { Error } {
+        fail Error {
+            kind: .Config,
+            code: aws.error.NO_SESSION_SIGNING,
+            message: "this signer signs with its own credentials and not with those of an S3 Express session (${req.method} for ${signing_name} in ${signing_region}): `aws.Signer.SigV4` and the layers of `aws.crt` sign with both",
+        }
+    }
+
+    /// Support. Signs one event of a request whose body is a stream of events
+    /// (`HttpRequest.payload` is `aws.STREAMING_EVENTS`), and returns the message that goes
+    /// out: `message`, which is an encoded event-stream message or nothing at all, inside a
+    /// message that carries the time and the signature. `prior` is the signature before this
+    /// one, in hex: that of the request for the first event, then that of each event for the
+    /// next. A stream ends with the signature of an empty `message`.
+    ///
+    /// A signer that only signs requests fails here, as `NoEventSigning`.
+    ///
+    /// `key_id` is the access key id the request was signed with. The events carry none, so the
+    /// service checks them with the key of the request: a signer whose credentials have changed
+    /// since fails here, as `CredentialsChanged`, instead of sending events that are refused.
+    fn sign_event(prior: str, message: Vec<u8>, signing_region: str, signing_name: str, key_id: str) -> EventSigned fails { Error } {
+        fail Error {
+            kind: .Config,
+            code: aws.error.NO_EVENT_SIGNING,
+            message: "this signer signs requests and no events (${message.len()} bytes for ${signing_name} in ${signing_region}, after a signature of ${prior.len()} digits, key ${key_id}): `aws.Signer.SigV4` and the layers of `aws.crt` sign both",
+        }
+    }
+
+    /// Presigns `req`: returns the request with its signature in the query string of its URL,
+    /// good for `expires_s` seconds from now, which is 604800 (seven days) at most. Whoever has
+    /// the URL can send the request in that time, without credentials, with the rights of the
+    /// credentials that signed it. See `aws.Call.presign`.
+    ///
+    /// A signer that only signs requests fails here, as `NoPresigning`.
+    fn presign(req: HttpRequest, signing_region: str, signing_name: str, expires_s: u64) -> Presigned fails { Error } {
+        fail Error {
+            kind: .Config,
+            code: aws.error.NO_PRESIGNING,
+            message: "this signer presigns nothing (${req.method} for ${signing_name} in ${signing_region}, ${expires_s} seconds): `aws.Signer.SigV4` and the layers of `aws.crt` do",
+        }
+    }
+}
+
+/// A request that carries its signature in its URL: whoever sends it before it expires
+/// performs the call, with the rights of the credentials that presigned it and none of their
+/// own. What `aws.Call.presign` and the `presign` functions of a generated client return.
+pub struct Presigned {
+    /// `GET`, `PUT`: the URL is good for this method only.
+    pub method: str
+    /// The URL to send the request to, with the signature in its query string. A secret for
+    /// as long as it is good.
+    pub url: str
+    /// The headers the signature covers besides `host`: the request is refused unless it is
+    /// sent with each of them, as it is here. Empty for most requests, and then the URL is all
+    /// a browser or `curl` needs.
+    pub headers: Vec<Header> = []
+}
+
+/// Support. An event as it goes out, and what the next one is signed after.
+pub struct EventSigned {
+    /// The encoded message: the event inside, the time and the signature in its headers.
+    pub bytes: Vec<u8>
+    /// The signature, in hex: the `prior` of the next event.
+    pub signature: str
+}
+
+/// Signature Version 4 in pure Blood, over `std.crypto`.
+///
+/// `std.crypto` is unaudited: this layer exists for tests, emulators and as an independent check
+/// of the CRT signer, which is the one to ship.
+///
+/// It does not sign with Signature Version 4A, which takes a signature on an elliptic curve:
+/// `sign_v4a` fails as `NoSigV4A`, and the layers of `aws.crt` are the ones that sign so.
+pub layer Signer.SigV4: Signer needs { CredentialsProvider, std.sys.Clock } {
+    fn sign(req: HttpRequest, signing_region: str, signing_name: str) -> HttpRequest fails { Error } {
+        let creds = CredentialsProvider.credentials()?
+        aws.sigv4.sign(req, creds, signing_region, signing_name, std.sys.Clock.wall())?
+    }
+
+    fn sign_s3express(req: HttpRequest, signing_region: str, signing_name: str, session: Credentials) -> HttpRequest fails { Error } {
+        aws.sigv4.sign_s3express(req, session, signing_region, signing_name, std.sys.Clock.wall())?
+    }
+
+    fn account_id() -> str fails { Error } {
+        CredentialsProvider.credentials()?.account_id
+    }
+
+    fn key_id() -> str fails { Error } {
+        CredentialsProvider.credentials()?.access_key_id
+    }
+
+    fn sign_event(prior: str, message: Vec<u8>, signing_region: str, signing_name: str, key_id: str) -> EventSigned fails { Error } {
+        let creds = CredentialsProvider.credentials()?
+        aws.sigv4.same_key(creds, key_id)?
+        aws.sigv4.sign_event(prior, message, creds, signing_region, signing_name, std.sys.Clock.wall())?
+    }
+
+    fn presign(req: HttpRequest, signing_region: str, signing_name: str, expires_s: u64) -> Presigned fails { Error } {
+        let creds = CredentialsProvider.credentials()?
+        aws.sigv4.presign(req, creds, signing_region, signing_name, std.sys.Clock.wall(), expires_s)?
+    }
+}
+
+/// Whether `text` holds a control character: a byte below the space, as a line break is, or
+/// the one above the tilde. What is written into a header as it is must hold none: a line
+/// break would end the header and start one of its own.
+priv fn has_control(text: str) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c < 0x20 || c == 0x7f { return true }
+    }
+    false
+}
+
+/// Support. This namespace is documented and usable, and the compatibility promise does not
+/// cover it: what it declares can change in a minor version.
+namespace aws.sigv4
+
+/// What a signature was computed from.
+pub struct Trace {
+    pub canonical_request: str
+    pub string_to_sign: str
+    pub signature: str
+    pub authorization: str
+    pub amz_date: str
+}
+
+priv struct Pair {
+    k: str
+    v: str
+}
+
+priv fn bad(message: str) -> aws.Error {
+    aws.Error { kind: .Signing, code: aws.error.INVALID_REQUEST, message: message.clone() }
+}
+
+/// Headers that stay out of the signature: the ones a proxy may rewrite on the way, which
+/// is the list the CRT signer means to leave out.
+priv fn skipped(lower: str) -> bool {
+    lower == "x-amzn-trace-id" || lower == "user-agent" || lower == "connection" || lower == "expect" || lower == "upgrade" || lower == "transfer-encoding" || lower == "sec-websocket-key" || lower == "sec-websocket-protocol" || lower == "sec-websocket-version"
+}
+
+/// Headers a signature writes; a request that already has one is being signed again.
+priv fn written_by_signing(lower: str) -> bool {
+    lower == "authorization" || lower == "x-amz-date" || lower == "x-amz-security-token" || lower == "x-amz-content-sha256" || lower == "x-amz-region-set" || lower == S3EXPRESS_TOKEN
+}
+
+/// The header the token of temporary credentials travels in.
+priv const SECURITY_TOKEN: str = "x-amz-security-token"
+
+/// The header the token of an S3 Express session travels in, in place of `SECURITY_TOKEN`.
+priv const S3EXPRESS_TOKEN: str = "x-amz-s3session-token"
+
+/// Whether requests under this signing name are signed the way Amazon S3 wants: the path as
+/// it is sent, neither encoded again nor normalized, and the hash of the body in a header of
+/// its own, `x-amz-content-sha256`.
+pub fn signs_like_s3(signing_name: str) -> bool {
+    signing_name == "s3" || signing_name == "s3express" || signing_name == "s3-outposts" || signing_name == "s3-object-lambda"
+}
+
+priv fn by_key_then_value(a: Pair, b: Pair) -> Ordering {
+    match std.text.cmp(a.k, b.k) {
+        .Equal => std.text.cmp(a.v, b.v),
+        other => other,
+    }
+}
+
+/// Trims the ends and folds each run of white space into one space: a tab and a line break
+/// count like a space, as they do for the CRT signer.
+priv fn canonical_value(v: str) -> str {
+    std.text.join(std.text.split_whitespace(v), " ")
+}
+
+/// What stands between `://` and the path, the query or the fragment of `url`.
+priv fn written_authority(url: str) -> str {
+    let start: u64 = 0
+    if (try url.find("://")).ok() is .Some(scheme) { start = scheme + 3 }
+    let end = url.len()
+    for mark in ["/", "?", "#"] {
+        if (try std.text.find_from(url, mark, start)).ok() is .Some(at) {
+            if at < end { end = at }
+        }
+    }
+    url[start..end].clone()
+}
+
+/// `url` without a port that is the one of its scheme: `http://localhost:80/a` is
+/// `http://localhost/a`.
+priv fn without_default_port(url: str) -> str {
+    let lower = std.text.ascii_lower_str(url)
+    let port = if lower.starts_with("http://") { ":80" } else if lower.starts_with("https://") { ":443" } else { return url.clone() }
+    let authority = written_authority(url)
+    if !authority.ends_with(port) { return url.clone() }
+    // `http://` is 7 bytes and `https://` 8.
+    let end = port.len() + 4 + authority.len()
+    "${url[0..end - port.len()]}${url[end..]}"
+}
+
+/// The path of `url` exactly as it is written. `std.url.parse` tidies a path, and an S3 key may
+/// hold `.` and `..` segments and empty ones, which are signed as they are sent.
+priv fn written_path(url: str) -> str {
+    let start: u64 = 0
+    if (try url.find("://")).ok() is .Some(scheme) { start = scheme + 3 }
+    let end = url.len()
+    if (try std.text.find_from(url, "?", start)).ok() is .Some(query) { end = query }
+    if (try std.text.find_from(url, "#", start)).ok() is .Some(fragment) {
+        if fragment < end { end = fragment }
+    }
+    let .Some(slash) = (try std.text.find_from(url, "/", start)).ok() else { return "/" }
+    if slash >= end { return "/" }
+    url[slash..end].clone()
+}
+
+/// The path a signature is computed from. S3 signs the path it is sent. Every other service
+/// signs it tidied and then encoded once more, so that a `%20` on the wire is signed as
+/// `%2520`. It is tidied the way the CRT signer does it: an empty segment and `.` are
+/// dropped, `..` takes the segment before it with it, and the slash at the end stays.
+priv fn canonical_path(url: str, s3: bool) -> str {
+    let written = written_path(url)
+    if s3 { return written }
+    let kept: Vec<str> = []
+    for segment in written.split("/") {
+        if segment.is_empty() || segment == "." { continue }
+        if segment == ".." {
+            let _ = (try kept.pop()).ok()
+            continue
+        }
+        kept.push(segment.clone())
+    }
+    let out = "/"
+    for i in 0..kept.len() {
+        std.url.encode_component(mut out, kept[i])
+        if i + 1 < kept.len() || std.text.ends_with(written, "/") { out.push("/") }
+    }
+    out
+}
+
+priv fn canonical_query(query: str) -> str fails { aws.Error } {
+    if query.is_empty() { return "" }
+    let pairs: Vec<Pair> = []
+    for part in query.split("&") {
+        if part.is_empty() { continue }
+        let raw_k = part.clone()
+        let raw_v = ""
+        if (try part.find("=")).ok() is .Some(eq) {
+            raw_k = part[0..eq].clone()
+            raw_v = part[eq + 1..].clone()
+        }
+        let k = ""
+        let v = ""
+        // A `+` is a plus sign here, as for the CRT signer, and not the space a form makes of it.
+        try {
+            std.url.decode_segment(raw_k, mut k)?
+            std.url.decode_segment(raw_v, mut v)?
+        } catch {
+            std.Malformed { .. } => fail bad("the query string has a bad percent escape"),
+        }
+        let ek = ""
+        let ev = ""
+        std.url.encode_component(mut ek, k)
+        std.url.encode_component(mut ev, v)
+        pairs.push(Pair { k: ek, v: ev })
+    }
+    pairs.sort_by { a, b => by_key_then_value(a, b) }
+    let out = ""
+    for i in 0..pairs.len() {
+        if i > 0 { out.push("&") }
+        out.push(pairs[i].k)
+        out.push("=")
+        out.push(pairs[i].v)
+    }
+    out
+}
+
+/// Whether `payload` is one of the words a signature says of a body it does not cover, which
+/// the service is told in `x-amz-content-sha256`, whichever service it is.
+priv fn names_unhashed_body(payload: str) -> bool {
+    payload == aws.UNSIGNED_PAYLOAD || payload == aws.STREAMING_EVENTS || payload == aws.STREAMING_UNSIGNED_TRAILER
+}
+
+/// What `HttpRequest.payload` may say of a body: its SHA-256 in 64 lowercase hex digits,
+/// `aws.UNSIGNED_PAYLOAD`, `aws.STREAMING_EVENTS` or `aws.STREAMING_UNSIGNED_TRAILER`.
+/// Anything else is refused, as the CRT layer refuses it.
+priv fn said_of_body(payload: str) -> str fails { aws.Error } {
+    if names_unhashed_body(payload) { return payload.clone() }
+    let hex = payload.len() == 64
+    if hex {
+        for i in 0..payload.len() {
+            let c = payload.byte(i)
+            if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { hex = false }
+        }
+    }
+    if !hex {
+        fail aws.Error { kind: .Signing, code: aws.error.SIGNING_FAILED, message: "what a signature says of a body is its SHA-256 in 64 lowercase hex digits, UNSIGNED-PAYLOAD, STREAMING-AWS4-HMAC-SHA256-EVENTS or STREAMING-UNSIGNED-PAYLOAD-TRAILER" }
+    }
+    payload.clone()
+}
+
+priv fn hmac(key: [u8], data: str) -> [u8; 32] {
+    std.crypto.hmac_sha256(key, data)
+}
+
+/// The headers of a canonical request, one to a line, and the list of their names: those of
+/// `headers` a signature covers, sorted, the values of one name joined by commas.
+priv fn canonical_headers_of(headers: Vec<aws.Header>) -> (str, str) {
+    let signable: Vec<Pair> = []
+    for h in headers {
+        let lower = std.text.ascii_lower_str(h.name)
+        if skipped(lower) { continue }
+        signable.push(Pair { k: lower, v: canonical_value(h.value) })
+    }
+    signable.sort_by { a, b => std.text.cmp(a.k, b.k) }
+    let canonical_headers = ""
+    let signed_headers = ""
+    let i: u64 = 0
+    while i < signable.len() {
+        let name = signable[i].k.clone()
+        let value = signable[i].v.clone()
+        let j = i + 1
+        while j < signable.len() && signable[j].k == name {
+            value.push(",")
+            value.push(signable[j].v)
+            j += 1
+        }
+        canonical_headers.push("${name}:${value}\n")
+        if !signed_headers.is_empty() { signed_headers.push(";") }
+        signed_headers.push(name)
+        i = j
+    }
+    (canonical_headers, signed_headers)
+}
+
+/// Signs `req` and also returns what the signature was computed from.
+///
+/// A URL with user information (`user@host`) or a fragment is refused, as the CRT layer refuses
+/// it: neither is ever sent, and a password in a URL ends up in logs. No message here repeats
+/// the URL, for the same reason.
+pub fn sign_traced(req: aws.HttpRequest, creds: aws.Credentials, signing_region: str, signing_name: str, now: std.time.Timestamp) -> (aws.HttpRequest, Trace) fails { aws.Error } {
+    signed_with(req, creds, signing_region, signing_name, now, SECURITY_TOKEN)?
+}
+
+/// `sign_traced` with the credentials of an S3 Express session: the token of `session`
+/// travels in `x-amz-s3session-token`, and the request is refused when the session has none.
+pub fn sign_s3express_traced(req: aws.HttpRequest, session: aws.Credentials, signing_region: str, signing_name: str, now: std.time.Timestamp) -> (aws.HttpRequest, Trace) fails { aws.Error } {
+    session_checked(session)?
+    signed_with(req, session, signing_region, signing_name, now, S3EXPRESS_TOKEN)?
+}
+
+/// `req` signed with the credentials of an S3 Express session: see `sign_s3express_traced`.
+/// What `Signer.sign_s3express` does.
+pub fn sign_s3express(req: aws.HttpRequest, session: aws.Credentials, signing_region: str, signing_name: str, now: std.time.Timestamp) -> aws.HttpRequest fails { aws.Error } {
+    let (signed, _) = sign_s3express_traced(req, session, signing_region, signing_name, now)?
+    signed
+}
+
+/// Refuses credentials that cannot be those of an S3 Express session, as the CRT signer
+/// refuses them: a session has an access key, a secret key and a token.
+priv fn session_checked(session: aws.Credentials) fails { aws.Error } {
+    if session.access_key_id.is_empty() || session.secret_access_key.is_empty() || session.session_token.is_empty() {
+        fail aws.Error { kind: .Credentials, code: aws.error.NO_CREDENTIALS, message: "a request to S3 Express is signed with the access key, the secret key and the token of a session" }
+    }
+}
+
+/// Refuses credentials whose access key id or token holds a control character: both are
+/// written into headers of the request as they are (`authorization`, and the header of the
+/// token), and a line break in one would write a header of its own. The message names the
+/// member and not what it holds.
+priv fn header_safe(creds: aws.Credentials) fails { aws.Error } {
+    let member = if aws.has_control(creds.access_key_id) { "access_key_id" } else if aws.has_control(creds.session_token) { "session_token" } else { return }
+    fail aws.Error {
+        kind: .Credentials,
+        code: aws.error.INVALID_CREDENTIALS,
+        message: "`Credentials.${member}` holds a control character, a line break for one, and it is written into a header of the request as it is: nothing is signed with such credentials",
+    }
+}
+
+/// `sign_traced`, with the token of `creds` in the header `token_header`.
+priv fn signed_with(req: aws.HttpRequest, creds: aws.Credentials, signing_region: str, signing_name: str, now: std.time.Timestamp, token_header: str) -> (aws.HttpRequest, Trace) fails { aws.Error } {
+    if std.text.contains(written_authority(req.url), "@") {
+        fail bad("the URL holds user information (user@host): a name or a password does not go into the URL of a request")
+    }
+    if std.text.contains(req.url, "#") {
+        fail bad("the URL holds a fragment (#...), which is never sent: leave it out")
+    }
+    let url = try { std.url.parse(req.url)? } catch {
+        std.Malformed { .. } => fail bad("the URL of the request is not an absolute URL"),
+    }
+    header_safe(creds)?
+    let amz_date = std.time.format_civil(std.time.utc(now), "%Y%m%dT%H%M%SZ")
+    let date = amz_date[0..8].clone()
+
+    let headers: Vec<aws.Header> = []
+    let has_host = false
+    for h in req.headers {
+        let lower = std.text.ascii_lower_str(h.name)
+        if written_by_signing(lower) { continue }
+        if lower == "host" { has_host = true }
+        headers.push(h.clone())
+    }
+    if !has_host {
+        let host = url.host.clone()
+        if url.port is .Some(p) { host.push(":${p}") }
+        headers.push(aws.Header { name: "host", value: host })
+    }
+    let s3 = signs_like_s3(signing_name)
+    let payload_hash = if req.payload.is_empty() { std.enc.hex_str(std.crypto.sha256(req.body)) } else { said_of_body(req.payload)? }
+    // A service is told of a body its signature does not cover, whichever service it is, and
+    // of one whose events are signed one by one.
+    if s3 || names_unhashed_body(payload_hash) { headers.push(aws.Header { name: "x-amz-content-sha256", value: payload_hash.clone() }) }
+    headers.push(aws.Header { name: "x-amz-date", value: amz_date.clone() })
+    if !creds.session_token.is_empty() {
+        headers.push(aws.Header { name: token_header.clone(), value: creds.session_token.clone() })
+    }
+
+    let (canonical_headers, signed_headers) = canonical_headers_of(headers)
+
+    let query = url.query ?? ""
+    let canonical_request = "${req.method}\n${canonical_path(req.url, s3)}\n${canonical_query(query)?}\n${canonical_headers}\n${signed_headers}\n${payload_hash}"
+    let credential_scope = "${date}/${signing_region}/${signing_name}/aws4_request"
+    let string_to_sign = "AWS4-HMAC-SHA256\n${amz_date}\n${credential_scope}\n${std.enc.hex_str(std.crypto.sha256(canonical_request))}"
+
+    let k_date = hmac("AWS4${creds.secret_access_key}", date)
+    let k_region = hmac(k_date, signing_region)
+    let k_service = hmac(k_region, signing_name)
+    let k_signing = hmac(k_service, "aws4_request")
+    let signature = std.enc.hex_str(hmac(k_signing, string_to_sign))
+    let authorization = "AWS4-HMAC-SHA256 Credential=${creds.access_key_id}/${credential_scope}, SignedHeaders=${signed_headers}, Signature=${signature}"
+
+    headers.push(aws.Header { name: "authorization", value: authorization.clone() })
+    let signed = aws.HttpRequest { method: req.method.clone(), url: req.url.clone(), headers, body: req.body.clone(), streamed: req.streamed, payload: req.payload.clone(), http2: req.http2 }
+    (signed, Trace { canonical_request, string_to_sign, signature, authorization, amz_date })
+}
+
+/// `req` with `x-amz-date`, `x-amz-security-token` (for temporary credentials) and
+/// `authorization` added, and for Amazon S3 `x-amz-content-sha256`.
+pub fn sign(req: aws.HttpRequest, creds: aws.Credentials, signing_region: str, signing_name: str, now: std.time.Timestamp) -> aws.HttpRequest fails { aws.Error } {
+    let (signed, _) = sign_traced(req, creds, signing_region, signing_name, now)?
+    signed
+}
+
+/// The longest a presigned request can be good for, in seconds: seven days.
+pub const MOST_EXPIRES_S: u64 = 604_800
+
+/// Presigns `req` as of `now`, for `expires_s` seconds, and also returns what the signature
+/// was computed from: what `Signer.presign` does.
+///
+/// The signature travels in the query string (`X-Amz-Algorithm`, `X-Amz-Credential`,
+/// `X-Amz-Date`, `X-Amz-Expires`, `X-Amz-SignedHeaders`, `X-Amz-Security-Token` for temporary
+/// credentials, and `X-Amz-Signature` last), and covers `host` and every header of `req` a
+/// signature covers. For Amazon S3 it does not cover the body (`UNSIGNED-PAYLOAD`), whatever
+/// `req` holds; for every other service it covers the body of `req`, as `sign` has it.
+pub fn presign_traced(req: aws.HttpRequest, creds: aws.Credentials, signing_region: str, signing_name: str, now: std.time.Timestamp, expires_s: u64) -> (aws.Presigned, Trace) fails { aws.Error } {
+    presigned_with(req, creds, signing_region, signing_name, now, expires_s, "X-Amz-Security-Token")?
+}
+
+/// `presign_traced` with the credentials of an S3 Express session: the token of `session`
+/// travels in the query string as `X-Amz-S3session-Token`. The URL is good for as long as
+/// the session is, whatever `expires_s` says.
+pub fn presign_s3express_traced(req: aws.HttpRequest, session: aws.Credentials, signing_region: str, signing_name: str, now: std.time.Timestamp, expires_s: u64) -> (aws.Presigned, Trace) fails { aws.Error } {
+    session_checked(session)?
+    presigned_with(req, session, signing_region, signing_name, now, expires_s, "X-Amz-S3session-Token")?
+}
+
+/// `req` presigned with the credentials of an S3 Express session: see
+/// `presign_s3express_traced`.
+pub fn presign_s3express(req: aws.HttpRequest, session: aws.Credentials, signing_region: str, signing_name: str, now: std.time.Timestamp, expires_s: u64) -> aws.Presigned fails { aws.Error } {
+    let (presigned, _) = presign_s3express_traced(req, session, signing_region, signing_name, now, expires_s)?
+    presigned
+}
+
+/// `presign_traced`, with the token of `creds` as the query parameter `token_param`.
+priv fn presigned_with(req: aws.HttpRequest, creds: aws.Credentials, signing_region: str, signing_name: str, now: std.time.Timestamp, expires_s: u64, token_param: str) -> (aws.Presigned, Trace) fails { aws.Error } {
+    if expires_s == 0 || expires_s > MOST_EXPIRES_S {
+        fail bad("a presigned request is good for 1 to ${MOST_EXPIRES_S} seconds (seven days), not ${expires_s}")
+    }
+    if std.text.contains(written_authority(req.url), "@") {
+        fail bad("the URL holds user information (user@host): a name or a password does not go into the URL of a request")
+    }
+    if std.text.contains(req.url, "#") {
+        fail bad("the URL holds a fragment (#...), which is never sent: leave it out")
+    }
+    let url = try { std.url.parse(req.url)? } catch {
+        std.Malformed { .. } => fail bad("the URL of the request is not an absolute URL"),
+    }
+    let query = url.query ?? ""
+    if std.text.contains(query, "X-Amz-Signature=") || std.text.contains(query, "X-Amz-Algorithm=") {
+        fail bad("the URL is presigned already: a request is presigned once")
+    }
+    let amz_date = std.time.format_civil(std.time.utc(now), "%Y%m%dT%H%M%SZ")
+    let date = amz_date[0..8].clone()
+
+    let headers: Vec<aws.Header> = []
+    let has_host = false
+    for h in req.headers {
+        let lower = std.text.ascii_lower_str(h.name)
+        if written_by_signing(lower) { continue }
+        if lower == "host" { has_host = true }
+        headers.push(h.clone())
+    }
+    if !has_host {
+        let host = url.host.clone()
+        if url.port is .Some(p) { host.push(":${p}") }
+        headers.push(aws.Header { name: "host", value: host })
+    }
+    let s3 = signs_like_s3(signing_name)
+    let payload_hash = if s3 {
+        aws.UNSIGNED_PAYLOAD
+    } else if req.payload.is_empty() {
+        std.enc.hex_str(std.crypto.sha256(req.body))
+    } else {
+        said_of_body(req.payload)?
+    }
+    if !s3 && names_unhashed_body(payload_hash) {
+        headers.push(aws.Header { name: "x-amz-content-sha256", value: payload_hash.clone() })
+    }
+    let (canonical_headers, signed_headers) = canonical_headers_of(headers)
+
+    let credential_scope = "${date}/${signing_region}/${signing_name}/aws4_request"
+    let signed_query = query.clone()
+    if !signed_query.is_empty() { signed_query.push("&") }
+    signed_query.push("X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=")
+    std.url.encode_component(mut signed_query, "${creds.access_key_id}/${credential_scope}")
+    signed_query.push("&X-Amz-Date=${amz_date}&X-Amz-Expires=${expires_s}&X-Amz-SignedHeaders=")
+    std.url.encode_component(mut signed_query, signed_headers)
+    if !creds.session_token.is_empty() {
+        signed_query.push("&${token_param}=")
+        std.url.encode_component(mut signed_query, creds.session_token)
+    }
+
+    let canonical_request = "${req.method}\n${canonical_path(req.url, s3)}\n${canonical_query(signed_query)?}\n${canonical_headers}\n${signed_headers}\n${payload_hash}"
+    let string_to_sign = "AWS4-HMAC-SHA256\n${amz_date}\n${credential_scope}\n${std.enc.hex_str(std.crypto.sha256(canonical_request))}"
+
+    // The key that holds the secret is wiped once the key of the day is derived from it.
+    let secret: Vec<u8> = std.bytes.of_str("AWS4${creds.secret_access_key}")
+    let k_date = hmac(secret, date)
+    std.Vec.zeroize(mut secret)
+    let k_region = hmac(k_date, signing_region)
+    let k_service = hmac(k_region, signing_name)
+    let k_signing = hmac(k_service, "aws4_request")
+    let signature = std.enc.hex_str(hmac(k_signing, string_to_sign))
+
+    let base = req.url.clone()
+    if (try req.url.find("?")).ok() is .Some(mark) { base = req.url[0..mark].clone() }
+    // The host that was signed has no port that is the scheme's own (`std.url.parse` drops
+    // it), so the URL that is handed out names none: both say the same host.
+    base = without_default_port(base)
+    // What whoever sends the request has to send with it: the headers the signature covers.
+    // `host` is the transport's to write.
+    let carried: Vec<aws.Header> = []
+    for h in headers {
+        let lower = std.text.ascii_lower_str(h.name)
+        if lower != "host" && !skipped(lower) { carried.push(h.clone()) }
+    }
+    let presigned = aws.Presigned { method: req.method.clone(), url: "${base}?${signed_query}&X-Amz-Signature=${signature}", headers: carried }
+    (presigned, Trace { canonical_request, string_to_sign, signature, authorization: "", amz_date })
+}
+
+/// `req` presigned: see `presign_traced`.
+pub fn presign(req: aws.HttpRequest, creds: aws.Credentials, signing_region: str, signing_name: str, now: std.time.Timestamp, expires_s: u64) -> aws.Presigned fails { aws.Error } {
+    let (presigned, _) = presign_traced(req, creds, signing_region, signing_name, now, expires_s)?
+    presigned
+}
+
+/// The signature in the `authorization` header of a signed request, in hex: what the first
+/// event of its body is signed after. Empty when the request has none.
+pub fn signature_of(signed: aws.HttpRequest) -> str {
+    for h in signed.headers {
+        if !std.text.eq_ignore_ascii_case(h.name, "authorization") { continue }
+        if (try h.value.find("Signature=")).ok() is .Some(at) {
+            let rest = h.value[at + 10..].clone()
+            let end: u64 = 0
+            while end < rest.len() && rest.byte(end) != 44 && rest.byte(end) != 32 {
+                end += 1
+            }
+            return rest[0..end].clone()
+        }
+    }
+    ""
+}
+
+/// The access key id in the `authorization` header of a signed request. Empty when the
+/// request has none.
+pub fn key_id_of(signed: aws.HttpRequest) -> str {
+    for h in signed.headers {
+        if !std.text.eq_ignore_ascii_case(h.name, "authorization") { continue }
+        if (try h.value.find("Credential=")).ok() is .Some(at) {
+            let rest = h.value[at + 11..].clone()
+            let end: u64 = 0
+            while end < rest.len() && rest.byte(end) != 47 && rest.byte(end) != 44 {
+                end += 1
+            }
+            return rest[0..end].clone()
+        }
+    }
+    ""
+}
+
+/// Fails as `CredentialsChanged` when `creds` are not those of the access key `key_id`, which
+/// signed the request of a stream: its events are checked with that key and no other. An
+/// empty `key_id` is not looked at.
+pub fn same_key(creds: aws.Credentials, key_id: str) fails { aws.Error } {
+    if key_id.is_empty() || creds.access_key_id == key_id { return }
+    fail aws.Error {
+        kind: .Credentials,
+        code: aws.error.CREDENTIALS_CHANGED,
+        message: "the credentials changed since the request of this stream was signed (it was signed with the access key ${key_id}): its events cannot be signed with another key, so the call ends here and is begun again",
+    }
+}
+
+/// How many bytes a signed event is longer than the message it carries: the frame of the
+/// message around it (12 bytes before, 4 after) and its two headers, `:date` (a timestamp, 15
+/// bytes) and `:chunk-signature` (32 bytes of signature, 52 in all). The message that goes
+/// out has the limit of every message, `aws.eventstream.MAX_MESSAGE`, so the event inside
+/// it may be this much shorter and no longer: `aws.Duplex.send` refuses a longer one before
+/// it is signed, with the words it has for any event that is too long.
+pub const SIGNED_EVENT_OVERHEAD: u64 = 83
+
+/// Signs one event as of `now`, using `creds`: what `Signer.sign_event` does. The signature is
+/// over the one before it (`prior`), the time, and `message`, with the key of the day of `now`.
+///
+/// A `message` that would make the signed event longer than a message may be
+/// (`SIGNED_EVENT_OVERHEAD`) is refused before anything is signed.
+pub fn sign_event(prior: str, message: [u8], creds: aws.Credentials, signing_region: str, signing_name: str, now: std.time.Timestamp) -> aws.EventSigned fails { aws.Error } {
+    if prior.is_empty() { fail bad("an event is signed after the signature before it, and there is none: the request of the stream is signed first") }
+    if message.len() + SIGNED_EVENT_OVERHEAD > aws.eventstream.MAX_MESSAGE {
+        fail bad("the event is too large to send: ${aws.eventstream.over_long(message.len() + SIGNED_EVENT_OVERHEAD)}")
+    }
+    if now.ns < 0 { fail bad("the clock says a time before 1970") }
+    let amz_date = std.time.format_civil(std.time.utc(now), "%Y%m%dT%H%M%SZ")
+    let date = amz_date[0..8].clone()
+    let millis = now.ns / 1_000_000
+    // The one header the signature covers, as the message carries it: `:date`, a timestamp.
+    let dated: Vec<u8> = [5, 58, 100, 97, 116, 101, 8]
+    for shift in [56u64, 48, 40, 32, 24, 16, 8, 0] {
+        dated.push(((millis.to_u64() >> shift) & 255).to_u8())
+    }
+    let credential_scope = "${date}/${signing_region}/${signing_name}/aws4_request"
+    let string_to_sign = "AWS4-HMAC-SHA256-PAYLOAD\n${amz_date}\n${credential_scope}\n${prior}\n${std.enc.hex_str(std.crypto.sha256(dated))}\n${std.enc.hex_str(std.crypto.sha256(message))}"
+    // The key that holds the secret is wiped once the key of the day is derived from it.
+    let secret: Vec<u8> = std.bytes.of_str("AWS4${creds.secret_access_key}")
+    let k_date = hmac(secret, date)
+    std.Vec.zeroize(mut secret)
+    let k_region = hmac(k_date, signing_region)
+    let k_service = hmac(k_region, signing_name)
+    let k_signing = hmac(k_service, "aws4_request")
+    let signature = hmac(k_signing, string_to_sign)
+    let outer = aws.eventstream.Message {
+        headers: [
+            aws.eventstream.Header { name: ":date", value: aws.eventstream.Value.Timestamp { millis } },
+            aws.eventstream.Header { name: ":chunk-signature", value: aws.eventstream.Value.Bytes { value: signature.to_vec() } },
+        ],
+        payload: message.to_vec(),
+    }
+    let bytes = try { aws.eventstream.encode(outer)? } catch {
+        aws.eventstream.TooLarge { what } => fail bad("the event is too large to send: ${what}"),
+    }
+    aws.EventSigned { bytes, signature: std.enc.hex_str(signature) }
+}

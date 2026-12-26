@@ -1,0 +1,896 @@
+/// Where the generated clients send their calls: every call goes through the derived `Live`
+/// layer and the real `aws.Call.Live`, which asks the rule set of the service, into a fake
+/// transport and a fake signer. The addresses are the ones the endpoint tests of the AWS
+/// models expect for the same settings.
+namespace aws.codegen
+
+priv fn net() -> std.sync.Shared<std.sync.Mutex<Vec<str>>> {
+    std.sync.Shared.new_mutex<Vec<str>>([])
+}
+
+/// The requests the fake transport saw, in order: `METHOD URL for REGION/NAME`.
+priv fn net_sent(w: std.sync.Shared<std.sync.Mutex<Vec<str>>>) -> Vec<str> {
+    std.sync.Shared.with_mutex<Vec<str>, Vec<str>>(w, |mut lines: Vec<str>| -> Vec<str> { lines.clone() })
+}
+
+priv fn net_hang_up(move w: std.sync.Shared<std.sync.Mutex<Vec<str>>>) {
+    std.sync.Shared.release_mutex<Vec<str>>(move w)
+}
+
+/// A signer that stamps what it was asked to sign for, and a transport that notes where every
+/// request goes and answers nothing a client can decode: these tests look at the address only.
+priv layer NetFake(w: std.sync.Shared<std.sync.Mutex<Vec<str>>>): aws.Transport, aws.Signer {
+    fn send(req: aws.HttpRequest) -> aws.HttpResponse fails { aws.Error } {
+        let line = "${req.method} ${req.url} for ${req.header("x-signed-for") ?? "nobody"}"
+        std.sync.Shared.with_mutex<Vec<str>, bool>(w, |mut lines: Vec<str>| -> bool {
+            lines.push(line)
+            true
+        })
+        aws.HttpResponse { status: 200 }
+    }
+
+    fn sign(req: aws.HttpRequest, signing_region: str, signing_name: str) -> aws.HttpRequest fails { aws.Error } {
+        let headers = req.headers.clone()
+        headers.push(aws.Header { name: "x-signed-for", value: "${signing_region}/${signing_name}" })
+        aws.HttpRequest { method: req.method.clone(), url: req.url.clone(), headers, body: req.body.clone() }
+    }
+
+    fn sign_v4a(req: aws.HttpRequest, region_set: str, signing_name: str) -> aws.HttpRequest fails { aws.Error } {
+        let headers = req.headers.clone()
+        headers.push(aws.Header { name: "x-signed-for", value: "the regions ${region_set}/${signing_name}, with SigV4A" })
+        aws.HttpRequest { method: req.method.clone(), url: req.url.clone(), headers, body: req.body.clone() }
+    }
+}
+
+/// The one request that was sent, or why none was.
+priv fn went(lines: Vec<str>, failure: Option<aws.Error>) -> str {
+    if lines.len() == 1 { return lines[0].clone() }
+    if lines.len() > 1 { return "${lines.len()} requests" }
+    match failure {
+        .Some(e) => "${e.code}: ${e.message}",
+        .None => "nothing was sent and nothing failed",
+    }
+}
+
+priv fn failure_of<T>(out: Result<T, aws.Error>) -> Option<aws.Error> {
+    match out {
+        .Ok(_) => .None,
+        .Err(e) => .Some(e.clone()),
+    }
+}
+
+priv fn in_region(name: str) -> aws.Config {
+    aws.Config { region_name: name.clone() }
+}
+
+priv fn iam_goes(config: aws.Config) -> str needs { std.sys.Random, std.sys.Clock } {
+    let w = net()
+    defer net_hang_up(move w)
+    let failure = provide { NetFake(w), aws.Call.Live(config), aws.iam.Iam.Live } {
+        failure_of<aws.iam.ListRolesResponse>(try aws.iam.Iam.list_roles(aws.iam.ListRolesRequest {}))
+    }
+    went(net_sent(w), failure)
+}
+
+test "IAM is one endpoint for a partition, signed for the region the partition names" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        assert iam_goes(in_region("eu-west-1")) == "POST https://iam.amazonaws.com/ for us-east-1/iam"
+        assert iam_goes(in_region("us-east-1")) == "POST https://iam.amazonaws.com/ for us-east-1/iam"
+        assert iam_goes(in_region("ap-southeast-2")) == "POST https://iam.amazonaws.com/ for us-east-1/iam"
+        assert iam_goes(in_region("cn-northwest-1")) == "POST https://iam.cn-north-1.amazonaws.com.cn/ for cn-north-1/iam"
+        assert iam_goes(in_region("us-gov-east-1")) == "POST https://iam.us-gov.amazonaws.com/ for us-gov-west-1/iam"
+        assert iam_goes(in_region("eusc-de-east-1")) == "POST https://iam.eusc-de-east-1.amazonaws.eu/ for eusc-de-east-1/iam"
+        assert iam_goes(aws.Config { region_name: "eu-west-1", use_fips: true }) == "POST https://iam-fips.amazonaws.com/ for us-east-1/iam"
+        assert iam_goes(aws.Config { region_name: "eu-west-1", use_dual_stack: true }) == "POST https://iam.global.api.aws/ for us-east-1/iam"
+        // An emulator is addressed as given and signed for the client's own region.
+        assert iam_goes(aws.Config { region_name: "eu-west-1", endpoint_url: "http://127.0.0.1:4566" }) == "POST http://127.0.0.1:4566/ for eu-west-1/iam"
+        assert iam_goes(aws.Config { region_name: "eu-west-1", endpoint_url: "http://127.0.0.1:4566", use_fips: true }) == "NoEndpoint: Invalid Configuration: FIPS and custom endpoint are not supported"
+        assert iam_goes(in_region("")) == "NoEndpoint: Invalid Configuration: Missing Region"
+    }
+}
+
+priv fn sts_goes(config: aws.Config) -> str needs { std.sys.Random, std.sys.Clock } {
+    let w = net()
+    defer net_hang_up(move w)
+    let failure = provide { NetFake(w), aws.Call.Live(config), aws.sts.Sts.Live } {
+        failure_of<aws.sts.GetCallerIdentityResponse>(try aws.sts.Sts.get_caller_identity(aws.sts.GetCallerIdentityRequest {}))
+    }
+    went(net_sent(w), failure)
+}
+
+test "STS is regional, and global only when asked for" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        assert sts_goes(in_region("eu-west-1")) == "POST https://sts.eu-west-1.amazonaws.com/ for eu-west-1/sts"
+        assert sts_goes(in_region("us-east-1")) == "POST https://sts.us-east-1.amazonaws.com/ for us-east-1/sts"
+        assert sts_goes(in_region("aws-global")) == "POST https://sts.amazonaws.com/ for us-east-1/sts"
+        assert sts_goes(in_region("cn-north-1")) == "POST https://sts.cn-north-1.amazonaws.com.cn/ for cn-north-1/sts"
+        assert sts_goes(aws.Config { region_name: "us-west-2", use_fips: true }) == "POST https://sts-fips.us-west-2.amazonaws.com/ for us-west-2/sts"
+        // GovCloud's STS endpoints are FIPS endpoints under their plain names.
+        assert sts_goes(aws.Config { region_name: "us-gov-east-1", use_fips: true }) == "POST https://sts.us-gov-east-1.amazonaws.com/ for us-gov-east-1/sts"
+        assert sts_goes(aws.Config { region_name: "us-east-1", use_dual_stack: true }) == "POST https://sts.us-east-1.api.aws/ for us-east-1/sts"
+    }
+}
+
+test "STS takes a web identity token from a caller that has no credentials yet" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        let w = net()
+        defer net_hang_up(move w)
+        // The model says of two operations that they take no authentication: they are how a
+        // caller gets its first credentials. They are sent as they are, to the same endpoint.
+        let failure = provide { NetFake(w), std.sys.Clock.Test, aws.Call.Live(in_region("eu-west-1")), aws.sts.Sts.Live } {
+            let input = aws.sts.AssumeRoleWithWebIdentityRequest {
+                role_arn: "arn:aws:iam::123456789012:role/ci",
+                role_session_name: .Some("build"),
+                web_identity_token: "a.b.c",
+            }
+            failure_of<aws.sts.AssumeRoleWithWebIdentityResponse>(try aws.sts.Sts.assume_role_with_web_identity(input))
+        }
+        assert went(net_sent(w), failure) == "POST https://sts.eu-west-1.amazonaws.com/ for nobody"
+        assert aws.sts.Sts.api().auth == "sigv4"
+    }
+}
+
+priv fn sqs_goes(config: aws.Config) -> str needs { std.sys.Random, std.sys.Clock } {
+    let w = net()
+    defer net_hang_up(move w)
+    let failure = provide { NetFake(w), aws.Call.Live(config), aws.sqs.Sqs.Live } {
+        failure_of<aws.sqs.ListQueuesResult>(try aws.sqs.Sqs.list_queues(aws.sqs.ListQueuesRequest {}))
+    }
+    went(net_sent(w), failure)
+}
+
+priv fn dynamodb_goes(config: aws.Config) -> str needs { std.sys.Random, std.sys.Clock } {
+    let w = net()
+    defer net_hang_up(move w)
+    let failure = provide { NetFake(w), aws.Call.Live(config), aws.dynamodb.DynamoDb.Live } {
+        failure_of<aws.dynamodb.ListTablesOutput>(try aws.dynamodb.DynamoDb.list_tables(aws.dynamodb.ListTablesInput {}))
+    }
+    went(net_sent(w), failure)
+}
+
+priv fn lambda_goes(config: aws.Config) -> str needs { std.sys.Random, std.sys.Clock } {
+    let w = net()
+    defer net_hang_up(move w)
+    let failure = provide { NetFake(w), aws.Call.Live(config), aws.lambda.Lambda.Live } {
+        failure_of<aws.lambda.ListFunctionsResponse>(try aws.lambda.Lambda.list_functions(aws.lambda.ListFunctionsRequest {}))
+    }
+    went(net_sent(w), failure)
+}
+
+priv fn scheduler_goes(config: aws.Config) -> str needs { std.sys.Random, std.sys.Clock } {
+    let w = net()
+    defer net_hang_up(move w)
+    let failure = provide { NetFake(w), aws.Call.Live(config), aws.scheduler.Scheduler.Live } {
+        failure_of<aws.scheduler.ListSchedulesOutput>(try aws.scheduler.Scheduler.list_schedules(aws.scheduler.ListSchedulesInput {}))
+    }
+    went(net_sent(w), failure)
+}
+
+priv fn sns_goes(config: aws.Config) -> str needs { std.sys.Random, std.sys.Clock } {
+    let w = net()
+    defer net_hang_up(move w)
+    let failure = provide { NetFake(w), aws.Call.Live(config), aws.sns.Sns.Live } {
+        failure_of<aws.sns.ListTopicsResponse>(try aws.sns.Sns.list_topics(aws.sns.ListTopicsInput {}))
+    }
+    went(net_sent(w), failure)
+}
+
+priv fn ec2_goes(config: aws.Config) -> str needs { std.sys.Random, std.sys.Clock } {
+    let w = net()
+    defer net_hang_up(move w)
+    let failure = provide { NetFake(w), aws.Call.Live(config), aws.ec2.Ec2.Live } {
+        failure_of<aws.ec2.DescribeRegionsResult>(try aws.ec2.Ec2.describe_regions(aws.ec2.DescribeRegionsRequest {}))
+    }
+    went(net_sent(w), failure)
+}
+
+test "the regional services follow the region, FIPS and dual stack as their models say" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        assert sqs_goes(in_region("eu-west-1")) == "POST https://sqs.eu-west-1.amazonaws.com/ for eu-west-1/sqs"
+        assert sqs_goes(aws.Config { region_name: "us-east-1", use_fips: true }) == "POST https://sqs-fips.us-east-1.amazonaws.com/ for us-east-1/sqs"
+        assert sqs_goes(aws.Config { region_name: "us-east-1", use_dual_stack: true }) == "POST https://sqs.us-east-1.api.aws/ for us-east-1/sqs"
+        // GovCloud's SQS is FIPS under its plain name.
+        assert sqs_goes(aws.Config { region_name: "us-gov-west-1", use_fips: true }) == "POST https://sqs.us-gov-west-1.amazonaws.com/ for us-gov-west-1/sqs"
+        assert sqs_goes(in_region("cn-north-1")) == "POST https://sqs.cn-north-1.amazonaws.com.cn/ for cn-north-1/sqs"
+        assert sqs_goes(aws.Config { region_name: "eu-west-1", endpoint_url: "http://localhost:4566/" }) == "POST http://localhost:4566/ for eu-west-1/sqs"
+
+        assert dynamodb_goes(in_region("eu-west-1")) == "POST https://dynamodb.eu-west-1.amazonaws.com/ for eu-west-1/dynamodb"
+        assert dynamodb_goes(aws.Config { region_name: "us-east-1", use_fips: true }) == "POST https://dynamodb-fips.us-east-1.amazonaws.com/ for us-east-1/dynamodb"
+        assert dynamodb_goes(in_region("local")) == "POST http://localhost:8000/ for us-east-1/dynamodb"
+
+        assert lambda_goes(in_region("eu-west-1")) == "GET https://lambda.eu-west-1.amazonaws.com/2015-03-31/functions for eu-west-1/lambda"
+        assert lambda_goes(aws.Config { region_name: "eu-west-1", use_dual_stack: true }) == "GET https://lambda.eu-west-1.api.aws/2015-03-31/functions for eu-west-1/lambda"
+        assert lambda_goes(aws.Config { region_name: "us-west-2", use_fips: true }) == "GET https://lambda-fips.us-west-2.amazonaws.com/2015-03-31/functions for us-west-2/lambda"
+
+        assert scheduler_goes(in_region("eu-west-1")) == "GET https://scheduler.eu-west-1.amazonaws.com/schedules for eu-west-1/scheduler"
+        assert scheduler_goes(aws.Config { region_name: "eu-west-1", use_dual_stack: true }) == "GET https://scheduler.eu-west-1.api.aws/schedules for eu-west-1/scheduler"
+
+        assert sns_goes(in_region("ap-northeast-1")) == "POST https://sns.ap-northeast-1.amazonaws.com/ for ap-northeast-1/sns"
+        assert sns_goes(aws.Config { region_name: "us-gov-west-1", use_fips: true }) == "POST https://sns.us-gov-west-1.amazonaws.com/ for us-gov-west-1/sns"
+
+        assert ec2_goes(in_region("eu-west-1")) == "POST https://ec2.eu-west-1.amazonaws.com/ for eu-west-1/ec2"
+        assert ec2_goes(aws.Config { region_name: "us-east-1", use_fips: true }) == "POST https://ec2-fips.us-east-1.amazonaws.com/ for us-east-1/ec2"
+        assert ec2_goes(aws.Config { region_name: "eu-west-1", use_dual_stack: true }) == "POST https://ec2.eu-west-1.api.aws/ for eu-west-1/ec2"
+
+        // A name that is no region name is refused before the rules see it.
+        assert sqs_goes(in_region("x.attacker.example/")) == "InvalidRegion: `x.attacker.example/` is not a region name"
+    }
+}
+
+priv fn s3_get(config: aws.Config, bucket: str, key: str) -> str needs { std.sys.Random, std.sys.Clock } {
+    let w = net()
+    defer net_hang_up(move w)
+    let failure = provide { NetFake(w), aws.Call.Live(config), aws.s3.S3.Live } {
+        failure_of<aws.s3.GetObjectOutput>(try aws.s3.S3.get_object(aws.s3.GetObjectRequest { bucket: bucket.clone(), key: key.clone() }))
+    }
+    went(net_sent(w), failure)
+}
+
+priv fn s3_head_bucket(config: aws.Config, bucket: str) -> str needs { std.sys.Random, std.sys.Clock } {
+    let w = net()
+    defer net_hang_up(move w)
+    let failure = provide { NetFake(w), aws.Call.Live(config), aws.s3.S3.Live } {
+        failure_of<aws.s3.HeadBucketOutput>(try aws.s3.S3.head_bucket(aws.s3.HeadBucketRequest { bucket: bucket.clone() }))
+    }
+    went(net_sent(w), failure)
+}
+
+priv fn s3_list_buckets(config: aws.Config) -> str needs { std.sys.Random, std.sys.Clock } {
+    let w = net()
+    defer net_hang_up(move w)
+    let failure = provide { NetFake(w), aws.Call.Live(config), aws.s3.S3.Live } {
+        failure_of<aws.s3.ListBucketsOutput>(try aws.s3.S3.list_buckets(aws.s3.ListBucketsRequest {}))
+    }
+    went(net_sent(w), failure)
+}
+
+test "S3 puts a bucket in the host name when the name allows it, else in the path" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        assert s3_get(in_region("eu-west-1"), "my-bucket", "a/b c.txt") == "GET https://my-bucket.s3.eu-west-1.amazonaws.com/a/b%20c.txt?x-id=GetObject for eu-west-1/s3"
+        assert s3_get(in_region("us-east-1"), "my-bucket", "k") == "GET https://my-bucket.s3.us-east-1.amazonaws.com/k?x-id=GetObject for us-east-1/s3"
+        assert s3_get(in_region("aws-global"), "my-bucket", "k") == "GET https://my-bucket.s3.amazonaws.com/k?x-id=GetObject for us-east-1/s3"
+        assert s3_get(in_region("cn-north-1"), "my-bucket", "k") == "GET https://my-bucket.s3.cn-north-1.amazonaws.com.cn/k?x-id=GetObject for cn-north-1/s3"
+        assert s3_get(aws.Config { region_name: "us-west-2", use_fips: true }, "my-bucket", "k") == "GET https://my-bucket.s3-fips.us-west-2.amazonaws.com/k?x-id=GetObject for us-west-2/s3"
+        assert s3_get(aws.Config { region_name: "us-west-2", use_dual_stack: true }, "my-bucket", "k") == "GET https://my-bucket.s3.dualstack.us-west-2.amazonaws.com/k?x-id=GetObject for us-west-2/s3"
+
+        // A dot would break the certificate's wildcard, and these are no host names at all.
+        assert s3_get(in_region("eu-west-1"), "my.bucket", "k") == "GET https://s3.eu-west-1.amazonaws.com/my.bucket/k?x-id=GetObject for eu-west-1/s3"
+        assert s3_get(in_region("eu-west-1"), "My_Bucket", "k") == "GET https://s3.eu-west-1.amazonaws.com/My_Bucket/k?x-id=GetObject for eu-west-1/s3"
+        assert s3_get(in_region("eu-west-1"), "bucket name", "k") == "GET https://s3.eu-west-1.amazonaws.com/bucket%20name/k?x-id=GetObject for eu-west-1/s3"
+
+        // An operation on the bucket itself, and one on no bucket.
+        assert s3_head_bucket(in_region("eu-west-1"), "my-bucket") == "HEAD https://my-bucket.s3.eu-west-1.amazonaws.com/ for eu-west-1/s3"
+        assert s3_head_bucket(in_region("eu-west-1"), "my.bucket") == "HEAD https://s3.eu-west-1.amazonaws.com/my.bucket for eu-west-1/s3"
+        assert s3_list_buckets(in_region("eu-west-1")) == "GET https://s3.eu-west-1.amazonaws.com/?x-id=ListBuckets for eu-west-1/s3"
+        assert s3_list_buckets(in_region("")) == "NoEndpoint: A region must be set when sending requests to S3."
+    }
+}
+
+test "S3 behind a custom endpoint keeps the bucket in the path" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        let local = aws.Config { region_name: "us-east-1", endpoint_url: "http://127.0.0.1:4566" }
+        assert s3_get(local, "my-bucket", "a/b.txt") == "GET http://127.0.0.1:4566/my-bucket/a/b.txt?x-id=GetObject for us-east-1/s3"
+        assert s3_head_bucket(local, "my-bucket") == "HEAD http://127.0.0.1:4566/my-bucket for us-east-1/s3"
+        assert s3_list_buckets(local) == "GET http://127.0.0.1:4566/?x-id=ListBuckets for us-east-1/s3"
+        let proxied = aws.Config { region_name: "eu-west-1", endpoint_url: "https://proxy.example.com/s3/" }
+        assert s3_get(proxied, "my-bucket", "k") == "GET https://proxy.example.com/s3/my-bucket/k?x-id=GetObject for eu-west-1/s3"
+        assert s3_list_buckets(proxied) == "GET https://proxy.example.com/s3/?x-id=ListBuckets for eu-west-1/s3"
+    }
+}
+
+test "S3 reaches an access point by its ARN and signs for the region of the ARN" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        let point = "arn:aws:s3:us-west-2:123456789012:accesspoint:myendpoint"
+        assert s3_get(in_region("us-east-1"), point, "k") == "GET https://myendpoint-123456789012.s3-accesspoint.us-west-2.amazonaws.com/k?x-id=GetObject for us-west-2/s3"
+        assert s3_get(in_region("us-east-1"), "arn:aws:not-s3:us-west-2:123456789012:accesspoint:myendpoint", "k") == "NoEndpoint: Invalid ARN: The ARN was not for the S3 service, found: not-s3"
+        assert s3_get(in_region("cn-north-1"), point, "k") == "NoEndpoint: Client was configured for partition `aws-cn` but ARN (`arn:aws:s3:us-west-2:123456789012:accesspoint:myendpoint`) has `aws`"
+
+        // A Multi-Region Access Point is signed with SigV4A, for every region.
+        assert s3_get(in_region("us-east-1"), "arn:aws:s3::123456789012:accesspoint:mfzwi23gnjvgw.mrap", "k") == "GET https://mfzwi23gnjvgw.mrap.accesspoint.s3-global.amazonaws.com/k?x-id=GetObject for the regions */s3, with SigV4A"
+        assert s3_get(aws.Config { region_name: "us-east-1", sigv4a_signing_region_set: "us-east-1,eu-west-1" }, "arn:aws:s3::123456789012:accesspoint:mfzwi23gnjvgw.mrap", "k") == "GET https://mfzwi23gnjvgw.mrap.accesspoint.s3-global.amazonaws.com/k?x-id=GetObject for the regions us-east-1,eu-west-1/s3, with SigV4A"
+        // A directory bucket is signed with a session, which `aws.Call.S3Express` asks for:
+        // without that layer the call is refused, not sent with another signature.
+        assert s3_get(in_region("us-east-1"), "mybucket--use1-az4--x-s3", "k").starts_with("NoS3ExpressSession: S3 GetObject goes to a directory bucket, ")
+    }
+}
+
+priv fn s3_write_response(config: aws.Config, route: str) -> str needs { std.sys.Random, std.sys.Clock } {
+    let w = net()
+    defer net_hang_up(move w)
+    let failure = provide { NetFake(w), aws.Call.Live(config), aws.s3.S3.Live } {
+        failure_of<()>(try aws.s3.S3.write_get_object_response(aws.s3.WriteGetObjectResponseRequest {
+            request_route: route.clone(),
+            request_token: "token-of-the-request",
+            body: .Some(aws.Blob.from_text("transformed")),
+        }))
+    }
+    went(net_sent(w), failure)
+}
+
+test "S3 answers an Object Lambda request at the route of that request" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        // The model fixes `UseObjectLambdaEndpoint` for the operation, and its rules then give
+        // the host of S3 Object Lambda and the name to sign for. The route of the request,
+        // which the model makes a label of the host prefix, goes in front.
+        assert s3_write_response(in_region("us-west-2"), "route-1") == "POST https://route-1.s3-object-lambda.us-west-2.amazonaws.com/WriteGetObjectResponse for us-west-2/s3-object-lambda"
+        assert s3_write_response(in_region("us-east-1"), "io-use1-001") == "POST https://io-use1-001.s3-object-lambda.us-east-1.amazonaws.com/WriteGetObjectResponse for us-east-1/s3-object-lambda"
+        assert s3_write_response(aws.Config { region_name: "us-east-1", use_fips: true }, "route-1") == "POST https://route-1.s3-object-lambda-fips.us-east-1.amazonaws.com/WriteGetObjectResponse for us-east-1/s3-object-lambda"
+        assert s3_write_response(aws.Config { region_name: "us-east-1", use_dual_stack: true }, "route-1") == "NoEndpoint: S3 Object Lambda does not support Dual-stack"
+        // A route that is no host label is refused before anything is sent.
+        assert s3_write_response(in_region("us-west-2"), "evil.example.com/") == "InvalidInput: WriteGetObjectResponse: `RequestRoute` is part of the host name and cannot hold `evil.example.com/`"
+        // A custom endpoint keeps its host name, as for every other operation.
+        assert s3_write_response(aws.Config { region_name: "us-west-2", endpoint_url: "https://my-endpoint.com" }, "route-1") == "POST https://my-endpoint.com/WriteGetObjectResponse for us-west-2/s3-object-lambda"
+    }
+}
+
+test "every generated service carries the rule set of its model" {
+    let apis: Vec<aws.Api> = [
+        aws.sqs.Sqs.api(), aws.dynamodb.DynamoDb.api(), aws.scheduler.Scheduler.api(), aws.lambda.Lambda.api(), aws.s3.S3.api(),
+        aws.sts.Sts.api(), aws.iam.Iam.api(), aws.sns.Sns.api(), aws.ec2.Ec2.api(), aws.eventbridgev2.EventBridgeV2.api(),
+        aws.bedrockruntime.BedrockRuntime.api(), aws.s3control.S3Control.api(),
+    ]
+    for api in apis {
+        assert api.endpoint_rules.starts_with("{\"version\":\"1.")
+        assert std.text.contains(api.endpoint_rules, "\"builtIn\":\"AWS::Region\"")
+        assert !std.text.contains(api.endpoint_rules, "\"documentation\"")
+        let parsed = try std.json.Doc.parse(api.endpoint_rules)
+        assert parsed is .Ok(_)
+    }
+    // What the models fix for single operations travels with the rules.
+    assert std.text.contains(aws.s3.endpoint_rules(), "\"operationParams\":{")
+    assert std.text.contains(aws.s3.endpoint_rules(), "\"CreateBucket\":{\"UseS3ExpressControlEndpoint\":true,\"DisableAccessPoints\":true}")
+    assert !std.text.contains(aws.sqs.endpoint_rules(), "operationParams")
+}
+
+priv fn dynamodb_describe(config: aws.Config, table: str) -> str needs { std.sys.Random, std.sys.Clock } {
+    let w = net()
+    defer net_hang_up(move w)
+    let failure = provide { NetFake(w), aws.Call.Live(config), aws.dynamodb.DynamoDb.Live } {
+        failure_of<aws.dynamodb.DescribeTableOutput>(try aws.dynamodb.DynamoDb.describe_table(aws.dynamodb.DescribeTableInput { table_name: table.clone() }))
+    }
+    went(net_sent(w), failure)
+}
+
+test "DynamoDB hands its rules the table, and goes to the account its ARN names unless that is turned off" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        // The model binds the table's name to the rules' `ResourceArn`. A name is no account:
+        // the call stays regional. An ARN names one, and the call goes to its endpoint, as the
+        // SDKs send it, unless the endpoints of an account are turned off.
+        assert aws.dynamodb.endpoint.describe_table(aws.dynamodb.DescribeTableInput { table_name: "jobs" }).len() == 1
+        assert dynamodb_describe(in_region("us-east-1"), "jobs") == "POST https://dynamodb.us-east-1.amazonaws.com/ for us-east-1/dynamodb"
+        let by_arn = "arn:aws:dynamodb:us-east-1:222222222222:table/jobs"
+        assert dynamodb_describe(in_region("us-east-1"), by_arn) == "POST https://222222222222.ddb.us-east-1.amazonaws.com/ for us-east-1/dynamodb"
+        let regional = in_region("us-east-1")
+        regional.account_id_endpoint_mode = .Disabled
+        assert dynamodb_describe(regional, by_arn) == "POST https://dynamodb.us-east-1.amazonaws.com/ for us-east-1/dynamodb"
+        // An emulator is addressed as given, whoever the table belongs to.
+        assert dynamodb_describe(aws.Config { region_name: "us-east-1", endpoint_url: "http://127.0.0.1:4566" }, by_arn) == "POST http://127.0.0.1:4566/ for us-east-1/dynamodb"
+        // With no account anywhere, a call that must go to the endpoint of one is refused.
+        let required = in_region("us-east-1")
+        required.account_id_endpoint_mode = .Required
+        assert dynamodb_describe(required, "jobs") == "NoEndpoint: AccountIdEndpointMode is required but no AccountID was provided or able to be loaded"
+        assert dynamodb_describe(required, by_arn) == "POST https://222222222222.ddb.us-east-1.amazonaws.com/ for us-east-1/dynamodb"
+    }
+}
+
+/// `NetFake` with a signer whose credentials name an account, or fail to be had.
+priv layer OwnedNetFake(w: std.sync.Shared<std.sync.Mutex<Vec<str>>>, account: str): aws.Transport, aws.Signer {
+    fn send(req: aws.HttpRequest) -> aws.HttpResponse fails { aws.Error } {
+        let line = "${req.method} ${req.url} for ${req.header("x-signed-for") ?? "nobody"}"
+        std.sync.Shared.with_mutex<Vec<str>, bool>(w, |mut lines: Vec<str>| -> bool {
+            lines.push(line)
+            true
+        })
+        aws.HttpResponse { status: 200 }
+    }
+
+    fn sign(req: aws.HttpRequest, signing_region: str, signing_name: str) -> aws.HttpRequest fails { aws.Error } {
+        let headers = req.headers.clone()
+        headers.push(aws.Header { name: "x-signed-for", value: "${signing_region}/${signing_name}" })
+        aws.HttpRequest { method: req.method.clone(), url: req.url.clone(), headers, body: req.body.clone() }
+    }
+
+    fn account_id() -> str fails { aws.Error } {
+        if account == "nobody" { fail aws.Error { kind: .Credentials, code: "NoCredentials", message: "no credentials were found" } }
+        account.clone()
+    }
+}
+
+priv fn dynamodb_owned(config: aws.Config, account: str, table: str) -> str needs { std.sys.Random, std.sys.Clock } {
+    let w = net()
+    defer net_hang_up(move w)
+    let failure = provide { OwnedNetFake(w, account), aws.Call.Live(config), aws.dynamodb.DynamoDb.Live } {
+        failure_of<aws.dynamodb.DescribeTableOutput>(try aws.dynamodb.DynamoDb.describe_table(aws.dynamodb.DescribeTableInput { table_name: table.clone() }))
+    }
+    went(net_sent(w), failure)
+}
+
+test "DynamoDB goes to the endpoint of the account its credentials name, as the mode says" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        let preferred = in_region("us-east-1")
+        assert dynamodb_owned(preferred, "111111111111", "jobs") == "POST https://111111111111.ddb.us-east-1.amazonaws.com/ for us-east-1/dynamodb"
+        // A table named by its ARN is reached in the account of the ARN, not the caller's.
+        assert dynamodb_owned(preferred, "111111111111", "arn:aws:dynamodb:us-east-1:222222222222:table/jobs") == "POST https://222222222222.ddb.us-east-1.amazonaws.com/ for us-east-1/dynamodb"
+        // Credentials that name no account: the regional endpoint.
+        assert dynamodb_owned(preferred, "", "jobs") == "POST https://dynamodb.us-east-1.amazonaws.com/ for us-east-1/dynamodb"
+        // Credentials that cannot be had would fail the signing next: the call fails once.
+        assert dynamodb_owned(preferred, "nobody", "jobs") == "NoCredentials: no credentials were found"
+        // An account that cannot be part of a host name is refused by the rules.
+        assert dynamodb_owned(preferred, "not an account", "jobs") == "NoEndpoint: Credentials-sourced account ID parameter is invalid"
+
+        let disabled = in_region("us-east-1")
+        disabled.account_id_endpoint_mode = .Disabled
+        assert dynamodb_owned(disabled, "111111111111", "jobs") == "POST https://dynamodb.us-east-1.amazonaws.com/ for us-east-1/dynamodb"
+
+        let required = in_region("us-east-1")
+        required.account_id_endpoint_mode = .Required
+        assert dynamodb_owned(required, "111111111111", "jobs") == "POST https://111111111111.ddb.us-east-1.amazonaws.com/ for us-east-1/dynamodb"
+        assert dynamodb_owned(required, "", "jobs") == "NoEndpoint: AccountIdEndpointMode is required but no AccountID was provided or able to be loaded"
+        assert dynamodb_owned(required, "nobody", "jobs") == "NoCredentials: no credentials were found"
+
+        // In another partition, with FIPS, dual stack and an emulator, as the model's tests expect.
+        assert dynamodb_owned(in_region("cn-north-1"), "111111111111", "jobs") == "POST https://111111111111.ddb.cn-north-1.amazonaws.com.cn/ for cn-north-1/dynamodb"
+        assert dynamodb_owned(aws.Config { region_name: "us-east-1", use_fips: true }, "111111111111", "jobs") == "POST https://dynamodb-fips.us-east-1.amazonaws.com/ for us-east-1/dynamodb"
+        assert dynamodb_owned(aws.Config { region_name: "us-east-1", use_dual_stack: true }, "111111111111", "jobs") == "POST https://111111111111.ddb.us-east-1.api.aws/ for us-east-1/dynamodb"
+        assert dynamodb_owned(aws.Config { region_name: "us-east-1", endpoint_url: "http://127.0.0.1:4566" }, "111111111111", "jobs") == "POST http://127.0.0.1:4566/ for us-east-1/dynamodb"
+    }
+}
+
+/// `OwnedNetFake` with a DynamoDB that says where its calls go: at `cell-1.ddb.us-east-1.amazonaws.com`
+/// when `discovery` is `answers`, with an error when it is `denies`, and not at all, as a
+/// network without a way there, when it is `deaf`. The question is noted like every request,
+/// with `(DescribeEndpoints)` behind it.
+priv layer FoundNetFake(w: std.sync.Shared<std.sync.Mutex<Vec<str>>>, account: str, discovery: str): aws.Transport, aws.Signer {
+    fn send(req: aws.HttpRequest) -> aws.HttpResponse fails { aws.Error } {
+        let asks = (req.header("x-amz-target") ?? "") == "DynamoDB_20120810.DescribeEndpoints"
+        let line = "${req.method} ${req.url} for ${req.header("x-signed-for") ?? "nobody"}${if asks { " (DescribeEndpoints)" } else { "" }}"
+        std.sync.Shared.with_mutex<Vec<str>, bool>(w, |mut lines: Vec<str>| -> bool {
+            lines.push(line)
+            true
+        })
+        if !asks { return aws.HttpResponse { status: 200 } }
+        if discovery == "deaf" { fail aws.Error { kind: .Transport, code: "ConnectionError", message: "connection refused", retryable: true } }
+        if discovery == "denies" {
+            return aws.HttpResponse { status: 400, headers: [aws.Header { name: "x-amzn-errortype", value: "AccessDeniedException" }], body: std.bytes.of_str("{\"message\":\"not allowed to ask\"}") }
+        }
+        aws.HttpResponse { status: 200, body: std.bytes.of_str("{\"Endpoints\":[{\"Address\":\"cell-1.ddb.us-east-1.amazonaws.com\",\"CachePeriodInMinutes\":1440}]}") }
+    }
+
+    fn sign(req: aws.HttpRequest, signing_region: str, signing_name: str) -> aws.HttpRequest fails { aws.Error } {
+        let headers = req.headers.clone()
+        headers.push(aws.Header { name: "x-signed-for", value: "${signing_region}/${signing_name}" })
+        aws.HttpRequest { method: req.method.clone(), url: req.url.clone(), headers, body: req.body.clone() }
+    }
+
+    fn account_id() -> str fails { aws.Error } {
+        account.clone()
+    }
+}
+
+/// Two `DescribeTable` calls, one after the other: the codes of those that failed.
+priv fn described_twice(table: str) -> Vec<str> needs { aws.dynamodb.DynamoDb } {
+    let failures: Vec<str> = []
+    for _ in 0..2 {
+        let out = try aws.dynamodb.DynamoDb.describe_table(aws.dynamodb.DescribeTableInput { table_name: table.clone() })
+        if out is .Err(e) { failures.push("failed: ${e.code}") }
+    }
+    failures
+}
+
+/// One way of calling DynamoDB through `aws.Call.Discovery`, and the requests it is to send.
+priv struct Found {
+    config: aws.Config
+    account: str = "111111111111"
+    discovery: str = "answers"
+    table: str = "jobs"
+    sends: Vec<str>
+}
+
+priv fn discovering(mode: aws.EndpointDiscovery) -> aws.Config {
+    aws.Config { region_name: "us-east-1", endpoint_discovery: mode }
+}
+
+priv const DDB_AT_ACCOUNT: str = "POST https://111111111111.ddb.us-east-1.amazonaws.com/ for us-east-1/dynamodb"
+priv const DDB_AT_CELL: str = "POST https://cell-1.ddb.us-east-1.amazonaws.com/ for us-east-1/dynamodb"
+priv const DDB_ASKED_AT_ACCOUNT: str = "POST https://111111111111.ddb.us-east-1.amazonaws.com/ for us-east-1/dynamodb (DescribeEndpoints)"
+priv const DDB_ASKED_AT_REGION: str = "POST https://dynamodb.us-east-1.amazonaws.com/ for us-east-1/dynamodb (DescribeEndpoints)"
+
+test "DynamoDB asks where its calls go only when the settings turn discovery on, and a discovered address stands in for the endpoint of the account" {
+    // What the model says: 46 operations that can be discovered and none that must be.
+    let api = aws.dynamodb.DynamoDb.api()
+    assert api.discovery == "DescribeEndpoints" && api.discovered == ""
+    assert api.discoverable.split(" ").len() == 46
+    assert aws.internal.marked(api.discoverable, "GetItem") && aws.internal.marked(api.discoverable, "DescribeTable")
+    assert !aws.internal.marked(api.discoverable, "DescribeEndpoints") && !aws.internal.marked(api.discoverable, "ExecuteStatement")
+
+    let required = discovering(.Enabled)
+    required.account_id_endpoint_mode = .Required
+    let local = aws.Config { region_name: "us-east-1", endpoint_url: "http://127.0.0.1:4566", endpoint_discovery: .Enabled }
+    let ways: Vec<Found> = [
+        // As the settings come, and turned off: nothing is asked, with the layer provided too.
+        Found { config: in_region("us-east-1"), sends: [DDB_AT_ACCOUNT, DDB_AT_ACCOUNT] },
+        Found { config: discovering(.Disabled), sends: [DDB_AT_ACCOUNT, DDB_AT_ACCOUNT] },
+        // Turned on: one question, which goes where every call of the account goes, and the
+        // calls go where the answer says. botocore 1.45.8 sends the three requests to the
+        // same three hosts.
+        Found { config: discovering(.Enabled), sends: [DDB_ASKED_AT_ACCOUNT, DDB_AT_CELL, DDB_AT_CELL] },
+        Found { config: discovering(.Enabled), account: "", sends: [DDB_ASKED_AT_REGION, DDB_AT_CELL, DDB_AT_CELL] },
+        // The discovered address wins where the endpoint of an account is required too, and
+        // over the account an ARN names: botocore replaces the URL of the rules whatever it is.
+        Found { config: required, sends: [DDB_ASKED_AT_ACCOUNT, DDB_AT_CELL, DDB_AT_CELL] },
+        Found { config: discovering(.Enabled), table: "arn:aws:dynamodb:us-east-1:222222222222:table/jobs", sends: [DDB_ASKED_AT_ACCOUNT, DDB_AT_CELL, DDB_AT_CELL] },
+        // No way to the question: the calls go to the endpoint of the account, and the second
+        // one does not ask again.
+        Found { config: discovering(.Enabled), discovery: "deaf", sends: [DDB_ASKED_AT_ACCOUNT, DDB_AT_ACCOUNT, DDB_AT_ACCOUNT] },
+        // A question that is refused fails the call, as in botocore, and the next one asks again.
+        Found { config: discovering(.Enabled), discovery: "denies", sends: [DDB_ASKED_AT_ACCOUNT, DDB_ASKED_AT_ACCOUNT, "failed: AccessDeniedException", "failed: AccessDeniedException"] },
+        // An emulator is addressed as given and asked nothing.
+        Found { config: local, sends: ["POST http://127.0.0.1:4566/ for us-east-1/dynamodb", "POST http://127.0.0.1:4566/ for us-east-1/dynamodb"] },
+    ]
+    for way in ways {
+        let w = net()
+        provide { std.sys.Random.Fixed, std.sys.Clock.Test, FoundNetFake(w, way.account, way.discovery), aws.Call.Live(way.config), aws.Call.Discovery(way.config), aws.dynamodb.DynamoDb.Live } {
+            let failures = described_twice(way.table)
+            let lines = net_sent(w)
+            for failure in failures {
+                lines.push(failure.clone())
+            }
+            assert lines == way.sends
+        }
+        net_hang_up(move w)
+    }
+}
+
+priv const USERS_TABLE: str = "arn:aws:dynamodb:us-east-1:333333333333:table/users"
+
+priv fn dynamodb_batch(config: aws.Config, account: str, tables: Vec<str>) -> str needs { std.sys.Random, std.sys.Clock } {
+    let w = net()
+    defer net_hang_up(move w)
+    let items: Map<str, aws.dynamodb.KeysAndAttributes> = Map.new()
+    for table in tables {
+        items.insert(table.clone(), aws.dynamodb.KeysAndAttributes { keys: [] })
+    }
+    let failure = provide { OwnedNetFake(w, account), aws.Call.Live(config), aws.dynamodb.DynamoDb.Live } {
+        failure_of<aws.dynamodb.BatchGetItemOutput>(try aws.dynamodb.DynamoDb.batch_get_item(aws.dynamodb.BatchGetItemInput { request_items: items }))
+    }
+    went(net_sent(w), failure)
+}
+
+priv fn shown_params(params: Vec<aws.rules.Param>) -> str {
+    let out = ""
+    for p in params {
+        out.push("${p.name}=")
+        match p.value {
+            aws.rules.Value.Text { value } => out.push(value),
+            aws.rules.Value.List { items } => {
+                out.push("[")
+                for i in 0..items.len() {
+                    if i > 0 { out.push(", ") }
+                    out.push(items[i].as_text() ?? "?")
+                }
+                out.push("]")
+            },
+            _ => out.push("?"),
+        }
+        out.push(";")
+    }
+    out
+}
+
+test "DynamoDB's batch and transaction operations hand their rules the tables they name" {
+    let get = aws.dynamodb.Get { key: Map.new(), table_name: "orders" }
+    let got = aws.dynamodb.endpoint.transact_get_items(aws.dynamodb.TransactGetItemsInput { transact_items: [aws.dynamodb.TransactGetItem { get }] })
+    assert shown_params(got) == "ResourceArnList=[orders];"
+    let put = aws.dynamodb.TransactWriteItem { put: .Some(aws.dynamodb.Put { item: Map.new(), table_name: USERS_TABLE }) }
+    let check = aws.dynamodb.TransactWriteItem { condition_check: .Some(aws.dynamodb.ConditionCheck { key: Map.new(), table_name: "orders", condition_expression: "attribute_exists(id)" }) }
+    let written = aws.dynamodb.endpoint.transact_write_items(aws.dynamodb.TransactWriteItemsInput { transact_items: [put, check] })
+    assert shown_params(written) == "ResourceArnList=[${USERS_TABLE}, orders];"
+    assert shown_params(aws.dynamodb.endpoint.transact_write_items(aws.dynamodb.TransactWriteItemsInput { transact_items: [] })) == "ResourceArnList=[];"
+
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        let preferred = in_region("us-east-1")
+        // The first table decides: named by its ARN, the call goes to the account of the ARN.
+        assert dynamodb_batch(preferred, "", [USERS_TABLE, "orders"]) == "POST https://333333333333.ddb.us-east-1.amazonaws.com/ for us-east-1/dynamodb"
+        assert dynamodb_batch(preferred, "111111111111", [USERS_TABLE]) == "POST https://333333333333.ddb.us-east-1.amazonaws.com/ for us-east-1/dynamodb"
+        assert dynamodb_batch(preferred, "111111111111", ["orders", USERS_TABLE]) == "POST https://111111111111.ddb.us-east-1.amazonaws.com/ for us-east-1/dynamodb"
+        assert dynamodb_batch(preferred, "", ["orders"]) == "POST https://dynamodb.us-east-1.amazonaws.com/ for us-east-1/dynamodb"
+        let disabled = in_region("us-east-1")
+        disabled.account_id_endpoint_mode = .Disabled
+        assert dynamodb_batch(disabled, "111111111111", [USERS_TABLE]) == "POST https://dynamodb.us-east-1.amazonaws.com/ for us-east-1/dynamodb"
+    }
+}
+
+priv fn dynamodb_batch_write(config: aws.Config, account: str, tables: Vec<str>) -> str needs { std.sys.Random, std.sys.Clock } {
+    let w = net()
+    defer net_hang_up(move w)
+    let items: Map<str, Vec<aws.dynamodb.WriteRequest>> = Map.new()
+    for table in tables {
+        items.insert(table.clone(), [aws.dynamodb.WriteRequest { put_request: .Some(aws.dynamodb.PutRequest { item: Map.new() }) }])
+    }
+    let failure = provide { OwnedNetFake(w, account), aws.Call.Live(config), aws.dynamodb.DynamoDb.Live } {
+        failure_of<aws.dynamodb.BatchWriteItemOutput>(try aws.dynamodb.DynamoDb.batch_write_item(aws.dynamodb.BatchWriteItemInput { request_items: items }))
+    }
+    went(net_sent(w), failure)
+}
+
+priv fn dynamodb_transact_write(config: aws.Config, account: str, tables: Vec<str>) -> str needs { std.sys.Random, std.sys.Clock } {
+    let w = net()
+    defer net_hang_up(move w)
+    let writes: Vec<aws.dynamodb.TransactWriteItem> = []
+    for table in tables {
+        writes.push(aws.dynamodb.TransactWriteItem { put: .Some(aws.dynamodb.Put { item: Map.new(), table_name: table.clone() }) })
+    }
+    let failure = provide { OwnedNetFake(w, account), aws.Call.Live(config), aws.dynamodb.DynamoDb.Live } {
+        failure_of<aws.dynamodb.TransactWriteItemsOutput>(try aws.dynamodb.DynamoDb.transact_write_items(aws.dynamodb.TransactWriteItemsInput { transact_items: writes }))
+    }
+    went(net_sent(w), failure)
+}
+
+test "a DynamoDB batch write and a transaction go, as calls of the client, to the account of the table they name first" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        let preferred = in_region("us-east-1")
+        let at_users = "POST https://333333333333.ddb.us-east-1.amazonaws.com/ for us-east-1/dynamodb"
+        let at_caller = "POST https://111111111111.ddb.us-east-1.amazonaws.com/ for us-east-1/dynamodb"
+        let regional = "POST https://dynamodb.us-east-1.amazonaws.com/ for us-east-1/dynamodb"
+        // The whole way: the generated `aws.dynamodb.endpoint.*` function reads the tables out
+        // of the input, the client hands them to `aws.Call.Live`, and its rules pick the host.
+        assert dynamodb_batch_write(preferred, "", [USERS_TABLE]) == at_users
+        assert dynamodb_batch_write(preferred, "111111111111", [USERS_TABLE]) == at_users
+        assert dynamodb_batch_write(preferred, "111111111111", ["orders"]) == at_caller
+        assert dynamodb_batch_write(preferred, "", ["orders"]) == regional
+        assert dynamodb_transact_write(preferred, "", [USERS_TABLE, "orders"]) == at_users
+        assert dynamodb_transact_write(preferred, "111111111111", [USERS_TABLE]) == at_users
+        assert dynamodb_transact_write(preferred, "111111111111", ["orders", USERS_TABLE]) == at_caller
+        assert dynamodb_transact_write(preferred, "", ["orders"]) == regional
+        let disabled = in_region("us-east-1")
+        disabled.account_id_endpoint_mode = .Disabled
+        assert dynamodb_batch_write(disabled, "111111111111", [USERS_TABLE]) == regional
+        assert dynamodb_transact_write(disabled, "111111111111", [USERS_TABLE]) == regional
+    }
+}
+
+/// `NetFake` with a signer that notes every time it is asked for the account, which `account`
+/// is; `nobody` has no credentials to tell it from.
+priv layer AskedNetFake(w: std.sync.Shared<std.sync.Mutex<Vec<str>>>, account: str): aws.Transport, aws.Signer {
+    fn send(req: aws.HttpRequest) -> aws.HttpResponse fails { aws.Error } {
+        let line = "sent to ${req.url}"
+        std.sync.Shared.with_mutex<Vec<str>, bool>(w, |mut lines: Vec<str>| -> bool {
+            lines.push(line)
+            true
+        })
+        aws.HttpResponse { status: 200 }
+    }
+
+    fn sign(req: aws.HttpRequest, signing_region: str, signing_name: str) -> aws.HttpRequest fails { aws.Error } {
+        if account == "nobody" { fail aws.Error { kind: .Credentials, code: "NoCredentials", message: "no credentials to sign with" } }
+        aws.HttpRequest { method: req.method.clone(), url: req.url.clone(), headers: req.headers.clone(), body: req.body.clone() }
+    }
+
+    fn account_id() -> str fails { aws.Error } {
+        std.sync.Shared.with_mutex<Vec<str>, bool>(w, |mut lines: Vec<str>| -> bool {
+            lines.push("asked for the account")
+            true
+        })
+        if account == "nobody" { fail aws.Error { kind: .Credentials, code: "NoCredentials", message: "no credentials to tell the account from" } }
+        if account == "unwell" { fail aws.Error { kind: .Transport, code: "Timeout", message: "the account was not told in time" } }
+        account.clone()
+    }
+}
+
+/// What a `DescribeTable` did with the signer and the network, and how it ended.
+priv fn dynamodb_asked(config: aws.Config, account: str) -> Vec<str> needs { std.sys.Random, std.sys.Clock } {
+    let w = net()
+    defer net_hang_up(move w)
+    let failure = provide { AskedNetFake(w, account), aws.Call.Live(config), aws.dynamodb.DynamoDb.Live } {
+        failure_of<aws.dynamodb.DescribeTableOutput>(try aws.dynamodb.DynamoDb.describe_table(aws.dynamodb.DescribeTableInput { table_name: "jobs" }))
+    }
+    let lines = net_sent(w)
+    if failure is .Some(e) { lines.push("${e.code}: ${e.message}") }
+    lines
+}
+
+test "the account is asked for once where it can change the answer, and not at all with an address of your own" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        let preferred = in_region("us-east-1")
+        assert dynamodb_asked(preferred, "111111111111") == ["asked for the account", "sent to https://111111111111.ddb.us-east-1.amazonaws.com/"]
+        // An emulator is addressed as given whatever the account: nobody waits for credentials
+        // twice, in any mode.
+        let local = aws.Config { region_name: "us-east-1", endpoint_url: "http://127.0.0.1:4566" }
+        assert dynamodb_asked(local, "111111111111") == ["sent to http://127.0.0.1:4566/"]
+        let local_required = aws.Config { region_name: "us-east-1", endpoint_url: "http://127.0.0.1:4566", account_id_endpoint_mode: .Required }
+        assert dynamodb_asked(local_required, "") == ["sent to http://127.0.0.1:4566/"]
+        let disabled = in_region("us-east-1")
+        disabled.account_id_endpoint_mode = .Disabled
+        assert dynamodb_asked(disabled, "111111111111") == ["sent to https://dynamodb.us-east-1.amazonaws.com/"]
+        // No credentials: the call fails with their error, once, and the signer is not asked
+        // to wait for them a second time.
+        assert dynamodb_asked(preferred, "nobody") == ["asked for the account", "NoCredentials: no credentials to tell the account from"]
+        // Another failure of the lookup is no reason not to call the regional endpoint,
+        // unless the call must go to the endpoint of its account.
+        assert dynamodb_asked(preferred, "unwell") == ["asked for the account", "sent to https://dynamodb.us-east-1.amazonaws.com/"]
+        let required = in_region("us-east-1")
+        required.account_id_endpoint_mode = .Required
+        assert dynamodb_asked(required, "unwell") == ["asked for the account", "Timeout: the account was not told in time"]
+    }
+}
+
+test "a service whose rules take no account does not ask the signer for one" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        let w = net()
+        defer net_hang_up(move w)
+        provide { AskedNetFake(w, "111111111111"), std.sys.Clock.Test, aws.Call.Live(in_region("eu-west-1")), aws.sqs.Sqs.Live } {
+            let _ = try aws.sqs.Sqs.list_queues(aws.sqs.ListQueuesRequest {})
+        }
+        assert net_sent(w) == ["sent to https://sqs.eu-west-1.amazonaws.com/"]
+    }
+}
+
+// The settings of Amazon S3 and STS that are built-ins of their endpoint rules. Each address
+// below is the one the endpoint tests of the model (`smithy.rules#endpointTests`, named by
+// their `documentation`) expect for the parameters the setting comes to, and, where a line
+// says so, the one botocore 1.45.8 resolves for the same setting.
+
+test "S3 Transfer Acceleration is the endpoint of the bucket, and is refused where it cannot be" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        let fast = aws.Config { region_name: "us-west-2", s3_accelerate: true }
+        // "accelerate (dualstack=false)@us-west-2"; botocore, `use_accelerate_endpoint`.
+        assert s3_get(fast, "bucket-name", "k") == "GET https://bucket-name.s3-accelerate.amazonaws.com/k?x-id=GetObject for us-west-2/s3"
+        // "accelerate + dualstack@us-west-2"; botocore.
+        assert s3_get(aws.Config { region_name: "us-west-2", s3_accelerate: true, use_dual_stack: true }, "bucket-name", "k") == "GET https://bucket-name.s3-accelerate.dualstack.amazonaws.com/k?x-id=GetObject for us-west-2/s3"
+        // A call without a bucket has nothing to accelerate; botocore goes there too.
+        assert s3_list_buckets(fast) == "GET https://s3.us-west-2.amazonaws.com/?x-id=ListBuckets for us-west-2/s3"
+        // Acceleration is a host name of the bucket's, so the bucket is not put in the path
+        // for it, whatever the addressing style says; botocore, `addressing_style: path`.
+        assert s3_get(aws.Config { region_name: "us-west-2", s3_accelerate: true, s3_addressing_style: .Path }, "bucket-name", "k") == "GET https://bucket-name.s3-accelerate.amazonaws.com/k?x-id=GetObject for us-west-2/s3"
+        // "accelerate + fips = error@us-west-2".
+        assert s3_get(aws.Config { region_name: "us-west-2", s3_accelerate: true, use_fips: true }, "bucket-name", "k") == "NoEndpoint: Accelerate cannot be used with FIPS"
+        // "path style can't be used with accelerate": a name that is no host name; botocore.
+        assert s3_get(fast, "bucket.name", "k") == "NoEndpoint: Path-style addressing cannot be used with S3 Accelerate"
+        // "MRAP does not support S3 Accelerate".
+        assert s3_get(fast, "arn:aws:s3::123456789012:accesspoint:mfzwi23gnjvgw.mrap", "k") == "NoEndpoint: S3 MRAP does not support S3 Accelerate"
+        // botocore: "A custom endpoint cannot be combined with S3 Accelerate".
+        assert s3_get(aws.Config { region_name: "us-west-2", endpoint_url: "https://example.com", s3_accelerate: true }, "bucket-name", "k") == "NoEndpoint: A custom endpoint cannot be combined with S3 Accelerate"
+        // Off, which is the default, nothing changes.
+        assert s3_get(in_region("us-west-2"), "bucket-name", "k") == "GET https://bucket-name.s3.us-west-2.amazonaws.com/k?x-id=GetObject for us-west-2/s3"
+    }
+}
+
+test "the addressing style says whether an S3 bucket is in the host name or in the path" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        // "vanilla path style@us-west-2"; botocore, `addressing_style: path`.
+        let path = aws.Config { region_name: "us-west-2", s3_addressing_style: .Path }
+        assert s3_get(path, "bucket-name", "k") == "GET https://s3.us-west-2.amazonaws.com/bucket-name/k?x-id=GetObject for us-west-2/s3"
+        assert s3_head_bucket(path, "bucket-name") == "HEAD https://s3.us-west-2.amazonaws.com/bucket-name for us-west-2/s3"
+        // "path style + dualstack@us-west-2".
+        assert s3_get(aws.Config { region_name: "us-west-2", s3_addressing_style: .Path, use_dual_stack: true }, "bucket-name", "k") == "GET https://s3.dualstack.us-west-2.amazonaws.com/bucket-name/k?x-id=GetObject for us-west-2/s3"
+        // `.Virtual` and `.Auto` are one thing at the endpoints of Amazon S3; botocore.
+        assert s3_get(aws.Config { region_name: "us-west-2", s3_addressing_style: .Virtual }, "bucket-name", "k") == "GET https://bucket-name.s3.us-west-2.amazonaws.com/k?x-id=GetObject for us-west-2/s3"
+
+        // With an address of the settings' own the bucket is in the path, as it always was
+        // here, unless the style says `.Virtual`: the three are botocore's for `auto`, `path`
+        // and `virtual`.
+        assert s3_get(aws.Config { region_name: "us-west-2", endpoint_url: "https://example.com" }, "bucket-name", "k") == "GET https://example.com/bucket-name/k?x-id=GetObject for us-west-2/s3"
+        assert s3_get(aws.Config { region_name: "us-west-2", endpoint_url: "https://example.com", s3_addressing_style: .Path }, "bucket-name", "k") == "GET https://example.com/bucket-name/k?x-id=GetObject for us-west-2/s3"
+        let named = aws.Config { region_name: "us-west-2", endpoint_url: "https://example.com", s3_addressing_style: .Virtual }
+        assert s3_get(named, "bucket-name", "k") == "GET https://bucket-name.example.com/k?x-id=GetObject for us-west-2/s3"
+        assert s3_head_bucket(named, "bucket-name") == "HEAD https://bucket-name.example.com/ for us-west-2/s3"
+        // An address that is a number takes no name in front of it; botocore.
+        assert s3_get(aws.Config { region_name: "us-west-2", endpoint_url: "http://127.0.0.1:4566", s3_addressing_style: .Virtual }, "bucket-name", "k") == "GET http://127.0.0.1:4566/bucket-name/k?x-id=GetObject for us-west-2/s3"
+
+        // A bucket that is named by an ARN is never in the path ("path style + ARN bucket" is
+        // an error of the rules, and the AWS SDKs do not ask for it): botocore goes to the
+        // same places for `addressing_style: path` and for an address of its own.
+        let point = "arn:aws:s3:us-west-2:123456789012:accesspoint:myendpoint"
+        assert s3_get(path, point, "k") == "GET https://myendpoint-123456789012.s3-accesspoint.us-west-2.amazonaws.com/k?x-id=GetObject for us-west-2/s3"
+        assert s3_get(aws.Config { region_name: "us-west-2", endpoint_url: "https://example.com" }, point, "k") == "GET https://myendpoint-123456789012.example.com/k?x-id=GetObject for us-west-2/s3"
+    }
+}
+
+test "an S3 ARN of another region is followed there unless the settings say not to" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        let point = "arn:aws:s3:us-east-1:123456789012:accesspoint:myendpoint"
+        // "vanilla access point arn with region mismatch and UseArnRegion=true" (there with the
+        // two regions the other way round); botocore, by default and with
+        // `AWS_S3_USE_ARN_REGION=true`.
+        let there = "GET https://myendpoint-123456789012.s3-accesspoint.us-east-1.amazonaws.com/k?x-id=GetObject for us-east-1/s3"
+        assert s3_get(in_region("us-west-2"), point, "k") == there
+        assert s3_get(aws.Config { region_name: "us-west-2", s3_use_arn_region: .Some(true) }, point, "k") == there
+        // "vanilla access point arn with region mismatch and UseArnRegion=false"; botocore,
+        // `use_arn_region: false` and `AWS_S3_USE_ARN_REGION=false`.
+        let stay = aws.Config { region_name: "us-west-2", s3_use_arn_region: .Some(false) }
+        assert s3_get(stay, point, "k") == "NoEndpoint: Invalid configuration: region from ARN `us-east-1` does not match client region `us-west-2` and UseArnRegion is `false`"
+        // An ARN of the region of the settings is not a mismatch.
+        assert s3_get(stay, "arn:aws:s3:us-west-2:123456789012:accesspoint:myendpoint", "k") == "GET https://myendpoint-123456789012.s3-accesspoint.us-west-2.amazonaws.com/k?x-id=GetObject for us-west-2/s3"
+        // "outposts arn with region mismatch and UseArnRegion=false".
+        assert s3_get(stay, "arn:aws:s3-outposts:us-east-1:123456789012:outpost:op-01234567890123456:accesspoint:myaccesspoint", "k") == "NoEndpoint: Invalid configuration: region from ARN `us-east-1` does not match client region `us-west-2` and UseArnRegion is `false`"
+    }
+}
+
+test "a Multi-Region Access Point of S3 is refused where the settings turn them off" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        let everywhere = "arn:aws:s3::123456789012:accesspoint:mfzwi23gnjvgw.mrap"
+        // "MRAP explicitly disabled"; botocore, `s3_disable_multiregion_access_points` and
+        // `AWS_S3_DISABLE_MULTIREGION_ACCESS_POINTS=true`.
+        assert s3_get(aws.Config { region_name: "us-east-1", s3_disable_multiregion_access_points: true }, everywhere, "k") == "NoEndpoint: Invalid configuration: Multi-Region Access Point ARNs are disabled."
+        // Any other bucket is called as before.
+        assert s3_get(aws.Config { region_name: "us-east-1", s3_disable_multiregion_access_points: true }, "my-bucket", "k") == "GET https://my-bucket.s3.us-east-1.amazonaws.com/k?x-id=GetObject for us-east-1/s3"
+    }
+}
+
+test "S3 in us-east-1 is called at its regional endpoint, and at the one of old where the settings say legacy" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        // The default is the regional endpoint, as before (botocore: `regional`).
+        assert s3_get(in_region("us-east-1"), "bucket-name", "k") == "GET https://bucket-name.s3.us-east-1.amazonaws.com/k?x-id=GetObject for us-east-1/s3"
+        let old = aws.Config { region_name: "us-east-1", s3_us_east_1_regional_endpoint: .Legacy }
+        // "virtual addressing, UseGlobalEndpoint and us-east-1 region uses the global
+        // endpoint"; botocore, `us_east_1_regional_endpoint: legacy`, which is its default.
+        assert s3_get(old, "bucket-name", "k") == "GET https://bucket-name.s3.amazonaws.com/k?x-id=GetObject for us-east-1/s3"
+        // "UseGlobalEndpoints=true, region=us-east-1 uses the global endpoint"; botocore.
+        assert s3_list_buckets(old) == "GET https://s3.amazonaws.com/?x-id=ListBuckets for us-east-1/s3"
+        // "ForcePathStyle, UseGlobalEndpoint us-east-1 region uses the global endpoint"; botocore.
+        assert s3_get(aws.Config { region_name: "us-east-1", s3_us_east_1_regional_endpoint: .Legacy, s3_addressing_style: .Path }, "bucket-name", "k") == "GET https://s3.amazonaws.com/bucket-name/k?x-id=GetObject for us-east-1/s3"
+        // "virtual addressing, UseGlobalEndpoint and us-east-1 region and dualstack uses the
+        // regional dualstack endpoint"; botocore.
+        assert s3_get(aws.Config { region_name: "us-east-1", s3_us_east_1_regional_endpoint: .Legacy, use_dual_stack: true }, "bucket-name", "k") == "GET https://bucket-name.s3.dualstack.us-east-1.amazonaws.com/k?x-id=GetObject for us-east-1/s3"
+        // "virtual addressing, UseGlobalEndpoint and us-east-1 region and fips uses the regional
+        // fips endpoint".
+        assert s3_get(aws.Config { region_name: "us-east-1", s3_us_east_1_regional_endpoint: .Legacy, use_fips: true }, "bucket-name", "k") == "GET https://bucket-name.s3-fips.us-east-1.amazonaws.com/k?x-id=GetObject for us-east-1/s3"
+        // The setting is about us-east-1 alone; botocore.
+        assert s3_get(aws.Config { region_name: "us-west-2", s3_us_east_1_regional_endpoint: .Legacy }, "bucket-name", "k") == "GET https://bucket-name.s3.us-west-2.amazonaws.com/k?x-id=GetObject for us-west-2/s3"
+        // An access point is where its ARN says; botocore.
+        assert s3_get(old, "arn:aws:s3:us-east-1:123456789012:accesspoint:myendpoint", "k") == "GET https://myendpoint-123456789012.s3-accesspoint.us-east-1.amazonaws.com/k?x-id=GetObject for us-east-1/s3"
+    }
+}
+
+test "STS is called at the one endpoint of old where the settings say legacy and the region was served there" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        let old = aws.Config { region_name: "eu-west-1", sts_regional_endpoints: .Legacy }
+        // "UseGlobalEndpoint with legacy region `eu-west-1`"; botocore,
+        // `AWS_STS_REGIONAL_ENDPOINTS=legacy`.
+        assert sts_goes(old) == "POST https://sts.amazonaws.com/ for us-east-1/sts"
+        // "UseGlobalEndpoint with legacy region `us-east-1`"; botocore.
+        assert sts_goes(aws.Config { region_name: "us-east-1", sts_regional_endpoints: .Legacy }) == "POST https://sts.amazonaws.com/ for us-east-1/sts"
+        // A region that came later was never served there; botocore.
+        assert sts_goes(aws.Config { region_name: "ap-east-1", sts_regional_endpoints: .Legacy }) == "POST https://sts.ap-east-1.amazonaws.com/ for ap-east-1/sts"
+        // botocore: an address of the settings' own, and a FIPS endpoint, are what they are.
+        assert sts_goes(aws.Config { region_name: "eu-west-1", endpoint_url: "https://example.com", sts_regional_endpoints: .Legacy }) == "POST https://example.com/ for eu-west-1/sts"
+        assert sts_goes(aws.Config { region_name: "us-west-2", use_fips: true, sts_regional_endpoints: .Legacy }) == "POST https://sts-fips.us-west-2.amazonaws.com/ for us-west-2/sts"
+        // The default is the region, here and in botocore.
+        assert sts_goes(in_region("eu-west-1")) == "POST https://sts.eu-west-1.amazonaws.com/ for eu-west-1/sts"
+    }
+}
+
+priv fn s3_put(config: aws.Config, bucket: str, key: str) -> str needs { std.sys.Random, std.sys.Clock } {
+    let w = net()
+    defer net_hang_up(move w)
+    let failure = provide { NetFake(w), aws.Call.Live(config), aws.s3.S3.Live } {
+        failure_of<aws.s3.PutObjectOutput>(try aws.s3.S3.put_object(aws.s3.PutObjectRequest { bucket: bucket.clone(), key: key.clone(), body: .Some(aws.Blob.from_text("hi")) }))
+    }
+    went(net_sent(w), failure)
+}
+
+test "S3 on Outposts is reached through an access point ARN, at the endpoint of the outpost and signed as s3-outposts" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        let point = "arn:aws:s3-outposts:us-west-2:123456789012:outpost:op-01234567890123456:accesspoint:myaccesspoint"
+        // "outposts arn@us-west-2" of the model, and botocore: the endpoint offers SigV4A
+        // first and Signature Version 4 second, and this client signs with the second, as
+        // botocore does where it has no CRT.
+        assert s3_get(in_region("us-west-2"), point, "k") == "GET https://myaccesspoint-123456789012.op-01234567890123456.s3-outposts.us-west-2.amazonaws.com/k?x-id=GetObject for us-west-2/s3-outposts"
+        assert s3_put(in_region("us-west-2"), point, "a b") == "PUT https://myaccesspoint-123456789012.op-01234567890123456.s3-outposts.us-west-2.amazonaws.com/a%20b?x-id=PutObject for us-west-2/s3-outposts"
+        assert s3_head_bucket(in_region("us-west-2"), point) == "HEAD https://myaccesspoint-123456789012.op-01234567890123456.s3-outposts.us-west-2.amazonaws.com/ for us-west-2/s3-outposts"
+        // The ARN with slashes is the same access point.
+        assert s3_get(in_region("us-west-2"), "arn:aws:s3-outposts:us-west-2:123456789012:outpost/op-01234567890123456/accesspoint/myaccesspoint", "k") == "GET https://myaccesspoint-123456789012.op-01234567890123456.s3-outposts.us-west-2.amazonaws.com/k?x-id=GetObject for us-west-2/s3-outposts"
+        // "outposts arn with region mismatch and UseArnRegion=true"; botocore.
+        assert s3_get(in_region("us-west-2"), "arn:aws:s3-outposts:us-east-1:123456789012:outpost:op-01234567890123456:accesspoint:myaccesspoint", "k") == "GET https://myaccesspoint-123456789012.op-01234567890123456.s3-outposts.us-east-1.amazonaws.com/k?x-id=GetObject for us-east-1/s3-outposts"
+        // What an outpost does not have; each is botocore's refusal too.
+        assert s3_get(aws.Config { region_name: "us-west-2", use_fips: true }, point, "k") == "NoEndpoint: S3 Outposts does not support FIPS"
+        assert s3_get(aws.Config { region_name: "us-west-2", use_dual_stack: true }, point, "k") == "NoEndpoint: S3 Outposts does not support Dual-stack"
+        assert s3_get(aws.Config { region_name: "us-west-2", s3_accelerate: true }, point, "k") == "NoEndpoint: S3 Outposts does not support S3 Accelerate"
+        // An address of the settings' own takes the access point and the outpost in front of
+        // it; botocore.
+        assert s3_get(aws.Config { region_name: "us-west-2", endpoint_url: "https://example.amazonaws.com" }, point, "k") == "GET https://myaccesspoint-123456789012.op-01234567890123456.example.amazonaws.com/k?x-id=GetObject for us-west-2/s3-outposts"
+        // The ARN of a bucket on an outpost is for Amazon S3 Control: Amazon S3 takes the
+        // access point. "outposts arn with bucket" of the model; botocore refuses the name.
+        assert s3_get(in_region("us-west-2"), "arn:aws:s3-outposts:us-west-2:123456789012:outpost:op-01234567890123456:bucket:mybucket", "k") == "NoEndpoint: Expected an outpost type `accesspoint`, found bucket"
+    }
+}
