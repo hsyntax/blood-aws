@@ -130,7 +130,9 @@
       "operations": [
         "CreateSecret",
         "DeleteSecret",
-        "GetSecretValue"
+        "DescribeSecret",
+        "GetSecretValue",
+        "PutSecretValue"
       ]
     },
     {

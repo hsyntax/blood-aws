@@ -28,31 +28,57 @@ priv fn probe_hex(value: str) -> bool {
     true
 }
 
+priv fn verify_secret_version(info: secretsmanager.DescribeSecretOutput, id: str, stage: str, value: str)
+    needs { secretsmanager.Client } fails { aws.Error } {
+    let saved = secretsmanager.Client.get_secret_value(secretsmanager.GetSecretValueInput {
+        secret_id: info.arn.clone(), version_id: .Some(id.clone()), version_stage: .Some(stage.clone()),
+    })?
+    if saved.arn != info.arn || saved.name != .Some(info.name.clone()) || saved.version_stages != [stage.clone()] || saved.secret_string != value {
+        fail aws.Error.InvalidResponse { detail: "unverified test secret" }
+    }
+}
+
 priv fn secret_probe(id: str, account: str, location: str) needs { secretsmanager.Client } fails { aws.Error } {
     let name = "blood-aws-it-$id"
     let value = "$name π"
-    let lookup = secretsmanager.GetSecretValueInput { secret_id: name.clone() }
-    let before = try secretsmanager.Client.get_secret_value(lookup)
-    if !(before is .Err(e) && secretsmanager.GetSecretValueError.classify(e) == .Some(.ResourceNotFoundException)) {
+    let lookup = secretsmanager.DescribeSecretInput { secret_id: name.clone() }
+    let before = try secretsmanager.Client.describe_secret(lookup)
+    if !(before is .Err(e) && secretsmanager.DescribeSecretError.classify(e) == .Some(.ResourceNotFoundException)) {
         fail aws.Error.InvalidResponse { detail: "cannot confirm test secret is absent" }
     }
     let created = try secretsmanager.Client.create_secret(secretsmanager.CreateSecretInput {
         name: name.clone(), client_request_token: .Some(id.clone()), secret_string: value.clone(),
     })
-    // A lost reply can hide a committed write. Never replay the create or
-    // force-delete by name. Require the run token, contents and full ARN.
+    // Never replay an ambiguous write. Pin all subsequent calls to the
+    // verified ARN and check the exact version set before deletion.
     if created is .Err(e) && e is .Service { status, .. } && status < 500 { fail e.clone() }
-    let saved = secretsmanager.Client.get_secret_value(lookup)?
+    let info = secretsmanager.Client.describe_secret(lookup)?
+    let arn = info.arn
     let prefix = "arn:aws:secretsmanager:$location:$account:secret:$name-"
     let invalid = aws.Error.InvalidResponse { detail: "unverified test secret" }
-    if !saved.arn.starts_with(prefix) || saved.arn.len() != prefix.len() + 6 ||
-        saved.version_id != id || saved.secret_string != value { fail invalid }
-    for c in saved.arn[prefix.len()..saved.arn.len()].chars() {
+    if !arn.starts_with(prefix) || arn.len() != prefix.len() + 6 || info.name != name || info.deleted_date.is_some() ||
+        info.version_ids_to_stages.len() != 1 || info.version_ids_to_stages.lookup(id) != .Some(["AWSCURRENT"]) { fail invalid }
+    for c in arn[prefix.len()..arn.len()].chars() {
         if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9') { fail invalid }
     }
-    if created is .Ok(out) && out.arn != saved.arn { fail invalid }
+    if created is .Ok(out) && out.arn != arn { fail invalid }
+    verify_secret_version(info, id, "AWSCURRENT", value)?
+    if created.is_ok() {
+        let next = "$id-next"
+        let updated = secretsmanager.Client.put_secret_value(secretsmanager.PutSecretValueInput {
+            secret_id: arn.clone(), client_request_token: .Some(next.clone()), secret_string: "$value next",
+            version_stages: .Some(["AWSCURRENT"]),
+        })?
+        if updated.arn != arn || updated.name != name || updated.version_stages != ["AWSCURRENT"] { fail invalid }
+        let after = secretsmanager.Client.describe_secret(secretsmanager.DescribeSecretInput { secret_id: arn.clone() })?
+        if after.arn != arn || after.name != name || after.deleted_date.is_some() || after.version_ids_to_stages.len() != 2 ||
+            after.version_ids_to_stages.lookup(id) != .Some(["AWSPREVIOUS"]) ||
+            after.version_ids_to_stages.lookup(next) != .Some(["AWSCURRENT"]) { fail invalid }
+        verify_secret_version(after, id, "AWSPREVIOUS", value)?
+        verify_secret_version(after, next, "AWSCURRENT", "$value next")?
+    }
     let _ = secretsmanager.Client.delete_secret(secretsmanager.DeleteSecretInput {
-        secret_id: saved.arn.clone(), force_delete_without_recovery: true,
+        secret_id: arn.clone(), force_delete_without_recovery: true,
     })?
     if created is .Err(e) { fail e }
 }

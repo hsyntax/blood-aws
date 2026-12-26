@@ -80,8 +80,8 @@ retry transient transport failures and HTTP 408, 429, 500, 502, 503 and 504
 with bounded full jitter and numeric `Retry-After`.
 
 - [EC2](services/ec2.md) retries launches only with a nonempty client token.
-- Security group reads and `GetSecretValue` may retry. Ingress changes,
-  secret creation and deletion, `GenerateMac` and `SendEmail` run once.
+- Security group reads, `DescribeSecret` and `GetSecretValue` may retry.
+  Ingress changes, secret writes and deletion, `GenerateMac` and `SendEmail` run once.
   A lost email response leaves delivery uncertain. Reconcile at the
   application level before sending another code.
 - Ordinary [Lambda invocations](services/lambda.md), [S3 writes](services/s3.md)

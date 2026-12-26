@@ -1,0 +1,59 @@
+namespace secretsmanager
+
+// These bounds are checked against the nested Smithy shapes at generation.
+priv fn check_stages(stages: Vec<str>) fails { aws.Error } {
+    let invalid = aws.Error.Config { detail: "invalid secret version stages" }
+    if stages.is_empty() || stages.len() > 20 { fail invalid }
+    let seen = Set.new<str>()
+    for stage in stages {
+        if !aws.jsonrpc.in_bounds(stage, 1, 256) || !seen.insert(stage.clone()) { fail invalid }
+    }
+}
+
+priv fn decode_stages(node: std.json.Value) -> Vec<str> fails { aws.Error } {
+    let invalid = aws.Error.InvalidResponse { detail: "invalid secret version stages" }
+    let .List { items } = node else { fail invalid }
+    if items.len() > 20 { fail invalid }
+    let stages: Vec<str> = []
+    for i in 0..items.len() { stages.push(items.get(i).as_str() ?? fail invalid) }
+    check_stages(stages) ?? fail invalid
+    stages
+}
+
+priv fn version_stages(doc: std.json.Value) -> Vec<str> fails { aws.Error } {
+    let .Some(node) = doc.get_view("VersionStages") else { return [] }
+    decode_stages(node)?
+}
+
+priv fn version_map(doc: std.json.Value) -> Map<str, Vec<str>> fails { aws.Error } {
+    let result = Map.new<str, Vec<str>>()
+    let .Some(node) = doc.get_view("VersionIdsToStages") else { return result }
+    let invalid = aws.Error.InvalidResponse { detail: "invalid secret version map" }
+    let .Object { keys, values } = node else { fail invalid }
+    let seen = Set.new<str>()
+    for i in 0..keys.len() {
+        let id = keys.get(i)
+        if !aws.jsonrpc.in_bounds(id, 32, 64) || result.contains(id) { fail invalid }
+        let stages = decode_stages(values.get(i))?
+        for stage in stages {
+            if !seen.insert(stage.clone()) { fail invalid }
+        }
+        result.insert(id.clone(), move stages)
+    }
+    result
+}
+
+priv fn optional_text(doc: std.json.Value, key: str, min: u64, max: u64) -> Option<str> fails { aws.Error } {
+    if doc.get_view(key).is_none() { return .None }
+    .Some(aws.jsonrpc.text(doc, key, min, max)?)
+}
+
+priv fn optional_date(doc: std.json.Value, key: str) -> Option<std.time.Timestamp> fails { aws.Error } {
+    let .Some(node) = doc.get_view(key) else { return .None }
+    .Some(aws.json_epoch(node)?)
+}
+
+priv fn rotation_enabled(doc: std.json.Value) -> Option<bool> fails { aws.Error } {
+    let .Some(node) = doc.get_view("RotationEnabled") else { return .None }
+    .Some(node.as_bool() ?? fail aws.Error.InvalidResponse { detail: "invalid rotation flag" })
+}
