@@ -151,10 +151,11 @@ python3 tests/conformance.py --live --warptech-fixtures --scenario lambda --allo
 python3 tests/conformance.py --live --warptech-fixtures --scenario ses --allow-writes
 ```
 
-Lambda runs 29 standard operations. Omit `--allow-writes` for DryRun only.
+Lambda runs 31 standard operations. Omit `--allow-writes` for DryRun only.
 With it, Invoke also executes the fixture's `probe` alias, checks the returned
 version and compares the echoed bytes with a fresh run-specific payload.
-The nine advanced operations require other fixtures.
+The ten advanced operations require other fixtures. The deployed layer version
+does not provision the separate layer resource required by `GetLayer`.
 
 ## Tear down
 

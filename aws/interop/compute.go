@@ -181,6 +181,30 @@ func buildComputeCases() (map[string]*ProtocolFixtureFile, error) {
 	})
 
 	const layerARN = "arn:aws:lambda:us-east-2:123456789012:layer:tools"
+	mock.resp = makeMockResp(200, nil, []byte(`{"Configuration":{"FunctionName":"sample","Version":"7"},"Code":{"Location":"https://example.invalid/code"}}`))
+	details, err := functions.GetFunction(ctx, &lambda.GetFunctionInput{FunctionName: aws.String(functionARN), Qualifier: aws.String("live")})
+	if err != nil {
+		return nil, err
+	}
+	if details.Configuration == nil || details.Code == nil {
+		return nil, fmt.Errorf("expected function configuration and code")
+	}
+	record("lambda", "GetFunction", "GetFunction", map[string]any{"version": aws.ToString(details.Configuration.Version), "location": aws.ToString(details.Code.Location)})
+
+	mock.resp = makeMockResp(200, nil, []byte(`{"FunctionName":"sample","Version":"7","RevisionId":"rev-7"}`))
+	settings, err := functions.GetFunctionConfiguration(ctx, &lambda.GetFunctionConfigurationInput{FunctionName: aws.String(functionARN), Qualifier: aws.String("7")})
+	if err != nil {
+		return nil, err
+	}
+	record("lambda", "GetFunctionConfiguration", "GetFunctionConfiguration", map[string]any{"version": aws.ToString(settings.Version), "revision": aws.ToString(settings.RevisionId)})
+
+	mock.resp = makeMockResp(200, nil, []byte(`{"LayerName":"tools","State":"Pending"}`))
+	resource, err := functions.GetLayer(ctx, &lambda.GetLayerInput{LayerName: aws.String(layerARN)})
+	if err != nil {
+		return nil, err
+	}
+	record("lambda", "GetLayer", "GetLayer", map[string]any{"name": aws.ToString(resource.LayerName), "state": string(resource.State)})
+
 	const versionARN = layerARN + ":9"
 	const versionJSON = `{"Content":{"CodeSize":19,"Location":"https://example.invalid/layer?token=sample"},"Version":9,"LayerVersionArn":"` + versionARN + `"}`
 	mock.resp = makeMockResp(200, nil, []byte(versionJSON))

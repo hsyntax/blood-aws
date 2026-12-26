@@ -3,7 +3,7 @@
 # AWS conformance scenarios
 
 The [registry](../tests/conformance.json) assigns every operation selected in
-[models.lock](../models/models.lock) to a scenario. The 79 live probes are separate from the two synthetic
+[models.lock](../models/models.lock) to a scenario. The 82 live probes are separate from the two synthetic
 Identity Center exchanges. The latter use [scripted attempts](../aws/runtime/bootstrap_tests.blood)
 so the live test launcher never sends the operator’s SSO tokens. Only a live report records which calls worked with a given
 backend, region and set of fixtures.
@@ -11,7 +11,7 @@ backend, region and set of fixtures.
 ## Live coverage
 
 The first live run verified 10 operations. Subsequent curl
-runs in `us-west-1` verified **68 of the 79 live operations** with
+runs in `us-west-1` verified **68 of the 82 live operations** with
 restricted roles. This counts unique operations across successful runs
 on multiple revisions.
 It covers specific requests and responses in one region. The experimental
@@ -21,7 +21,7 @@ native backend was tested on loopback only.
 | --- | ---: | --- |
 | S3 | 15/15 | None |
 | DynamoDB | 10/10 | None |
-| Lambda | 30/39 | Six durable execution operations and three Managed Instances operations |
+| Lambda | 30/42 | Six durable execution operations, three Managed Instances operations, `GetFunction`, `GetFunctionConfiguration` and `GetLayer` |
 | Secrets Manager | 3/3 | None |
 | KMS | 1/1 | None |
 | STS | 1/3 | Both role exchanges |
@@ -121,7 +121,8 @@ This opts into pre-alpha native TLS.
 
 The registry lists fixture names after the scenario name. Prefix each with
 `SDK_FIXTURE_` in the local environment. For example, GetAlias needs
-`SDK_FIXTURE_LAMBDA_FUNCTION` and `SDK_FIXTURE_LAMBDA_ALIAS`. Supply tokens
+`SDK_FIXTURE_LAMBDA_FUNCTION` and `SDK_FIXTURE_LAMBDA_ALIAS`. For `GetLayer`, set `SDK_FIXTURE_LAMBDA_LAYER_RESOURCE` to the name of a layer
+resource. A published version alone is insufficient. Supply tokens
 through a private environment, never as command arguments. Missing fixtures
 skip the corresponding checks. An invocation with no runnable checks fails.
 

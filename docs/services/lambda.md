@@ -26,6 +26,25 @@ priv fn count_functions() -> u64 needs { lambda.Client } fails { aws.Error } {
 
 ## Read function settings and tags
 
+Use `get_function_configuration` for configuration alone. Use `get_function`
+for the configuration, code location, tags and concurrency. Both accept an
+optional `qualifier` for a version or alias. Keep environment variables and
+the temporary download URL in `code.location` out of logs.
+
+```blood
+priv fn revision(name: str) -> Option<str> needs { lambda.Client } fails { aws.Error } {
+    let result = lambda.Client.get_function_configuration(lambda.GetFunctionConfigurationInput {
+        function_name: name.clone(), qualifier: .Some("live"),
+    })?
+    result.revision_id
+}
+```
+
+Use `get_layer` with a layer name to inspect layer state and description.
+A layer with published versions can lack a layer resource. Use
+`get_layer_version` for a specific version. These reads return one response
+and do not poll for state changes.
+
 Pass a function name or ARN to `get_function_concurrency`. Its
 `reserved_concurrent_executions` field distinguishes an absent setting
 (`.None`) from an explicit limit of zero (`.Some(0)`). Use a resource ARN

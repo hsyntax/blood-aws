@@ -17,6 +17,14 @@ priv fn validate_read_binding(graph: ShapeGraph, op: Operation, shape: std.json.
             "aws.iam#iamAction" | "aws.iam#conditionKeys" | "smithy.api#documentation" |
             "smithy.api#examples" | "smithy.api#http" | "smithy.api#paginated" |
             "smithy.api#readonly" | "smithy.api#tags" | "smithy.test#smokeTests" => {},
+            // These waiters describe optional polling helpers. A single read
+            // still uses the normal signed GET and the reviewed replay policy.
+            "smithy.waiters#waitable" if op.id == "com.amazonaws.lambda#GetFunction" ||
+                op.id == "com.amazonaws.lambda#GetFunctionConfiguration" ||
+                op.id == "com.amazonaws.lambda#GetLayer" => {
+                let waiters = field(traits, key)?
+                if !waiters.is_object() || waiters.len() == 0 { fail Invalid { detail: "invalid waiters on ${op.id}" } }
+            },
             _ => fail Invalid { detail: "unsupported REST JSON read trait $key on ${op.id}" },
         }
     }

@@ -2714,6 +2714,1266 @@ priv fn decode_get_event_source_mapping_output(doc: std.json.Value) -> GetEventS
 }
 
 @derive(Eq)
+pub struct GetFunctionInput {
+    pub function_name: str
+    pub qualifier: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct FunctionCodeLocationError {
+    pub error_code: Option<str> = .None
+    pub message: Option<str> = .None
+}
+
+priv fn decode_function_code_location_error(doc: std.json.Value) -> FunctionCodeLocationError fails { aws.Error } {
+    json_record(doc)?
+    let result = FunctionCodeLocationError {}
+    if doc.get_view("ErrorCode") is .Some(v) && !v.is_null() {
+        result.error_code = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("Message") is .Some(v) && !v.is_null() {
+        result.message = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ResolvedS3Object {
+    pub s3_bucket: Option<str> = .None
+    pub s3_key: Option<str> = .None
+    pub s3_object_version: Option<str> = .None
+}
+
+priv fn decode_resolved_s3_object(doc: std.json.Value) -> ResolvedS3Object fails { aws.Error } {
+    json_record(doc)?
+    let result = ResolvedS3Object {}
+    if doc.get_view("S3Bucket") is .Some(v) && !v.is_null() {
+        result.s3_bucket = .Some(json_text(v, 3, 63)?)
+    }
+    if doc.get_view("S3Key") is .Some(v) && !v.is_null() {
+        result.s3_key = .Some(json_text(v, 1, 1024)?)
+    }
+    if doc.get_view("S3ObjectVersion") is .Some(v) && !v.is_null() {
+        result.s3_object_version = .Some(json_text(v, 1, 1024)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct FunctionCodeLocation {
+    pub error: Option<FunctionCodeLocationError> = .None
+    pub image_uri: Option<str> = .None
+    pub location: Option<str> = .None
+    pub repository_type: Option<str> = .None
+    pub resolved_image_uri: Option<str> = .None
+    pub resolved_s3_object: Option<ResolvedS3Object> = .None
+    pub source_kms_key_arn: Option<str> = .None
+}
+
+priv fn decode_function_code_location(doc: std.json.Value) -> FunctionCodeLocation fails { aws.Error } {
+    json_record(doc)?
+    let result = FunctionCodeLocation {}
+    if doc.get_view("Error") is .Some(v) && !v.is_null() {
+        result.error = .Some(decode_function_code_location_error(v)?)
+    }
+    if doc.get_view("ImageUri") is .Some(v) && !v.is_null() {
+        result.image_uri = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("Location") is .Some(v) && !v.is_null() {
+        result.location = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("RepositoryType") is .Some(v) && !v.is_null() {
+        result.repository_type = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("ResolvedImageUri") is .Some(v) && !v.is_null() {
+        result.resolved_image_uri = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("ResolvedS3Object") is .Some(v) && !v.is_null() {
+        result.resolved_s3_object = .Some(decode_resolved_s3_object(v)?)
+    }
+    if doc.get_view("SourceKMSKeyArn") is .Some(v) && !v.is_null() {
+        result.source_kms_key_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    result
+}
+
+@derive(Copy, Eq)
+pub struct Concurrency {
+    pub reserved_concurrent_executions: Option<u64> = .None
+}
+
+priv fn decode_concurrency(doc: std.json.Value) -> Concurrency fails { aws.Error } {
+    json_record(doc)?
+    let result = Concurrency {}
+    if doc.get_view("ReservedConcurrentExecutions") is .Some(v) && !v.is_null() {
+        result.reserved_concurrent_executions = .Some(json_uint(v, 0, 2147483647)?)
+    }
+    result
+}
+
+@derive(Copy, Eq, Hash)
+pub enum AcceleratorMemoryGBOutput {
+    MEMORY_12
+    MEMORY_16
+    MEMORY_24
+    MEMORY_3
+    MEMORY_48
+    MEMORY_6
+    Unknown(i64)
+}
+
+priv fn decode_accelerator_memory_gb_output(doc: std.json.Value) -> AcceleratorMemoryGBOutput fails { aws.Error } {
+    let number = json_int(doc, -2147483648, 2147483647)?
+    if number == 12 { return .MEMORY_12 }
+    if number == 16 { return .MEMORY_16 }
+    if number == 24 { return .MEMORY_24 }
+    if number == 3 { return .MEMORY_3 }
+    if number == 48 { return .MEMORY_48 }
+    if number == 6 { return .MEMORY_6 }
+    .Unknown(number)
+}
+
+@derive(Copy, Eq)
+pub struct AcceleratorConfig {
+    pub accelerator_memory_size: AcceleratorMemoryGBOutput
+}
+
+priv fn decode_accelerator_config(doc: std.json.Value) -> AcceleratorConfig fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_accelerator_memory_size) = doc.get_view("AcceleratorMemorySize") else { fail aws.Error.InvalidResponse { detail: "missing AcceleratorMemorySize" } }
+    let result = AcceleratorConfig {
+        accelerator_memory_size: decode_accelerator_memory_gb_output(value_accelerator_memory_size)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub struct LambdaManagedInstancesCapacityProviderConfig {
+    pub capacity_provider_arn: str
+    pub execution_environment_memory_gi_b_per_v_cpu: Option<f64> = .None
+    pub per_execution_environment_max_concurrency: Option<u64> = .None
+}
+
+priv fn decode_lambda_managed_instances_capacity_provider_config(doc: std.json.Value) -> LambdaManagedInstancesCapacityProviderConfig fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_capacity_provider_arn) = doc.get_view("CapacityProviderArn") else { fail aws.Error.InvalidResponse { detail: "missing CapacityProviderArn" } }
+    let result = LambdaManagedInstancesCapacityProviderConfig {
+        capacity_provider_arn: json_text(value_capacity_provider_arn, 1, 140)?,
+    }
+    if doc.get_view("ExecutionEnvironmentMemoryGiBPerVCpu") is .Some(v) && !v.is_null() {
+        result.execution_environment_memory_gi_b_per_v_cpu = .Some(json_double(v, 2.0, 8.0)?)
+    }
+    if doc.get_view("PerExecutionEnvironmentMaxConcurrency") is .Some(v) && !v.is_null() {
+        result.per_execution_environment_max_concurrency = .Some(json_uint(v, 1, 1600)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct CapacityProviderConfig {
+    pub lambda_managed_instances_capacity_provider_config: LambdaManagedInstancesCapacityProviderConfig
+}
+
+priv fn decode_capacity_provider_config(doc: std.json.Value) -> CapacityProviderConfig fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_lambda_managed_instances_capacity_provider_config) = doc.get_view("LambdaManagedInstancesCapacityProviderConfig") else { fail aws.Error.InvalidResponse { detail: "missing LambdaManagedInstancesCapacityProviderConfig" } }
+    let result = CapacityProviderConfig {
+        lambda_managed_instances_capacity_provider_config: decode_lambda_managed_instances_capacity_provider_config(value_lambda_managed_instances_capacity_provider_config)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub struct DeadLetterConfig {
+    pub target_arn: Option<str> = .None
+}
+
+priv fn decode_dead_letter_config(doc: std.json.Value) -> DeadLetterConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = DeadLetterConfig {}
+    if doc.get_view("TargetArn") is .Some(v) && !v.is_null() {
+        result.target_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct EnvironmentError {
+    pub error_code: Option<str> = .None
+    pub message: Option<str> = .None
+}
+
+priv fn decode_environment_error(doc: std.json.Value) -> EnvironmentError fails { aws.Error } {
+    json_record(doc)?
+    let result = EnvironmentError {}
+    if doc.get_view("ErrorCode") is .Some(v) && !v.is_null() {
+        result.error_code = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("Message") is .Some(v) && !v.is_null() {
+        result.message = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+priv fn decode_environment_variables(doc: std.json.Value) -> Map<str, str> fails { aws.Error } {
+    let .Object { keys, values } = doc else { fail aws.Error.InvalidResponse { detail: "expected EnvironmentVariables map" } }
+    json_length(keys.len(), 0, std.u64.MAX)?
+    let out: Map<str, str> = Map.new()
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        json_text_length(key, 0, std.u64.MAX)?
+        if out.contains(key) { fail aws.Error.InvalidResponse { detail: "duplicate EnvironmentVariables key" } }
+        out.insert(key.clone(), json_text(values.get(i), 0, std.u64.MAX)?)
+    }
+    out
+}
+
+@derive(Eq)
+pub struct EnvironmentResponse {
+    pub error: Option<EnvironmentError> = .None
+    pub variables: Option<Map<str, str>> = .None
+}
+
+priv fn decode_environment_response(doc: std.json.Value) -> EnvironmentResponse fails { aws.Error } {
+    json_record(doc)?
+    let result = EnvironmentResponse {}
+    if doc.get_view("Error") is .Some(v) && !v.is_null() {
+        result.error = .Some(decode_environment_error(v)?)
+    }
+    if doc.get_view("Variables") is .Some(v) && !v.is_null() {
+        result.variables = .Some(decode_environment_variables(v)?)
+    }
+    result
+}
+
+@derive(Copy, Eq)
+pub struct EphemeralStorage {
+    pub size: u64
+}
+
+priv fn decode_ephemeral_storage(doc: std.json.Value) -> EphemeralStorage fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_size) = doc.get_view("Size") else { fail aws.Error.InvalidResponse { detail: "missing Size" } }
+    let result = EphemeralStorage {
+        size: json_uint(value_size, 512, 32768)?,
+    }
+    result
+}
+
+@derive(Eq, Hash)
+pub enum DirectS3ReadOutput {
+    AUTO
+    DISABLED
+    ENABLED
+    Unknown(str)
+}
+
+priv fn decode_direct_s3_read_output(doc: std.json.Value) -> DirectS3ReadOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected DirectS3ReadOutput string" }
+    match text {
+        "AUTO" => .AUTO,
+        "DISABLED" => .DISABLED,
+        "ENABLED" => .ENABLED,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct S3FilesConfig {
+    pub direct_s3_read: Option<DirectS3ReadOutput> = .None
+}
+
+priv fn decode_s3_files_config(doc: std.json.Value) -> S3FilesConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = S3FilesConfig {}
+    if doc.get_view("DirectS3Read") is .Some(v) && !v.is_null() {
+        result.direct_s3_read = .Some(decode_direct_s3_read_output(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct FileSystemConfig {
+    pub arn: str
+    pub local_mount_path: str
+    pub s3_files_config: Option<S3FilesConfig> = .None
+}
+
+priv fn decode_file_system_config(doc: std.json.Value) -> FileSystemConfig fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_arn) = doc.get_view("Arn") else { fail aws.Error.InvalidResponse { detail: "missing Arn" } }
+    let .Some(value_local_mount_path) = doc.get_view("LocalMountPath") else { fail aws.Error.InvalidResponse { detail: "missing LocalMountPath" } }
+    let result = FileSystemConfig {
+        arn: json_text(value_arn, 0, 256)?,
+        local_mount_path: json_text(value_local_mount_path, 0, 160)?,
+    }
+    if doc.get_view("S3FilesConfig") is .Some(v) && !v.is_null() {
+        result.s3_files_config = .Some(decode_s3_files_config(v)?)
+    }
+    result
+}
+
+priv fn decode_file_system_config_list(doc: std.json.Value) -> Vec<FileSystemConfig> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected FileSystemConfigList list" } }
+    json_length(items.len(), 0, 1)?
+    let out: Vec<FileSystemConfig> = []
+    for i in 0..items.len() { out.push(decode_file_system_config(items.get(i))?) }
+    out
+}
+
+@derive(Eq)
+pub struct ImageConfigError {
+    pub error_code: Option<str> = .None
+    pub message: Option<str> = .None
+}
+
+priv fn decode_image_config_error(doc: std.json.Value) -> ImageConfigError fails { aws.Error } {
+    json_record(doc)?
+    let result = ImageConfigError {}
+    if doc.get_view("ErrorCode") is .Some(v) && !v.is_null() {
+        result.error_code = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("Message") is .Some(v) && !v.is_null() {
+        result.message = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+priv fn decode_string_list(doc: std.json.Value) -> Vec<str> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected StringList list" } }
+    json_length(items.len(), 0, 1500)?
+    let out: Vec<str> = []
+    for i in 0..items.len() { out.push(json_text(items.get(i), 0, std.u64.MAX)?) }
+    out
+}
+
+@derive(Eq)
+pub struct ImageConfig {
+    pub command: Option<Vec<str>> = .None
+    pub entry_point: Option<Vec<str>> = .None
+    pub working_directory: Option<str> = .None
+}
+
+priv fn decode_image_config(doc: std.json.Value) -> ImageConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = ImageConfig {}
+    if doc.get_view("Command") is .Some(v) && !v.is_null() {
+        result.command = .Some(decode_string_list(v)?)
+    }
+    if doc.get_view("EntryPoint") is .Some(v) && !v.is_null() {
+        result.entry_point = .Some(decode_string_list(v)?)
+    }
+    if doc.get_view("WorkingDirectory") is .Some(v) && !v.is_null() {
+        result.working_directory = .Some(json_text(v, 0, 1000)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct ImageConfigResponse {
+    pub error: Option<ImageConfigError> = .None
+    pub image_config: Option<ImageConfig> = .None
+}
+
+priv fn decode_image_config_response(doc: std.json.Value) -> ImageConfigResponse fails { aws.Error } {
+    json_record(doc)?
+    let result = ImageConfigResponse {}
+    if doc.get_view("Error") is .Some(v) && !v.is_null() {
+        result.error = .Some(decode_image_config_error(v)?)
+    }
+    if doc.get_view("ImageConfig") is .Some(v) && !v.is_null() {
+        result.image_config = .Some(decode_image_config(v)?)
+    }
+    result
+}
+
+@derive(Eq, Hash)
+pub enum LastUpdateStatusOutput {
+    Failed
+    InProgress
+    Successful
+    Unknown(str)
+}
+
+priv fn decode_last_update_status_output(doc: std.json.Value) -> LastUpdateStatusOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected LastUpdateStatusOutput string" }
+    match text {
+        "Failed" => .Failed,
+        "InProgress" => .InProgress,
+        "Successful" => .Successful,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq, Hash)
+pub enum LastUpdateStatusReasonCodeOutput {
+    CapacityProviderScalingLimitExceeded
+    DependencyError
+    DisabledKMSKey
+    DisallowedByVpcEncryptionControl
+    EC2RequestLimitExceeded
+    EFSIOError
+    EFSMountConnectivityError
+    EFSMountFailure
+    EFSMountTimeout
+    EniLimitExceeded
+    FunctionError
+    FunctionErrorExtensionInitError
+    FunctionErrorInitResourceExhausted
+    FunctionErrorInitTimeout
+    FunctionErrorInvalidEntryPoint
+    FunctionErrorInvalidWorkingDirectory
+    FunctionErrorPermissionDenied
+    FunctionErrorRuntimeInitError
+    FunctionErrorTooManyExtensions
+    ImageAccessDenied
+    ImageDeleted
+    IncompatibleAcceleratorInstanceTypes
+    InsufficientCapacity
+    InsufficientRolePermissions
+    InternalError
+    InvalidConfiguration
+    InvalidImage
+    InvalidRuntime
+    InvalidSecurityGroup
+    InvalidStateKMSKey
+    InvalidSubnet
+    InvalidZipFileException
+    KMSKeyAccessDenied
+    KMSKeyNotFound
+    ServiceQuotaExceededException
+    SubnetOutOfIPAddresses
+    VcpuLimitExceeded
+    Unknown(str)
+}
+
+priv fn decode_last_update_status_reason_code_output(doc: std.json.Value) -> LastUpdateStatusReasonCodeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected LastUpdateStatusReasonCodeOutput string" }
+    match text {
+        "CapacityProviderScalingLimitExceeded" => .CapacityProviderScalingLimitExceeded,
+        "DependencyError" => .DependencyError,
+        "DisabledKMSKey" => .DisabledKMSKey,
+        "DisallowedByVpcEncryptionControl" => .DisallowedByVpcEncryptionControl,
+        "EC2RequestLimitExceeded" => .EC2RequestLimitExceeded,
+        "EFSIOError" => .EFSIOError,
+        "EFSMountConnectivityError" => .EFSMountConnectivityError,
+        "EFSMountFailure" => .EFSMountFailure,
+        "EFSMountTimeout" => .EFSMountTimeout,
+        "EniLimitExceeded" => .EniLimitExceeded,
+        "FunctionError" => .FunctionError,
+        "FunctionError.ExtensionInitError" => .FunctionErrorExtensionInitError,
+        "FunctionError.InitResourceExhausted" => .FunctionErrorInitResourceExhausted,
+        "FunctionError.InitTimeout" => .FunctionErrorInitTimeout,
+        "FunctionError.InvalidEntryPoint" => .FunctionErrorInvalidEntryPoint,
+        "FunctionError.InvalidWorkingDirectory" => .FunctionErrorInvalidWorkingDirectory,
+        "FunctionError.PermissionDenied" => .FunctionErrorPermissionDenied,
+        "FunctionError.RuntimeInitError" => .FunctionErrorRuntimeInitError,
+        "FunctionError.TooManyExtensions" => .FunctionErrorTooManyExtensions,
+        "ImageAccessDenied" => .ImageAccessDenied,
+        "ImageDeleted" => .ImageDeleted,
+        "IncompatibleAcceleratorInstanceTypes" => .IncompatibleAcceleratorInstanceTypes,
+        "InsufficientCapacity" => .InsufficientCapacity,
+        "InsufficientRolePermissions" => .InsufficientRolePermissions,
+        "InternalError" => .InternalError,
+        "InvalidConfiguration" => .InvalidConfiguration,
+        "InvalidImage" => .InvalidImage,
+        "InvalidRuntime" => .InvalidRuntime,
+        "InvalidSecurityGroup" => .InvalidSecurityGroup,
+        "InvalidStateKMSKey" => .InvalidStateKMSKey,
+        "InvalidSubnet" => .InvalidSubnet,
+        "InvalidZipFileException" => .InvalidZipFileException,
+        "KMSKeyAccessDenied" => .KMSKeyAccessDenied,
+        "KMSKeyNotFound" => .KMSKeyNotFound,
+        "ServiceQuotaExceededException" => .ServiceQuotaExceededException,
+        "SubnetOutOfIPAddresses" => .SubnetOutOfIPAddresses,
+        "VcpuLimitExceeded" => .VcpuLimitExceeded,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct Layer {
+    pub arn: Option<str> = .None
+    pub code_size: u64 = 0
+    pub signing_job_arn: Option<str> = .None
+    pub signing_profile_version_arn: Option<str> = .None
+}
+
+priv fn decode_layer(doc: std.json.Value) -> Layer fails { aws.Error } {
+    json_record(doc)?
+    let result = Layer {}
+    if doc.get_view("Arn") is .Some(v) && !v.is_null() {
+        result.arn = .Some(json_text(v, 1, 2048)?)
+    }
+    if doc.get_view("CodeSize") is .Some(v) && !v.is_null() {
+        result.code_size = json_uint(v, 0, 9223372036854775807)?
+    }
+    if doc.get_view("SigningJobArn") is .Some(v) && !v.is_null() {
+        result.signing_job_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("SigningProfileVersionArn") is .Some(v) && !v.is_null() {
+        result.signing_profile_version_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    result
+}
+
+priv fn decode_layers_reference_list(doc: std.json.Value) -> Vec<Layer> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected LayersReferenceList list" } }
+    json_length(items.len(), 0, std.u64.MAX)?
+    let out: Vec<Layer> = []
+    for i in 0..items.len() { out.push(decode_layer(items.get(i))?) }
+    out
+}
+
+@derive(Eq, Hash)
+pub enum ApplicationLogLevelOutput {
+    Debug
+    Error
+    Fatal
+    Info
+    Trace
+    Warn
+    Unknown(str)
+}
+
+priv fn decode_application_log_level_output(doc: std.json.Value) -> ApplicationLogLevelOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected ApplicationLogLevelOutput string" }
+    match text {
+        "DEBUG" => .Debug,
+        "ERROR" => .Error,
+        "FATAL" => .Fatal,
+        "INFO" => .Info,
+        "TRACE" => .Trace,
+        "WARN" => .Warn,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq, Hash)
+pub enum LogFormatOutput {
+    Json
+    Text
+    Unknown(str)
+}
+
+priv fn decode_log_format_output(doc: std.json.Value) -> LogFormatOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected LogFormatOutput string" }
+    match text {
+        "JSON" => .Json,
+        "Text" => .Text,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct LoggingConfig {
+    pub application_log_level: Option<ApplicationLogLevelOutput> = .None
+    pub log_format: Option<LogFormatOutput> = .None
+    pub log_group: Option<str> = .None
+    pub system_log_level: Option<SystemLogLevelOutput> = .None
+}
+
+priv fn decode_logging_config(doc: std.json.Value) -> LoggingConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = LoggingConfig {}
+    if doc.get_view("ApplicationLogLevel") is .Some(v) && !v.is_null() {
+        result.application_log_level = .Some(decode_application_log_level_output(v)?)
+    }
+    if doc.get_view("LogFormat") is .Some(v) && !v.is_null() {
+        result.log_format = .Some(decode_log_format_output(v)?)
+    }
+    if doc.get_view("LogGroup") is .Some(v) && !v.is_null() {
+        result.log_group = .Some(json_text(v, 1, 512)?)
+    }
+    if doc.get_view("SystemLogLevel") is .Some(v) && !v.is_null() {
+        result.system_log_level = .Some(decode_system_log_level_output(v)?)
+    }
+    result
+}
+
+@derive(Eq, Hash)
+pub enum PackageTypeOutput {
+    Image
+    Zip
+    Unknown(str)
+}
+
+priv fn decode_package_type_output(doc: std.json.Value) -> PackageTypeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected PackageTypeOutput string" }
+    match text {
+        "Image" => .Image,
+        "Zip" => .Zip,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq, Hash)
+pub enum RuntimeOutput {
+    Custom
+    Dotnet10
+    Dotnet6
+    Dotnet8
+    Dotnetcore10
+    Dotnetcore20
+    Dotnetcore21
+    Dotnetcore31
+    Go1x
+    Java11
+    Java11al2023
+    Java17
+    Java17al2023
+    Java21
+    Java25
+    Java8
+    Java8al2
+    Java8al2023
+    Nodejs
+    Nodejs10x
+    Nodejs12x
+    Nodejs14x
+    Nodejs16x
+    Nodejs18x
+    Nodejs20x
+    Nodejs22x
+    Nodejs24x
+    Nodejs26x
+    Nodejs43
+    Nodejs43edge
+    Nodejs610
+    Nodejs810
+    Provided
+    Providedal2
+    Providedal2023
+    Python27
+    Python310
+    Python311
+    Python312
+    Python313
+    Python314
+    Python315
+    Python36
+    Python37
+    Python38
+    Python39
+    Ruby25
+    Ruby27
+    Ruby32
+    Ruby33
+    Ruby34
+    Ruby40
+    Unknown(str)
+}
+
+priv fn decode_runtime_output(doc: std.json.Value) -> RuntimeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected RuntimeOutput string" }
+    match text {
+        "custom" => .Custom,
+        "dotnet10" => .Dotnet10,
+        "dotnet6" => .Dotnet6,
+        "dotnet8" => .Dotnet8,
+        "dotnetcore1.0" => .Dotnetcore10,
+        "dotnetcore2.0" => .Dotnetcore20,
+        "dotnetcore2.1" => .Dotnetcore21,
+        "dotnetcore3.1" => .Dotnetcore31,
+        "go1.x" => .Go1x,
+        "java11" => .Java11,
+        "java11.al2023" => .Java11al2023,
+        "java17" => .Java17,
+        "java17.al2023" => .Java17al2023,
+        "java21" => .Java21,
+        "java25" => .Java25,
+        "java8" => .Java8,
+        "java8.al2" => .Java8al2,
+        "java8.al2023" => .Java8al2023,
+        "nodejs" => .Nodejs,
+        "nodejs10.x" => .Nodejs10x,
+        "nodejs12.x" => .Nodejs12x,
+        "nodejs14.x" => .Nodejs14x,
+        "nodejs16.x" => .Nodejs16x,
+        "nodejs18.x" => .Nodejs18x,
+        "nodejs20.x" => .Nodejs20x,
+        "nodejs22.x" => .Nodejs22x,
+        "nodejs24.x" => .Nodejs24x,
+        "nodejs26.x" => .Nodejs26x,
+        "nodejs4.3" => .Nodejs43,
+        "nodejs4.3-edge" => .Nodejs43edge,
+        "nodejs6.10" => .Nodejs610,
+        "nodejs8.10" => .Nodejs810,
+        "provided" => .Provided,
+        "provided.al2" => .Providedal2,
+        "provided.al2023" => .Providedal2023,
+        "python2.7" => .Python27,
+        "python3.10" => .Python310,
+        "python3.11" => .Python311,
+        "python3.12" => .Python312,
+        "python3.13" => .Python313,
+        "python3.14" => .Python314,
+        "python3.15" => .Python315,
+        "python3.6" => .Python36,
+        "python3.7" => .Python37,
+        "python3.8" => .Python38,
+        "python3.9" => .Python39,
+        "ruby2.5" => .Ruby25,
+        "ruby2.7" => .Ruby27,
+        "ruby3.2" => .Ruby32,
+        "ruby3.3" => .Ruby33,
+        "ruby3.4" => .Ruby34,
+        "ruby4.0" => .Ruby40,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct FunctionRuntimeConfig {
+    pub runtime_alias: str
+    pub runtime_arn: str
+}
+
+priv fn decode_function_runtime_config(doc: std.json.Value) -> FunctionRuntimeConfig fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_runtime_alias) = doc.get_view("RuntimeAlias") else { fail aws.Error.InvalidResponse { detail: "missing RuntimeAlias" } }
+    let .Some(value_runtime_arn) = doc.get_view("RuntimeArn") else { fail aws.Error.InvalidResponse { detail: "missing RuntimeArn" } }
+    let result = FunctionRuntimeConfig {
+        runtime_alias: json_text(value_runtime_alias, 1, 128)?,
+        runtime_arn: json_text(value_runtime_arn, 48, 2048)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub struct RuntimeVersionError {
+    pub error_code: Option<str> = .None
+    pub message: Option<str> = .None
+}
+
+priv fn decode_runtime_version_error(doc: std.json.Value) -> RuntimeVersionError fails { aws.Error } {
+    json_record(doc)?
+    let result = RuntimeVersionError {}
+    if doc.get_view("ErrorCode") is .Some(v) && !v.is_null() {
+        result.error_code = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("Message") is .Some(v) && !v.is_null() {
+        result.message = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct RuntimeVersionConfig {
+    pub error: Option<RuntimeVersionError> = .None
+    pub runtime_version_arn: Option<str> = .None
+}
+
+priv fn decode_runtime_version_config(doc: std.json.Value) -> RuntimeVersionConfig fails { aws.Error } {
+    json_record(doc)?
+    let result = RuntimeVersionConfig {}
+    if doc.get_view("Error") is .Some(v) && !v.is_null() {
+        result.error = .Some(decode_runtime_version_error(v)?)
+    }
+    if doc.get_view("RuntimeVersionArn") is .Some(v) && !v.is_null() {
+        result.runtime_version_arn = .Some(json_text(v, 26, 2048)?)
+    }
+    result
+}
+
+@derive(Eq, Hash)
+pub enum SnapStartApplyOnOutput {
+    None
+    PublishedVersions
+    Unknown(str)
+}
+
+priv fn decode_snap_start_apply_on_output(doc: std.json.Value) -> SnapStartApplyOnOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected SnapStartApplyOnOutput string" }
+    match text {
+        "None" => .None,
+        "PublishedVersions" => .PublishedVersions,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq, Hash)
+pub enum SnapStartOptimizationStatusOutput {
+    Off
+    On
+    Unknown(str)
+}
+
+priv fn decode_snap_start_optimization_status_output(doc: std.json.Value) -> SnapStartOptimizationStatusOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected SnapStartOptimizationStatusOutput string" }
+    match text {
+        "Off" => .Off,
+        "On" => .On,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct SnapStartResponse {
+    pub apply_on: Option<SnapStartApplyOnOutput> = .None
+    pub optimization_status: Option<SnapStartOptimizationStatusOutput> = .None
+}
+
+priv fn decode_snap_start_response(doc: std.json.Value) -> SnapStartResponse fails { aws.Error } {
+    json_record(doc)?
+    let result = SnapStartResponse {}
+    if doc.get_view("ApplyOn") is .Some(v) && !v.is_null() {
+        result.apply_on = .Some(decode_snap_start_apply_on_output(v)?)
+    }
+    if doc.get_view("OptimizationStatus") is .Some(v) && !v.is_null() {
+        result.optimization_status = .Some(decode_snap_start_optimization_status_output(v)?)
+    }
+    result
+}
+
+@derive(Eq, Hash)
+pub enum StateOutput {
+    Active
+    ActiveNonInvocable
+    Deactivated
+    Deactivating
+    Deleting
+    Failed
+    Inactive
+    Pending
+    Unknown(str)
+}
+
+priv fn decode_state_output(doc: std.json.Value) -> StateOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected StateOutput string" }
+    match text {
+        "Active" => .Active,
+        "ActiveNonInvocable" => .ActiveNonInvocable,
+        "Deactivated" => .Deactivated,
+        "Deactivating" => .Deactivating,
+        "Deleting" => .Deleting,
+        "Failed" => .Failed,
+        "Inactive" => .Inactive,
+        "Pending" => .Pending,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq, Hash)
+pub enum StateReasonCodeOutput {
+    CapacityProviderScalingLimitExceeded
+    Creating
+    DependencyError
+    DisabledKMSKey
+    DisallowedByVpcEncryptionControl
+    DrainingDurableExecutions
+    EC2RequestLimitExceeded
+    EFSIOError
+    EFSMountConnectivityError
+    EFSMountFailure
+    EFSMountTimeout
+    EniLimitExceeded
+    FunctionError
+    FunctionErrorExtensionInitError
+    FunctionErrorInitResourceExhausted
+    FunctionErrorInitTimeout
+    FunctionErrorInvalidEntryPoint
+    FunctionErrorInvalidWorkingDirectory
+    FunctionErrorPermissionDenied
+    FunctionErrorRuntimeInitError
+    FunctionErrorTooManyExtensions
+    Idle
+    ImageAccessDenied
+    ImageDeleted
+    IncompatibleAcceleratorInstanceTypes
+    InsufficientCapacity
+    InsufficientRolePermissions
+    InternalError
+    InvalidConfiguration
+    InvalidImage
+    InvalidRuntime
+    InvalidSecurityGroup
+    InvalidStateKMSKey
+    InvalidSubnet
+    InvalidZipFileException
+    KMSKeyAccessDenied
+    KMSKeyNotFound
+    Restoring
+    ServiceQuotaExceededException
+    SubnetOutOfIPAddresses
+    VcpuLimitExceeded
+    Unknown(str)
+}
+
+priv fn decode_state_reason_code_output(doc: std.json.Value) -> StateReasonCodeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected StateReasonCodeOutput string" }
+    match text {
+        "CapacityProviderScalingLimitExceeded" => .CapacityProviderScalingLimitExceeded,
+        "Creating" => .Creating,
+        "DependencyError" => .DependencyError,
+        "DisabledKMSKey" => .DisabledKMSKey,
+        "DisallowedByVpcEncryptionControl" => .DisallowedByVpcEncryptionControl,
+        "DrainingDurableExecutions" => .DrainingDurableExecutions,
+        "EC2RequestLimitExceeded" => .EC2RequestLimitExceeded,
+        "EFSIOError" => .EFSIOError,
+        "EFSMountConnectivityError" => .EFSMountConnectivityError,
+        "EFSMountFailure" => .EFSMountFailure,
+        "EFSMountTimeout" => .EFSMountTimeout,
+        "EniLimitExceeded" => .EniLimitExceeded,
+        "FunctionError" => .FunctionError,
+        "FunctionError.ExtensionInitError" => .FunctionErrorExtensionInitError,
+        "FunctionError.InitResourceExhausted" => .FunctionErrorInitResourceExhausted,
+        "FunctionError.InitTimeout" => .FunctionErrorInitTimeout,
+        "FunctionError.InvalidEntryPoint" => .FunctionErrorInvalidEntryPoint,
+        "FunctionError.InvalidWorkingDirectory" => .FunctionErrorInvalidWorkingDirectory,
+        "FunctionError.PermissionDenied" => .FunctionErrorPermissionDenied,
+        "FunctionError.RuntimeInitError" => .FunctionErrorRuntimeInitError,
+        "FunctionError.TooManyExtensions" => .FunctionErrorTooManyExtensions,
+        "Idle" => .Idle,
+        "ImageAccessDenied" => .ImageAccessDenied,
+        "ImageDeleted" => .ImageDeleted,
+        "IncompatibleAcceleratorInstanceTypes" => .IncompatibleAcceleratorInstanceTypes,
+        "InsufficientCapacity" => .InsufficientCapacity,
+        "InsufficientRolePermissions" => .InsufficientRolePermissions,
+        "InternalError" => .InternalError,
+        "InvalidConfiguration" => .InvalidConfiguration,
+        "InvalidImage" => .InvalidImage,
+        "InvalidRuntime" => .InvalidRuntime,
+        "InvalidSecurityGroup" => .InvalidSecurityGroup,
+        "InvalidStateKMSKey" => .InvalidStateKMSKey,
+        "InvalidSubnet" => .InvalidSubnet,
+        "InvalidZipFileException" => .InvalidZipFileException,
+        "KMSKeyAccessDenied" => .KMSKeyAccessDenied,
+        "KMSKeyNotFound" => .KMSKeyNotFound,
+        "Restoring" => .Restoring,
+        "ServiceQuotaExceededException" => .ServiceQuotaExceededException,
+        "SubnetOutOfIPAddresses" => .SubnetOutOfIPAddresses,
+        "VcpuLimitExceeded" => .VcpuLimitExceeded,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq, Hash)
+pub enum TenantIsolationModeOutput {
+    PER_TENANT
+    Unknown(str)
+}
+
+priv fn decode_tenant_isolation_mode_output(doc: std.json.Value) -> TenantIsolationModeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected TenantIsolationModeOutput string" }
+    match text {
+        "PER_TENANT" => .PER_TENANT,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct TenancyConfig {
+    pub tenant_isolation_mode: TenantIsolationModeOutput
+}
+
+priv fn decode_tenancy_config(doc: std.json.Value) -> TenancyConfig fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_tenant_isolation_mode) = doc.get_view("TenantIsolationMode") else { fail aws.Error.InvalidResponse { detail: "missing TenantIsolationMode" } }
+    let result = TenancyConfig {
+        tenant_isolation_mode: decode_tenant_isolation_mode_output(value_tenant_isolation_mode)?,
+    }
+    result
+}
+
+@derive(Eq, Hash)
+pub enum TracingModeOutput {
+    Active
+    PassThrough
+    Unknown(str)
+}
+
+priv fn decode_tracing_mode_output(doc: std.json.Value) -> TracingModeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected TracingModeOutput string" }
+    match text {
+        "Active" => .Active,
+        "PassThrough" => .PassThrough,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct TracingConfigResponse {
+    pub mode: Option<TracingModeOutput> = .None
+}
+
+priv fn decode_tracing_config_response(doc: std.json.Value) -> TracingConfigResponse fails { aws.Error } {
+    json_record(doc)?
+    let result = TracingConfigResponse {}
+    if doc.get_view("Mode") is .Some(v) && !v.is_null() {
+        result.mode = .Some(decode_tracing_mode_output(v)?)
+    }
+    result
+}
+
+priv fn decode_security_group_ids(doc: std.json.Value) -> Vec<str> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected SecurityGroupIds list" } }
+    json_length(items.len(), 0, 5)?
+    let out: Vec<str> = []
+    for i in 0..items.len() { out.push(json_text(items.get(i), 0, 1024)?) }
+    out
+}
+
+priv fn decode_subnet_ids(doc: std.json.Value) -> Vec<str> fails { aws.Error } {
+    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected SubnetIds list" } }
+    json_length(items.len(), 0, 16)?
+    let out: Vec<str> = []
+    for i in 0..items.len() { out.push(json_text(items.get(i), 0, 1024)?) }
+    out
+}
+
+@derive(Eq)
+pub struct VpcConfigResponse {
+    pub ipv6_allowed_for_dual_stack: Option<bool> = .None
+    pub security_group_ids: Option<Vec<str>> = .None
+    pub subnet_ids: Option<Vec<str>> = .None
+    pub vpc_id: Option<str> = .None
+}
+
+priv fn decode_vpc_config_response(doc: std.json.Value) -> VpcConfigResponse fails { aws.Error } {
+    json_record(doc)?
+    let result = VpcConfigResponse {}
+    if doc.get_view("Ipv6AllowedForDualStack") is .Some(v) && !v.is_null() {
+        result.ipv6_allowed_for_dual_stack = .Some(json_bool(v)?)
+    }
+    if doc.get_view("SecurityGroupIds") is .Some(v) && !v.is_null() {
+        result.security_group_ids = .Some(decode_security_group_ids(v)?)
+    }
+    if doc.get_view("SubnetIds") is .Some(v) && !v.is_null() {
+        result.subnet_ids = .Some(decode_subnet_ids(v)?)
+    }
+    if doc.get_view("VpcId") is .Some(v) && !v.is_null() {
+        result.vpc_id = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct FunctionConfiguration {
+    pub accelerator_config: Option<AcceleratorConfig> = .None
+    pub architectures: Option<Vec<ArchitectureOutput>> = .None
+    pub capacity_provider_config: Option<CapacityProviderConfig> = .None
+    pub code_sha256: Option<str> = .None
+    pub code_size: u64 = 0
+    pub config_sha256: Option<str> = .None
+    pub dead_letter_config: Option<DeadLetterConfig> = .None
+    pub description: Option<str> = .None
+    pub durable_config: Option<DurableConfig> = .None
+    pub environment: Option<EnvironmentResponse> = .None
+    pub ephemeral_storage: Option<EphemeralStorage> = .None
+    pub file_system_configs: Option<Vec<FileSystemConfig>> = .None
+    pub function_arn: Option<str> = .None
+    pub function_name: Option<str> = .None
+    pub handler: Option<str> = .None
+    pub image_config_response: Option<ImageConfigResponse> = .None
+    pub kms_key_arn: Option<str> = .None
+    pub last_modified: Option<str> = .None
+    pub last_update_status: Option<LastUpdateStatusOutput> = .None
+    pub last_update_status_reason: Option<str> = .None
+    pub last_update_status_reason_code: Option<LastUpdateStatusReasonCodeOutput> = .None
+    pub layers: Option<Vec<Layer>> = .None
+    pub logging_config: Option<LoggingConfig> = .None
+    pub master_arn: Option<str> = .None
+    pub memory_size: Option<u64> = .None
+    pub package_type: Option<PackageTypeOutput> = .None
+    pub revision_id: Option<str> = .None
+    pub role: Option<str> = .None
+    pub runtime: Option<RuntimeOutput> = .None
+    pub runtime_config: Option<FunctionRuntimeConfig> = .None
+    pub runtime_version_config: Option<RuntimeVersionConfig> = .None
+    pub signing_job_arn: Option<str> = .None
+    pub signing_profile_version_arn: Option<str> = .None
+    pub snap_start: Option<SnapStartResponse> = .None
+    pub state: Option<StateOutput> = .None
+    pub state_reason: Option<str> = .None
+    pub state_reason_code: Option<StateReasonCodeOutput> = .None
+    pub tenancy_config: Option<TenancyConfig> = .None
+    pub timeout: Option<u64> = .None
+    pub tracing_config: Option<TracingConfigResponse> = .None
+    pub version: Option<str> = .None
+    pub vpc_config: Option<VpcConfigResponse> = .None
+}
+
+priv fn decode_function_configuration(doc: std.json.Value) -> FunctionConfiguration fails { aws.Error } {
+    json_record(doc)?
+    let result = FunctionConfiguration {}
+    if doc.get_view("AcceleratorConfig") is .Some(v) && !v.is_null() {
+        result.accelerator_config = .Some(decode_accelerator_config(v)?)
+    }
+    if doc.get_view("Architectures") is .Some(v) && !v.is_null() {
+        result.architectures = .Some(decode_architectures_list(v)?)
+    }
+    if doc.get_view("CapacityProviderConfig") is .Some(v) && !v.is_null() {
+        result.capacity_provider_config = .Some(decode_capacity_provider_config(v)?)
+    }
+    if doc.get_view("CodeSha256") is .Some(v) && !v.is_null() {
+        result.code_sha256 = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("CodeSize") is .Some(v) && !v.is_null() {
+        result.code_size = json_uint(v, 0, 9223372036854775807)?
+    }
+    if doc.get_view("ConfigSha256") is .Some(v) && !v.is_null() {
+        result.config_sha256 = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("DeadLetterConfig") is .Some(v) && !v.is_null() {
+        result.dead_letter_config = .Some(decode_dead_letter_config(v)?)
+    }
+    if doc.get_view("Description") is .Some(v) && !v.is_null() {
+        result.description = .Some(json_text(v, 0, 256)?)
+    }
+    if doc.get_view("DurableConfig") is .Some(v) && !v.is_null() {
+        result.durable_config = .Some(decode_durable_config(v)?)
+    }
+    if doc.get_view("Environment") is .Some(v) && !v.is_null() {
+        result.environment = .Some(decode_environment_response(v)?)
+    }
+    if doc.get_view("EphemeralStorage") is .Some(v) && !v.is_null() {
+        result.ephemeral_storage = .Some(decode_ephemeral_storage(v)?)
+    }
+    if doc.get_view("FileSystemConfigs") is .Some(v) && !v.is_null() {
+        result.file_system_configs = .Some(decode_file_system_config_list(v)?)
+    }
+    if doc.get_view("FunctionArn") is .Some(v) && !v.is_null() {
+        result.function_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("FunctionName") is .Some(v) && !v.is_null() {
+        result.function_name = .Some(json_text(v, 1, 256)?)
+    }
+    if doc.get_view("Handler") is .Some(v) && !v.is_null() {
+        result.handler = .Some(json_text(v, 0, 128)?)
+    }
+    if doc.get_view("ImageConfigResponse") is .Some(v) && !v.is_null() {
+        result.image_config_response = .Some(decode_image_config_response(v)?)
+    }
+    if doc.get_view("KMSKeyArn") is .Some(v) && !v.is_null() {
+        result.kms_key_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("LastModified") is .Some(v) && !v.is_null() {
+        result.last_modified = .Some(json_text(v, 0, 100)?)
+    }
+    if doc.get_view("LastUpdateStatus") is .Some(v) && !v.is_null() {
+        result.last_update_status = .Some(decode_last_update_status_output(v)?)
+    }
+    if doc.get_view("LastUpdateStatusReason") is .Some(v) && !v.is_null() {
+        result.last_update_status_reason = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("LastUpdateStatusReasonCode") is .Some(v) && !v.is_null() {
+        result.last_update_status_reason_code = .Some(decode_last_update_status_reason_code_output(v)?)
+    }
+    if doc.get_view("Layers") is .Some(v) && !v.is_null() {
+        result.layers = .Some(decode_layers_reference_list(v)?)
+    }
+    if doc.get_view("LoggingConfig") is .Some(v) && !v.is_null() {
+        result.logging_config = .Some(decode_logging_config(v)?)
+    }
+    if doc.get_view("MasterArn") is .Some(v) && !v.is_null() {
+        result.master_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("MemorySize") is .Some(v) && !v.is_null() {
+        result.memory_size = .Some(json_uint(v, 128, 32768)?)
+    }
+    if doc.get_view("PackageType") is .Some(v) && !v.is_null() {
+        result.package_type = .Some(decode_package_type_output(v)?)
+    }
+    if doc.get_view("RevisionId") is .Some(v) && !v.is_null() {
+        result.revision_id = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("Role") is .Some(v) && !v.is_null() {
+        result.role = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("Runtime") is .Some(v) && !v.is_null() {
+        result.runtime = .Some(decode_runtime_output(v)?)
+    }
+    if doc.get_view("RuntimeConfig") is .Some(v) && !v.is_null() {
+        result.runtime_config = .Some(decode_function_runtime_config(v)?)
+    }
+    if doc.get_view("RuntimeVersionConfig") is .Some(v) && !v.is_null() {
+        result.runtime_version_config = .Some(decode_runtime_version_config(v)?)
+    }
+    if doc.get_view("SigningJobArn") is .Some(v) && !v.is_null() {
+        result.signing_job_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("SigningProfileVersionArn") is .Some(v) && !v.is_null() {
+        result.signing_profile_version_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("SnapStart") is .Some(v) && !v.is_null() {
+        result.snap_start = .Some(decode_snap_start_response(v)?)
+    }
+    if doc.get_view("State") is .Some(v) && !v.is_null() {
+        result.state = .Some(decode_state_output(v)?)
+    }
+    if doc.get_view("StateReason") is .Some(v) && !v.is_null() {
+        result.state_reason = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("StateReasonCode") is .Some(v) && !v.is_null() {
+        result.state_reason_code = .Some(decode_state_reason_code_output(v)?)
+    }
+    if doc.get_view("TenancyConfig") is .Some(v) && !v.is_null() {
+        result.tenancy_config = .Some(decode_tenancy_config(v)?)
+    }
+    if doc.get_view("Timeout") is .Some(v) && !v.is_null() {
+        result.timeout = .Some(json_uint(v, 1, 5400)?)
+    }
+    if doc.get_view("TracingConfig") is .Some(v) && !v.is_null() {
+        result.tracing_config = .Some(decode_tracing_config_response(v)?)
+    }
+    if doc.get_view("Version") is .Some(v) && !v.is_null() {
+        result.version = .Some(json_text(v, 1, 1024)?)
+    }
+    if doc.get_view("VpcConfig") is .Some(v) && !v.is_null() {
+        result.vpc_config = .Some(decode_vpc_config_response(v)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct TagsError {
+    pub error_code: str
+    pub message: str
+}
+
+priv fn decode_tags_error(doc: std.json.Value) -> TagsError fails { aws.Error } {
+    json_record(doc)?
+    let .Some(value_error_code) = doc.get_view("ErrorCode") else { fail aws.Error.InvalidResponse { detail: "missing ErrorCode" } }
+    let .Some(value_message) = doc.get_view("Message") else { fail aws.Error.InvalidResponse { detail: "missing Message" } }
+    let result = TagsError {
+        error_code: json_text(value_error_code, 10, 21)?,
+        message: json_text(value_message, 84, 1000)?,
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetFunctionOutput {
+    pub code: Option<FunctionCodeLocation> = .None
+    pub concurrency: Option<Concurrency> = .None
+    pub configuration: Option<FunctionConfiguration> = .None
+    pub tags: Option<Map<str, str>> = .None
+    pub tags_error: Option<TagsError> = .None
+}
+
+priv fn decode_get_function_output(doc: std.json.Value) -> GetFunctionOutput fails { aws.Error } {
+    json_record(doc)?
+    let result = GetFunctionOutput {}
+    if doc.get_view("Code") is .Some(v) && !v.is_null() {
+        result.code = .Some(decode_function_code_location(v)?)
+    }
+    if doc.get_view("Concurrency") is .Some(v) && !v.is_null() {
+        result.concurrency = .Some(decode_concurrency(v)?)
+    }
+    if doc.get_view("Configuration") is .Some(v) && !v.is_null() {
+        result.configuration = .Some(decode_function_configuration(v)?)
+    }
+    if doc.get_view("Tags") is .Some(v) && !v.is_null() {
+        result.tags = .Some(decode_tags(v)?)
+    }
+    if doc.get_view("TagsError") is .Some(v) && !v.is_null() {
+        result.tags_error = .Some(decode_tags_error(v)?)
+    }
+    result
+}
+
+@derive(Eq)
 pub struct GetFunctionCodeSigningConfigInput {
     pub function_name: str
 }
@@ -2750,6 +4010,190 @@ priv fn decode_get_function_concurrency_output(doc: std.json.Value) -> GetFuncti
     let result = GetFunctionConcurrencyOutput {}
     if doc.get_view("ReservedConcurrentExecutions") is .Some(v) && !v.is_null() {
         result.reserved_concurrent_executions = .Some(json_uint(v, 0, 2147483647)?)
+    }
+    result
+}
+
+@derive(Eq)
+pub struct GetFunctionConfigurationInput {
+    pub function_name: str
+    pub qualifier: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct GetFunctionConfigurationOutput {
+    pub accelerator_config: Option<AcceleratorConfig> = .None
+    pub architectures: Option<Vec<ArchitectureOutput>> = .None
+    pub capacity_provider_config: Option<CapacityProviderConfig> = .None
+    pub code_sha256: Option<str> = .None
+    pub code_size: u64 = 0
+    pub config_sha256: Option<str> = .None
+    pub dead_letter_config: Option<DeadLetterConfig> = .None
+    pub description: Option<str> = .None
+    pub durable_config: Option<DurableConfig> = .None
+    pub environment: Option<EnvironmentResponse> = .None
+    pub ephemeral_storage: Option<EphemeralStorage> = .None
+    pub file_system_configs: Option<Vec<FileSystemConfig>> = .None
+    pub function_arn: Option<str> = .None
+    pub function_name: Option<str> = .None
+    pub handler: Option<str> = .None
+    pub image_config_response: Option<ImageConfigResponse> = .None
+    pub kms_key_arn: Option<str> = .None
+    pub last_modified: Option<str> = .None
+    pub last_update_status: Option<LastUpdateStatusOutput> = .None
+    pub last_update_status_reason: Option<str> = .None
+    pub last_update_status_reason_code: Option<LastUpdateStatusReasonCodeOutput> = .None
+    pub layers: Option<Vec<Layer>> = .None
+    pub logging_config: Option<LoggingConfig> = .None
+    pub master_arn: Option<str> = .None
+    pub memory_size: Option<u64> = .None
+    pub package_type: Option<PackageTypeOutput> = .None
+    pub revision_id: Option<str> = .None
+    pub role: Option<str> = .None
+    pub runtime: Option<RuntimeOutput> = .None
+    pub runtime_config: Option<FunctionRuntimeConfig> = .None
+    pub runtime_version_config: Option<RuntimeVersionConfig> = .None
+    pub signing_job_arn: Option<str> = .None
+    pub signing_profile_version_arn: Option<str> = .None
+    pub snap_start: Option<SnapStartResponse> = .None
+    pub state: Option<StateOutput> = .None
+    pub state_reason: Option<str> = .None
+    pub state_reason_code: Option<StateReasonCodeOutput> = .None
+    pub tenancy_config: Option<TenancyConfig> = .None
+    pub timeout: Option<u64> = .None
+    pub tracing_config: Option<TracingConfigResponse> = .None
+    pub version: Option<str> = .None
+    pub vpc_config: Option<VpcConfigResponse> = .None
+}
+
+priv fn decode_get_function_configuration_output(doc: std.json.Value) -> GetFunctionConfigurationOutput fails { aws.Error } {
+    json_record(doc)?
+    let result = GetFunctionConfigurationOutput {}
+    if doc.get_view("AcceleratorConfig") is .Some(v) && !v.is_null() {
+        result.accelerator_config = .Some(decode_accelerator_config(v)?)
+    }
+    if doc.get_view("Architectures") is .Some(v) && !v.is_null() {
+        result.architectures = .Some(decode_architectures_list(v)?)
+    }
+    if doc.get_view("CapacityProviderConfig") is .Some(v) && !v.is_null() {
+        result.capacity_provider_config = .Some(decode_capacity_provider_config(v)?)
+    }
+    if doc.get_view("CodeSha256") is .Some(v) && !v.is_null() {
+        result.code_sha256 = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("CodeSize") is .Some(v) && !v.is_null() {
+        result.code_size = json_uint(v, 0, 9223372036854775807)?
+    }
+    if doc.get_view("ConfigSha256") is .Some(v) && !v.is_null() {
+        result.config_sha256 = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("DeadLetterConfig") is .Some(v) && !v.is_null() {
+        result.dead_letter_config = .Some(decode_dead_letter_config(v)?)
+    }
+    if doc.get_view("Description") is .Some(v) && !v.is_null() {
+        result.description = .Some(json_text(v, 0, 256)?)
+    }
+    if doc.get_view("DurableConfig") is .Some(v) && !v.is_null() {
+        result.durable_config = .Some(decode_durable_config(v)?)
+    }
+    if doc.get_view("Environment") is .Some(v) && !v.is_null() {
+        result.environment = .Some(decode_environment_response(v)?)
+    }
+    if doc.get_view("EphemeralStorage") is .Some(v) && !v.is_null() {
+        result.ephemeral_storage = .Some(decode_ephemeral_storage(v)?)
+    }
+    if doc.get_view("FileSystemConfigs") is .Some(v) && !v.is_null() {
+        result.file_system_configs = .Some(decode_file_system_config_list(v)?)
+    }
+    if doc.get_view("FunctionArn") is .Some(v) && !v.is_null() {
+        result.function_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("FunctionName") is .Some(v) && !v.is_null() {
+        result.function_name = .Some(json_text(v, 1, 256)?)
+    }
+    if doc.get_view("Handler") is .Some(v) && !v.is_null() {
+        result.handler = .Some(json_text(v, 0, 128)?)
+    }
+    if doc.get_view("ImageConfigResponse") is .Some(v) && !v.is_null() {
+        result.image_config_response = .Some(decode_image_config_response(v)?)
+    }
+    if doc.get_view("KMSKeyArn") is .Some(v) && !v.is_null() {
+        result.kms_key_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("LastModified") is .Some(v) && !v.is_null() {
+        result.last_modified = .Some(json_text(v, 0, 100)?)
+    }
+    if doc.get_view("LastUpdateStatus") is .Some(v) && !v.is_null() {
+        result.last_update_status = .Some(decode_last_update_status_output(v)?)
+    }
+    if doc.get_view("LastUpdateStatusReason") is .Some(v) && !v.is_null() {
+        result.last_update_status_reason = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("LastUpdateStatusReasonCode") is .Some(v) && !v.is_null() {
+        result.last_update_status_reason_code = .Some(decode_last_update_status_reason_code_output(v)?)
+    }
+    if doc.get_view("Layers") is .Some(v) && !v.is_null() {
+        result.layers = .Some(decode_layers_reference_list(v)?)
+    }
+    if doc.get_view("LoggingConfig") is .Some(v) && !v.is_null() {
+        result.logging_config = .Some(decode_logging_config(v)?)
+    }
+    if doc.get_view("MasterArn") is .Some(v) && !v.is_null() {
+        result.master_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("MemorySize") is .Some(v) && !v.is_null() {
+        result.memory_size = .Some(json_uint(v, 128, 32768)?)
+    }
+    if doc.get_view("PackageType") is .Some(v) && !v.is_null() {
+        result.package_type = .Some(decode_package_type_output(v)?)
+    }
+    if doc.get_view("RevisionId") is .Some(v) && !v.is_null() {
+        result.revision_id = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("Role") is .Some(v) && !v.is_null() {
+        result.role = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("Runtime") is .Some(v) && !v.is_null() {
+        result.runtime = .Some(decode_runtime_output(v)?)
+    }
+    if doc.get_view("RuntimeConfig") is .Some(v) && !v.is_null() {
+        result.runtime_config = .Some(decode_function_runtime_config(v)?)
+    }
+    if doc.get_view("RuntimeVersionConfig") is .Some(v) && !v.is_null() {
+        result.runtime_version_config = .Some(decode_runtime_version_config(v)?)
+    }
+    if doc.get_view("SigningJobArn") is .Some(v) && !v.is_null() {
+        result.signing_job_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("SigningProfileVersionArn") is .Some(v) && !v.is_null() {
+        result.signing_profile_version_arn = .Some(json_text(v, 0, 10000)?)
+    }
+    if doc.get_view("SnapStart") is .Some(v) && !v.is_null() {
+        result.snap_start = .Some(decode_snap_start_response(v)?)
+    }
+    if doc.get_view("State") is .Some(v) && !v.is_null() {
+        result.state = .Some(decode_state_output(v)?)
+    }
+    if doc.get_view("StateReason") is .Some(v) && !v.is_null() {
+        result.state_reason = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("StateReasonCode") is .Some(v) && !v.is_null() {
+        result.state_reason_code = .Some(decode_state_reason_code_output(v)?)
+    }
+    if doc.get_view("TenancyConfig") is .Some(v) && !v.is_null() {
+        result.tenancy_config = .Some(decode_tenancy_config(v)?)
+    }
+    if doc.get_view("Timeout") is .Some(v) && !v.is_null() {
+        result.timeout = .Some(json_uint(v, 1, 5400)?)
+    }
+    if doc.get_view("TracingConfig") is .Some(v) && !v.is_null() {
+        result.tracing_config = .Some(decode_tracing_config_response(v)?)
+    }
+    if doc.get_view("Version") is .Some(v) && !v.is_null() {
+        result.version = .Some(json_text(v, 1, 1024)?)
+    }
+    if doc.get_view("VpcConfig") is .Some(v) && !v.is_null() {
+        result.vpc_config = .Some(decode_vpc_config_response(v)?)
     }
     result
 }
@@ -3002,6 +4446,109 @@ priv fn decode_get_function_url_config_output(doc: std.json.Value) -> GetFunctio
 }
 
 @derive(Eq)
+pub struct GetLayerInput {
+    pub layer_name: str
+}
+
+@derive(Eq, Hash)
+pub enum LayerLastUpdateStatusReasonCodeOutput {
+    InternalError
+    Unknown(str)
+}
+
+priv fn decode_layer_last_update_status_reason_code_output(doc: std.json.Value) -> LayerLastUpdateStatusReasonCodeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected LayerLastUpdateStatusReasonCodeOutput string" }
+    match text {
+        "InternalError" => .InternalError,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq, Hash)
+pub enum LayerStateOutput {
+    Active
+    Deleting
+    Failed
+    Pending
+    Unknown(str)
+}
+
+priv fn decode_layer_state_output(doc: std.json.Value) -> LayerStateOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected LayerStateOutput string" }
+    match text {
+        "Active" => .Active,
+        "Deleting" => .Deleting,
+        "Failed" => .Failed,
+        "Pending" => .Pending,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq, Hash)
+pub enum LayerStateReasonCodeOutput {
+    InternalError
+    Unknown(str)
+}
+
+priv fn decode_layer_state_reason_code_output(doc: std.json.Value) -> LayerStateReasonCodeOutput fails { aws.Error } {
+    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected LayerStateReasonCodeOutput string" }
+    match text {
+        "InternalError" => .InternalError,
+        _ => .Unknown(text.clone()),
+    }
+}
+
+@derive(Eq)
+pub struct GetLayerOutput {
+    pub description: Option<str> = .None
+    pub last_modified: Option<str> = .None
+    pub last_update_status: Option<LastUpdateStatusOutput> = .None
+    pub last_update_status_reason: Option<str> = .None
+    pub last_update_status_reason_code: Option<LayerLastUpdateStatusReasonCodeOutput> = .None
+    pub layer_arn: Option<str> = .None
+    pub layer_name: Option<str> = .None
+    pub state: Option<LayerStateOutput> = .None
+    pub state_reason: Option<str> = .None
+    pub state_reason_code: Option<LayerStateReasonCodeOutput> = .None
+}
+
+priv fn decode_get_layer_output(doc: std.json.Value) -> GetLayerOutput fails { aws.Error } {
+    json_record(doc)?
+    let result = GetLayerOutput {}
+    if doc.get_view("Description") is .Some(v) && !v.is_null() {
+        result.description = .Some(json_text(v, 0, 256)?)
+    }
+    if doc.get_view("LastModified") is .Some(v) && !v.is_null() {
+        result.last_modified = .Some(json_text(v, 0, 100)?)
+    }
+    if doc.get_view("LastUpdateStatus") is .Some(v) && !v.is_null() {
+        result.last_update_status = .Some(decode_last_update_status_output(v)?)
+    }
+    if doc.get_view("LastUpdateStatusReason") is .Some(v) && !v.is_null() {
+        result.last_update_status_reason = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("LastUpdateStatusReasonCode") is .Some(v) && !v.is_null() {
+        result.last_update_status_reason_code = .Some(decode_layer_last_update_status_reason_code_output(v)?)
+    }
+    if doc.get_view("LayerArn") is .Some(v) && !v.is_null() {
+        result.layer_arn = .Some(json_text(v, 1, 2048)?)
+    }
+    if doc.get_view("LayerName") is .Some(v) && !v.is_null() {
+        result.layer_name = .Some(json_text(v, 1, 140)?)
+    }
+    if doc.get_view("State") is .Some(v) && !v.is_null() {
+        result.state = .Some(decode_layer_state_output(v)?)
+    }
+    if doc.get_view("StateReason") is .Some(v) && !v.is_null() {
+        result.state_reason = .Some(json_text(v, 0, std.u64.MAX)?)
+    }
+    if doc.get_view("StateReasonCode") is .Some(v) && !v.is_null() {
+        result.state_reason_code = .Some(decode_layer_state_reason_code_output(v)?)
+    }
+    result
+}
+
+@derive(Eq)
 pub struct GetLayerVersionInput {
     pub layer_name: str
     pub version_number: u64
@@ -3015,150 +4562,12 @@ priv fn decode_compatible_architectures(doc: std.json.Value) -> Vec<Architecture
     out
 }
 
-@derive(Eq, Hash)
-pub enum RuntimeOutput {
-    Custom
-    Dotnet10
-    Dotnet6
-    Dotnet8
-    Dotnetcore10
-    Dotnetcore20
-    Dotnetcore21
-    Dotnetcore31
-    Go1x
-    Java11
-    Java11al2023
-    Java17
-    Java17al2023
-    Java21
-    Java25
-    Java8
-    Java8al2
-    Java8al2023
-    Nodejs
-    Nodejs10x
-    Nodejs12x
-    Nodejs14x
-    Nodejs16x
-    Nodejs18x
-    Nodejs20x
-    Nodejs22x
-    Nodejs24x
-    Nodejs26x
-    Nodejs43
-    Nodejs43edge
-    Nodejs610
-    Nodejs810
-    Provided
-    Providedal2
-    Providedal2023
-    Python27
-    Python310
-    Python311
-    Python312
-    Python313
-    Python314
-    Python315
-    Python36
-    Python37
-    Python38
-    Python39
-    Ruby25
-    Ruby27
-    Ruby32
-    Ruby33
-    Ruby34
-    Ruby40
-    Unknown(str)
-}
-
-priv fn decode_runtime_output(doc: std.json.Value) -> RuntimeOutput fails { aws.Error } {
-    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected RuntimeOutput string" }
-    match text {
-        "custom" => .Custom,
-        "dotnet10" => .Dotnet10,
-        "dotnet6" => .Dotnet6,
-        "dotnet8" => .Dotnet8,
-        "dotnetcore1.0" => .Dotnetcore10,
-        "dotnetcore2.0" => .Dotnetcore20,
-        "dotnetcore2.1" => .Dotnetcore21,
-        "dotnetcore3.1" => .Dotnetcore31,
-        "go1.x" => .Go1x,
-        "java11" => .Java11,
-        "java11.al2023" => .Java11al2023,
-        "java17" => .Java17,
-        "java17.al2023" => .Java17al2023,
-        "java21" => .Java21,
-        "java25" => .Java25,
-        "java8" => .Java8,
-        "java8.al2" => .Java8al2,
-        "java8.al2023" => .Java8al2023,
-        "nodejs" => .Nodejs,
-        "nodejs10.x" => .Nodejs10x,
-        "nodejs12.x" => .Nodejs12x,
-        "nodejs14.x" => .Nodejs14x,
-        "nodejs16.x" => .Nodejs16x,
-        "nodejs18.x" => .Nodejs18x,
-        "nodejs20.x" => .Nodejs20x,
-        "nodejs22.x" => .Nodejs22x,
-        "nodejs24.x" => .Nodejs24x,
-        "nodejs26.x" => .Nodejs26x,
-        "nodejs4.3" => .Nodejs43,
-        "nodejs4.3-edge" => .Nodejs43edge,
-        "nodejs6.10" => .Nodejs610,
-        "nodejs8.10" => .Nodejs810,
-        "provided" => .Provided,
-        "provided.al2" => .Providedal2,
-        "provided.al2023" => .Providedal2023,
-        "python2.7" => .Python27,
-        "python3.10" => .Python310,
-        "python3.11" => .Python311,
-        "python3.12" => .Python312,
-        "python3.13" => .Python313,
-        "python3.14" => .Python314,
-        "python3.15" => .Python315,
-        "python3.6" => .Python36,
-        "python3.7" => .Python37,
-        "python3.8" => .Python38,
-        "python3.9" => .Python39,
-        "ruby2.5" => .Ruby25,
-        "ruby2.7" => .Ruby27,
-        "ruby3.2" => .Ruby32,
-        "ruby3.3" => .Ruby33,
-        "ruby3.4" => .Ruby34,
-        "ruby4.0" => .Ruby40,
-        _ => .Unknown(text.clone()),
-    }
-}
-
 priv fn decode_compatible_runtimes(doc: std.json.Value) -> Vec<RuntimeOutput> fails { aws.Error } {
     let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected CompatibleRuntimes list" } }
     json_length(items.len(), 0, 15)?
     let out: Vec<RuntimeOutput> = []
     for i in 0..items.len() { out.push(decode_runtime_output(items.get(i))?) }
     out
-}
-
-@derive(Eq)
-pub struct ResolvedS3Object {
-    pub s3_bucket: Option<str> = .None
-    pub s3_key: Option<str> = .None
-    pub s3_object_version: Option<str> = .None
-}
-
-priv fn decode_resolved_s3_object(doc: std.json.Value) -> ResolvedS3Object fails { aws.Error } {
-    json_record(doc)?
-    let result = ResolvedS3Object {}
-    if doc.get_view("S3Bucket") is .Some(v) && !v.is_null() {
-        result.s3_bucket = .Some(json_text(v, 3, 63)?)
-    }
-    if doc.get_view("S3Key") is .Some(v) && !v.is_null() {
-        result.s3_key = .Some(json_text(v, 1, 1024)?)
-    }
-    if doc.get_view("S3ObjectVersion") is .Some(v) && !v.is_null() {
-        result.s3_object_version = .Some(json_text(v, 1, 1024)?)
-    }
-    result
 }
 
 @derive(Eq)
@@ -4132,34 +5541,6 @@ pub struct ListFunctionVersionsByCapacityProviderInput {
     pub max_items: Option<u64> = .None
 }
 
-@derive(Eq, Hash)
-pub enum StateOutput {
-    Active
-    ActiveNonInvocable
-    Deactivated
-    Deactivating
-    Deleting
-    Failed
-    Inactive
-    Pending
-    Unknown(str)
-}
-
-priv fn decode_state_output(doc: std.json.Value) -> StateOutput fails { aws.Error } {
-    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected StateOutput string" }
-    match text {
-        "Active" => .Active,
-        "ActiveNonInvocable" => .ActiveNonInvocable,
-        "Deactivated" => .Deactivated,
-        "Deactivating" => .Deactivating,
-        "Deleting" => .Deleting,
-        "Failed" => .Failed,
-        "Inactive" => .Inactive,
-        "Pending" => .Pending,
-        _ => .Unknown(text.clone()),
-    }
-}
-
 @derive(Eq)
 pub struct FunctionVersionsByCapacityProviderListItem {
     pub function_arn: str
@@ -4466,26 +5847,6 @@ pub struct ListLayersInput {
     pub states: Option<Vec<LayerStateFilter>> = .None
 }
 
-@derive(Eq, Hash)
-pub enum LayerStateOutput {
-    Active
-    Deleting
-    Failed
-    Pending
-    Unknown(str)
-}
-
-priv fn decode_layer_state_output(doc: std.json.Value) -> LayerStateOutput fails { aws.Error } {
-    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected LayerStateOutput string" }
-    match text {
-        "Active" => .Active,
-        "Deleting" => .Deleting,
-        "Failed" => .Failed,
-        "Pending" => .Pending,
-        _ => .Unknown(text.clone()),
-    }
-}
-
 @derive(Eq)
 pub struct LayersListItem {
     pub description: Option<str> = .None
@@ -4637,977 +5998,6 @@ pub struct ListVersionsByFunctionInput {
     pub function_name: str
     pub marker: Option<str> = .None
     pub max_items: Option<u64> = .None
-}
-
-@derive(Copy, Eq, Hash)
-pub enum AcceleratorMemoryGBOutput {
-    MEMORY_12
-    MEMORY_16
-    MEMORY_24
-    MEMORY_3
-    MEMORY_48
-    MEMORY_6
-    Unknown(i64)
-}
-
-priv fn decode_accelerator_memory_gb_output(doc: std.json.Value) -> AcceleratorMemoryGBOutput fails { aws.Error } {
-    let number = json_int(doc, -2147483648, 2147483647)?
-    if number == 12 { return .MEMORY_12 }
-    if number == 16 { return .MEMORY_16 }
-    if number == 24 { return .MEMORY_24 }
-    if number == 3 { return .MEMORY_3 }
-    if number == 48 { return .MEMORY_48 }
-    if number == 6 { return .MEMORY_6 }
-    .Unknown(number)
-}
-
-@derive(Copy, Eq)
-pub struct AcceleratorConfig {
-    pub accelerator_memory_size: AcceleratorMemoryGBOutput
-}
-
-priv fn decode_accelerator_config(doc: std.json.Value) -> AcceleratorConfig fails { aws.Error } {
-    json_record(doc)?
-    let .Some(value_accelerator_memory_size) = doc.get_view("AcceleratorMemorySize") else { fail aws.Error.InvalidResponse { detail: "missing AcceleratorMemorySize" } }
-    let result = AcceleratorConfig {
-        accelerator_memory_size: decode_accelerator_memory_gb_output(value_accelerator_memory_size)?,
-    }
-    result
-}
-
-@derive(Eq)
-pub struct LambdaManagedInstancesCapacityProviderConfig {
-    pub capacity_provider_arn: str
-    pub execution_environment_memory_gi_b_per_v_cpu: Option<f64> = .None
-    pub per_execution_environment_max_concurrency: Option<u64> = .None
-}
-
-priv fn decode_lambda_managed_instances_capacity_provider_config(doc: std.json.Value) -> LambdaManagedInstancesCapacityProviderConfig fails { aws.Error } {
-    json_record(doc)?
-    let .Some(value_capacity_provider_arn) = doc.get_view("CapacityProviderArn") else { fail aws.Error.InvalidResponse { detail: "missing CapacityProviderArn" } }
-    let result = LambdaManagedInstancesCapacityProviderConfig {
-        capacity_provider_arn: json_text(value_capacity_provider_arn, 1, 140)?,
-    }
-    if doc.get_view("ExecutionEnvironmentMemoryGiBPerVCpu") is .Some(v) && !v.is_null() {
-        result.execution_environment_memory_gi_b_per_v_cpu = .Some(json_double(v, 2.0, 8.0)?)
-    }
-    if doc.get_view("PerExecutionEnvironmentMaxConcurrency") is .Some(v) && !v.is_null() {
-        result.per_execution_environment_max_concurrency = .Some(json_uint(v, 1, 1600)?)
-    }
-    result
-}
-
-@derive(Eq)
-pub struct CapacityProviderConfig {
-    pub lambda_managed_instances_capacity_provider_config: LambdaManagedInstancesCapacityProviderConfig
-}
-
-priv fn decode_capacity_provider_config(doc: std.json.Value) -> CapacityProviderConfig fails { aws.Error } {
-    json_record(doc)?
-    let .Some(value_lambda_managed_instances_capacity_provider_config) = doc.get_view("LambdaManagedInstancesCapacityProviderConfig") else { fail aws.Error.InvalidResponse { detail: "missing LambdaManagedInstancesCapacityProviderConfig" } }
-    let result = CapacityProviderConfig {
-        lambda_managed_instances_capacity_provider_config: decode_lambda_managed_instances_capacity_provider_config(value_lambda_managed_instances_capacity_provider_config)?,
-    }
-    result
-}
-
-@derive(Eq)
-pub struct DeadLetterConfig {
-    pub target_arn: Option<str> = .None
-}
-
-priv fn decode_dead_letter_config(doc: std.json.Value) -> DeadLetterConfig fails { aws.Error } {
-    json_record(doc)?
-    let result = DeadLetterConfig {}
-    if doc.get_view("TargetArn") is .Some(v) && !v.is_null() {
-        result.target_arn = .Some(json_text(v, 0, 10000)?)
-    }
-    result
-}
-
-@derive(Eq)
-pub struct EnvironmentError {
-    pub error_code: Option<str> = .None
-    pub message: Option<str> = .None
-}
-
-priv fn decode_environment_error(doc: std.json.Value) -> EnvironmentError fails { aws.Error } {
-    json_record(doc)?
-    let result = EnvironmentError {}
-    if doc.get_view("ErrorCode") is .Some(v) && !v.is_null() {
-        result.error_code = .Some(json_text(v, 0, std.u64.MAX)?)
-    }
-    if doc.get_view("Message") is .Some(v) && !v.is_null() {
-        result.message = .Some(json_text(v, 0, std.u64.MAX)?)
-    }
-    result
-}
-
-priv fn decode_environment_variables(doc: std.json.Value) -> Map<str, str> fails { aws.Error } {
-    let .Object { keys, values } = doc else { fail aws.Error.InvalidResponse { detail: "expected EnvironmentVariables map" } }
-    json_length(keys.len(), 0, std.u64.MAX)?
-    let out: Map<str, str> = Map.new()
-    for i in 0..keys.len() {
-        let key = keys.get(i)
-        json_text_length(key, 0, std.u64.MAX)?
-        if out.contains(key) { fail aws.Error.InvalidResponse { detail: "duplicate EnvironmentVariables key" } }
-        out.insert(key.clone(), json_text(values.get(i), 0, std.u64.MAX)?)
-    }
-    out
-}
-
-@derive(Eq)
-pub struct EnvironmentResponse {
-    pub error: Option<EnvironmentError> = .None
-    pub variables: Option<Map<str, str>> = .None
-}
-
-priv fn decode_environment_response(doc: std.json.Value) -> EnvironmentResponse fails { aws.Error } {
-    json_record(doc)?
-    let result = EnvironmentResponse {}
-    if doc.get_view("Error") is .Some(v) && !v.is_null() {
-        result.error = .Some(decode_environment_error(v)?)
-    }
-    if doc.get_view("Variables") is .Some(v) && !v.is_null() {
-        result.variables = .Some(decode_environment_variables(v)?)
-    }
-    result
-}
-
-@derive(Copy, Eq)
-pub struct EphemeralStorage {
-    pub size: u64
-}
-
-priv fn decode_ephemeral_storage(doc: std.json.Value) -> EphemeralStorage fails { aws.Error } {
-    json_record(doc)?
-    let .Some(value_size) = doc.get_view("Size") else { fail aws.Error.InvalidResponse { detail: "missing Size" } }
-    let result = EphemeralStorage {
-        size: json_uint(value_size, 512, 32768)?,
-    }
-    result
-}
-
-@derive(Eq, Hash)
-pub enum DirectS3ReadOutput {
-    AUTO
-    DISABLED
-    ENABLED
-    Unknown(str)
-}
-
-priv fn decode_direct_s3_read_output(doc: std.json.Value) -> DirectS3ReadOutput fails { aws.Error } {
-    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected DirectS3ReadOutput string" }
-    match text {
-        "AUTO" => .AUTO,
-        "DISABLED" => .DISABLED,
-        "ENABLED" => .ENABLED,
-        _ => .Unknown(text.clone()),
-    }
-}
-
-@derive(Eq)
-pub struct S3FilesConfig {
-    pub direct_s3_read: Option<DirectS3ReadOutput> = .None
-}
-
-priv fn decode_s3_files_config(doc: std.json.Value) -> S3FilesConfig fails { aws.Error } {
-    json_record(doc)?
-    let result = S3FilesConfig {}
-    if doc.get_view("DirectS3Read") is .Some(v) && !v.is_null() {
-        result.direct_s3_read = .Some(decode_direct_s3_read_output(v)?)
-    }
-    result
-}
-
-@derive(Eq)
-pub struct FileSystemConfig {
-    pub arn: str
-    pub local_mount_path: str
-    pub s3_files_config: Option<S3FilesConfig> = .None
-}
-
-priv fn decode_file_system_config(doc: std.json.Value) -> FileSystemConfig fails { aws.Error } {
-    json_record(doc)?
-    let .Some(value_arn) = doc.get_view("Arn") else { fail aws.Error.InvalidResponse { detail: "missing Arn" } }
-    let .Some(value_local_mount_path) = doc.get_view("LocalMountPath") else { fail aws.Error.InvalidResponse { detail: "missing LocalMountPath" } }
-    let result = FileSystemConfig {
-        arn: json_text(value_arn, 0, 256)?,
-        local_mount_path: json_text(value_local_mount_path, 0, 160)?,
-    }
-    if doc.get_view("S3FilesConfig") is .Some(v) && !v.is_null() {
-        result.s3_files_config = .Some(decode_s3_files_config(v)?)
-    }
-    result
-}
-
-priv fn decode_file_system_config_list(doc: std.json.Value) -> Vec<FileSystemConfig> fails { aws.Error } {
-    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected FileSystemConfigList list" } }
-    json_length(items.len(), 0, 1)?
-    let out: Vec<FileSystemConfig> = []
-    for i in 0..items.len() { out.push(decode_file_system_config(items.get(i))?) }
-    out
-}
-
-@derive(Eq)
-pub struct ImageConfigError {
-    pub error_code: Option<str> = .None
-    pub message: Option<str> = .None
-}
-
-priv fn decode_image_config_error(doc: std.json.Value) -> ImageConfigError fails { aws.Error } {
-    json_record(doc)?
-    let result = ImageConfigError {}
-    if doc.get_view("ErrorCode") is .Some(v) && !v.is_null() {
-        result.error_code = .Some(json_text(v, 0, std.u64.MAX)?)
-    }
-    if doc.get_view("Message") is .Some(v) && !v.is_null() {
-        result.message = .Some(json_text(v, 0, std.u64.MAX)?)
-    }
-    result
-}
-
-priv fn decode_string_list(doc: std.json.Value) -> Vec<str> fails { aws.Error } {
-    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected StringList list" } }
-    json_length(items.len(), 0, 1500)?
-    let out: Vec<str> = []
-    for i in 0..items.len() { out.push(json_text(items.get(i), 0, std.u64.MAX)?) }
-    out
-}
-
-@derive(Eq)
-pub struct ImageConfig {
-    pub command: Option<Vec<str>> = .None
-    pub entry_point: Option<Vec<str>> = .None
-    pub working_directory: Option<str> = .None
-}
-
-priv fn decode_image_config(doc: std.json.Value) -> ImageConfig fails { aws.Error } {
-    json_record(doc)?
-    let result = ImageConfig {}
-    if doc.get_view("Command") is .Some(v) && !v.is_null() {
-        result.command = .Some(decode_string_list(v)?)
-    }
-    if doc.get_view("EntryPoint") is .Some(v) && !v.is_null() {
-        result.entry_point = .Some(decode_string_list(v)?)
-    }
-    if doc.get_view("WorkingDirectory") is .Some(v) && !v.is_null() {
-        result.working_directory = .Some(json_text(v, 0, 1000)?)
-    }
-    result
-}
-
-@derive(Eq)
-pub struct ImageConfigResponse {
-    pub error: Option<ImageConfigError> = .None
-    pub image_config: Option<ImageConfig> = .None
-}
-
-priv fn decode_image_config_response(doc: std.json.Value) -> ImageConfigResponse fails { aws.Error } {
-    json_record(doc)?
-    let result = ImageConfigResponse {}
-    if doc.get_view("Error") is .Some(v) && !v.is_null() {
-        result.error = .Some(decode_image_config_error(v)?)
-    }
-    if doc.get_view("ImageConfig") is .Some(v) && !v.is_null() {
-        result.image_config = .Some(decode_image_config(v)?)
-    }
-    result
-}
-
-@derive(Eq, Hash)
-pub enum LastUpdateStatusOutput {
-    Failed
-    InProgress
-    Successful
-    Unknown(str)
-}
-
-priv fn decode_last_update_status_output(doc: std.json.Value) -> LastUpdateStatusOutput fails { aws.Error } {
-    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected LastUpdateStatusOutput string" }
-    match text {
-        "Failed" => .Failed,
-        "InProgress" => .InProgress,
-        "Successful" => .Successful,
-        _ => .Unknown(text.clone()),
-    }
-}
-
-@derive(Eq, Hash)
-pub enum LastUpdateStatusReasonCodeOutput {
-    CapacityProviderScalingLimitExceeded
-    DependencyError
-    DisabledKMSKey
-    DisallowedByVpcEncryptionControl
-    EC2RequestLimitExceeded
-    EFSIOError
-    EFSMountConnectivityError
-    EFSMountFailure
-    EFSMountTimeout
-    EniLimitExceeded
-    FunctionError
-    FunctionErrorExtensionInitError
-    FunctionErrorInitResourceExhausted
-    FunctionErrorInitTimeout
-    FunctionErrorInvalidEntryPoint
-    FunctionErrorInvalidWorkingDirectory
-    FunctionErrorPermissionDenied
-    FunctionErrorRuntimeInitError
-    FunctionErrorTooManyExtensions
-    ImageAccessDenied
-    ImageDeleted
-    IncompatibleAcceleratorInstanceTypes
-    InsufficientCapacity
-    InsufficientRolePermissions
-    InternalError
-    InvalidConfiguration
-    InvalidImage
-    InvalidRuntime
-    InvalidSecurityGroup
-    InvalidStateKMSKey
-    InvalidSubnet
-    InvalidZipFileException
-    KMSKeyAccessDenied
-    KMSKeyNotFound
-    ServiceQuotaExceededException
-    SubnetOutOfIPAddresses
-    VcpuLimitExceeded
-    Unknown(str)
-}
-
-priv fn decode_last_update_status_reason_code_output(doc: std.json.Value) -> LastUpdateStatusReasonCodeOutput fails { aws.Error } {
-    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected LastUpdateStatusReasonCodeOutput string" }
-    match text {
-        "CapacityProviderScalingLimitExceeded" => .CapacityProviderScalingLimitExceeded,
-        "DependencyError" => .DependencyError,
-        "DisabledKMSKey" => .DisabledKMSKey,
-        "DisallowedByVpcEncryptionControl" => .DisallowedByVpcEncryptionControl,
-        "EC2RequestLimitExceeded" => .EC2RequestLimitExceeded,
-        "EFSIOError" => .EFSIOError,
-        "EFSMountConnectivityError" => .EFSMountConnectivityError,
-        "EFSMountFailure" => .EFSMountFailure,
-        "EFSMountTimeout" => .EFSMountTimeout,
-        "EniLimitExceeded" => .EniLimitExceeded,
-        "FunctionError" => .FunctionError,
-        "FunctionError.ExtensionInitError" => .FunctionErrorExtensionInitError,
-        "FunctionError.InitResourceExhausted" => .FunctionErrorInitResourceExhausted,
-        "FunctionError.InitTimeout" => .FunctionErrorInitTimeout,
-        "FunctionError.InvalidEntryPoint" => .FunctionErrorInvalidEntryPoint,
-        "FunctionError.InvalidWorkingDirectory" => .FunctionErrorInvalidWorkingDirectory,
-        "FunctionError.PermissionDenied" => .FunctionErrorPermissionDenied,
-        "FunctionError.RuntimeInitError" => .FunctionErrorRuntimeInitError,
-        "FunctionError.TooManyExtensions" => .FunctionErrorTooManyExtensions,
-        "ImageAccessDenied" => .ImageAccessDenied,
-        "ImageDeleted" => .ImageDeleted,
-        "IncompatibleAcceleratorInstanceTypes" => .IncompatibleAcceleratorInstanceTypes,
-        "InsufficientCapacity" => .InsufficientCapacity,
-        "InsufficientRolePermissions" => .InsufficientRolePermissions,
-        "InternalError" => .InternalError,
-        "InvalidConfiguration" => .InvalidConfiguration,
-        "InvalidImage" => .InvalidImage,
-        "InvalidRuntime" => .InvalidRuntime,
-        "InvalidSecurityGroup" => .InvalidSecurityGroup,
-        "InvalidStateKMSKey" => .InvalidStateKMSKey,
-        "InvalidSubnet" => .InvalidSubnet,
-        "InvalidZipFileException" => .InvalidZipFileException,
-        "KMSKeyAccessDenied" => .KMSKeyAccessDenied,
-        "KMSKeyNotFound" => .KMSKeyNotFound,
-        "ServiceQuotaExceededException" => .ServiceQuotaExceededException,
-        "SubnetOutOfIPAddresses" => .SubnetOutOfIPAddresses,
-        "VcpuLimitExceeded" => .VcpuLimitExceeded,
-        _ => .Unknown(text.clone()),
-    }
-}
-
-@derive(Eq)
-pub struct Layer {
-    pub arn: Option<str> = .None
-    pub code_size: u64 = 0
-    pub signing_job_arn: Option<str> = .None
-    pub signing_profile_version_arn: Option<str> = .None
-}
-
-priv fn decode_layer(doc: std.json.Value) -> Layer fails { aws.Error } {
-    json_record(doc)?
-    let result = Layer {}
-    if doc.get_view("Arn") is .Some(v) && !v.is_null() {
-        result.arn = .Some(json_text(v, 1, 2048)?)
-    }
-    if doc.get_view("CodeSize") is .Some(v) && !v.is_null() {
-        result.code_size = json_uint(v, 0, 9223372036854775807)?
-    }
-    if doc.get_view("SigningJobArn") is .Some(v) && !v.is_null() {
-        result.signing_job_arn = .Some(json_text(v, 0, 10000)?)
-    }
-    if doc.get_view("SigningProfileVersionArn") is .Some(v) && !v.is_null() {
-        result.signing_profile_version_arn = .Some(json_text(v, 0, 10000)?)
-    }
-    result
-}
-
-priv fn decode_layers_reference_list(doc: std.json.Value) -> Vec<Layer> fails { aws.Error } {
-    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected LayersReferenceList list" } }
-    json_length(items.len(), 0, std.u64.MAX)?
-    let out: Vec<Layer> = []
-    for i in 0..items.len() { out.push(decode_layer(items.get(i))?) }
-    out
-}
-
-@derive(Eq, Hash)
-pub enum ApplicationLogLevelOutput {
-    Debug
-    Error
-    Fatal
-    Info
-    Trace
-    Warn
-    Unknown(str)
-}
-
-priv fn decode_application_log_level_output(doc: std.json.Value) -> ApplicationLogLevelOutput fails { aws.Error } {
-    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected ApplicationLogLevelOutput string" }
-    match text {
-        "DEBUG" => .Debug,
-        "ERROR" => .Error,
-        "FATAL" => .Fatal,
-        "INFO" => .Info,
-        "TRACE" => .Trace,
-        "WARN" => .Warn,
-        _ => .Unknown(text.clone()),
-    }
-}
-
-@derive(Eq, Hash)
-pub enum LogFormatOutput {
-    Json
-    Text
-    Unknown(str)
-}
-
-priv fn decode_log_format_output(doc: std.json.Value) -> LogFormatOutput fails { aws.Error } {
-    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected LogFormatOutput string" }
-    match text {
-        "JSON" => .Json,
-        "Text" => .Text,
-        _ => .Unknown(text.clone()),
-    }
-}
-
-@derive(Eq)
-pub struct LoggingConfig {
-    pub application_log_level: Option<ApplicationLogLevelOutput> = .None
-    pub log_format: Option<LogFormatOutput> = .None
-    pub log_group: Option<str> = .None
-    pub system_log_level: Option<SystemLogLevelOutput> = .None
-}
-
-priv fn decode_logging_config(doc: std.json.Value) -> LoggingConfig fails { aws.Error } {
-    json_record(doc)?
-    let result = LoggingConfig {}
-    if doc.get_view("ApplicationLogLevel") is .Some(v) && !v.is_null() {
-        result.application_log_level = .Some(decode_application_log_level_output(v)?)
-    }
-    if doc.get_view("LogFormat") is .Some(v) && !v.is_null() {
-        result.log_format = .Some(decode_log_format_output(v)?)
-    }
-    if doc.get_view("LogGroup") is .Some(v) && !v.is_null() {
-        result.log_group = .Some(json_text(v, 1, 512)?)
-    }
-    if doc.get_view("SystemLogLevel") is .Some(v) && !v.is_null() {
-        result.system_log_level = .Some(decode_system_log_level_output(v)?)
-    }
-    result
-}
-
-@derive(Eq, Hash)
-pub enum PackageTypeOutput {
-    Image
-    Zip
-    Unknown(str)
-}
-
-priv fn decode_package_type_output(doc: std.json.Value) -> PackageTypeOutput fails { aws.Error } {
-    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected PackageTypeOutput string" }
-    match text {
-        "Image" => .Image,
-        "Zip" => .Zip,
-        _ => .Unknown(text.clone()),
-    }
-}
-
-@derive(Eq)
-pub struct FunctionRuntimeConfig {
-    pub runtime_alias: str
-    pub runtime_arn: str
-}
-
-priv fn decode_function_runtime_config(doc: std.json.Value) -> FunctionRuntimeConfig fails { aws.Error } {
-    json_record(doc)?
-    let .Some(value_runtime_alias) = doc.get_view("RuntimeAlias") else { fail aws.Error.InvalidResponse { detail: "missing RuntimeAlias" } }
-    let .Some(value_runtime_arn) = doc.get_view("RuntimeArn") else { fail aws.Error.InvalidResponse { detail: "missing RuntimeArn" } }
-    let result = FunctionRuntimeConfig {
-        runtime_alias: json_text(value_runtime_alias, 1, 128)?,
-        runtime_arn: json_text(value_runtime_arn, 48, 2048)?,
-    }
-    result
-}
-
-@derive(Eq)
-pub struct RuntimeVersionError {
-    pub error_code: Option<str> = .None
-    pub message: Option<str> = .None
-}
-
-priv fn decode_runtime_version_error(doc: std.json.Value) -> RuntimeVersionError fails { aws.Error } {
-    json_record(doc)?
-    let result = RuntimeVersionError {}
-    if doc.get_view("ErrorCode") is .Some(v) && !v.is_null() {
-        result.error_code = .Some(json_text(v, 0, std.u64.MAX)?)
-    }
-    if doc.get_view("Message") is .Some(v) && !v.is_null() {
-        result.message = .Some(json_text(v, 0, std.u64.MAX)?)
-    }
-    result
-}
-
-@derive(Eq)
-pub struct RuntimeVersionConfig {
-    pub error: Option<RuntimeVersionError> = .None
-    pub runtime_version_arn: Option<str> = .None
-}
-
-priv fn decode_runtime_version_config(doc: std.json.Value) -> RuntimeVersionConfig fails { aws.Error } {
-    json_record(doc)?
-    let result = RuntimeVersionConfig {}
-    if doc.get_view("Error") is .Some(v) && !v.is_null() {
-        result.error = .Some(decode_runtime_version_error(v)?)
-    }
-    if doc.get_view("RuntimeVersionArn") is .Some(v) && !v.is_null() {
-        result.runtime_version_arn = .Some(json_text(v, 26, 2048)?)
-    }
-    result
-}
-
-@derive(Eq, Hash)
-pub enum SnapStartApplyOnOutput {
-    None
-    PublishedVersions
-    Unknown(str)
-}
-
-priv fn decode_snap_start_apply_on_output(doc: std.json.Value) -> SnapStartApplyOnOutput fails { aws.Error } {
-    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected SnapStartApplyOnOutput string" }
-    match text {
-        "None" => .None,
-        "PublishedVersions" => .PublishedVersions,
-        _ => .Unknown(text.clone()),
-    }
-}
-
-@derive(Eq, Hash)
-pub enum SnapStartOptimizationStatusOutput {
-    Off
-    On
-    Unknown(str)
-}
-
-priv fn decode_snap_start_optimization_status_output(doc: std.json.Value) -> SnapStartOptimizationStatusOutput fails { aws.Error } {
-    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected SnapStartOptimizationStatusOutput string" }
-    match text {
-        "Off" => .Off,
-        "On" => .On,
-        _ => .Unknown(text.clone()),
-    }
-}
-
-@derive(Eq)
-pub struct SnapStartResponse {
-    pub apply_on: Option<SnapStartApplyOnOutput> = .None
-    pub optimization_status: Option<SnapStartOptimizationStatusOutput> = .None
-}
-
-priv fn decode_snap_start_response(doc: std.json.Value) -> SnapStartResponse fails { aws.Error } {
-    json_record(doc)?
-    let result = SnapStartResponse {}
-    if doc.get_view("ApplyOn") is .Some(v) && !v.is_null() {
-        result.apply_on = .Some(decode_snap_start_apply_on_output(v)?)
-    }
-    if doc.get_view("OptimizationStatus") is .Some(v) && !v.is_null() {
-        result.optimization_status = .Some(decode_snap_start_optimization_status_output(v)?)
-    }
-    result
-}
-
-@derive(Eq, Hash)
-pub enum StateReasonCodeOutput {
-    CapacityProviderScalingLimitExceeded
-    Creating
-    DependencyError
-    DisabledKMSKey
-    DisallowedByVpcEncryptionControl
-    DrainingDurableExecutions
-    EC2RequestLimitExceeded
-    EFSIOError
-    EFSMountConnectivityError
-    EFSMountFailure
-    EFSMountTimeout
-    EniLimitExceeded
-    FunctionError
-    FunctionErrorExtensionInitError
-    FunctionErrorInitResourceExhausted
-    FunctionErrorInitTimeout
-    FunctionErrorInvalidEntryPoint
-    FunctionErrorInvalidWorkingDirectory
-    FunctionErrorPermissionDenied
-    FunctionErrorRuntimeInitError
-    FunctionErrorTooManyExtensions
-    Idle
-    ImageAccessDenied
-    ImageDeleted
-    IncompatibleAcceleratorInstanceTypes
-    InsufficientCapacity
-    InsufficientRolePermissions
-    InternalError
-    InvalidConfiguration
-    InvalidImage
-    InvalidRuntime
-    InvalidSecurityGroup
-    InvalidStateKMSKey
-    InvalidSubnet
-    InvalidZipFileException
-    KMSKeyAccessDenied
-    KMSKeyNotFound
-    Restoring
-    ServiceQuotaExceededException
-    SubnetOutOfIPAddresses
-    VcpuLimitExceeded
-    Unknown(str)
-}
-
-priv fn decode_state_reason_code_output(doc: std.json.Value) -> StateReasonCodeOutput fails { aws.Error } {
-    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected StateReasonCodeOutput string" }
-    match text {
-        "CapacityProviderScalingLimitExceeded" => .CapacityProviderScalingLimitExceeded,
-        "Creating" => .Creating,
-        "DependencyError" => .DependencyError,
-        "DisabledKMSKey" => .DisabledKMSKey,
-        "DisallowedByVpcEncryptionControl" => .DisallowedByVpcEncryptionControl,
-        "DrainingDurableExecutions" => .DrainingDurableExecutions,
-        "EC2RequestLimitExceeded" => .EC2RequestLimitExceeded,
-        "EFSIOError" => .EFSIOError,
-        "EFSMountConnectivityError" => .EFSMountConnectivityError,
-        "EFSMountFailure" => .EFSMountFailure,
-        "EFSMountTimeout" => .EFSMountTimeout,
-        "EniLimitExceeded" => .EniLimitExceeded,
-        "FunctionError" => .FunctionError,
-        "FunctionError.ExtensionInitError" => .FunctionErrorExtensionInitError,
-        "FunctionError.InitResourceExhausted" => .FunctionErrorInitResourceExhausted,
-        "FunctionError.InitTimeout" => .FunctionErrorInitTimeout,
-        "FunctionError.InvalidEntryPoint" => .FunctionErrorInvalidEntryPoint,
-        "FunctionError.InvalidWorkingDirectory" => .FunctionErrorInvalidWorkingDirectory,
-        "FunctionError.PermissionDenied" => .FunctionErrorPermissionDenied,
-        "FunctionError.RuntimeInitError" => .FunctionErrorRuntimeInitError,
-        "FunctionError.TooManyExtensions" => .FunctionErrorTooManyExtensions,
-        "Idle" => .Idle,
-        "ImageAccessDenied" => .ImageAccessDenied,
-        "ImageDeleted" => .ImageDeleted,
-        "IncompatibleAcceleratorInstanceTypes" => .IncompatibleAcceleratorInstanceTypes,
-        "InsufficientCapacity" => .InsufficientCapacity,
-        "InsufficientRolePermissions" => .InsufficientRolePermissions,
-        "InternalError" => .InternalError,
-        "InvalidConfiguration" => .InvalidConfiguration,
-        "InvalidImage" => .InvalidImage,
-        "InvalidRuntime" => .InvalidRuntime,
-        "InvalidSecurityGroup" => .InvalidSecurityGroup,
-        "InvalidStateKMSKey" => .InvalidStateKMSKey,
-        "InvalidSubnet" => .InvalidSubnet,
-        "InvalidZipFileException" => .InvalidZipFileException,
-        "KMSKeyAccessDenied" => .KMSKeyAccessDenied,
-        "KMSKeyNotFound" => .KMSKeyNotFound,
-        "Restoring" => .Restoring,
-        "ServiceQuotaExceededException" => .ServiceQuotaExceededException,
-        "SubnetOutOfIPAddresses" => .SubnetOutOfIPAddresses,
-        "VcpuLimitExceeded" => .VcpuLimitExceeded,
-        _ => .Unknown(text.clone()),
-    }
-}
-
-@derive(Eq, Hash)
-pub enum TenantIsolationModeOutput {
-    PER_TENANT
-    Unknown(str)
-}
-
-priv fn decode_tenant_isolation_mode_output(doc: std.json.Value) -> TenantIsolationModeOutput fails { aws.Error } {
-    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected TenantIsolationModeOutput string" }
-    match text {
-        "PER_TENANT" => .PER_TENANT,
-        _ => .Unknown(text.clone()),
-    }
-}
-
-@derive(Eq)
-pub struct TenancyConfig {
-    pub tenant_isolation_mode: TenantIsolationModeOutput
-}
-
-priv fn decode_tenancy_config(doc: std.json.Value) -> TenancyConfig fails { aws.Error } {
-    json_record(doc)?
-    let .Some(value_tenant_isolation_mode) = doc.get_view("TenantIsolationMode") else { fail aws.Error.InvalidResponse { detail: "missing TenantIsolationMode" } }
-    let result = TenancyConfig {
-        tenant_isolation_mode: decode_tenant_isolation_mode_output(value_tenant_isolation_mode)?,
-    }
-    result
-}
-
-@derive(Eq, Hash)
-pub enum TracingModeOutput {
-    Active
-    PassThrough
-    Unknown(str)
-}
-
-priv fn decode_tracing_mode_output(doc: std.json.Value) -> TracingModeOutput fails { aws.Error } {
-    let text = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected TracingModeOutput string" }
-    match text {
-        "Active" => .Active,
-        "PassThrough" => .PassThrough,
-        _ => .Unknown(text.clone()),
-    }
-}
-
-@derive(Eq)
-pub struct TracingConfigResponse {
-    pub mode: Option<TracingModeOutput> = .None
-}
-
-priv fn decode_tracing_config_response(doc: std.json.Value) -> TracingConfigResponse fails { aws.Error } {
-    json_record(doc)?
-    let result = TracingConfigResponse {}
-    if doc.get_view("Mode") is .Some(v) && !v.is_null() {
-        result.mode = .Some(decode_tracing_mode_output(v)?)
-    }
-    result
-}
-
-priv fn decode_security_group_ids(doc: std.json.Value) -> Vec<str> fails { aws.Error } {
-    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected SecurityGroupIds list" } }
-    json_length(items.len(), 0, 5)?
-    let out: Vec<str> = []
-    for i in 0..items.len() { out.push(json_text(items.get(i), 0, 1024)?) }
-    out
-}
-
-priv fn decode_subnet_ids(doc: std.json.Value) -> Vec<str> fails { aws.Error } {
-    let .List { items } = doc else { fail aws.Error.InvalidResponse { detail: "expected SubnetIds list" } }
-    json_length(items.len(), 0, 16)?
-    let out: Vec<str> = []
-    for i in 0..items.len() { out.push(json_text(items.get(i), 0, 1024)?) }
-    out
-}
-
-@derive(Eq)
-pub struct VpcConfigResponse {
-    pub ipv6_allowed_for_dual_stack: Option<bool> = .None
-    pub security_group_ids: Option<Vec<str>> = .None
-    pub subnet_ids: Option<Vec<str>> = .None
-    pub vpc_id: Option<str> = .None
-}
-
-priv fn decode_vpc_config_response(doc: std.json.Value) -> VpcConfigResponse fails { aws.Error } {
-    json_record(doc)?
-    let result = VpcConfigResponse {}
-    if doc.get_view("Ipv6AllowedForDualStack") is .Some(v) && !v.is_null() {
-        result.ipv6_allowed_for_dual_stack = .Some(json_bool(v)?)
-    }
-    if doc.get_view("SecurityGroupIds") is .Some(v) && !v.is_null() {
-        result.security_group_ids = .Some(decode_security_group_ids(v)?)
-    }
-    if doc.get_view("SubnetIds") is .Some(v) && !v.is_null() {
-        result.subnet_ids = .Some(decode_subnet_ids(v)?)
-    }
-    if doc.get_view("VpcId") is .Some(v) && !v.is_null() {
-        result.vpc_id = .Some(json_text(v, 0, std.u64.MAX)?)
-    }
-    result
-}
-
-@derive(Eq)
-pub struct FunctionConfiguration {
-    pub accelerator_config: Option<AcceleratorConfig> = .None
-    pub architectures: Option<Vec<ArchitectureOutput>> = .None
-    pub capacity_provider_config: Option<CapacityProviderConfig> = .None
-    pub code_sha256: Option<str> = .None
-    pub code_size: u64 = 0
-    pub config_sha256: Option<str> = .None
-    pub dead_letter_config: Option<DeadLetterConfig> = .None
-    pub description: Option<str> = .None
-    pub durable_config: Option<DurableConfig> = .None
-    pub environment: Option<EnvironmentResponse> = .None
-    pub ephemeral_storage: Option<EphemeralStorage> = .None
-    pub file_system_configs: Option<Vec<FileSystemConfig>> = .None
-    pub function_arn: Option<str> = .None
-    pub function_name: Option<str> = .None
-    pub handler: Option<str> = .None
-    pub image_config_response: Option<ImageConfigResponse> = .None
-    pub kms_key_arn: Option<str> = .None
-    pub last_modified: Option<str> = .None
-    pub last_update_status: Option<LastUpdateStatusOutput> = .None
-    pub last_update_status_reason: Option<str> = .None
-    pub last_update_status_reason_code: Option<LastUpdateStatusReasonCodeOutput> = .None
-    pub layers: Option<Vec<Layer>> = .None
-    pub logging_config: Option<LoggingConfig> = .None
-    pub master_arn: Option<str> = .None
-    pub memory_size: Option<u64> = .None
-    pub package_type: Option<PackageTypeOutput> = .None
-    pub revision_id: Option<str> = .None
-    pub role: Option<str> = .None
-    pub runtime: Option<RuntimeOutput> = .None
-    pub runtime_config: Option<FunctionRuntimeConfig> = .None
-    pub runtime_version_config: Option<RuntimeVersionConfig> = .None
-    pub signing_job_arn: Option<str> = .None
-    pub signing_profile_version_arn: Option<str> = .None
-    pub snap_start: Option<SnapStartResponse> = .None
-    pub state: Option<StateOutput> = .None
-    pub state_reason: Option<str> = .None
-    pub state_reason_code: Option<StateReasonCodeOutput> = .None
-    pub tenancy_config: Option<TenancyConfig> = .None
-    pub timeout: Option<u64> = .None
-    pub tracing_config: Option<TracingConfigResponse> = .None
-    pub version: Option<str> = .None
-    pub vpc_config: Option<VpcConfigResponse> = .None
-}
-
-priv fn decode_function_configuration(doc: std.json.Value) -> FunctionConfiguration fails { aws.Error } {
-    json_record(doc)?
-    let result = FunctionConfiguration {}
-    if doc.get_view("AcceleratorConfig") is .Some(v) && !v.is_null() {
-        result.accelerator_config = .Some(decode_accelerator_config(v)?)
-    }
-    if doc.get_view("Architectures") is .Some(v) && !v.is_null() {
-        result.architectures = .Some(decode_architectures_list(v)?)
-    }
-    if doc.get_view("CapacityProviderConfig") is .Some(v) && !v.is_null() {
-        result.capacity_provider_config = .Some(decode_capacity_provider_config(v)?)
-    }
-    if doc.get_view("CodeSha256") is .Some(v) && !v.is_null() {
-        result.code_sha256 = .Some(json_text(v, 0, std.u64.MAX)?)
-    }
-    if doc.get_view("CodeSize") is .Some(v) && !v.is_null() {
-        result.code_size = json_uint(v, 0, 9223372036854775807)?
-    }
-    if doc.get_view("ConfigSha256") is .Some(v) && !v.is_null() {
-        result.config_sha256 = .Some(json_text(v, 0, std.u64.MAX)?)
-    }
-    if doc.get_view("DeadLetterConfig") is .Some(v) && !v.is_null() {
-        result.dead_letter_config = .Some(decode_dead_letter_config(v)?)
-    }
-    if doc.get_view("Description") is .Some(v) && !v.is_null() {
-        result.description = .Some(json_text(v, 0, 256)?)
-    }
-    if doc.get_view("DurableConfig") is .Some(v) && !v.is_null() {
-        result.durable_config = .Some(decode_durable_config(v)?)
-    }
-    if doc.get_view("Environment") is .Some(v) && !v.is_null() {
-        result.environment = .Some(decode_environment_response(v)?)
-    }
-    if doc.get_view("EphemeralStorage") is .Some(v) && !v.is_null() {
-        result.ephemeral_storage = .Some(decode_ephemeral_storage(v)?)
-    }
-    if doc.get_view("FileSystemConfigs") is .Some(v) && !v.is_null() {
-        result.file_system_configs = .Some(decode_file_system_config_list(v)?)
-    }
-    if doc.get_view("FunctionArn") is .Some(v) && !v.is_null() {
-        result.function_arn = .Some(json_text(v, 0, 10000)?)
-    }
-    if doc.get_view("FunctionName") is .Some(v) && !v.is_null() {
-        result.function_name = .Some(json_text(v, 1, 256)?)
-    }
-    if doc.get_view("Handler") is .Some(v) && !v.is_null() {
-        result.handler = .Some(json_text(v, 0, 128)?)
-    }
-    if doc.get_view("ImageConfigResponse") is .Some(v) && !v.is_null() {
-        result.image_config_response = .Some(decode_image_config_response(v)?)
-    }
-    if doc.get_view("KMSKeyArn") is .Some(v) && !v.is_null() {
-        result.kms_key_arn = .Some(json_text(v, 0, 10000)?)
-    }
-    if doc.get_view("LastModified") is .Some(v) && !v.is_null() {
-        result.last_modified = .Some(json_text(v, 0, 100)?)
-    }
-    if doc.get_view("LastUpdateStatus") is .Some(v) && !v.is_null() {
-        result.last_update_status = .Some(decode_last_update_status_output(v)?)
-    }
-    if doc.get_view("LastUpdateStatusReason") is .Some(v) && !v.is_null() {
-        result.last_update_status_reason = .Some(json_text(v, 0, std.u64.MAX)?)
-    }
-    if doc.get_view("LastUpdateStatusReasonCode") is .Some(v) && !v.is_null() {
-        result.last_update_status_reason_code = .Some(decode_last_update_status_reason_code_output(v)?)
-    }
-    if doc.get_view("Layers") is .Some(v) && !v.is_null() {
-        result.layers = .Some(decode_layers_reference_list(v)?)
-    }
-    if doc.get_view("LoggingConfig") is .Some(v) && !v.is_null() {
-        result.logging_config = .Some(decode_logging_config(v)?)
-    }
-    if doc.get_view("MasterArn") is .Some(v) && !v.is_null() {
-        result.master_arn = .Some(json_text(v, 0, 10000)?)
-    }
-    if doc.get_view("MemorySize") is .Some(v) && !v.is_null() {
-        result.memory_size = .Some(json_uint(v, 128, 32768)?)
-    }
-    if doc.get_view("PackageType") is .Some(v) && !v.is_null() {
-        result.package_type = .Some(decode_package_type_output(v)?)
-    }
-    if doc.get_view("RevisionId") is .Some(v) && !v.is_null() {
-        result.revision_id = .Some(json_text(v, 0, std.u64.MAX)?)
-    }
-    if doc.get_view("Role") is .Some(v) && !v.is_null() {
-        result.role = .Some(json_text(v, 0, 10000)?)
-    }
-    if doc.get_view("Runtime") is .Some(v) && !v.is_null() {
-        result.runtime = .Some(decode_runtime_output(v)?)
-    }
-    if doc.get_view("RuntimeConfig") is .Some(v) && !v.is_null() {
-        result.runtime_config = .Some(decode_function_runtime_config(v)?)
-    }
-    if doc.get_view("RuntimeVersionConfig") is .Some(v) && !v.is_null() {
-        result.runtime_version_config = .Some(decode_runtime_version_config(v)?)
-    }
-    if doc.get_view("SigningJobArn") is .Some(v) && !v.is_null() {
-        result.signing_job_arn = .Some(json_text(v, 0, 10000)?)
-    }
-    if doc.get_view("SigningProfileVersionArn") is .Some(v) && !v.is_null() {
-        result.signing_profile_version_arn = .Some(json_text(v, 0, 10000)?)
-    }
-    if doc.get_view("SnapStart") is .Some(v) && !v.is_null() {
-        result.snap_start = .Some(decode_snap_start_response(v)?)
-    }
-    if doc.get_view("State") is .Some(v) && !v.is_null() {
-        result.state = .Some(decode_state_output(v)?)
-    }
-    if doc.get_view("StateReason") is .Some(v) && !v.is_null() {
-        result.state_reason = .Some(json_text(v, 0, std.u64.MAX)?)
-    }
-    if doc.get_view("StateReasonCode") is .Some(v) && !v.is_null() {
-        result.state_reason_code = .Some(decode_state_reason_code_output(v)?)
-    }
-    if doc.get_view("TenancyConfig") is .Some(v) && !v.is_null() {
-        result.tenancy_config = .Some(decode_tenancy_config(v)?)
-    }
-    if doc.get_view("Timeout") is .Some(v) && !v.is_null() {
-        result.timeout = .Some(json_uint(v, 1, 5400)?)
-    }
-    if doc.get_view("TracingConfig") is .Some(v) && !v.is_null() {
-        result.tracing_config = .Some(decode_tracing_config_response(v)?)
-    }
-    if doc.get_view("Version") is .Some(v) && !v.is_null() {
-        result.version = .Some(json_text(v, 1, 1024)?)
-    }
-    if doc.get_view("VpcConfig") is .Some(v) && !v.is_null() {
-        result.vpc_config = .Some(decode_vpc_config_response(v)?)
-    }
-    result
 }
 
 priv fn decode_function_list(doc: std.json.Value) -> Vec<FunctionConfiguration> fails { aws.Error } {

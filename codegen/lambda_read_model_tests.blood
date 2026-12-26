@@ -1,0 +1,69 @@
+namespace codegen
+
+// Vary the waiter annotation independently of the operation, wire method,
+// read-only marker and authentication. GetAlias is an already reviewed read
+// that must still reject an unreviewed waiter.
+@derive(Copy)
+priv struct LambdaReadModel {}
+
+impl verify.Named<str> for LambdaReadModel {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+impl verify.Model<ProjectionChanges, str> for LambdaReadModel {
+    fn init(_m: Self, mut out: Vec<ProjectionChanges>) { out.push(ProjectionChanges {}) }
+    fn actions(_m: Self, s: ProjectionChanges, mut out: Vec<str>) {
+        let choices: Vec<str> = match s.edits.len() {
+            0 => ["GetFunction", "GetFunctionConfiguration", "GetLayer", "GetAlias", "GetFuture"],
+            1 => ["absent", "waiter", "empty", "array"],
+            2 => ["GET", "POST"],
+            3 => ["readonly", "missing", "malformed"],
+            4 => ["signed", "optional", "unknown"],
+            _ => [],
+        }
+        for a in choices { out.push(a.clone()) }
+    }
+    fn step(_m: Self, s: ProjectionChanges, a: str) -> Option<ProjectionChanges> {
+        let next = s.clone()
+        next.edits.push(a.clone())
+        .Some(move next)
+    }
+}
+
+test "model: Lambda waiter metadata never grants replay or changes the signed read contract" {
+    let paths = verify.spec<LambdaReadModel, ProjectionChanges, str>(LambdaReadModel {})
+        .explore(.{ name: "Lambda GET trait combinations" })
+    let graph = ShapeGraph { nodes: Map.new() }
+    let checked = 0u64
+    let accepted = 0u64
+    for i in 0..paths.states_len() {
+        let state = paths.get_cloned(i) ?? continue
+        let e = state.edits
+        if e.len() != 5 { continue }
+        let op = get_example()
+        op.service = "lambda"
+        op.name = e[0].clone()
+        op.id = "com.amazonaws.lambda#${op.name}"
+        op.method = e[2].clone()
+        let traits: Vec<str> = []
+        match e[1] {
+            "waiter" => traits.push(r##""smithy.waiters#waitable":{"Active":{"acceptors":[]}}"##),
+            "array" => traits.push(r##""smithy.waiters#waitable":[]"##),
+            "empty" => traits.push(r##""smithy.waiters#waitable":{}"##),
+            _ => {},
+        }
+        if e[3] == "readonly" { traits.push(r##""smithy.api#readonly":{}"##) }
+        if e[3] == "malformed" { traits.push(r##""smithy.api#readonly":{"x":1}"##) }
+        if e[4] == "optional" { traits.push(r##""smithy.api#optionalAuth":{}"##) }
+        if e[4] == "unknown" { traits.push(r##""future#trait":{}"##) }
+        let shape = std.json.Value.parse("{\"traits\":{${std.text.join(traits, ",")}}}")?
+        let valid = e[2] == "GET" && e[3] == "readonly" && e[4] == "signed" &&
+            (e[1] == "absent" || (e[1] == "waiter" && e[0] != "GetAlias" && e[0] != "GetFuture"))
+        assert (try validate_read_binding(graph, op, shape)).is_ok() == valid
+        let allowed = (try validate_read(graph, op, shape)).is_ok()
+        assert allowed == (valid && e[0] != "GetFuture")
+        if allowed { accepted += 1 }
+        checked += 1
+    }
+    assert checked == 360 && accepted == 7
+}

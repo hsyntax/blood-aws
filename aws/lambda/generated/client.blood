@@ -12,12 +12,15 @@ pub shareable service Client {
     fn get_durable_execution_job(input: GetDurableExecutionJobInput) -> GetDurableExecutionJobOutput fails { aws.Error }
     fn get_durable_execution_state(input: GetDurableExecutionStateInput) -> GetDurableExecutionStateOutput fails { aws.Error }
     fn get_event_source_mapping(input: GetEventSourceMappingInput) -> GetEventSourceMappingOutput fails { aws.Error }
+    fn get_function(input: GetFunctionInput) -> GetFunctionOutput fails { aws.Error }
     fn get_function_code_signing_config(input: GetFunctionCodeSigningConfigInput) -> GetFunctionCodeSigningConfigOutput fails { aws.Error }
     fn get_function_concurrency(input: GetFunctionConcurrencyInput) -> GetFunctionConcurrencyOutput fails { aws.Error }
+    fn get_function_configuration(input: GetFunctionConfigurationInput) -> GetFunctionConfigurationOutput fails { aws.Error }
     fn get_function_event_invoke_config(input: GetFunctionEventInvokeConfigInput) -> GetFunctionEventInvokeConfigOutput fails { aws.Error }
     fn get_function_recursion_config(input: GetFunctionRecursionConfigInput) -> GetFunctionRecursionConfigOutput fails { aws.Error }
     fn get_function_scaling_config(input: GetFunctionScalingConfigInput) -> GetFunctionScalingConfigOutput fails { aws.Error }
     fn get_function_url_config(input: GetFunctionUrlConfigInput) -> GetFunctionUrlConfigOutput fails { aws.Error }
+    fn get_layer(input: GetLayerInput) -> GetLayerOutput fails { aws.Error }
     fn get_layer_version(input: GetLayerVersionInput) -> GetLayerVersionOutput fails { aws.Error }
     fn get_layer_version_by_arn(input: GetLayerVersionByArnInput) -> GetLayerVersionByArnOutput fails { aws.Error }
     fn get_layer_version_policy(input: GetLayerVersionPolicyInput) -> GetLayerVersionPolicyOutput fails { aws.Error }
@@ -72,11 +75,17 @@ pub layer Live(): Client needs { aws.Transport } {
     fn get_event_source_mapping(input: GetEventSourceMappingInput) -> GetEventSourceMappingOutput fails { aws.Error } {
         op_get_event_source_mapping(input)?
     }
+    fn get_function(input: GetFunctionInput) -> GetFunctionOutput fails { aws.Error } {
+        op_get_function(input)?
+    }
     fn get_function_code_signing_config(input: GetFunctionCodeSigningConfigInput) -> GetFunctionCodeSigningConfigOutput fails { aws.Error } {
         op_get_function_code_signing_config(input)?
     }
     fn get_function_concurrency(input: GetFunctionConcurrencyInput) -> GetFunctionConcurrencyOutput fails { aws.Error } {
         op_get_function_concurrency(input)?
+    }
+    fn get_function_configuration(input: GetFunctionConfigurationInput) -> GetFunctionConfigurationOutput fails { aws.Error } {
+        op_get_function_configuration(input)?
     }
     fn get_function_event_invoke_config(input: GetFunctionEventInvokeConfigInput) -> GetFunctionEventInvokeConfigOutput fails { aws.Error } {
         op_get_function_event_invoke_config(input)?
@@ -89,6 +98,9 @@ pub layer Live(): Client needs { aws.Transport } {
     }
     fn get_function_url_config(input: GetFunctionUrlConfigInput) -> GetFunctionUrlConfigOutput fails { aws.Error } {
         op_get_function_url_config(input)?
+    }
+    fn get_layer(input: GetLayerInput) -> GetLayerOutput fails { aws.Error } {
+        op_get_layer(input)?
     }
     fn get_layer_version(input: GetLayerVersionInput) -> GetLayerVersionOutput fails { aws.Error } {
         op_get_layer_version(input)?

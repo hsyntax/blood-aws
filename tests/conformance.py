@@ -92,6 +92,7 @@ def registry():
 GROUPS = {"storage-extended": "storage", "secretsmanager": "control", "kms": "control",
           "ses": "ses", "lambda": "lambda", "ingress": "ingress", "instances": "instances"}
 ADVANCED_LAMBDA = {
+    "GetLayer",  # Publishing a layer version does not create a layer resource.
     "GetCapacityProvider", "GetFunctionScalingConfig", "ListFunctionVersionsByCapacityProvider",
     "GetDurableExecution", "GetDurableExecutionHistory", "GetDurableExecutionJob",
     "GetDurableExecutionState", "ListDurableExecutionJobs", "ListDurableExecutionsByFunction",

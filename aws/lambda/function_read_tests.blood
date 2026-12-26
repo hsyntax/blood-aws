@@ -1,0 +1,51 @@
+namespace lambda
+
+test "property: Lambda waiter-backed reads send one signed target and preserve qualified configuration" (seed: u64) {
+    let tape = std.tape.fresh(seed)
+    let id = tape.pick(100000)
+    let name = "arn:aws:lambda:us-east-2:123456789012:function:f-$id"
+    let path = "/2015-03-31/functions/arn%3Aaws%3Alambda%3Aus-east-2%3A123456789012%3Afunction%3Af-$id"
+    let (qualifier, query): (Option<str>, str) = match tape.pick(4) {
+        0 => (.None, ""),
+        1 => (.Some(r"$LATEST"), "?Qualifier=%24LATEST"),
+        2 => (.Some("live-$id"), "?Qualifier=live-$id"),
+        _ => (.Some("$id"), "?Qualifier=$id"),
+    }
+    let size = 128 + tape.pick(8192)
+    let config = "{\"FunctionName\":\"f-$id\",\"MemorySize\":$size,\"Environment\":{\"Variables\":{\"STAGE\":\"v$id\"}}}"
+    let full = "{\"Configuration\":$config,\"Code\":{\"Location\":\"https://example.invalid/$id\"}}"
+    let layer = "{\"LayerName\":\"tools-$id\",\"State\":\"Pending\"}"
+    provide { aws.mock.Backend([aws.mock.text(200, full), aws.mock.text(200, config), aws.mock.text(200, layer)]), Live() } {
+        let result = Client.get_function(GetFunctionInput { function_name: name.clone(), qualifier: qualifier.clone() })?
+        let settings = Client.get_function_configuration(GetFunctionConfigurationInput { function_name: name.clone(), qualifier })?
+        let tools = Client.get_layer(GetLayerInput { layer_name: "tools-$id" })?
+        assert result.code is .Some(code) && code.location == .Some("https://example.invalid/$id")
+        assert result.configuration is .Some(c) && c.memory_size == .Some(size) && c.environment == settings.environment
+        assert settings.function_name == .Some("f-$id") && settings.memory_size == .Some(size)
+        assert settings.environment is .Some(env) && env.variables is .Some(vars) && vars.get("STAGE")? == "v$id"
+        assert tools.layer_name == .Some("tools-$id") && tools.state == .Some(.Pending)
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 3
+        for req in sent { assert req.retryable && req.method == "GET" && req.body.is_empty() }
+        assert aws.request_target(sent[0]) == "$path$query"
+        assert aws.request_target(sent[1]) == "$path/configuration$query"
+        assert aws.request_target(sent[2]) == "/2018-10-31/layers/tools-$id"
+    }
+}
+
+test "Lambda reads reject invalid labels before sending and keep bad responses out of diagnostics" {
+    let code = aws.mock.text(200, r#"{"Code":{"Location":["private-code"]}}"#)
+    let config = aws.mock.text(200, r#"{"Environment":{"Variables":{"PRIVATE":["private-value"]}}}"#)
+    let missing = aws.mock.text(404, r#"{"__type":"ResourceNotFoundException"}"#)
+    provide { aws.mock.Backend([code, config, missing]), Live() } {
+        assert (try Client.get_layer(GetLayerInput { layer_name: "bad/name" })) is .Err(aws.Error.Config { .. })
+        assert (try Client.get_function(GetFunctionInput { function_name: "demo", qualifier: .Some("") })) is .Err(aws.Error.Config { .. })
+        assert (try Client.get_function(GetFunctionInput { function_name: "demo" })) is .Err(aws.Error.InvalidResponse { detail }) &&
+            !detail.contains("private-code")
+        assert (try Client.get_function_configuration(GetFunctionConfigurationInput { function_name: "demo" })) is
+            .Err(aws.Error.InvalidResponse { detail }) && !detail.contains("private-value")
+        let missing_layer = try Client.get_layer(GetLayerInput { layer_name: "tools" })
+        assert missing_layer is .Err(err) && GetLayerError.classify(err) == .Some(.ResourceNotFoundException)
+        assert aws.mock.Recorder.requests().len() == 3
+    }
+}

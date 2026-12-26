@@ -197,6 +197,15 @@ priv fn submit_operation(operation: str, deletion: Option<bool>)
                 function_name: "sample", function_version: .Some("8"), marker: .Some("a+/="), max_items: .Some(5),
             })?
         },
+        "GetFunction" => {
+            let _ = lambda.Client.get_function(lambda.GetFunctionInput { function_name: "handler", qualifier: .Some("live") })?
+        },
+        "GetFunctionConfiguration" => {
+            let _ = lambda.Client.get_function_configuration(lambda.GetFunctionConfigurationInput { function_name: "handler" })?
+        },
+        "GetLayer" => {
+            let _ = lambda.Client.get_layer(lambda.GetLayerInput { layer_name: "tools" })?
+        },
         "GetAccountSettings" => {
             let _ = lambda.Client.get_account_settings(lambda.GetAccountSettingsInput {})?
         },
@@ -349,6 +358,7 @@ priv fn successful_reply(operation: str) -> aws.Response {
         "ListCodeSigningConfigs" | "ListFunctionsByCodeSigningConfig" | "ListProvisionedConcurrencyConfigs" |
         "GetFunctionEventInvokeConfig" | "ListFunctionEventInvokeConfigs" | "GetAlias" |
         "ListAliases" => "{}",
+        "GetFunction" | "GetFunctionConfiguration" | "GetLayer" |
         "GetAccountSettings" | "GetLayerVersion" | "GetLayerVersionByArn" | "GetLayerVersionPolicy" => "{}",
         "GetFunctionUrlConfig" => r#"{"FunctionUrl":"https://1234567890abcdef.lambda-url.us-east-2.on.aws/","FunctionArn":"arn:aws:lambda:us-east-2:123456789012:function:handler","AuthType":"AWS_IAM","CreationTime":"2025-03-22T10:00:00Z","LastModifiedTime":"2025-03-22T11:00:00Z"}"#,
         "ListFunctionUrlConfigs" => r#"{"FunctionUrlConfigs":[]}"#,
