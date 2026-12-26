@@ -2,12 +2,51 @@
 
 # DynamoDB
 
-Provide `dynamodb.Live()` over `aws.Transport` for all ten operations.
+Provide `dynamodb.Live()` over `aws.Transport` for all 15 operations.
 
 | Layer | Service for `needs` | Methods |
 | --- | --- | --- |
-| `dynamodb.Live()` | [`dynamodb.Client`](../../aws/dynamodb/generated/client.blood) | `get_item`, `put_item`, `update_item`, `delete_item`, `query`, `scan`, `batch_get_item`, `batch_write_item`, `transact_get_items`, `transact_write_items` |
+| `dynamodb.Live()` | [`dynamodb.Client`](../../aws/dynamodb/generated/client.blood) | `create_table`, `describe_table`, `list_tables`, `list_tags_of_resource`, `delete_table`, `get_item`, `put_item`, `update_item`, `delete_item`, `query`, `scan`, `batch_get_item`, `batch_write_item`, `transact_get_items`, `transact_write_items` |
 | `dynamodb.TransactionsLive()` | `dynamodb.Transactions` | `write` wraps TransactWriteItems with token management and structured cancellations. `server_time_ms` reads DynamoDB's clock. |
+
+## Tables and tags
+
+Create a standalone on-demand table with a string partition key. This call
+returns the service's creation response. It does not wait for the table to
+become active.
+
+```blood
+priv fn create_items() -> dynamodb.CreateTableOutput needs { dynamodb.Client } fails { aws.Error } {
+    dynamodb.Client.create_table(dynamodb.CreateTableInput {
+        table_name: "items", billing_mode: .Some(.PAY_PER_REQUEST),
+        attribute_definitions: [dynamodb.AttributeDefinitionInput { attribute_name: "id", attribute_type: .S }],
+        key_schema: [dynamodb.KeySchemaElementInput { attribute_name: "id", key_type: .HASH }],
+        tags: [dynamodb.Tag { key: "stage", value: "dev" }],
+        deletion_protection_enabled: .Some(true),
+    })?
+}
+```
+
+Add a second definition and a `.RANGE` key for a composite primary key.
+For provisioned billing, omit `billing_mode` or set `.Some(.PROVISIONED)`
+and supply `provisioned_throughput` with positive read and write capacity
+units. The create projection excludes secondary indexes, streams, encryption
+settings and global tables.
+
+DescribeTable returns `table`. CreateTable and DeleteTable return
+`table_description`. These optional [table descriptions](../../aws/dynamodb/generated/table_types.blood)
+include identity, status, primary key schema, billing, throughput, item count,
+size and deletion protection when present. Output enums preserve unfamiliar
+values as `.Unknown(str)`. DescribeTable can return
+`DescribeTableError.ResourceNotFoundException` while a new table propagates.
+Only the three reads are eligible for automatic retries. Reconcile an
+ambiguous create or delete before submitting another write.
+
+ListTables accepts an optional `limit` from 1 to 100. ListTagsOfResource
+takes the resource ARN. Both fetch one page. Call `input.next_page(page)?`
+to preserve the limit or ARN and advance the table name or opaque tag token.
+Missing or empty cursors end enumeration. An immediately repeated cursor
+fails with `aws.Error.InvalidResponse`.
 
 ## Read an item
 

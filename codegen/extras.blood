@@ -144,13 +144,8 @@ priv fn emit_cursor(op: Operation, shape: std.json.Value) -> str fails { Invalid
         code.push("    let next = input.clone()\n    next.$from = page.$to.clone()\n    .Some(move next)\n}\n")
         return code
     }
-    if op.service == "dynamodb" && (op.name == "Query" || op.name == "Scan") {
-        let p = field(field(shape, "traits")?, "smithy.api#paginated")?
-        let start = snake(string_field(p, "inputToken")?)
-        let end = snake(string_field(p, "outputToken")?)
-        if start != "exclusive_start_key" || end != "last_evaluated_key" {
-            fail Invalid { detail: "unrecognized ${op.name} cursor" }
-        }
+    if op.service == "dynamodb" && (op.name == "Query" || op.name == "Scan" || op.name == "ListTables" || op.name == "ListTagsOfResource") {
+        let (start, end) = ddb_cursor(op.name, shape)?
         code.push("    let .Some(key) = page.$end else { return .None }\n")
         code.push("    if key.len() == 0 { return .None }\n")
         code.push("    if input.$start == page.$end { fail aws.Error.InvalidResponse { detail: \"repeated DynamoDB ${op.name} page key\" } }\n")
@@ -196,6 +191,8 @@ priv fn replay_safe(op: Operation, traits: std.json.Value) -> bool {
         // These AWS JSON RPCs all use POST. Even tokenized transaction writes
         // delegate replay to the higher-level transaction service.
         match op.name {
+            "DescribeTable" | "ListTables" | "ListTagsOfResource" => return true,
+            "CreateTable" | "DeleteTable" => return false,
             "BatchGetItem" | "GetItem" | "Query" | "Scan" | "TransactGetItems" => return true,
             "PutItem" | "UpdateItem" | "DeleteItem" | "BatchWriteItem" | "TransactWriteItems" => return false,
             _ => {},

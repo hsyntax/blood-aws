@@ -5,12 +5,22 @@ namespace sample
 pub fn inventory_digest(operation: str, account: str) -> str needs { aws.Transport } fails { aws.Error } {
     let rows: Vec<str> = []
     let limit = aws.Error.InvalidResponse { detail: "inventory exceeded twenty pages" }
-    provide { sts.Live(), lambda.Live(), ec2.Live() } {
+    provide { sts.Live(), lambda.Live(), ec2.Live(), dynamodb.Live() } {
         match operation {
             "GetCallerIdentity" => {
                 let caller = sts.Client.get_caller_identity(sts.GetCallerIdentityInput {})?
                 if caller.account != account { fail aws.Error.Config { detail: "wrong account" } }
                 rows.push("${caller.account} ${caller.arn} ${caller.user_id}")
+            },
+            "ListTables" => {
+                let input = dynamodb.ListTablesInput { limit: .Some(5) }
+                for i in 0..20 {
+                    let page = dynamodb.Client.list_tables(input)?
+                    for name in page.table_names { rows.push(name.clone()) }
+                    let .Some(next) = input.next_page(page)? else { break }
+                    if i == 19 { fail limit }
+                    input = next.clone()
+                }
             },
             "ListFunctions" => {
                 let input = lambda.ListFunctionsInput { max_items: .Some(5) }
@@ -167,7 +177,7 @@ priv fn lifecycle(phase: str, id: str) needs { aws.Transport, std.sys.Env } fail
 priv fn conformance_phase(phase: str, id: str, account: str)
     needs { aws.Transport, std.sys.Env, std.sys.Stdio, std.sys.Random } fails { aws.Error } {
     match phase {
-        "GetCallerIdentity" | "ListFunctions" | "DescribeInstances" | "DescribeNetworkInterfaces" |
+        "GetCallerIdentity" | "ListTables" | "ListFunctions" | "DescribeInstances" | "DescribeNetworkInterfaces" |
         "DescribeRouteTables" | "DescribeSubnets" | "DescribeVolumes" | "DescribeVpcs" => {
             let digest = inventory_digest(phase, account)?
             std.sys.Stdio.write_out("$digest\n") ?? fail aws.Error.Config { detail: "cannot report inventory" }
@@ -181,6 +191,15 @@ priv fn conformance_phase(phase: str, id: str, account: str)
         "launch" | "terminate" => lifecycle(phase, id)?,
         "secretsmanager" | "ingress" | "ses" | "kms" => control_probe(phase, id, account)?,
         "s3-extended" | "dynamodb-extended" | "clean-s3-extended" => storage_probe(phase, id, account)?,
+        "create-table" | "delete-table" => {
+            let receipt = table_probe(phase, TableFixture {
+                run_id: id.clone(), account: account.clone(), aws_region: required("AWS_REGION")?,
+                tag: required("SDK_FIXTURE_TABLE_TAG")?, expected_id: std.sys.Env.var("SDK_FIXTURE_TABLE_ID") ?? "",
+            })?
+            if phase == "create-table" {
+                std.sys.Stdio.write_out("$receipt\n") ?? fail aws.Error.Config { detail: "cannot report table ID" }
+            }
+        },
         "scan" => {
             provide { dynamodb.Live() } {
                 let page = dynamodb.Client.scan(dynamodb.ScanInput {

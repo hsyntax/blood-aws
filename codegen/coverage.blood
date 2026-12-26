@@ -109,6 +109,11 @@ priv fn probe_operation(shapes: std.json.Value, graph: ShapeGraph, shape: Operat
         issues.push(Blocker { code: "projection", detail: detail.clone() })
         projection_requirements(shape, mut issues)
     }
+    if op.service == "dynamodb" && ddb_table_operation(op.name) {
+        if (try emit_table_types(graph, [op.name.clone()])) is .Err(Invalid { detail }) {
+            issues.push(Blocker { code: "public_types", detail: detail.clone() })
+        }
+    }
     if (try emit_errors(shapes, op)) is .Err(Invalid { detail }) {
         issues.push(Blocker { code: "errors", detail: detail.clone() })
     }

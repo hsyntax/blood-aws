@@ -5,8 +5,13 @@ namespace dynamodb
 pub shareable service Client {
     fn batch_get_item(input: BatchGetItemInput) -> BatchGetItemOutput fails { aws.Error }
     fn batch_write_item(input: BatchWriteItemInput) -> BatchWriteItemOutput fails { aws.Error }
+    fn create_table(input: CreateTableInput) -> CreateTableOutput fails { aws.Error }
     fn delete_item(input: DeleteItemInput) -> DeleteItemOutput fails { aws.Error }
+    fn delete_table(input: DeleteTableInput) -> DeleteTableOutput fails { aws.Error }
+    fn describe_table(input: DescribeTableInput) -> DescribeTableOutput fails { aws.Error }
     fn get_item(input: GetItemInput) -> GetItemOutput fails { aws.Error }
+    fn list_tables(input: ListTablesInput) -> ListTablesOutput fails { aws.Error }
+    fn list_tags_of_resource(input: ListTagsOfResourceInput) -> ListTagsOfResourceOutput fails { aws.Error }
     fn put_item(input: PutItemInput) -> PutItemOutput fails { aws.Error }
     fn query(input: QueryInput) -> QueryOutput fails { aws.Error }
     fn scan(input: ScanInput) -> ScanOutput fails { aws.Error }
@@ -22,11 +27,26 @@ pub layer Live(): Client needs { aws.Transport } {
     fn batch_write_item(input: BatchWriteItemInput) -> BatchWriteItemOutput fails { aws.Error } {
         op_batch_write_item(input)?
     }
+    fn create_table(input: CreateTableInput) -> CreateTableOutput fails { aws.Error } {
+        op_create_table(input)?
+    }
     fn delete_item(input: DeleteItemInput) -> DeleteItemOutput fails { aws.Error } {
         op_delete_item(input)?
     }
+    fn delete_table(input: DeleteTableInput) -> DeleteTableOutput fails { aws.Error } {
+        op_delete_table(input)?
+    }
+    fn describe_table(input: DescribeTableInput) -> DescribeTableOutput fails { aws.Error } {
+        op_describe_table(input)?
+    }
     fn get_item(input: GetItemInput) -> GetItemOutput fails { aws.Error } {
         op_get_item(input)?
+    }
+    fn list_tables(input: ListTablesInput) -> ListTablesOutput fails { aws.Error } {
+        op_list_tables(input)?
+    }
+    fn list_tags_of_resource(input: ListTagsOfResourceInput) -> ListTagsOfResourceOutput fails { aws.Error } {
+        op_list_tags_of_resource(input)?
     }
     fn put_item(input: PutItemInput) -> PutItemOutput fails { aws.Error } {
         op_put_item(input)?

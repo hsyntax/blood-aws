@@ -195,6 +195,39 @@ class Conformance(unittest.TestCase):
     def reject(self):
         raise c.Failed("ambiguous dispatch")
 
+    def test_tables_inventory_is_separate_from_restricted_storage_and_default_inventory(self):
+        run = Mock(cancelled=False)
+        results = {}
+        c.execute(run, "tables", self.rows, results)
+        self.assertEqual(run.inventory.call_args_list, [call("GetCallerIdentity"), call("ListTables")])
+        self.assertEqual(results["com.amazonaws.dynamodb#ListTables"], "pass")
+        for scenario in ("inventory", "storage", "storage-extended"):
+            self.assertFalse(c.selected("tables", scenario))
+
+    def test_extended_table_checks_creation_receipt_and_ownership_before_removal(self):
+        run = self.run_fixture
+        run.extended = True
+        table_id = "11111111-2222-3333-4444-555555555555"
+        run.blood = Mock(return_value=b"malformed")
+        with self.assertRaises(c.Failed):
+            run.create_table()
+        self.assertIsNone(run.table_id)
+        run.blood.return_value = (table_id + "\n").encode()
+        run.create_table()
+        run.blood.assert_called_with("create-table", TABLE_TAG=run.tag["Value"])
+        self.assertEqual(run.table_id, table_id)
+        run.blood.reset_mock()
+        run.check_table = Mock(side_effect=c.Failed("unverified"))
+        run.aws = Mock()
+        with self.assertRaises(c.Failed):
+            run.delete_table()
+        run.blood.assert_not_called()
+        run.aws.assert_not_called()
+        run.check_table = Mock()
+        run.delete_table()
+        run.blood.assert_called_once_with("delete-table", TABLE_TAG=run.tag["Value"], TABLE_ID=table_id)
+        run.aws.assert_called_once_with("dynamodb", "wait", "table-not-exists", "--table-name", run.name, timeout=90)
+
     def test_storage_reconciliation_order_and_cleanup_failure(self):
         run = self.run_fixture
         run.extended = True

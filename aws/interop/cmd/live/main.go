@@ -17,6 +17,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
@@ -34,6 +35,18 @@ func reference(ctx context.Context, cfg aws.Config, operation, id string) ([]str
 			return nil, invalid
 		}
 		return []string{aws.ToString(r.Account) + " " + aws.ToString(r.Arn) + " " + aws.ToString(r.UserId)}, nil
+	case "ListTables":
+		pages := dynamodb.NewListTablesPaginator(dynamodb.NewFromConfig(cfg), &dynamodb.ListTablesInput{Limit: aws.Int32(5)})
+		for i := 0; pages.HasMorePages(); i++ {
+			if i >= 20 {
+				return nil, invalid
+			}
+			page, err := pages.NextPage(ctx)
+			if err != nil {
+				return nil, err
+			}
+			rows = append(rows, page.TableNames...)
+		}
 	case "ListFunctions":
 		pages := lambda.NewListFunctionsPaginator(lambda.NewFromConfig(cfg), &lambda.ListFunctionsInput{MaxItems: aws.Int32(5)})
 		for i := 0; pages.HasMorePages(); i++ {

@@ -189,7 +189,7 @@ untrusted correlation values. The SDK logs nothing by default.
 ## Pagination
 
 Call `input.next_page(page)?` on ListObjectsV2, ListObjectVersions,
-ListMultipartUploads, ListParts, Query, Scan, DescribeInstances or ListFunctions.
+ListMultipartUploads, ListParts, Query, Scan, ListTables, ListTagsOfResource, DescribeInstances or ListFunctions.
 v0.3.0 also supports DescribeSecurityGroups, ListLayers, ListLayerVersions, ListFunctionUrlConfigs,
 ListAliases, ListCodeSigningConfigs, ListFunctionsByCodeSigningConfig,
 ListFunctionEventInvokeConfigs, ListFunctionVersionsByCapacityProvider,

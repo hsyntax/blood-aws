@@ -1,8 +1,13 @@
 {
   "com.amazonaws.dynamodb#BatchGetItem": ["storage-extended"],
   "com.amazonaws.dynamodb#BatchWriteItem": ["storage-extended"],
+  "com.amazonaws.dynamodb#CreateTable": ["storage-extended"],
   "com.amazonaws.dynamodb#DeleteItem": ["storage"],
+  "com.amazonaws.dynamodb#DeleteTable": ["storage-extended"],
+  "com.amazonaws.dynamodb#DescribeTable": ["storage-extended"],
   "com.amazonaws.dynamodb#GetItem": ["storage"],
+  "com.amazonaws.dynamodb#ListTables": ["tables"],
+  "com.amazonaws.dynamodb#ListTagsOfResource": ["storage-extended"],
   "com.amazonaws.dynamodb#PutItem": ["storage"],
   "com.amazonaws.dynamodb#Query": ["storage-extended"],
   "com.amazonaws.dynamodb#Scan": ["storage"],

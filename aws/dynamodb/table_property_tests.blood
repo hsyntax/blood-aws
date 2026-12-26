@@ -1,0 +1,70 @@
+namespace dynamodb
+
+test "property: table and tag cursors carry exact tokens across empty pages without mutating filters" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let limit = 1 + t.pick(100)
+    let arn = "arn:aws:dynamodb:us-west-1:123456789012:table/demo-$seed"
+    let name = "demo-${t.pick(99999)}"
+    let token = "+/=$seed-\"π"
+    let state = new_fake_transport()
+    defer Shared.release_mutex(move state)
+    queue_json_response(state, 200, "{\"TableNames\":[],\"LastEvaluatedTableName\":\"$name\"}")
+    queue_json_response(state, 200, "{\"NextToken\":${std.json.encode(token)}}")
+    let end = if t.pick(2) == 0 { "null" } else { "\"\"" }
+    queue_json_response(state, 200, "{\"TableNames\":[\"$name\",\"other\"],\"LastEvaluatedTableName\":$end}")
+    queue_json_response(state, 200, "{\"Tags\":[{\"Key\":\"stage\",\"Value\":\"$seed\"}],\"NextToken\":\"\"}")
+    let handle = state.share()
+    provide { FakeTransport(move handle), Live() } {
+        let tables = ListTablesInput { limit: .Some(limit) }
+        let tags = ListTagsOfResourceInput { resource_arn: arn.clone() }
+        let first = Client.list_tables(tables)?
+        let tagged = Client.list_tags_of_resource(tags)?
+        let .Some(next) = tables.next_page(first)? else { std.test.fail_msg("missing table cursor"); return }
+        let .Some(more) = tags.next_page(tagged)? else { std.test.fail_msg("missing tag cursor"); return }
+        assert tables.exclusive_start_table_name.is_none() && tags.next_token.is_none()
+        assert next.limit == tables.limit && next.exclusive_start_table_name == .Some(name.clone())
+        assert more.resource_arn == arn && more.next_token == .Some(token.clone())
+        assert (try next.next_page(first)) is .Err(aws.Error.InvalidResponse { .. })
+        assert (try more.next_page(tagged)) is .Err(aws.Error.InvalidResponse { .. })
+        let last = Client.list_tables(next)?
+        let final_tags = Client.list_tags_of_resource(more)?
+        assert last.table_names == [name.clone(), "other"] && next.next_page(last)?.is_none()
+        assert final_tags.tags == [Tag { key: "stage", value: "$seed" }] && more.next_page(final_tags)?.is_none()
+    }
+    let sent = recorded_requests(state)
+    assert sent.len() == 4
+    assert_wire_envelope(sent[0], "ListTables", true)
+    assert_wire_envelope(sent[1], "ListTagsOfResource", true)
+    assert req_body_str(sent[0]) == "{\"Limit\":$limit}"
+    assert req_body_str(sent[1]) == "{\"ResourceArn\":\"$arn\"}"
+    assert req_body_str(sent[2]) == "{\"ExclusiveStartTableName\":\"$name\",\"Limit\":$limit}"
+    assert req_body_str(sent[3]) == "{\"ResourceArn\":\"$arn\",\"NextToken\":${std.json.encode(token)}}"
+}
+
+test "property: provisioned CreateTable writes the exact composite key, capacity and tag values" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let input = test_create_table()
+    let sort_key = "sort-π-${t.pick(10000)}"
+    let numeric = t.pick(2) == 1
+    input.key_schema.push(KeySchemaElementInput { attribute_name: sort_key.clone(), key_type: .RANGE })
+    input.attribute_definitions.push(AttributeDefinitionInput { attribute_name: sort_key.clone(), attribute_type: if numeric { .N } else { .B } })
+    let read = 1 + t.pick(100000)
+    let write = 1 + t.pick(100000)
+    let explicit = t.pick(2) == 1
+    input.billing_mode = if explicit { .Some(.PROVISIONED) } else { .None }
+    input.provisioned_throughput = .Some(ProvisionedThroughput { read_capacity_units: read, write_capacity_units: write })
+    let value = "π \"$seed\" + /"
+    input.tags = [Tag { key: "stage", value: value.clone() }]
+    let body = std.json.Value.parse_bytes(encode_create_table_input(input)?)?
+    assert body.get_view("BillingMode").is_some() == explicit
+    let .Some(units) = body.get_view("ProvisionedThroughput") else { std.test.fail_msg("missing throughput"); return }
+    assert json_opt_str_field(body, "BillingMode") == (if explicit { .Some("PROVISIONED") } else { .None })
+    assert decode_opt_u64_field(units, "ReadCapacityUnits")? == .Some(read)
+    assert decode_opt_u64_field(units, "WriteCapacityUnits")? == .Some(write)
+    let table = decode_table_description(body)?
+    assert table.key_schema == .Some([KeySchemaElement { attribute_name: "pk", key_type: .HASH },
+        KeySchemaElement { attribute_name: sort_key.clone(), key_type: .RANGE }])
+    assert table.attribute_definitions == .Some([AttributeDefinition { attribute_name: "pk", attribute_type: .S },
+        AttributeDefinition { attribute_name: sort_key, attribute_type: if numeric { .N } else { .B } }])
+    assert decode_list_tags_of_resource_output(body)?.tags == input.tags
+}

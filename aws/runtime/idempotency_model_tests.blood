@@ -287,6 +287,21 @@ priv fn submit_operation(operation: str, deletion: Option<bool>)
         "ListMultipartUploads" => {
             let _ = s3.Client.list_multipart_uploads(s3.ListMultipartUploadsInput { bucket: "bkt" })?
         },
+        "CreateTable" => {
+            let _ = dynamodb.Client.create_table(dynamodb.CreateTableInput {
+                table_name: "demo", billing_mode: .Some(.PAY_PER_REQUEST),
+                attribute_definitions: [dynamodb.AttributeDefinitionInput { attribute_name: "pk", attribute_type: .S }],
+                key_schema: [dynamodb.KeySchemaElementInput { attribute_name: "pk", key_type: .HASH }],
+            })?
+        },
+        "DeleteTable" => { let _ = dynamodb.Client.delete_table(dynamodb.DeleteTableInput { table_name: "demo" })? },
+        "DescribeTable" => { let _ = dynamodb.Client.describe_table(dynamodb.DescribeTableInput { table_name: "demo" })? },
+        "ListTables" => { let _ = dynamodb.Client.list_tables(dynamodb.ListTablesInput { limit: .Some(5) })? },
+        "ListTagsOfResource" => {
+            let _ = dynamodb.Client.list_tags_of_resource(dynamodb.ListTagsOfResourceInput {
+                resource_arn: "arn:aws:dynamodb:us-east-2:123456789012:table/demo",
+            })?
+        },
         "BatchGetItem" => {
             let key: Map<str, dynamodb.AttributeValue> = Map.new()
             key.insert("pk", .S("key"))
@@ -379,7 +394,9 @@ priv fn successful_reply(operation: str) -> aws.Response {
         "GetFunctionConcurrency" => r#"{"ReservedConcurrentExecutions":0}"#,
         "ListTags" => r#"{"Tags":{}}"#,
         "ListLayers" => r#"{"Layers":[]}"#,
-        "BatchGetItem" => "{}",
+        "BatchGetItem" | "ListTagsOfResource" | "ListTables" => "{}",
+        "CreateTable" | "DeleteTable" => r#"{"TableDescription":{"TableName":"demo"}}"#,
+        "DescribeTable" => r#"{"Table":{"TableName":"demo","TableStatus":"ACTIVE"}}"#,
         "AssumeRole" | "AssumeRoleWithWebIdentity" => {
             "<${operation}Response><${operation}Result><Credentials><AccessKeyId>ASIAEXAMPLE12345</AccessKeyId><SecretAccessKey>secret</SecretAccessKey><SessionToken>session</SessionToken><Expiration>2035-01-01T00:00:00Z</Expiration></Credentials></${operation}Result></${operation}Response>"
         },

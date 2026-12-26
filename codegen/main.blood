@@ -170,6 +170,10 @@ priv fn run() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Invalid, 
         let operations = pin.operations.clone()
         operations.sort()
         output.insert("$dir/client.blood", emit_client(pin.service, operations))
+        if pin.service == "dynamodb" {
+            let types = emit_table_types(model.graph, operations)?
+            if !types.is_empty() { output.insert("$dir/table_types.blood", move types) }
+        }
         if pin.service == "ec2" { output.insert("$dir/xml.blood", ec2_shared(shapes, pin)?) }
         if pin.service == "sts" { output.insert("$dir/xml.blood", sts_shared(shapes, pin)?) }
         let reads: Vec<Operation> = []

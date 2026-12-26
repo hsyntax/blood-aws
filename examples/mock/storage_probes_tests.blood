@@ -130,3 +130,46 @@ test "extended storage validates fixture identifiers before dispatch" {
         assert aws.mock.Recorder.requests().is_empty()
     }
 }
+
+test "extended table probe checks independent ownership and current identity before deletion" {
+    let fixture = sample.TableFixture { run_id: RUN, account: ACCOUNT, aws_region: "us-west-1", tag: SECOND }
+    let arn = "arn:aws:dynamodb:us-west-1:$ACCOUNT:table/blood-aws-it-$RUN"
+    let fields = "\"TableArn\":\"$arn\",\"TableName\":\"blood-aws-it-$RUN\",\"TableId\":\"original\""
+    let active = "{\"Table\":{$fields,\"TableStatus\":\"ACTIVE\"}}"
+    let tags = "{\"Tags\":[{\"Key\":\"BloodAwsRun\",\"Value\":\"$SECOND\"}]}"
+    provide { aws.mock.Backend([
+        aws.mock.text(200, "{\"TableDescription\":{$fields}}"), aws.mock.text(200, active), aws.mock.text(200, tags),
+        aws.mock.text(200, "{\"TableDescription\":{$fields,\"TableStatus\":\"DELETING\"}}"),
+    ]) } {
+        let receipt = sample.table_probe("create-table", fixture)?
+        assert receipt == "original"
+        fixture.expected_id = receipt
+        let _ = sample.table_probe("delete-table", fixture)?
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 4
+        assert std.text.from_utf8(sent[0].body)?.contains(SECOND)
+        assert aws.header_value(sent[3].headers.view_of(), "x-amz-target") == .Some("DynamoDB_20120810.DeleteTable")
+    }
+    for (table, ownership) in [
+        (active.clone(), tags.replace(SECOND, "other")),
+        (active.clone(), tags.replace("{\"Tags\"", "{\"NextToken\":\"more\",\"Tags\"")),
+        (active.replace("original", "replacement"), tags.clone()),
+        (active.replace(arn, "foreign"), tags.clone()),
+        (active.replace("ACTIVE", "DELETING"), tags.clone()),
+    ] {
+        provide { aws.mock.Backend([aws.mock.text(200, table), aws.mock.text(200, ownership)]) } {
+            assert (try sample.table_probe("delete-table", fixture)) is .Err(.InvalidResponse { .. })
+            for req in aws.mock.Recorder.requests() { assert req.retryable }
+        }
+    }
+}
+
+test "table inventory digests sorted names from all pages" {
+    provide { aws.mock.Backend([
+        aws.mock.text(200, r#"{"TableNames":["other"],"LastEvaluatedTableName":"other"}"#),
+        aws.mock.text(200, r#"{"TableNames":["demo"]}"#),
+    ]) } {
+        assert sample.inventory_digest("ListTables", ACCOUNT)? == std.enc.hex_32(std.crypto.sha256("demo\nother"))
+        assert aws.mock.Recorder.requests().len() == 2
+    }
+}

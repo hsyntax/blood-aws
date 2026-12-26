@@ -130,9 +130,22 @@ class Run:
         self.aws("s3api", "delete-bucket", "--bucket", self.name,
                  "--expected-bucket-owner", self.account)
 
+    def create_table(self):
+        result = self.aws("dynamodb", "create-table", "--table-name", self.name,
+                          "--billing-mode", "PAY_PER_REQUEST", "--tags", json.dumps([self.tag]),
+                          "--attribute-definitions", "AttributeName=pk,AttributeType=S",
+                          "--key-schema", "AttributeName=pk,KeyType=HASH")
+        table = result.get("TableDescription")
+        if not isinstance(table, dict) or table.get("TableArn") != self.arn or not table.get("TableId"):
+            raise Failed("invalid create-table reply")
+        self.table_id = table["TableId"]
+
+    def remove_table(self):
+        self.aws("dynamodb", "delete-table", "--table-name", self.name)
+
     def delete_table(self):
         self.check_table()
-        self.aws("dynamodb", "delete-table", "--table-name", self.name)
+        self.remove_table()
         self.aws("dynamodb", "wait", "table-not-exists", "--table-name", self.name, timeout=90)
 
     def cleanup(self, resource, delete):
@@ -151,14 +164,7 @@ class Run:
             # Register before dispatch. Even a timeout can mean AWS committed the create.
             self.checkpoint()
             cleanup.callback(self.cleanup, "table", self.delete_table)
-            result = self.aws("dynamodb", "create-table", "--table-name", self.name,
-                              "--billing-mode", "PAY_PER_REQUEST", "--tags", json.dumps([self.tag]),
-                              "--attribute-definitions", "AttributeName=pk,AttributeType=S",
-                              "--key-schema", "AttributeName=pk,KeyType=HASH")
-            table = result.get("TableDescription")
-            if not isinstance(table, dict) or table.get("TableArn") != self.arn or not table.get("TableId"):
-                raise Failed("invalid create-table reply")
-            self.table_id = table["TableId"]
+            self.create_table()
 
             self.checkpoint()
             cleanup.callback(self.cleanup, "bucket", self.delete_bucket)

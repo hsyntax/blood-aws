@@ -202,3 +202,47 @@ priv fn check_transactions(table: str, id: str) needs { dynamodb.Client } fails 
     })?
     if dynamodb.Client.get_item(get)?.item.is_some() { fail invalid }
 }
+
+pub struct TableFixture {
+    pub run_id: str
+    pub account: str
+    pub aws_region: str
+    pub tag: str
+    pub expected_id: str = ""
+}
+
+// A lost create reply may leave no table ID in the launcher. In that case
+// the independent random ownership tag is still mandatory on both reads.
+pub fn table_probe(phase: str, fixture: TableFixture) -> str
+    needs { aws.Transport } fails { aws.Error } {
+    validate_run(fixture.run_id)?
+    validate_run(fixture.tag)?
+    let name = "blood-aws-it-${fixture.run_id}"
+    let arn = "arn:aws:dynamodb:${fixture.aws_region}:${fixture.account}:table/$name"
+    let ownership = dynamodb.Tag { key: "BloodAwsRun", value: fixture.tag.clone() }
+    let invalid = aws.Error.InvalidResponse { detail: "unverified disposable table" }
+    provide { dynamodb.Live() } {
+        if phase == "create-table" {
+            let reply = dynamodb.Client.create_table(dynamodb.CreateTableInput {
+                table_name: name.clone(), billing_mode: .Some(.PAY_PER_REQUEST), tags: [ownership],
+                attribute_definitions: [dynamodb.AttributeDefinitionInput { attribute_name: "pk", attribute_type: .S }],
+                key_schema: [dynamodb.KeySchemaElementInput { attribute_name: "pk", key_type: .HASH }],
+            })?
+            let table = reply.table_description ?? fail invalid
+            if table.table_arn != .Some(arn) || table.table_name != .Some(name) { fail invalid }
+            return table.table_id ?? fail invalid
+        }
+        if phase != "delete-table" { fail aws.Error.Config { detail: "invalid table phase" } }
+        let reply = dynamodb.Client.describe_table(dynamodb.DescribeTableInput { table_name: name.clone() })?
+        let table = reply.table ?? fail invalid
+        let found = table.table_id ?? fail invalid
+        if found.is_empty() || (!fixture.expected_id.is_empty() && fixture.expected_id != found) || table.table_status != .Some(.ACTIVE)
+            || table.table_arn != .Some(arn.clone()) || table.table_name != .Some(name.clone()) { fail invalid }
+        let tags = dynamodb.Client.list_tags_of_resource(dynamodb.ListTagsOfResourceInput { resource_arn: arn.clone() })?
+        if tags.tags != [ownership] || tags.next_token.is_some() { fail invalid }
+        let deleted = dynamodb.Client.delete_table(dynamodb.DeleteTableInput { table_name: name })?
+        let result = deleted.table_description ?? fail invalid
+        if result.table_arn != .Some(arn) || result.table_id != .Some(found) || result.table_status != .Some(.DELETING) { fail invalid }
+        ""
+    }
+}

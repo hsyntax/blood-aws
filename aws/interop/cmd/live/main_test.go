@@ -88,3 +88,25 @@ func TestStorageRejectsUnexpectedState(t *testing.T) {
 		}
 	}
 }
+
+func TestListTablePages(t *testing.T) {
+	calls := 0
+	cfg := config(func(req *http.Request) string {
+		calls++
+		body, err := io.ReadAll(req.Body)
+		if err != nil || !strings.Contains(string(body), `"Limit":5`) || req.Header.Get("X-Amz-Target") != "DynamoDB_20120810.ListTables" {
+			t.Fatal("unexpected ListTables request")
+		}
+		if calls == 1 {
+			return `{"TableNames":["demo"],"LastEvaluatedTableName":"demo"}`
+		}
+		if !strings.Contains(string(body), `"ExclusiveStartTableName":"demo"`) {
+			t.Fatal("missing table cursor")
+		}
+		return `{"TableNames":["other"]}`
+	})
+	rows, err := reference(context.Background(), cfg, "ListTables", "")
+	if err != nil || calls != 2 || strings.Join(rows, "\n") != "demo\nother" {
+		t.Fatalf("unexpected tables %v %v", rows, err)
+	}
+}

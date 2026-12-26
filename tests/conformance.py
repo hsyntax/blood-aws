@@ -18,7 +18,7 @@ REGISTRY = ROOT / "tests/conformance.json"
 # A scenario runs a fixed sequence. Check that each registered operation
 # belongs to that sequence and that every step gets the same fixture inputs.
 FIXTURES = {
-    "inventory": [], "ec2-inventory": [], "storage": [], "storage-extended": [], "secretsmanager": [],
+    "inventory": [], "ec2-inventory": [], "tables": [], "storage": [], "storage-extended": [], "secretsmanager": [],
     "ingress": ["VPC_ID"], "instances": ["TEMPLATE_ID", "TEMPLATE_VERSION", "SUBNET_ID"],
     "assume-role": ["ROLE_ARN"], "web-identity": ["ROLE_ARN", "WEB_IDENTITY_TOKEN"],
     "kms": ["KMS_KEY_ARN"], "ses": ["SES_SOURCE"],
@@ -41,6 +41,8 @@ def unique(pairs):
 def scenario_for(service, op):
     if op in {"GetCallerIdentity", "DescribeInstances", "ListFunctions"}:
         return "inventory"
+    if service == "dynamodb" and op == "ListTables":
+        return "tables"
     if service == "ec2":
         if op in {"DescribeNetworkInterfaces", "DescribeRouteTables", "DescribeSubnets", "DescribeVolumes", "DescribeVpcs"}:
             return "ec2-inventory"
@@ -61,7 +63,8 @@ def registry():
         raise Failed(f"registry drift: {sorted(selected ^ set(rows))}")
     sources = {p.stem: p.read_text() for p in (ROOT / "examples/common").glob("*.blood")}
     groups = {"storage": ["disposable", "conformance"], "storage-extended": ["storage_probes"],
-              "ec2-inventory": ["conformance"], "inventory": ["conformance"], "lambda": ["lambda_probes"], "instances": ["conformance"],
+              "ec2-inventory": ["conformance"], "inventory": ["conformance"], "tables": ["conformance"],
+              "lambda": ["lambda_probes"], "instances": ["conformance"],
               "assume-role": ["conformance"], "web-identity": ["conformance"]}
     for shape, row in rows.items():
         service, op = shape.split("#")
@@ -221,6 +224,21 @@ class Live(Run):
                 self.check_table()
                 self.blood("dynamodb-extended")
                 self.reference("dynamodb-extended")
+
+    def create_table(self):
+        if not self.extended:
+            return super().create_table()
+        receipt = self.blood("create-table", TABLE_TAG=self.tag["Value"])
+        if not re.fullmatch(rb"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\n", receipt):
+            raise Failed("invalid table ID receipt")
+        self.table_id = receipt.decode("ascii").strip()
+
+    def remove_table(self):
+        if not self.extended:
+            return super().remove_table()
+        # Run.delete_table has already verified the ARN, ID (if known) and
+        # run tag via CLI. The SDK rechecks them before dispatching deletion.
+        self.blood("delete-table", TABLE_TAG=self.tag["Value"], TABLE_ID=self.table_id or "")
 
     def delete_bucket(self):
         if self.extended_attempted:
@@ -575,13 +593,13 @@ def execute(run, scenario, rows, results, *, managed=None, echo=False):
         raise Failed("no runnable operations with these fixtures")
     run.inventory("GetCallerIdentity")
     results["com.amazonaws.sts#GetCallerIdentity"] = "pass"
-    if scenario in ("inventory", "ec2-inventory", "lambda"):
+    if scenario in ("inventory", "ec2-inventory", "tables", "lambda"):
         for shape, fixtures in pending.items():
             operation = shape.split("#")[1]
             if operation == "GetCallerIdentity":
                 continue
             try:
-                if scenario in ("inventory", "ec2-inventory"):
+                if scenario in ("inventory", "ec2-inventory", "tables"):
                     run.inventory(operation)
                 else:
                     receipt = run.blood("lambda", OPERATION=operation, **fixtures)
