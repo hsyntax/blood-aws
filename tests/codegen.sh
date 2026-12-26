@@ -69,14 +69,15 @@ for service in coverage["services"]:
         (o["id"], o["selected"], o["replay"]) for o in inventory
     ]
     if service["service"] == "lambda":
+        assert all(o["selected"] for o in operations if o["method"] == "GET")
         scoped = read("lambda-coverage.json")
         assert scoped["services"] == [service] and scoped["summary"] == service["summary"]
 summary = coverage["summary"]
 assert summary["total"] == len(rows) == 1321
-assert summary["selected"] == sum(o["selected"] for o in rows) == 81
+assert summary["selected"] == sum(o["selected"] for o in rows) == sum(len(p["operations"]) for p in lock["models"])
 assert summary["unreviewed"] == sum(o["replay"] == "Unreviewed" for o in rows)
 assert summary["candidates"] == sum(o["status"] == "candidate" for o in rows) == 0
-assert summary["blocked"] == sum(o["status"] == "blocked" for o in rows) == 1240
+assert summary["blocked"] == sum(o["status"] == "blocked" for o in rows) == len(rows) - summary["selected"]
 assert all((o["status"] == "selected") == o["selected"] for o in rows)
 assert all((o["status"] == "blocked") == bool(o["blockers"]) for o in rows)
 assert {o["id"] for o in rows if any(b["code"] == "event_stream" for b in o["blockers"])} == streams

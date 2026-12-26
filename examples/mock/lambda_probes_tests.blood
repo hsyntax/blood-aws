@@ -7,7 +7,7 @@ priv fn lambda_fixtures() -> std.sys.EnvMap fails { std.Malformed } {
         ("CAPACITY_PROVIDER", "workers"), ("MAPPING_UUID", "00112233-4455-6677-8899-aabbccddeeff"),
         ("SIGNING_ARN", "arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0"),
         ("EXECUTION_ARN", "arn:aws:lambda:us-east-2:123456789012:function:sample:7/durable-execution/checkout/run-42"),
-        ("CHECKPOINT_TOKEN", "YSsvPQ=="), ("LAYER", "tools"), ("VERSION", "9"),
+        ("CHECKPOINT_TOKEN", "YSsvPQ=="), ("LAYER", "tools"), ("LAYER_RESOURCE", "shared"), ("VERSION", "9"),
         ("LAYER_VERSION_ARN", "arn:aws:lambda:us-east-2:123456789012:layer:tools:9"),
         ("RESOURCE_ARN", "arn:aws:lambda:us-east-2:123456789012:function:sample"),
     ] {
@@ -30,6 +30,9 @@ test "Lambda probes exercise all selected operations without executing code" {
         ("GetDurableExecutionState", r#"{"Operations":[]}"#),
         ("GetEventSourceMapping", r#"{"UUID":"00112233-4455-6677-8899-aabbccddeeff"}"#),
         ("GetFunctionCodeSigningConfig", r#"{"FunctionName":"sample","CodeSigningConfigArn":"arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0"}"#),
+        ("GetFunction", r#"{"Configuration":{"FunctionName":"sample","FunctionArn":"arn:aws:lambda:us-east-2:123456789012:function:sample"}}"#),
+        ("GetFunctionConfiguration", r#"{"FunctionName":"sample","FunctionArn":"arn:aws:lambda:us-east-2:123456789012:function:sample"}"#),
+        ("GetLayer", r#"{"LayerName":"shared","LayerArn":"arn:aws:lambda:us-east-2:123456789012:layer:shared"}"#),
         ("GetFunctionConcurrency", r#"{"ReservedConcurrentExecutions":0}"#),
         ("GetFunctionEventInvokeConfig", r#"{"FunctionArn":"arn:aws:lambda:us-east-2:123456789012:function:sample"}"#),
         ("GetFunctionRecursionConfig", r#"{"RecursiveLoop":"Terminate"}"#),
@@ -81,7 +84,7 @@ test "Lambda probes exercise all selected operations without executing code" {
             }
         }
     }
-    assert seen.len() == 39
+    assert seen.len() == 42
 }
 
 test "Lambda probes reject unknown requests and absent or invalid fixtures before sending" {
@@ -109,6 +112,9 @@ test "Lambda probes reject mismatched identities, invalid policies and oversized
     for (operation, body) in [
         ("GetAlias", r#"{"Name":"wrong","FunctionVersion":"7","AliasArn":"arn:aws:lambda:us-east-2:123456789012:function:sample:live"}"#),
         ("GetPolicy", r#"{"Policy":"{}"}"#),
+        ("GetFunction", r#"{"Code":{"Location":"private"}}"#),
+        ("GetFunctionConfiguration", r#"{"FunctionName":"other"}"#),
+        ("GetLayer", r#"{"LayerName":"shared","LayerArn":"arn:aws:lambda:us-east-2:123456789012:layer:other"}"#),
         ("GetLayerVersion", r#"{"Version":8,"LayerVersionArn":"arn:aws:lambda:us-east-2:123456789012:layer:tools:8"}"#),
         ("GetFunctionEventInvokeConfig", r#"{"FunctionArn":"arn:aws:lambda:us-east-2:123456789012:function:sample2"}"#),
         ("ListLayers", r#"{"Layers":[{},{}]}"#), ("Invoke", ""),

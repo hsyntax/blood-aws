@@ -16,6 +16,7 @@ priv fn replay_policy(id: str) -> ReplayRule fails { Invalid } {
         "com.amazonaws.sso#GetRoleCredentials" | "com.amazonaws.ssooidc#CreateToken" => .Never,
         "com.amazonaws.ec2#RunInstances" => .WithClientToken,
         "com.amazonaws.lambda#Invoke" => .DryRunOnly,
+        "com.amazonaws.lambda#GetFunction" | "com.amazonaws.lambda#GetFunctionConfiguration" | "com.amazonaws.lambda#GetLayer" |
         "com.amazonaws.lambda#GetAccountSettings" | "com.amazonaws.lambda#GetAlias" |
         "com.amazonaws.lambda#GetCapacityProvider" | "com.amazonaws.lambda#GetCodeSigningConfig" |
         "com.amazonaws.lambda#GetDurableExecution" | "com.amazonaws.lambda#GetDurableExecutionHistory" |

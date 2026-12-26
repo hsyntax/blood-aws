@@ -113,10 +113,11 @@ class Conformance(unittest.TestCase):
             results = {}
             with patch.dict(os.environ, SDK_FIXTURE_LAMBDA_FUNCTION="foreign", SDK_FIXTURE_LAMBDA_ECHO="foreign"):
                 c.execute(run, "lambda", self.rows, results, managed=fixtures, echo=echo)
-            self.assertEqual(run.blood.call_count, 29)
+            self.assertEqual(run.blood.call_count, 31)
             self.assertEqual(run.echo_verified, echo)
             self.assertEqual(results["com.amazonaws.lambda#Invoke"], "pass")
-            self.assertEqual(sum(s.startswith("skip: advanced") for s in results.values()), 9)
+            self.assertEqual(sum(s.startswith("skip: advanced") for s in results.values()), 10)
+            self.assertIn("skip: advanced", results["com.amazonaws.lambda#GetLayer"])
             for request in run.blood.call_args_list:
                 self.assertNotIn("foreign", str(request))
                 self.assertEqual("LAMBDA_ECHO" in request.kwargs, echo and request.kwargs["OPERATION"] == "Invoke")

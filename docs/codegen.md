@@ -48,7 +48,7 @@ streaming union, including through recursive shapes. A streaming blob such as
 an S3 object does not set it.
 
 The ten pinned services currently contain 1,321 reachable operations.
-The SDK exposes 81 of them. Run [`./target/codegen --coverage`](coverage.md)
+The SDK exposes 84 of them. Run [`./target/codegen --coverage`](coverage.md)
 to see which remaining operations pass the generator’s individual checks
 and which traits or shapes prevent generation. Inventory can inspect a new service pin with
 `operations: []` before its endpoint, signing name or protocol emitter is
@@ -99,7 +99,7 @@ outside the reviewed contract. Run it with `make models` or `make check-generate
 | [AWS JSON 1.1](../codegen/aws_json.blood) | [Secrets Manager](services/secretsmanager.md) and [KMS](services/kms.md) | JSON target headers, explicit or generated version tokens, sensitive fields, binary payloads and MAC lengths |
 | [REST XML](../codegen/s3.blood) | [All 15 supported S3 operations](../aws/s3/generated) | Labels, queries, headers, payloads, XML fields, expected status and [original object API bindings](../codegen/s3_core.blood) |
 | [EC2 Query](../codegen/ec2_query.blood) | [Instance and security group operations](../aws/ec2/generated) | Numbered form fields, nested ingress rules, instance tags, launch templates, XML paths, pagination and token-aware retries |
-| [REST JSON](../codegen/rest_json.blood) | [39 Lambda operations](../aws/lambda/generated) | [GET bindings](../codegen/get_bindings.blood), repeated query parameters, header enums, raw byte payloads, JSON records, maps and markers |
+| [REST JSON](../codegen/rest_json.blood) | [42 Lambda operations](../aws/lambda/generated) | [GET bindings](../codegen/get_bindings.blood), repeated query parameters, header enums, raw byte payloads, JSON records, maps and markers |
 | [REST JSON](../codegen/sso.blood) | [SSO](../aws/sso/generated) and [SSO OIDC](../aws/ssooidc/generated) | Bearer header, role credentials, refresh grant and sensitive error handling |
 | [AWS Query](../codegen/sts.blood) | [STS](services/sts.md) | GetCallerIdentity and both role exchanges, authentication traits, form parameters, nested credentials and timestamps |
 | [AWS Query](../codegen/ses.blood) | [SES v1](services/ses.md) | Numbered recipients, text and charset fields, strict response envelope and modeled wire error codes |

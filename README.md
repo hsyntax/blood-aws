@@ -25,7 +25,7 @@ to `aws.runtime` and `aws.curl`. See the [migration guide](docs/client-api.md#up
 for changes to custom transports.
 
 Use curl for live requests. The [conformance report](docs/conformance.md#live-coverage)
-covers 68 of 79 live probes in `us-west-1`. The two Identity Center operations
+covers 68 of 82 live probes in `us-west-1`. The two Identity Center operations
 have separate synthetic tests.
 
 ## Quickstart
@@ -100,12 +100,12 @@ typed errors, pagination and replay policies.
 | [Secrets Manager](docs/services/secretsmanager.md) | 3 | Create, read and delete text secrets |
 | [KMS](docs/services/kms.md) | 1 | Generate a MAC from a byte message using an HMAC key |
 | [SES v1](docs/services/ses.md) | 1 | Send a plain-text email |
-| [Lambda](docs/services/lambda.md) | 39 | Invoke and list functions, inspect durable executions, jobs, event sources, capacity, policies, aliases, URLs, layers and versions |
+| [Lambda](docs/services/lambda.md) | 42 | Invoke functions and inspect their configuration, durable executions, jobs, event sources, capacity, policies, aliases, URLs, layers and versions |
 | [STS](docs/services/sts.md) | 3 | GetCallerIdentity, AssumeRole and AssumeRoleWithWebIdentity |
 | [IAM Identity Center](docs/credentials.md#iam-identity-center-sso) | 1 | GetRoleCredentials |
 | [IAM Identity Center OIDC](docs/credentials.md#iam-identity-center-sso) | 1 | CreateToken with a refresh token |
 
-The [Blood Smithy generator](docs/codegen.md) produces all 81 operation
+The [Blood Smithy generator](docs/codegen.md) produces all 84 operation
 bindings. The SDK ships the generated Blood sources, so applications can
 build without running the generator.
 

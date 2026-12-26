@@ -275,6 +275,7 @@ test "Lambda REST JSON matches AWS Go SDK v2 markers, binary payloads and servic
     ]
     let expected: Vec<str> = ["list", "concurrency", "tags", "layers", "account", "version",
         "version_arn", "version_policy", "versions", "url", "urls", "invoke", "invoke_error",
+        "GetFunction", "GetFunctionConfiguration", "GetLayer",
         "GetCodeSigningConfig", "GetFunctionCodeSigningConfig", "GetFunctionRecursionConfig",
         "GetFunctionScalingConfig", "GetPolicy", "GetProvisionedConcurrencyConfig", "GetResourcePolicy",
         "GetRuntimeManagementConfig", "ListCodeSigningConfigs", "ListFunctionVersionsByCapacityProvider",
@@ -294,6 +295,18 @@ test "Lambda REST JSON matches AWS Go SDK v2 markers, binary payloads and servic
                 check_mapping_fixture(name, want)?
             } else if durable.contains(name) {
                 check_durable_fixture(name, want)?
+            } else if name == "GetFunction" {
+                let out = lambda.Client.get_function(lambda.GetFunctionInput { function_name: arn, qualifier: .Some("live") })?
+                assert out.configuration is .Some(config) && config.version == want.lookup("version")
+                assert out.code is .Some(code) && code.location == want.lookup("location")
+            } else if name == "GetFunctionConfiguration" {
+                let out = lambda.Client.get_function_configuration(lambda.GetFunctionConfigurationInput {
+                    function_name: arn, qualifier: .Some("7"),
+                })?
+                assert out.version == want.lookup("version") && out.revision_id == want.lookup("revision")
+            } else if name == "GetLayer" {
+                let out = lambda.Client.get_layer(lambda.GetLayerInput { layer_name: "arn:aws:lambda:us-east-2:123456789012:layer:tools" })?
+                assert out.layer_name == want.lookup("name") && out.state == .Some(.Pending) && want.get("state")? == "Pending"
             } else if name == "GetCodeSigningConfig" {
                 let out = lambda.Client.get_code_signing_config(lambda.GetCodeSigningConfigInput {
                     code_signing_config_arn: "arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0",

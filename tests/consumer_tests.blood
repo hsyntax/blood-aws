@@ -32,6 +32,20 @@ test "installed EC2 client sends the primary interface deletion setting" {
     }
 }
 
+test "installed Lambda metadata exposes typed configuration, code and layer state" {
+    let function = aws.mock.text(200, r#"{"Configuration":{"FunctionName":"sample"},"Code":{"RepositoryType":"S3"}}"#)
+    let config = aws.mock.text(200, r#"{"RevisionId":"revision"}"#)
+    let layer = aws.mock.text(200, r#"{"State":"Active"}"#)
+    provide { aws.mock.Backend([function, config, layer]), lambda.Live() } {
+        let info = lambda.Client.get_function(lambda.GetFunctionInput { function_name: "sample" })?
+        assert info.configuration is .Some(c) && c.function_name == .Some("sample")
+        assert info.code is .Some(code) && code.repository_type == .Some("S3")
+        let settings = lambda.Client.get_function_configuration(lambda.GetFunctionConfigurationInput { function_name: "sample" })?
+        assert settings.revision_id == .Some("revision")
+        assert lambda.Client.get_layer(lambda.GetLayerInput { layer_name: "tools" })?.state == .Some(.Active)
+    }
+}
+
 test "installed Lambda reads validate labels and preserve new layer states" {
     let layer = aws.mock.text(200, r#"{"Layers":[{"State":"Future"}]}"#)
     provide { aws.mock.Backend([aws.mock.text(200, "{}"), layer]), lambda.Live() } {
