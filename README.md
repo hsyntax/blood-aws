@@ -15,17 +15,16 @@
   <a href="docs/architecture.md">Architecture</a>
 </p>
 
-**v0.4.0** adds [IAM Identity Center (SSO)](docs/credentials.md#iam-identity-center-sso)
-and brings the SDK to 81 typed operations across ten services. Sign in once with
-`aws sso login`. The SDK reads the selected profile, obtains role credentials
-and renews eligible sessions without invoking the CLI.
+**v0.4.0** adds [IAM Identity Center (SSO)](docs/credentials.md#iam-identity-center-sso).
+Sign in once with `aws sso login`. The SDK reads the selected profile, obtains
+role credentials and renews eligible sessions without invoking the CLI.
 
 Use [Blood 0.0.23](docs/verification.md). When upgrading, add the `Fs` capability
 to `aws.runtime` and `aws.curl`. See the [migration guide](docs/client-api.md#upgrading-from-v030)
 for changes to custom transports.
 
 Use curl for live requests. The [conformance report](docs/conformance.md#live-coverage)
-covers 68 of 84 live probes in `us-west-1`. The two Identity Center operations
+covers 68 of 89 live probes in `us-west-1`. The two Identity Center operations
 have separate synthetic tests.
 
 ## Quickstart
@@ -96,7 +95,7 @@ typed errors, pagination and replay policies.
 | --- | ---: | --- |
 | [DynamoDB](docs/services/dynamodb.md) | 10 | Items, queries, scans, batch reads and writes, transactions |
 | [S3](docs/services/s3.md) | 15 | Objects, versions, metadata, copies, multipart transfers and bulk deletes |
-| [EC2](docs/services/ec2.md) | 7 | Inspect instances, tags and groups, launch and terminate workers, manage ingress |
+| [EC2](docs/services/ec2.md) | 12 | Inspect instances, VPCs, subnets, interfaces, routes and volumes, manage workers and ingress |
 | [Secrets Manager](docs/services/secretsmanager.md) | 5 | Describe secrets, create and retrieve text versions, and delete secrets |
 | [KMS](docs/services/kms.md) | 1 | Generate a MAC from a byte message using an HMAC key |
 | [SES v1](docs/services/ses.md) | 1 | Send a plain-text email |
@@ -105,7 +104,7 @@ typed errors, pagination and replay policies.
 | [IAM Identity Center](docs/credentials.md#iam-identity-center-sso) | 1 | GetRoleCredentials |
 | [IAM Identity Center OIDC](docs/credentials.md#iam-identity-center-sso) | 1 | CreateToken with a refresh token |
 
-The [Blood Smithy generator](docs/codegen.md) produces all 86 operation
+The [Blood Smithy generator](docs/codegen.md) produces all 91 operation
 bindings. The SDK ships the generated Blood sources, so applications can
 build without running the generator.
 

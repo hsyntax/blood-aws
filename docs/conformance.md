@@ -3,7 +3,7 @@
 # AWS conformance scenarios
 
 The [registry](../tests/conformance.json) assigns every operation selected in
-[models.lock](../models/models.lock) to a scenario. The 84 live probes are separate from the two synthetic
+[models.lock](../models/models.lock) to a scenario. The 89 live probes are separate from the two synthetic
 Identity Center exchanges. The latter use [scripted attempts](../aws/runtime/bootstrap_tests.blood)
 so the live test launcher never sends the operator’s SSO tokens. Only a live report records which calls worked with a given
 backend, region and set of fixtures.
@@ -11,7 +11,7 @@ backend, region and set of fixtures.
 ## Live coverage
 
 The first live run verified 10 operations. Subsequent curl
-runs in `us-west-1` verified **68 of the 84 live operations** with
+runs in `us-west-1` verified **68 of the 89 live operations** with
 restricted roles. This counts unique operations across successful runs
 on multiple revisions.
 It covers specific requests and responses in one region. The experimental
@@ -25,7 +25,7 @@ native backend was tested on loopback only.
 | Secrets Manager | 3/5 | DescribeSecret and PutSecretValue. The version selectors on GetSecretValue also await a live run. |
 | KMS | 1/1 | None |
 | STS | 1/3 | Both role exchanges |
-| EC2 | 7/7 | None |
+| EC2 | 7/12 | VPC, subnet, interface, route table and volume inventory |
 | SES | 1/1 | None |
 
 The Go client independently compared inventory, read both S3 objects,
@@ -129,6 +129,7 @@ skip the corresponding checks. An invocation with no runnable checks fails.
 | Scenario | What runs | Requires `--allow-writes` |
 | --- | --- | --- |
 | `inventory` | The three comparisons above | No |
+| `ec2-inventory` | Compare VPCs, subnets, network interfaces, route tables and volumes with Go, up to 20 pages of five resources per operation. | No |
 | `lambda` | Individual list and fixture reads, with Invoke limited to DryRun. Supply unqualified function, layer and capacity provider names. | No |
 | `assume-role`, `web-identity` | Check a 900-second session for a same-account, pathless `blood-aws-it-*` role. Web identity also needs a token. | No |
 | `kms` | Generate a MAC using a regional HMAC_256 test key and verify it with Go VerifyMac. | No |
@@ -143,6 +144,12 @@ Storage requires an exclusive namespace outside `us-east-1`. Add
 `dynamodb:Scan` to the [basic permissions](integration.md#scope-and-permissions).
 Extended storage also needs version and multipart listing, part listing and
 abort, plus DynamoDB batch read/write, update and query permissions.
+
+Use a dedicated sandbox role for `ec2-inventory`. In addition to STS identity,
+grant `ec2:DescribeVpcs`, `ec2:DescribeSubnets`, `ec2:DescribeNetworkInterfaces`,
+`ec2:DescribeRouteTables` and `ec2:DescribeVolumes`. This scenario reads regional
+inventory without creating resources or changing the restricted smoke role.
+Only digests of sorted identifiers and selected attributes are compared.
 
 For EC2, tag the test VPC for ingress or the non-default subnet for instances
 with `BloodAwsTest=true`. Use an isolated subnet with public IP assignment

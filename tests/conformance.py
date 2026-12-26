@@ -18,7 +18,7 @@ REGISTRY = ROOT / "tests/conformance.json"
 # A scenario runs a fixed sequence. Check that each registered operation
 # belongs to that sequence and that every step gets the same fixture inputs.
 FIXTURES = {
-    "inventory": [], "storage": [], "storage-extended": [], "secretsmanager": [],
+    "inventory": [], "ec2-inventory": [], "storage": [], "storage-extended": [], "secretsmanager": [],
     "ingress": ["VPC_ID"], "instances": ["TEMPLATE_ID", "TEMPLATE_VERSION", "SUBNET_ID"],
     "assume-role": ["ROLE_ARN"], "web-identity": ["ROLE_ARN", "WEB_IDENTITY_TOKEN"],
     "kms": ["KMS_KEY_ARN"], "ses": ["SES_SOURCE"],
@@ -42,6 +42,8 @@ def scenario_for(service, op):
     if op in {"GetCallerIdentity", "DescribeInstances", "ListFunctions"}:
         return "inventory"
     if service == "ec2":
+        if op in {"DescribeNetworkInterfaces", "DescribeRouteTables", "DescribeSubnets", "DescribeVolumes", "DescribeVpcs"}:
+            return "ec2-inventory"
         return "instances" if op in {"RunInstances", "TerminateInstances"} else "ingress"
     if service == "sts":
         return {"AssumeRole": "assume-role", "AssumeRoleWithWebIdentity": "web-identity"}.get(op)
@@ -59,7 +61,7 @@ def registry():
         raise Failed(f"registry drift: {sorted(selected ^ set(rows))}")
     sources = {p.stem: p.read_text() for p in (ROOT / "examples/common").glob("*.blood")}
     groups = {"storage": ["disposable", "conformance"], "storage-extended": ["storage_probes"],
-              "inventory": ["conformance"], "lambda": ["lambda_probes"], "instances": ["conformance"],
+              "ec2-inventory": ["conformance"], "inventory": ["conformance"], "lambda": ["lambda_probes"], "instances": ["conformance"],
               "assume-role": ["conformance"], "web-identity": ["conformance"]}
     for shape, row in rows.items():
         service, op = shape.split("#")
@@ -573,13 +575,13 @@ def execute(run, scenario, rows, results, *, managed=None, echo=False):
         raise Failed("no runnable operations with these fixtures")
     run.inventory("GetCallerIdentity")
     results["com.amazonaws.sts#GetCallerIdentity"] = "pass"
-    if scenario in ("inventory", "lambda"):
+    if scenario in ("inventory", "ec2-inventory", "lambda"):
         for shape, fixtures in pending.items():
             operation = shape.split("#")[1]
             if operation == "GetCallerIdentity":
                 continue
             try:
-                if scenario == "inventory":
+                if scenario in ("inventory", "ec2-inventory"):
                     run.inventory(operation)
                 else:
                     receipt = run.blood("lambda", OPERATION=operation, **fixtures)

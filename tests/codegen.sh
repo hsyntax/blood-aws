@@ -159,6 +159,9 @@ test ! -e aws/ec2
 test ! -e aws/lambda
 "$generator" ec2
 test -f aws/ec2/generated/run_instances.blood
+for operation in describe_vpcs describe_subnets describe_network_interfaces describe_route_tables describe_volumes; do
+    test -f "aws/ec2/generated/$operation.blood"
+done
 test ! -e aws/lambda
 "$generator" --check ec2
 "$generator" lambda

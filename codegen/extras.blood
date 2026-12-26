@@ -28,6 +28,11 @@ priv fn emit_errors(shapes: std.json.Value, op: Operation) -> str fails { Invali
     if op.service == "ec2" {
         if !names.is_empty() { fail Invalid { detail: "review newly modeled EC2 errors on ${op.name}" } }
         names = match op.name {
+            "DescribeNetworkInterfaces" => ["InvalidNetworkInterface.NotFound", "InvalidNetworkInterfaceID.NotFound", "InvalidNetworkInterfaceId.Malformed"],
+            "DescribeRouteTables" => ["InvalidRouteTableID.NotFound", "InvalidRouteTableId.Malformed"],
+            "DescribeSubnets" => ["InvalidSubnet", "InvalidSubnetID.Malformed", "InvalidSubnetID.NotFound", "InvalidSubnetId.NotFound"],
+            "DescribeVolumes" => ["InvalidVolumeID.Malformed", "InvalidVolume.NotFound"],
+            "DescribeVpcs" => ["InvalidVpcID.Malformed", "InvalidVpcID.NotFound"],
             "DescribeSecurityGroups" => ["InvalidGroup.NotFound", "InvalidGroupId.Malformed"],
             "AuthorizeSecurityGroupIngress" => ["InvalidGroup.NotFound", "InvalidGroupId.Malformed",
                 "InvalidPermission.Duplicate", "InvalidPermission.Malformed", "RulesPerSecurityGroupLimitExceeded"],
@@ -37,6 +42,11 @@ priv fn emit_errors(shapes: std.json.Value, op: Operation) -> str fails { Invali
             "TerminateInstances" => ["IncorrectInstanceState", "InvalidInstanceID.Malformed", "InvalidInstanceID.NotFound"],
             "RunInstances" => ["IdempotentParameterMismatch", "InsufficientInstanceCapacity", "VcpuLimitExceeded"],
             _ => fail Invalid { detail: "unreviewed EC2 error codes on ${op.name}" },
+        }
+        if ec2_resource(op.name).is_some() {
+            for code in ["DryRunOperation", "InvalidMaxResults", "InvalidNextToken", "InvalidParameterCombination"] {
+                names.push(code.clone())
+            }
         }
         for common in ["InvalidParameterValue", "RequestLimitExceeded", "UnauthorizedOperation"] {
             names.push(common.clone())
@@ -109,14 +119,18 @@ priv fn emit_cursor(op: Operation, shape: std.json.Value) -> str fails { Invalid
     let code = "\n/// Build the next request without performing I/O. Preserves filters and page size.\n"
     code.push("pub fn $input.next_page(input: $input, page: $output) -> Option<$input> fails { aws.Error } {\n")
     let rest_page = op.service == "lambda" && !op.pagination.is_null()
-    if rest_page || (op.service == "lambda" && op.name == "ListFunctions") || (op.service == "ec2" && (op.name == "DescribeInstances" || op.name == "DescribeSecurityGroups")) {
+    let ec2_items = if op.service != "ec2" { "" }
+        else if op.name == "DescribeInstances" { "Reservations" }
+        else if op.name == "DescribeSecurityGroups" { "SecurityGroups" }
+        else if ec2_resource(op.name) is .Some(resource) { "${resource}s" }
+        else { "" }
+    if rest_page || (op.service == "lambda" && op.name == "ListFunctions") || !ec2_items.is_empty() {
         let page = field(field(shape, "traits")?, "smithy.api#paginated")?
         let start = page_trait(op, page, "inputToken")?
         let end = page_trait(op, page, "outputToken")?
         let size = page_trait(op, page, "pageSize")?
         let items = page_trait(op, page, "items")?
         let lambda = op.service == "lambda"
-        let ec2_items = if op.name == "DescribeSecurityGroups" { "SecurityGroups" } else { "Reservations" }
         if (lambda && op.name == "ListFunctions" && (start != "Marker" || end != "NextMarker" || size != "MaxItems" || items != "Functions")) ||
             (op.service == "ec2" && (start != "NextToken" || end != "NextToken" || size != "MaxResults" || items != ec2_items)) {
             fail Invalid { detail: "unsupported ${op.name} pagination" }
@@ -163,7 +177,11 @@ priv fn replay_safe(op: Operation, traits: std.json.Value) -> bool {
     if op.service == "secretsmanager" { return op.name == "GetSecretValue" || op.name == "DescribeSecret" }
     if op.service == "sts" { return op.name == "GetCallerIdentity" }
     if op.service == "ec2" {
-        return op.name == "DescribeInstances" || op.name == "DescribeSecurityGroups" || op.name == "TerminateInstances"
+        match op.name {
+            "DescribeInstances" | "DescribeSecurityGroups" | "DescribeNetworkInterfaces" | "DescribeRouteTables" |
+            "DescribeSubnets" | "DescribeVolumes" | "DescribeVpcs" | "TerminateInstances" => return true,
+            _ => return false,
+        }
     }
     if op.service == "s3" {
         match op.name {

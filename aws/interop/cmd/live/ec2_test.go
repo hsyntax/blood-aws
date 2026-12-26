@@ -126,3 +126,35 @@ func TestEC2Reference(t *testing.T) {
 		})
 	}
 }
+
+func TestEC2Inventory(t *testing.T) {
+	for _, tc := range []struct{ operation, wrapper, fields, row string }{
+		{"DescribeVpcs", "vpcSet", "<vpcId>vpc-1</vpcId><cidrBlock>10.0.0.0/16</cidrBlock><ownerId>owner</ownerId>", "vpc-1 10.0.0.0/16 owner"},
+		{"DescribeSubnets", "subnetSet", "<subnetId>subnet-1</subnetId><vpcId>vpc-1</vpcId><availabilityZone>zone</availabilityZone>", "subnet-1 vpc-1 zone"},
+		{"DescribeNetworkInterfaces", "networkInterfaceSet", "<networkInterfaceId>eni-1</networkInterfaceId><subnetId>subnet-1</subnetId><vpcId>vpc-1</vpcId>", "eni-1 subnet-1 vpc-1"},
+		{"DescribeRouteTables", "routeTableSet", "<routeTableId>rtb-1</routeTableId><vpcId>vpc-1</vpcId><ownerId>owner</ownerId>", "rtb-1 vpc-1 owner"},
+		{"DescribeVolumes", "volumeSet", "<volumeId>vol-1</volumeId><availabilityZone>zone</availabilityZone><volumeType>gp3</volumeType>", "vol-1 zone gp3"},
+	} {
+		t.Run(tc.operation, func(t *testing.T) {
+			calls := 0
+			cfg := config(func(req *http.Request) string {
+				calls++
+				if req.ParseForm() != nil || req.PostForm.Get("Action") != tc.operation || req.PostForm.Get("MaxResults") != "5" {
+					t.Fatal("wrong inventory request")
+				}
+				start, end := "<"+tc.operation+"Response>", "</"+tc.operation+"Response>"
+				if calls == 1 {
+					return start + "<" + tc.wrapper + "/><nextToken>p+</nextToken>" + end
+				}
+				if req.PostForm.Get("NextToken") != "p+" {
+					t.Fatal("missing cursor")
+				}
+				return start + "<" + tc.wrapper + "><item>" + tc.fields + "</item></" + tc.wrapper + ">" + end
+			})
+			rows, err := reference(context.Background(), cfg, tc.operation, "")
+			if err != nil || calls != 2 || len(rows) != 1 || rows[0] != tc.row {
+				t.Fatalf("unexpected rows %v %v", rows, err)
+			}
+		})
+	}
+}

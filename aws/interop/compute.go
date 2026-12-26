@@ -292,6 +292,9 @@ func buildComputeCases() (map[string]*ProtocolFixtureFile, error) {
 	if err = failure("lambda", "Invoke", "invoke_error", err); err != nil {
 		return nil, err
 	}
+	if err := inventoryCases(ctx, instances, mock, record); err != nil {
+		return nil, err
+	}
 	if err := controlPlaneCases(ctx, instances, mock, creds, signer, record); err != nil {
 		return nil, err
 	}

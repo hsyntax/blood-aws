@@ -5,7 +5,12 @@ namespace ec2
 pub shareable service Client {
     fn authorize_security_group_ingress(input: AuthorizeSecurityGroupIngressInput) -> AuthorizeSecurityGroupIngressOutput fails { aws.Error }
     fn describe_instances(input: DescribeInstancesInput) -> DescribeInstancesOutput fails { aws.Error }
+    fn describe_network_interfaces(input: DescribeNetworkInterfacesInput) -> DescribeNetworkInterfacesOutput fails { aws.Error }
+    fn describe_route_tables(input: DescribeRouteTablesInput) -> DescribeRouteTablesOutput fails { aws.Error }
     fn describe_security_groups(input: DescribeSecurityGroupsInput) -> DescribeSecurityGroupsOutput fails { aws.Error }
+    fn describe_subnets(input: DescribeSubnetsInput) -> DescribeSubnetsOutput fails { aws.Error }
+    fn describe_volumes(input: DescribeVolumesInput) -> DescribeVolumesOutput fails { aws.Error }
+    fn describe_vpcs(input: DescribeVpcsInput) -> DescribeVpcsOutput fails { aws.Error }
     fn revoke_security_group_ingress(input: RevokeSecurityGroupIngressInput) -> RevokeSecurityGroupIngressOutput fails { aws.Error }
     fn run_instances(input: RunInstancesInput) -> RunInstancesOutput fails { aws.Error }
     fn terminate_instances(input: TerminateInstancesInput) -> TerminateInstancesOutput fails { aws.Error }
@@ -19,8 +24,23 @@ pub layer Live(): Client needs { aws.Transport } {
     fn describe_instances(input: DescribeInstancesInput) -> DescribeInstancesOutput fails { aws.Error } {
         op_describe_instances(input)?
     }
+    fn describe_network_interfaces(input: DescribeNetworkInterfacesInput) -> DescribeNetworkInterfacesOutput fails { aws.Error } {
+        op_describe_network_interfaces(input)?
+    }
+    fn describe_route_tables(input: DescribeRouteTablesInput) -> DescribeRouteTablesOutput fails { aws.Error } {
+        op_describe_route_tables(input)?
+    }
     fn describe_security_groups(input: DescribeSecurityGroupsInput) -> DescribeSecurityGroupsOutput fails { aws.Error } {
         op_describe_security_groups(input)?
+    }
+    fn describe_subnets(input: DescribeSubnetsInput) -> DescribeSubnetsOutput fails { aws.Error } {
+        op_describe_subnets(input)?
+    }
+    fn describe_volumes(input: DescribeVolumesInput) -> DescribeVolumesOutput fails { aws.Error } {
+        op_describe_volumes(input)?
+    }
+    fn describe_vpcs(input: DescribeVpcsInput) -> DescribeVpcsOutput fails { aws.Error } {
+        op_describe_vpcs(input)?
     }
     fn revoke_security_group_ingress(input: RevokeSecurityGroupIngressInput) -> RevokeSecurityGroupIngressOutput fails { aws.Error } {
         op_revoke_security_group_ingress(input)?

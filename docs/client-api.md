@@ -17,6 +17,12 @@ priv fn read_metadata() -> s3.HeadObjectOutput needs { aws.Transport } fails { a
 }
 ```
 
+## EC2 inventory additions on main
+
+Custom implementations of `ec2.Client` need the five new
+[network and volume methods](services/ec2.md#network-and-volume-inventory).
+Consumers of `ec2.Live()` get them automatically.
+
 ## Upgrading from v0.3.0
 
 Use Blood 0.0.23 with its matching standard library. Pin all SDK dependencies to
@@ -190,6 +196,7 @@ ListFunctionEventInvokeConfigs, ListFunctionVersionsByCapacityProvider,
 ListProvisionedConcurrencyConfigs, GetDurableExecutionHistory,
 GetDurableExecutionState, ListDurableExecutionJobs, ListDurableExecutionsByFunction,
 ListCapacityProviders, ListEventSourceMappings and ListVersionsByFunction.
+The five EC2 inventory reads also support `next_page`.
 The helper preserves filters, limits and all cursor components without doing
 I/O. It returns `.None` at the end and rejects an immediately repeated cursor.
 An empty result can still have another page. Set an overall page budget if

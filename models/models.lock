@@ -29,7 +29,12 @@
       "operations": [
         "AuthorizeSecurityGroupIngress",
         "DescribeInstances",
+        "DescribeNetworkInterfaces",
+        "DescribeRouteTables",
         "DescribeSecurityGroups",
+        "DescribeSubnets",
+        "DescribeVolumes",
+        "DescribeVpcs",
         "RevokeSecurityGroupIngress",
         "RunInstances",
         "TerminateInstances",
