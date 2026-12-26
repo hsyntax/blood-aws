@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := test
-.PHONY: generator generate check-generated test check build models properties verify audit-generator install-test install-release-test conformance-check conformance-build integration-build interop
+.PHONY: generator generate check-generated test check build models properties verify install-test install-release-test conformance-check conformance-build integration-build interop
 
 generator:
 	mkdir -p target
@@ -10,7 +10,7 @@ generate:
 
 # Build the SDK in a fresh workspace and compare with committed files.
 check-generated:
-	audit/guizmaii/run.sh sdk/codegen/inventory_tests.blood --show-output
+	tests/verify.sh sdk/codegen/inventory_tests.blood --show-output
 
 test:
 	blood test
@@ -24,15 +24,15 @@ build: generator
 	blood build inventory.main -o target/generated-live
 
 models:
-	audit/guizmaii/run.sh -k 'model:'
+	BOILER_REMOTE=always blood test -k 'model:'
 
 TRIALS ?= 32
 SEED ?= 0
 properties:
-	audit/guizmaii/run.sh -k 'property:' --seeds '$(SEED):$(TRIALS)'
+	BOILER_REMOTE=always blood test -k 'property:' --seeds '$(SEED):$(TRIALS)'
 
 install-test:
-	audit/guizmaii/run.sh sdk/codegen/install_tests.blood
+	tests/verify.sh sdk/codegen/install_tests.blood
 
 install-release-test:
 	bash tests/install-generated.sh --release
@@ -52,5 +52,5 @@ interop:
 	cd tests/interop && go test -mod=readonly ./cmd/live
 	python3 tests/interop/regen.py --check
 
-verify audit-generator:
-	audit/guizmaii/run.sh
+verify:
+	tests/verify.sh

@@ -3,15 +3,15 @@
 Run the focused checks from the repository root.
 
 ```sh
-audit/guizmaii/run.sh sdk/aws/rest_audit_tests.blood sdk/codegen/rest_audit_tests.blood
-audit/guizmaii/run.sh sdk/codegen/inventory_tests.blood --show-output
-audit/guizmaii/run.sh sdk/codegen/xml_attribute_tests.blood sdk/codegen/xml_nested_tests.blood
-audit/guizmaii/run.sh sdk/aws/xml_attribute_tests.blood sdk/aws/xml_nested_tests.blood --seeds 73603:100
+blood test sdk/aws/rest_audit_tests.blood sdk/codegen/rest_audit_tests.blood
+make check-generated
+blood test sdk/codegen/xml_attribute_tests.blood sdk/codegen/xml_nested_tests.blood
+blood test sdk/aws/xml_attribute_tests.blood sdk/aws/xml_nested_tests.blood --seeds 73603:100
 ```
 
 ## Runtime coverage
 
-The [runtime tests](aws/rest_audit_tests.blood) adapt 29 client cases from
+The [runtime tests](../../sdk/aws/rest_audit_tests.blood) adapt 29 client cases from
 [Smithy's AWS protocol tests at 3109c8e](https://github.com/smithy-lang/smithy/tree/3109c8e7815d26375dc8f123afc6edff31f8defc/smithy-aws-protocol-tests/model).
 Each direction counts separately. Nine Blood tests group related cases.
 Handwritten service declarations exercise `@derive(aws.Client)`. The tests
@@ -34,19 +34,19 @@ endpoint selection, signing, transport or live AWS behavior.
 
 ## Generated REST XML clients
 
-The [generator tests](codegen/rest_audit_tests.blood) use a reduced Smithy JSON
+The [generator tests](../../sdk/codegen/rest_audit_tests.blood) use a reduced Smithy JSON
 model with two operations that upstream skipped or refused. The inventory
 test generates the client into a separate workspace, compiles it and runs
 the wire tests below. They supplement the 29 cases above.
 
 * [XmlAttributes](https://github.com/smithy-lang/smithy/blob/3109c8e7815d26375dc8f123afc6edff31f8defc/smithy-aws-protocol-tests/model/restXml/document-xml-attributes.smithy)
-  places an attribute on a synthesized root. The [wire test](conformance/attribute_tests.blood)
+  places an attribute on a synthesized root. The [wire test](../../tests/generated/conformance/attribute_tests.blood)
   checks both published requests and the published response, plus missing,
   empty and escaped response attributes. A 48-case Blood model varies the
   binding direction, wire name, required status and target type.
 * [XmlLists](https://github.com/smithy-lang/smithy/blob/3109c8e7815d26375dc8f123afc6edff31f8defc/smithy-aws-protocol-tests/model/restXml/document-lists.smithy)
   contains `nestedStringList`, a list of lists of strings. The
-  [wire test](conformance/list_tests.blood) isolates that member in a
+  [wire test](../../tests/generated/conformance/list_tests.blood) isolates that member in a
   request and a response. A 36-case model checks nested collection
   handling. The planner still refuses sparse inner collections, maps
   inside lists and custom inner item names.

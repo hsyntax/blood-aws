@@ -53,11 +53,6 @@ priv const AUDIT_XML: str = r#"{
     }
 }"#
 
-priv fn stage_xml_fixture() needs { std.sys.Fs } fails { Error } {
-    let generated = generate(AUDIT_XML, "audit.json")?
-    write_package("regenerated/aws/restxml", generated.files)?
-}
-
 test "Smithy REST XmlAttributes binds the attribute to both synthesized roots" {
     let output = generated_text(AUDIT_XML, "audit.json")
     assert output.contains("fn ping(")

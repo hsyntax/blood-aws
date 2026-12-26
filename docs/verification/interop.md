@@ -1,6 +1,6 @@
 # Generated clients against the Go SDK
 
-Run `audit/guizmaii/run.sh sdk/codegen/inventory_tests.blood --show-output` from the repository root.
+Run `make check-generated` from the repository root.
 The tests read the [checked-in Go v2 recordings](../../tests/interop/fixtures)
 directly. Each call goes through the freshly generated service's `Live` implementation,
 `aws.Call.Live` and endpoint resolution. A pass-through signer and an in-memory
@@ -28,7 +28,7 @@ are outside these comparisons.
 
 ## S3 headers
 
-For all 14 S3 requests the [signing check](conformance/s3_headers_tests.blood)
+For all 14 S3 requests the [signing check](../../tests/generated/conformance/s3_headers_tests.blood)
 replays Go's fixed time, synthetic credentials, identity encoding and SDK
 telemetry. It derives the buffered content length and checks the Blood
 user agent separately from Go's platform-dependent one. It compares
@@ -48,6 +48,6 @@ It verifies both signatures independently using each request's own host
 and signed fields. It checks SDK telemetry and curl framing separately.
 The [transport tests](../../sdk/transport/s3_headers_tests.blood) compare
 every raw response field, including a repeated extension, before decoding.
-The [generated client checks](conformance/s3_bindings_tests.blood) cover
+The [generated client checks](../../tests/generated/conformance/s3_bindings_tests.blood) cover
 conditions, version IDs, ETags, metadata, cache policy, content headers,
 SSE-KMS and SHA-256. A corrupted body of the same length must fail validation.

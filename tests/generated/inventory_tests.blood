@@ -12,6 +12,11 @@ priv struct AuditPin {
 @derive(std.Json)
 priv struct AuditLock { models: Vec<AuditPin> }
 
+priv fn stage_xml_fixture() needs { std.sys.Fs } fails { Error } {
+    let generated = generate(AUDIT_XML, "audit.json")?
+    write_package("regenerated/aws/restxml", generated.files)?
+}
+
 // Each of these pins contains a single service, including operations behind
 // resources. Count all operation shapes independently of the imported loader.
 test "audit: every pinned operation is planned once and regenerated deterministically" {

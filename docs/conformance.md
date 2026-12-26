@@ -1,4 +1,4 @@
-[Verification](../audit/guizmaii/README.md)
+[Verification](verification/README.md)
 
 # AWS conformance scenarios
 
@@ -15,7 +15,7 @@ region and set of fixtures.
 
 ## Live coverage
 
-The generated SDK has its own [record of live AWS checks](../audit/guizmaii/README.md#live-aws).
+The generated SDK has its own [record of live AWS checks](verification/README.md#live-aws).
 The registry covers the original 103 operations selected for conformance.
 Generation covers more operations than this live harness.
 

@@ -10,16 +10,19 @@ make properties TRIALS=100 SEED=73603
 make check-generated
 ```
 
-The driver stages the current SDK with additional tests in a temporary
-workspace. With the Boiler shim it requires remote execution. CI uses a
-standalone Blood binary in an isolated runner. The generator, client
+The [verification script](../../tests/verify.sh) stages the SDK in a temporary
+workspace for consumer builds and checks against freshly generated clients.
+The runtime and planner tests also run directly with `blood test`.
+The verification script and the model and property targets require remote
+execution when using the Boiler shim. CI uses a standalone Blood binary
+in an isolated runner. The generator, client
 checks and Git consumer build run inside the test environment. The nested
 compiler uses a separate store so it cannot silently check the parent
 workspace. The suite requires no AWS credentials.
 
 ## Evidence
 
-- [Inventory](codegen/inventory_tests.blood) hashes each locked model,
+- [Inventory](../../tests/generated/inventory_tests.blood) hashes each locked model,
   checks its protocol and version, and compares planned operations with
   the operation shapes, including those attached through resources. Each
   pinned file contains one service. A skip, missing or extra operation,
@@ -27,7 +30,7 @@ workspace. The suite requires no AWS credentials.
   fails the test. Upload and stream helpers must follow their original
   operation. All 1,475 operations across eleven pinned services are
   generated into a new workspace and checked together.
-- [Endpoint checks](conformance/endpoint_tests.blood) execute 1,309 cases
+- [Endpoint checks](../../tests/generated/conformance/endpoint_tests.blood) execute 1,309 cases
   on model rules and again on the fresh packages. They also exercise 411
   modeled operation inputs and check reachability for all 1,475 operations.
 - [31 Go SDK comparisons](interop.md) exercise all six protocols in
@@ -39,7 +42,7 @@ workspace. The suite requires no AWS credentials.
 - [The planner tests](planner.md) cover exact protocol trait identity,
   binding locations, identifier collisions and deterministic rendering.
   Unknown traits cannot claim an AWS protocol by sharing its local name.
-- [The runtime models](aws/lifecycle_tests.blood) explore 256 four-step
+- [The runtime models](../../sdk/aws/lifecycle_tests.blood) explore 256 four-step
   cursor traces with both strings and maps, including reordered keys.
   Every trace over this finite token set terminates. A separate model
   checks 126 retry configurations. The [generated client tests](../../sdk/codegen/replay_tests.blood)
@@ -78,7 +81,7 @@ with five requested results per service. They do not exercise writes,
 full pagination, streaming or other regions. A changing inventory can
 produce a mismatch.
 
-The separate [conformance runner](../../docs/conformance.md) also passed
+The separate [conformance runner](../conformance.md) also passed
 these three operations against the AWS SDK for Go v2 in us-west-1 after
 the provider and transport migration. This comparison follows pagination
 for up to 20 pages. Both probes and the Go reference client were built on

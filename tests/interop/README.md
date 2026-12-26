@@ -10,7 +10,7 @@ making AWS calls. Go may download missing dependencies during the build.
 The [fixtures](fixtures/) cover SigV4, S3, DynamoDB, EC2, Lambda, STS,
 Secrets Manager, SSM, KMS and SES. They include successes and service
 errors, paginated responses, conditional requests, binary content,
-timestamps and escaped paths. The [protocol report](../../audit/guizmaii/interop.md)
+timestamps and escaped paths. The [protocol report](../../docs/verification/interop.md)
 lists comparisons executed against the generated Blood clients.
 An operation appearing in a recording does not establish live coverage.
 

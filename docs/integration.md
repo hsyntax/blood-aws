@@ -1,4 +1,4 @@
-[Verification](../audit/guizmaii/README.md)
+[Verification](verification/README.md)
 
 # Disposable AWS integration checks
 
@@ -6,7 +6,7 @@
 account, a short-lived role and an isolated namespace. Budget for S3 requests
 and storage and on-demand DynamoDB reads, writes and storage. Resources left
 behind after a failure can keep accruing charges. For read-only checks across
-EC2, Lambda and STS, use [the inventory checks](../audit/guizmaii/README.md#live-aws).
+EC2, Lambda and STS, use [the inventory checks](verification/README.md#live-aws).
 
 ## Run
 
@@ -14,7 +14,7 @@ For a deployment with a restricted role and a reserved storage namespace,
 use the [Terraform setup and role launcher](../infra/warptech/README.md).
 The generic instructions below assume a dedicated test account.
 
-1. Follow the [verification setup](../audit/guizmaii/README.md) for Blood and libcurl.
+1. Follow the [verification setup](verification/README.md) for Blood and libcurl.
    Use Python 3 on Linux and an AWS CLI v2 release that supports
    [Tags in CreateBucketConfiguration](https://docs.aws.amazon.com/cli/latest/reference/s3api/create-bucket.html).
 2. Build the curl probe with `make integration-build`. This step needs no credentials.

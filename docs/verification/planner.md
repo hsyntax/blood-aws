@@ -38,6 +38,6 @@ Run the models and properties from the repository root. The second command
 replays 100 cases for each seeded property.
 
 ```sh
-audit/guizmaii/run.sh sdk/codegen/planner_tests.blood
-audit/guizmaii/run.sh sdk/codegen/planner_tests.blood --seeds 73603:100
+blood test sdk/codegen/planner_tests.blood
+blood test sdk/codegen/planner_tests.blood --seeds 73603:100
 ```

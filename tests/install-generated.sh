@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Smoke test package resolution from a clean Git consumer. When run by the
-# audit, the temporary Git repository and the compiler both live on Boiler.
+# Smoke test package resolution from a clean Git consumer. When run by
+# tests/verify.sh, the temporary Git repository and the compiler both live on Boiler.
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

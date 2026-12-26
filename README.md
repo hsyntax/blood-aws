@@ -61,7 +61,7 @@ and rotating web identity tokens. Your application can also supply its own
 | REST XML | [S3](sdk/aws/s3/service.blood) |
 
 The [SDK guide](sdk/README.md) covers generation, retries, pagination and
-the additional upstream fixtures. The [verification report](audit/guizmaii/README.md)
+the additional upstream fixtures. The [verification report](docs/verification/README.md)
 distinguishes generated API coverage from protocol and live AWS checks.
 
 ```sh

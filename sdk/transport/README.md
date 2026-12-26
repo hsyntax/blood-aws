@@ -49,7 +49,7 @@ OpenSSL and libcurl development headers installed. The loopback test uses
 a fresh certificate and synthetic keys. Its independent HTTPS peer checks
 the signed STS, Lambda and S3 requests, connection reuse, redirect handling,
 response limits and timeouts. A second loopback exchange checks four
-[S3 requests and responses](../../audit/guizmaii/interop.md#s3-headers)
+[S3 requests and responses](../../docs/verification/interop.md#s3-headers)
 against Go SDK recordings, including duplicate response fields.
 The pool model checks ownership, overflow,
 open failures and eventual shutdown. Metadata tests never contact a real

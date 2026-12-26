@@ -45,7 +45,7 @@ Copyright 2026 The blood-aws authors. Distributed under the
 [Apache 2.0 license](sdk/LICENSE) with the original
 [notices for models, protocol cases and test vectors](sdk/NOTICE).
 
-The [REST audit cases](audit/guizmaii/rest.md) adapt tests from
+The [REST audit cases](docs/verification/rest.md) adapt tests from
 [Smithy](https://github.com/smithy-lang/smithy/tree/3109c8e7815d26375dc8f123afc6edff31f8defc/smithy-aws-protocol-tests/model).
 Copyright 2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 The generated clients adapt the AWS API models above. The
