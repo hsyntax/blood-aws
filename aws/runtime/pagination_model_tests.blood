@@ -73,6 +73,11 @@ priv fn page_reply(api: str, token: str) -> Result<aws.Response, aws.Error> {
             } else { "" }
             "{\"$items\":[]$extra$field}"
         },
+        "DescribeNetworkInterfaces" => "<DescribeNetworkInterfacesResponse><networkInterfaceSet/><nextToken>$token</nextToken></DescribeNetworkInterfacesResponse>",
+        "DescribeRouteTables" => "<DescribeRouteTablesResponse><routeTableSet/><nextToken>$token</nextToken></DescribeRouteTablesResponse>",
+        "DescribeSubnets" => "<DescribeSubnetsResponse><subnetSet/><nextToken>$token</nextToken></DescribeSubnetsResponse>",
+        "DescribeVolumes" => "<DescribeVolumesResponse><volumeSet/><nextToken>$token</nextToken></DescribeVolumesResponse>",
+        "DescribeVpcs" => "<DescribeVpcsResponse><vpcSet/><nextToken>$token</nextToken></DescribeVpcsResponse>",
         "groups" => "<DescribeSecurityGroupsResponse><securityGroupInfo/><nextToken>$token</nextToken></DescribeSecurityGroupsResponse>",
         "ec2" => "<DescribeInstancesResponse><nextToken>$token</nextToken></DescribeInstancesResponse>",
         _ => {
@@ -282,6 +287,61 @@ priv fn fetch_cursor(api: str, token: Option<str>) -> Option<str>
             if next.max_items != input.max_items { fail aws.Error.Config { detail: "lost Lambda page size" } }
             next.marker
         },
+        "DescribeNetworkInterfaces" => {
+            let input = ec2.DescribeNetworkInterfacesInput {
+                next_token: token.clone(), max_results: .Some(5), filters: [ec2.Filter { name: "tag:Name", values: ["a+b"] }],
+            }
+            let page = ec2.Client.describe_network_interfaces(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.next_token = page.next_token.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost DescribeNetworkInterfaces parameters" } }
+            next.next_token
+        },
+        "DescribeRouteTables" => {
+            let input = ec2.DescribeRouteTablesInput {
+                next_token: token.clone(), max_results: .Some(5), filters: [ec2.Filter { name: "tag:Name", values: ["a+b"] }],
+            }
+            let page = ec2.Client.describe_route_tables(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.next_token = page.next_token.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost DescribeRouteTables parameters" } }
+            next.next_token
+        },
+        "DescribeSubnets" => {
+            let input = ec2.DescribeSubnetsInput {
+                next_token: token.clone(), max_results: .Some(5), filters: [ec2.Filter { name: "tag:Name", values: ["a+b"] }],
+            }
+            let page = ec2.Client.describe_subnets(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.next_token = page.next_token.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost DescribeSubnets parameters" } }
+            next.next_token
+        },
+        "DescribeVolumes" => {
+            let input = ec2.DescribeVolumesInput {
+                next_token: token.clone(), max_results: .Some(5), filters: [ec2.Filter { name: "tag:Name", values: ["a+b"] }],
+            }
+            let page = ec2.Client.describe_volumes(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.next_token = page.next_token.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost DescribeVolumes parameters" } }
+            next.next_token
+        },
+        "DescribeVpcs" => {
+            let input = ec2.DescribeVpcsInput {
+                next_token: token.clone(), max_results: .Some(5), filters: [ec2.Filter { name: "tag:Name", values: ["a+b"] }],
+            }
+            let page = ec2.Client.describe_vpcs(input)?
+            let .Some(next) = input.next_page(page)? else { return .None }
+            let expected = input.clone()
+            expected.next_token = page.next_token.clone()
+            if next != expected { fail aws.Error.Config { detail: "lost DescribeVpcs parameters" } }
+            next.next_token
+        },
         "groups" => {
             let input = ec2.DescribeSecurityGroupsInput { group_ids: ["sg-123"], next_token: token.clone() }
             let page = ec2.Client.describe_security_groups(input)?
@@ -354,7 +414,8 @@ test "model: S3, Lambda and EC2 preserve opaque cursors and reject immediate rep
         if s.outcome.is_empty() { continue }
         let n = s.tokens.len()
         if n == 2 { outcomes.push(s.outcome.clone()) }
-        for api in ["s3", "ec2", "groups", "lambda", "layers", "versions", "urls",
+        for api in ["DescribeNetworkInterfaces", "DescribeRouteTables", "DescribeSubnets", "DescribeVolumes", "DescribeVpcs",
+            "s3", "ec2", "groups", "lambda", "layers", "versions", "urls",
             "GetDurableExecutionHistory", "GetDurableExecutionState",
             "ListCapacityProviders", "ListDurableExecutionJobs", "ListDurableExecutionsByFunction",
             "ListEventSourceMappings", "ListVersionsByFunction",
@@ -385,7 +446,7 @@ test "model: S3, Lambda and EC2 preserve opaque cursors and reject immediate rep
                 for j in 0..n {
                     let req = sent[j + 1]
                     let token = s.tokens[j]
-                    if api == "ec2" || api == "groups" {
+                    if api == "ec2" || api == "groups" || api.starts_with("Describe") {
                         let encoded = if token == "a+b" { "a%2Bb" } else { "c%2Fd" }
                         assert std.text.from_utf8(req.body)?.ends_with("&NextToken=$encoded")
                     } else {

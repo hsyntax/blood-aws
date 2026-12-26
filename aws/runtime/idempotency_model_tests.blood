@@ -44,6 +44,11 @@ priv fn submit_operation(operation: str, deletion: Option<bool>)
         },
         "GenerateMac" => { let _ = kms.Client.generate_mac(test_mac())? },
         "SendEmail" => { let _ = ses.Client.send_email(test_email())? },
+        "DescribeNetworkInterfaces" => { let _ = ec2.Client.describe_network_interfaces(ec2.DescribeNetworkInterfacesInput {})? },
+        "DescribeRouteTables" => { let _ = ec2.Client.describe_route_tables(ec2.DescribeRouteTablesInput {})? },
+        "DescribeSubnets" => { let _ = ec2.Client.describe_subnets(ec2.DescribeSubnetsInput {})? },
+        "DescribeVolumes" => { let _ = ec2.Client.describe_volumes(ec2.DescribeVolumesInput {})? },
+        "DescribeVpcs" => { let _ = ec2.Client.describe_vpcs(ec2.DescribeVpcsInput {})? },
         "DescribeInstances" => {
             let _ = ec2.Client.describe_instances(ec2.DescribeInstancesInput {})?
         },
@@ -331,6 +336,11 @@ priv fn successful_reply(operation: str) -> aws.Response {
     if core_operations().contains(operation) { return core_reply(operation) }
     let body = match operation {
         "RunInstances" | "RunInstances:tokenized" => "<RunInstancesResponse><instancesSet><item><instanceId>i-abc</instanceId></item></instancesSet></RunInstancesResponse>",
+        "DescribeNetworkInterfaces" => "<DescribeNetworkInterfacesResponse><networkInterfaceSet/></DescribeNetworkInterfacesResponse>",
+        "DescribeRouteTables" => "<DescribeRouteTablesResponse><routeTableSet/></DescribeRouteTablesResponse>",
+        "DescribeSubnets" => "<DescribeSubnetsResponse><subnetSet/></DescribeSubnetsResponse>",
+        "DescribeVolumes" => "<DescribeVolumesResponse><volumeSet/></DescribeVolumesResponse>",
+        "DescribeVpcs" => "<DescribeVpcsResponse><vpcSet/></DescribeVpcsResponse>",
         "DescribeInstances" => "<DescribeInstancesResponse/>",
         "DescribeSecurityGroups" => "<DescribeSecurityGroupsResponse><securityGroupInfo><item><groupId>sg-123</groupId><ipPermissions/></item></securityGroupInfo></DescribeSecurityGroupsResponse>",
         "AuthorizeSecurityGroupIngress" | "RevokeSecurityGroupIngress" | "UpdateSecurityGroupRuleDescriptionsIngress" =>

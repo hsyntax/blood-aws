@@ -39,11 +39,62 @@ pub fn inventory_digest(operation: str, account: str) -> str needs { aws.Transpo
                     input = next.clone()
                 }
             },
-            _ => fail aws.Error.Config { detail: "unknown inventory operation" },
+            _ => ec2_inventory(operation, mut rows)?,
         }
     }
     rows.sort()
     std.enc.hex_32(std.crypto.sha256(std.text.join(rows, "\n")))
+}
+
+priv fn ec2_inventory(operation: str, mut rows: Vec<str>) needs { ec2.Client } fails { aws.Error } {
+    let token: Option<str> = .None
+    for _ in 0..20 {
+        token = match operation {
+            "DescribeNetworkInterfaces" => {
+                let input = ec2.DescribeNetworkInterfacesInput { max_results: .Some(5), next_token: token.clone() }
+                let page = ec2.Client.describe_network_interfaces(input)?
+                for item in page.network_interfaces {
+                    rows.push("${item.network_interface_id} ${item.subnet_id ?? ""} ${item.vpc_id ?? ""}")
+                }
+                page.next_token
+            },
+            "DescribeRouteTables" => {
+                let input = ec2.DescribeRouteTablesInput { max_results: .Some(5), next_token: token.clone() }
+                let page = ec2.Client.describe_route_tables(input)?
+                for item in page.route_tables {
+                    rows.push("${item.route_table_id} ${item.vpc_id ?? ""} ${item.owner_id ?? ""}")
+                }
+                page.next_token
+            },
+            "DescribeSubnets" => {
+                let input = ec2.DescribeSubnetsInput { max_results: .Some(5), next_token: token.clone() }
+                let page = ec2.Client.describe_subnets(input)?
+                for item in page.subnets {
+                    rows.push("${item.subnet_id} ${item.vpc_id ?? ""} ${item.availability_zone ?? ""}")
+                }
+                page.next_token
+            },
+            "DescribeVolumes" => {
+                let input = ec2.DescribeVolumesInput { max_results: .Some(5), next_token: token.clone() }
+                let page = ec2.Client.describe_volumes(input)?
+                for item in page.volumes {
+                    rows.push("${item.volume_id} ${item.availability_zone ?? ""} ${item.volume_type ?? ""}")
+                }
+                page.next_token
+            },
+            "DescribeVpcs" => {
+                let input = ec2.DescribeVpcsInput { max_results: .Some(5), next_token: token.clone() }
+                let page = ec2.Client.describe_vpcs(input)?
+                for item in page.vpcs {
+                    rows.push("${item.vpc_id} ${item.cidr_block ?? ""} ${item.owner_id ?? ""}")
+                }
+                page.next_token
+            },
+            _ => fail aws.Error.Config { detail: "unknown inventory operation" },
+        }
+        if token.is_none() { return }
+    }
+    fail aws.Error.InvalidResponse { detail: "inventory exceeded twenty pages" }
 }
 
 priv fn check_role(operation: str, account: str, id: str) needs { aws.Transport, std.sys.Env } fails { aws.Error } {
@@ -116,7 +167,8 @@ priv fn lifecycle(phase: str, id: str) needs { aws.Transport, std.sys.Env } fail
 priv fn conformance_phase(phase: str, id: str, account: str)
     needs { aws.Transport, std.sys.Env, std.sys.Stdio, std.sys.Random } fails { aws.Error } {
     match phase {
-        "GetCallerIdentity" | "ListFunctions" | "DescribeInstances" => {
+        "GetCallerIdentity" | "ListFunctions" | "DescribeInstances" | "DescribeNetworkInterfaces" |
+        "DescribeRouteTables" | "DescribeSubnets" | "DescribeVolumes" | "DescribeVpcs" => {
             let digest = inventory_digest(phase, account)?
             std.sys.Stdio.write_out("$digest\n") ?? fail aws.Error.Config { detail: "cannot report inventory" }
         },

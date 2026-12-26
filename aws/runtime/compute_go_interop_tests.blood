@@ -58,10 +58,73 @@ priv fn form_parts(body: Vec<u8>) -> Vec<str> fails { std.Malformed } {
     fields
 }
 
+priv fn check_ec2_inventory(name: str, want: Map<str, str>)
+    needs { ec2.Client, std.test.Asserts } fails { aws.Error, NotFound } {
+    match name {
+        "vpcs" => {
+            let page = ec2.Client.describe_vpcs(ec2.DescribeVpcsInput {
+                filters: [ec2.Filter { name: "tag:Name", values: ["one & two", "three+"] }],
+                max_results: .Some(10), next_token: .Some("old+/="), dry_run: .Some(false),
+            })?
+            assert page.vpcs.len() == 1 && page.next_token == want.lookup("next")
+            let vpc = page.vpcs[0]
+            assert vpc.vpc_id == want.get("id")? && vpc.cidr_block == want.lookup("cidr")
+            assert vpc.is_default == .Some(want.get("default")? == "true")
+            assert vpc.tags == [ec2.Tag { key: "Name", value: want.get("name")? }]
+        },
+        "subnets" => {
+            let page = ec2.Client.describe_subnets(ec2.DescribeSubnetsInput { subnet_ids: ["subnet-1", "subnet-2"] })?
+            assert page.subnets.len() == 1
+            let subnet = page.subnets[0]
+            assert subnet.subnet_id == want.get("id")? && subnet.vpc_id == want.lookup("vpc")
+            assert subnet.available_ip_address_count == (try std.num.parse_u64(want.get("count")?)).ok()
+            assert subnet.map_public_ip_on_launch == .Some(want.get("public")? == "true")
+        },
+        "interfaces" => {
+            let page = ec2.Client.describe_network_interfaces(ec2.DescribeNetworkInterfacesInput {
+                network_interface_ids: ["eni-1"], include_managed_resources: .Some(true),
+            })?
+            assert page.network_interfaces.len() == 1
+            let eni = page.network_interfaces[0]
+            assert eni.network_interface_id == want.get("id")?
+            let .Some(attachment) = eni.attachment else { std.test.fail_msg("missing attachment"); return }
+            let .Some(association) = eni.association else { std.test.fail_msg("missing association"); return }
+            assert attachment.instance_id == want.lookup("instance") && attachment.device_index == .Some(0)
+            assert association.public_ip == want.lookup("public")
+            assert eni.groups == [ec2.GroupIdentifier { group_id: want.get("group")? }]
+            assert eni.private_ip_addresses.len() == 1 && eni.private_ip_addresses[0].private_ip_address == want.lookup("private")
+        },
+        "routes" => {
+            let page = ec2.Client.describe_route_tables(ec2.DescribeRouteTablesInput { route_table_ids: ["rtb-1"] })?
+            assert page.route_tables.len() == 1
+            let table = page.route_tables[0]
+            assert table.route_table_id == want.get("id")? && table.associations.len() == 1 && table.routes.len() == 1
+            assert table.associations[0].main == .Some(want.get("main")? == "true")
+            let route = table.routes[0]
+            assert route.gateway_id == want.lookup("gateway") && route.destination_ipv6_cidr_block == want.lookup("destination")
+            assert route.state == want.lookup("state")
+        },
+        "volumes" => {
+            let page = ec2.Client.describe_volumes(ec2.DescribeVolumesInput {
+                volume_ids: ["vol-1"], include_managed_resources: .Some(false),
+            })?
+            assert page.volumes.len() == 1
+            let volume = page.volumes[0]
+            assert volume.volume_id == want.get("id")? && volume.state == want.lookup("state")
+            assert volume.size == (try std.num.parse_u64(want.get("size")?)).ok() && volume.encrypted == .Some(true)
+            assert volume.attachments.len() == 1
+            let attachment = volume.attachments[0]
+            assert attachment.instance_id == want.lookup("instance") && attachment.state == want.lookup("attachment")
+            assert attachment.device == want.lookup("device") && attachment.delete_on_termination == .Some(false)
+        },
+        _ => std.test.fail_msg("unknown EC2 inventory fixture"),
+    }
+}
+
 test "EC2 Query matches AWS Go SDK v2 filters, launch tokens, state changes and errors" {
     let fixtures = provide { std.sys.Host } { compute_fixtures("ec2")? }
     let expected: Vec<str> = ["describe", "launch_with_token", "launch_without_token", "terminate", "terminate_error",
-        "groups", "authorize", "renew", "revoke"]
+        "vpcs", "subnets", "interfaces", "routes", "volumes", "groups", "authorize", "renew", "revoke"]
     assert fixtures.cases.len() == expected.len()
     let seen = Set.new<str>()
     for c in fixtures.cases {
@@ -82,6 +145,8 @@ test "EC2 Query matches AWS Go SDK v2 filters, launch tokens, state changes and 
                 assert instance.public_ip_address == want.lookup("ip")
                 assert instance.tags == [ec2.Tag { key: want.get("key")?, value: want.get("value")? }]
                 assert instance.security_groups == [ec2.GroupIdentifier { group_id: want.get("group")? }]
+            } else if name == "vpcs" || name == "subnets" || name == "interfaces" || name == "routes" || name == "volumes" {
+                check_ec2_inventory(name, want)?
             } else if name == "groups" {
                 let page = ec2.Client.describe_security_groups(ec2.DescribeSecurityGroupsInput { group_ids: ["sg-123"] })?
                 assert page.security_groups.len() == 1

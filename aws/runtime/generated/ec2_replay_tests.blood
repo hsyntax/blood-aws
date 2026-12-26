@@ -5,7 +5,12 @@ priv fn ec2_replay_cases() -> Vec<ReplayCase> {
     [
         ReplayCase { operation: "AuthorizeSecurityGroupIngress", safe: false },
         ReplayCase { operation: "DescribeInstances", safe: true },
+        ReplayCase { operation: "DescribeNetworkInterfaces", safe: true },
+        ReplayCase { operation: "DescribeRouteTables", safe: true },
         ReplayCase { operation: "DescribeSecurityGroups", safe: true },
+        ReplayCase { operation: "DescribeSubnets", safe: true },
+        ReplayCase { operation: "DescribeVolumes", safe: true },
+        ReplayCase { operation: "DescribeVpcs", safe: true },
         ReplayCase { operation: "RevokeSecurityGroupIngress", safe: false },
         ReplayCase { operation: "RunInstances", safe: false },
         ReplayCase { operation: "RunInstances:tokenized", safe: true },

@@ -269,7 +269,7 @@ test "aws.sign reproduces exact AWS Go SDK v2 signatures on captured service req
     let fixture_specs: Vec<(str, str, u64)> = [
         ("s3_protocol_vectors.json", "s3", 10),
         ("dynamodb_protocol_vectors.json", "dynamodb", 13),
-        ("ec2_protocol_vectors.json", "ec2", 9),
+        ("ec2_protocol_vectors.json", "ec2", 14),
         ("kms_protocol_vectors.json", "kms", 1),
         ("secretsmanager_protocol_vectors.json", "secretsmanager", 6),
         ("ses_protocol_vectors.json", "ses", 1),

@@ -68,6 +68,8 @@ func reference(ctx context.Context, cfg aws.Config, operation, id string) ([]str
 				}
 			}
 		}
+	case "DescribeNetworkInterfaces", "DescribeRouteTables", "DescribeSubnets", "DescribeVolumes", "DescribeVpcs":
+		return ec2Inventory(ctx, ec2.NewFromConfig(cfg), operation)
 	case "ingress", "ingress-deleted":
 		return rows, verifyGroup(ctx, cfg, id, operation == "ingress-deleted")
 	case "instance", "instance-terminated":

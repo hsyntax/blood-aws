@@ -64,3 +64,21 @@ priv fn query_body(reply: aws.Response, action: str) -> aws.xmlcodec.Document fa
     }
     aws.xmlcodec.parse(reply.body.view_of(), limits)?
 }
+
+priv fn inventory_bool(doc: aws.xmlcodec.Document, node: u64, name: str) -> Option<bool> fails { aws.Error } {
+    match doc.optional_text(node, name)? {
+        .None => .None,
+        .Some("true") => .Some(true),
+        .Some("false") => .Some(false),
+        _ => fail aws.Error.InvalidResponse { detail: "invalid EC2 $name" },
+    }
+}
+
+// The projected Smithy integers are nonnegative counts and device indexes.
+priv fn inventory_count(doc: aws.xmlcodec.Document, node: u64, name: str) -> Option<u64> fails { aws.Error } {
+    let .Some(value) = doc.optional_text(node, name)? else { return .None }
+    let invalid = aws.Error.InvalidResponse { detail: "invalid EC2 $name" }
+    let n = std.num.parse_u64(value) ?? fail invalid
+    if n > 2147483647 { fail invalid }
+    .Some(n)
+}

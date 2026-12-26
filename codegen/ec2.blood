@@ -1,7 +1,6 @@
 namespace codegen
 
 priv struct Ec2Request {
-    extra: str = ""
     fields: str
     params: str
 }
@@ -36,17 +35,21 @@ priv fn ec2_fields(bindings: Vec<Ec2Binding>) -> str fails { Invalid } {
     fields
 }
 
-priv fn ec2_describe(shapes: std.json.Value, op: Operation) -> Ec2Request fails { Invalid } {
-    let fields = projected_members(shapes, op.input, "Filters InstanceIds NextToken MaxResults")?
-    let filters = ec2_binding(shapes, fields[0], "list:structure", false)?
-    let ids = ec2_binding(shapes, fields[1], "list:string", false)?
-    let token = ec2_binding(shapes, fields[2], "string", false)?
-    let limit = ec2_binding(shapes, fields[3], "integer", false)?
-    let nested = projected_members(shapes, filters.target, "Name Values")?
-    let name = ec2_binding(shapes, nested[0], "string", false)?
-    let values = ec2_binding(shapes, nested[1], "list:string", false)?
+priv fn ec2_describe(shapes: std.json.Value, op: Operation, resource: str) -> Ec2Request fails { Invalid } {
+    let names = "Filters ${resource}Ids NextToken MaxResults"
+    if resource != "Instance" { names.push(" DryRun") }
+    if resource == "Volume" || resource == "NetworkInterface" { names.push(" IncludeManagedResources") }
+    let fields = ec2_bound_fields(shapes, op.input, names)?
+    let filters = fields[0]
+    let ids = fields[1]
+    let token = fields[2]
+    let limit = fields[3]
+    let nested = ec2_bound_fields(shapes, filters.target, "Name Values")?
+    let name = nested[0]
+    let values = nested[1]
+    let (lo, hi) = ec2_page_bounds(shapes, resource, limit.target)?
     let code = r##"    let params = ""
-    numbered(mut params, "@ids", input.instance_ids)?
+    numbered(mut params, "@ids", input.@field)?
     for i in 0..input.filters.len() {
         let f = input.filters[i]
         if f.values.is_empty() { fail aws.Error.Config { detail: "missing EC2 filter values" } }
@@ -54,16 +57,21 @@ priv fn ec2_describe(shapes: std.json.Value, op: Operation) -> Ec2Request fails 
         numbered(mut params, "@filters.${i + 1}.@values", f.values)?
     }
     if input.max_results is .Some(n) {
-        if n < 5 || n > 1000 || !input.instance_ids.is_empty() { fail aws.Error.Config { detail: "invalid EC2 MaxResults" } }
+        if n < @lo || n > @hi || !input.@field.is_empty() { fail aws.Error.Config { detail: "invalid EC2 MaxResults" } }
         param(mut params, "@limit", "$n")?
     }
     if input.next_token is .Some(t) { param(mut params, "@token", t)? }
 "##
-    let filter_fields = ec2_fields([name.clone(), values.clone()])?
+    for i in 4..fields.len() {
+        let flag = fields[i]
+        let line = r#"    if input.@field is .Some(flag) { param(mut params, "@wire", "$flag")? }
+"#
+        code.push(line.replace("@field", snake(flag.name)).replace("@wire", flag.query))
+    }
     Ec2Request {
-        extra: "@derive(Eq)\npub struct Filter {\n${filter_fields}}\n\n",
-        fields: ec2_fields([filters.clone(), ids.clone(), token.clone(), limit.clone()])?,
-        params: code.replace("@ids", ids.query).replace("@filters", filters.query)
+        fields: ec2_fields(fields)?,
+        params: code.replace("@field", snake(ids.name)).replace("@lo", "$lo").replace("@hi", "$hi")
+            .replace("@ids", ids.query).replace("@filters", filters.query)
             .replace("@name", name.query).replace("@values", values.query)
             .replace("@limit", limit.query).replace("@token", token.query),
     }
@@ -127,17 +135,18 @@ priv fn ec2_terminate(shapes: std.json.Value, op: Operation) -> Ec2Request fails
 
 priv fn emit_ec2(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
     let name = op.name
+    if ec2_resource(name) is .Some(resource) { return ec2_inventory(shapes, op, resource)? }
     if name == "DescribeSecurityGroups" || name == "AuthorizeSecurityGroupIngress" ||
         name == "UpdateSecurityGroupRuleDescriptionsIngress" || name == "RevokeSecurityGroupIngress" {
         return ec2_ingress(shapes, op)?
     }
     let request = match name {
-        "DescribeInstances" => ec2_describe(shapes, op)?,
+        "DescribeInstances" => ec2_describe(shapes, op, "Instance")?,
         "RunInstances" => ec2_run(shapes, op)?,
         "TerminateInstances" => ec2_terminate(shapes, op)?,
         _ => fail Invalid { detail: "unsupported EC2 operation $name" },
     }
-    let src = "${request.extra}@derive(Eq)\npub struct ${name}Input {\n${request.fields}}\n\n"
+    let src = "@derive(Eq)\npub struct ${name}Input {\n${request.fields}}\n\n"
     src.push("@derive(Eq)\npub struct ${name}Output {\n    pub instances: Vec<Instance> = []\n")
     if name == "DescribeInstances" { src.push("    pub next_token: Option<str> = .None\n") }
     src.push("}\n\npriv fn op_${snake(name)}(input: ${name}Input) -> ${name}Output needs { aws.Transport } fails { aws.Error } {\n")

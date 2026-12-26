@@ -140,3 +140,67 @@ func verifyLaunch(i types.Instance, id string) (bool, error) {
 	}
 	return true, nil
 }
+
+func ec2Inventory(ctx context.Context, client *ec2.Client, operation string) ([]string, error) {
+	var token *string
+	var rows []string
+	for range 20 {
+		previous := aws.ToString(token)
+		switch operation {
+		case "DescribeNetworkInterfaces":
+			page, err := client.DescribeNetworkInterfaces(ctx, &ec2.DescribeNetworkInterfacesInput{MaxResults: aws.Int32(5), NextToken: token})
+			if err != nil {
+				return nil, err
+			}
+			for _, item := range page.NetworkInterfaces {
+				rows = append(rows, aws.ToString(item.NetworkInterfaceId)+" "+aws.ToString(item.SubnetId)+" "+aws.ToString(item.VpcId))
+			}
+			token = page.NextToken
+		case "DescribeRouteTables":
+			page, err := client.DescribeRouteTables(ctx, &ec2.DescribeRouteTablesInput{MaxResults: aws.Int32(5), NextToken: token})
+			if err != nil {
+				return nil, err
+			}
+			for _, item := range page.RouteTables {
+				rows = append(rows, aws.ToString(item.RouteTableId)+" "+aws.ToString(item.VpcId)+" "+aws.ToString(item.OwnerId))
+			}
+			token = page.NextToken
+		case "DescribeSubnets":
+			page, err := client.DescribeSubnets(ctx, &ec2.DescribeSubnetsInput{MaxResults: aws.Int32(5), NextToken: token})
+			if err != nil {
+				return nil, err
+			}
+			for _, item := range page.Subnets {
+				rows = append(rows, aws.ToString(item.SubnetId)+" "+aws.ToString(item.VpcId)+" "+aws.ToString(item.AvailabilityZone))
+			}
+			token = page.NextToken
+		case "DescribeVolumes":
+			page, err := client.DescribeVolumes(ctx, &ec2.DescribeVolumesInput{MaxResults: aws.Int32(5), NextToken: token})
+			if err != nil {
+				return nil, err
+			}
+			for _, item := range page.Volumes {
+				rows = append(rows, aws.ToString(item.VolumeId)+" "+aws.ToString(item.AvailabilityZone)+" "+string(item.VolumeType))
+			}
+			token = page.NextToken
+		case "DescribeVpcs":
+			page, err := client.DescribeVpcs(ctx, &ec2.DescribeVpcsInput{MaxResults: aws.Int32(5), NextToken: token})
+			if err != nil {
+				return nil, err
+			}
+			for _, item := range page.Vpcs {
+				rows = append(rows, aws.ToString(item.VpcId)+" "+aws.ToString(item.CidrBlock)+" "+aws.ToString(item.OwnerId))
+			}
+			token = page.NextToken
+		default:
+			return nil, invalid
+		}
+		if aws.ToString(token) == "" {
+			return rows, nil
+		}
+		if *token == previous {
+			return nil, invalid
+		}
+	}
+	return nil, invalid
+}

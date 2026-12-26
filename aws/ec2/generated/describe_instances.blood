@@ -3,12 +3,6 @@
 namespace ec2
 
 @derive(Eq)
-pub struct Filter {
-    pub name: str
-    pub values: Vec<str>
-}
-
-@derive(Eq)
 pub struct DescribeInstancesInput {
     pub filters: Vec<Filter> = []
     pub instance_ids: Vec<str> = []

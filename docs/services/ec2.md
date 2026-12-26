@@ -3,7 +3,7 @@
 # EC2
 
 Provide `ec2.Live()` over `aws.Transport`. The layer encodes the EC2 Query API
-and decodes XML into typed instances, security groups and service errors.
+and decodes XML into typed resource records and service errors.
 
 ```blood
 priv fn instances() -> ec2.DescribeInstancesOutput needs { ec2.Client } fails { aws.Error } {
@@ -14,6 +14,11 @@ priv fn instances() -> ec2.DescribeInstancesOutput needs { ec2.Client } fails { 
 | Method | Inputs | Retry behavior |
 | --- | --- | --- |
 | `describe_instances` | Instance IDs, filters or a page token | Eligible |
+| `describe_vpcs` | VPC IDs or filters, including tags and default VPC status | Eligible |
+| `describe_subnets` | Subnet IDs or filters such as `vpc-id` | Eligible |
+| `describe_network_interfaces` | Interface IDs or filters such as `group-id` | Eligible |
+| `describe_route_tables` | Route table IDs or filters such as `association.subnet-id` | Eligible |
+| `describe_volumes` | Volume IDs or filters such as `attachment.instance-id` | Eligible |
 | `run_instances` | Launch template ID, optional version, count, client token and network overrides | Only with a nonempty client token |
 | `terminate_instances` | A nonempty vector of instance IDs | Eligible |
 | `describe_security_groups` | A nonempty vector of group IDs and an optional page token | Eligible |
@@ -31,6 +36,58 @@ An element that EC2 sends empty decodes to `.Some("")`.
 
 A response can hold up to 8 MiB and 524,288 XML elements. Lower
 `max_results` if a page of heavily tagged instances exceeds the byte limit.
+
+## Network and volume inventory
+
+The five inventory reads return one page per call. Omit selectors to list all
+visible resources in the region. For example, to find the subnets of a VPC,
+pass its ID as a filter value and follow even an empty page if it has a token.
+
+```blood
+priv fn subnets(vpc: str) -> Vec<ec2.Subnet> needs { ec2.Client } fails { aws.Error } {
+    let input = ec2.DescribeSubnetsInput {
+        filters: [ec2.Filter { name: "vpc-id", values: [vpc.clone()] }],
+        max_results: .Some(100),
+    }
+    let rows: Vec<ec2.Subnet> = []
+    for _ in 0..20 {
+        let page = ec2.Client.describe_subnets(input)?
+        for row in page.subnets { rows.push(row.clone()) }
+        let .Some(next) = input.next_page(page)? else { return rows }
+        input = next.clone()
+    }
+    fail aws.Error.InvalidResponse { detail: "subnet page budget exhausted" }
+}
+```
+
+Use `vpc_ids`, `subnet_ids`, `network_interface_ids`, `route_table_ids` or
+`volume_ids` for explicit lookups. [EC2 pagination](https://docs.aws.amazon.com/ec2/latest/devguide/Query-Requests.html#api-pagination)
+excludes `max_results` when IDs are present. For VPCs, subnets and interfaces
+the modeled page size is 5–1,000. For route tables it is 5–100.
+[DescribeVolumes](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_DescribeVolumes.html)
+has no modeled range, so the client checks for a positive signed 32-bit
+integer and leaves further limits to EC2. Interfaces and volumes support
+`include_managed_resources`. All five accept `dry_run`. EC2 reports a
+successful permission check as the service error `DryRunOperation`.
+
+Each row has a nonempty ID and a `tags` vector. A page rejects duplicate IDs,
+IDs outside the requested set, repeated tag keys and malformed collections.
+Absent optional lists decode to empty vectors. Optional numbers and flags
+distinguish absence from zero and false. Enum values and timestamps preserve
+the wire spelling. These are selected fields from the full AWS response.
+
+| Output | Selected fields |
+| --- | --- |
+| `vpcs` | Owner, state, tenancy, default flag, primary CIDR and IPv4/IPv6 associations |
+| `subnets` | VPC, zone, address count, CIDRs and address assignment flags |
+| `network_interfaces` | Subnet, VPC, addresses, groups, public IP association and attachment |
+| `route_tables` | VPC, associations and routes with destinations, targets, state and origin |
+| `volumes` | Zone, type, size, state, encryption, IOPS, throughput, snapshot and attachments |
+
+Classify [EC2 service codes](https://docs.aws.amazon.com/ec2/latest/devguide/errors-overview.html)
+with the matching operation, for example `ec2.DescribeVolumesError.classify(err)`.
+A missing volume maps to `.Some(.InvalidVolumeNotFound)`. An unrecognized
+service code maps to `.Some(.Other(code))`.
 
 ## Verify a worker and inspect ingress
 

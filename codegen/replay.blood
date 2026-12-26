@@ -37,7 +37,9 @@ priv fn replay_policy(id: str) -> ReplayRule fails { Invalid } {
         "com.amazonaws.lambda#ListFunctionsByCodeSigningConfig" | "com.amazonaws.lambda#ListLayerVersions" |
         "com.amazonaws.lambda#ListLayers" | "com.amazonaws.lambda#ListProvisionedConcurrencyConfigs" |
         "com.amazonaws.lambda#ListTags" | "com.amazonaws.lambda#ListVersionsByFunction" |
-        "com.amazonaws.ec2#DescribeInstances" |
+        "com.amazonaws.ec2#DescribeInstances" | "com.amazonaws.ec2#DescribeNetworkInterfaces" |
+        "com.amazonaws.ec2#DescribeRouteTables" | "com.amazonaws.ec2#DescribeSubnets" |
+        "com.amazonaws.ec2#DescribeVolumes" | "com.amazonaws.ec2#DescribeVpcs" |
         "com.amazonaws.sts#GetCallerIdentity" | "com.amazonaws.dynamodb#GetItem" | "com.amazonaws.dynamodb#BatchGetItem" |
         "com.amazonaws.dynamodb#Query" | "com.amazonaws.dynamodb#Scan" | "com.amazonaws.dynamodb#TransactGetItems" |
         "com.amazonaws.s3#GetObject" | "com.amazonaws.s3#HeadObject" | "com.amazonaws.s3#ListObjectsV2" | "com.amazonaws.s3#ListObjectVersions" |

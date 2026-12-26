@@ -1,0 +1,152 @@
+namespace codegen
+
+priv fn ec2_resource(operation: str) -> Option<str> {
+    match operation {
+        "DescribeNetworkInterfaces" => .Some("NetworkInterface"),
+        "DescribeRouteTables" => .Some("RouteTable"),
+        "DescribeSubnets" => .Some("Subnet"),
+        "DescribeVolumes" => .Some("Volume"),
+        "DescribeVpcs" => .Some("Vpc"),
+        _ => .None,
+    }
+}
+
+// The older instance projection has a reviewed limit. Volumes currently
+// model only a signed integer. Require a positive page size in either case.
+priv fn ec2_page_bounds(shapes: std.json.Value, resource: str, target: str) -> (u64, u64) fails { Invalid } {
+    let shape = data_shape(field(shapes, target)?, target)?
+    if shape.traits.get_view("smithy.api#range").is_none() {
+        if resource == "Instance" { return (5, 1000) }
+        if resource == "Volume" { return (1, 2147483647) }
+        fail Invalid { detail: "missing EC2 MaxResults range for $resource" }
+    }
+    let range = field(shape.traits, "smithy.api#range")?
+    let bounds = public_bounds(shape)?
+    if bounds.min == 0 || range.get_view("max").is_none() {
+        fail Invalid { detail: "invalid EC2 MaxResults range for $resource" }
+    }
+    (bounds.min, bounds.max)
+}
+
+// Only reviewed members enter the public API. Even within the same page
+// State can be serialized as status and Tags can be named TagSet.
+priv fn ec2_projection(ty: str) -> str fails { Invalid } {
+    match ty {
+        "Vpc" => "VpcId OwnerId State CidrBlock DhcpOptionsId InstanceTenancy IsDefault CidrBlockAssociationSet Ipv6CidrBlockAssociationSet Tags",
+        "VpcCidrBlockAssociation" => "AssociationId CidrBlock",
+        "VpcIpv6CidrBlockAssociation" | "SubnetIpv6CidrBlockAssociation" => "AssociationId Ipv6CidrBlock",
+        "Subnet" => "SubnetId VpcId OwnerId State CidrBlock AvailabilityZone AvailabilityZoneId AvailableIpAddressCount DefaultForAz MapPublicIpOnLaunch AssignIpv6AddressOnCreation Ipv6Native Ipv6CidrBlockAssociationSet Tags",
+        "NetworkInterface" => "NetworkInterfaceId VpcId SubnetId OwnerId AvailabilityZone Description Status InterfaceType MacAddress PrivateDnsName PrivateIpAddress RequesterId RequesterManaged SourceDestCheck Association Attachment Groups PrivateIpAddresses Ipv6Addresses TagSet",
+        "NetworkInterfaceAssociation" => "AllocationId AssociationId IpOwnerId PublicDnsName PublicIp",
+        "NetworkInterfaceAttachment" => "AttachmentId InstanceId InstanceOwnerId DeviceIndex NetworkCardIndex Status AttachTime DeleteOnTermination",
+        "NetworkInterfacePrivateIpAddress" => "PrivateIpAddress PrivateDnsName Primary",
+        "NetworkInterfaceIpv6Address" => "Ipv6Address IsPrimaryIpv6",
+        "RouteTable" => "RouteTableId VpcId OwnerId Associations Routes Tags",
+        "RouteTableAssociation" => "RouteTableAssociationId RouteTableId Main SubnetId GatewayId",
+        "Route" => "DestinationCidrBlock DestinationIpv6CidrBlock DestinationPrefixListId GatewayId NatGatewayId TransitGatewayId EgressOnlyInternetGatewayId LocalGatewayId CarrierGatewayId NetworkInterfaceId InstanceId VpcPeeringConnectionId CoreNetworkArn OdbNetworkArn Origin State",
+        "Volume" => "VolumeId OwnerId AvailabilityZone AvailabilityZoneId State VolumeType Size Encrypted KmsKeyId SnapshotId CreateTime Iops Throughput MultiAttachEnabled Attachments Tags",
+        "VolumeAttachment" => "VolumeId InstanceId Device State AttachTime DeleteOnTermination AssociatedResource InstanceOwningService",
+        _ => fail Invalid { detail: "unsupported EC2 inventory shape $ty" },
+    }
+}
+
+// Bind each edge to a known type before generating a nested decoder.
+// All nested projections are leaves, so no model can induce recursion.
+priv fn ec2_child(ty: str, member: str) -> str fails { Invalid } {
+    match member {
+        "CidrBlockAssociationSet" => "VpcCidrBlockAssociation",
+        "Ipv6CidrBlockAssociationSet" => "${ty}Ipv6CidrBlockAssociation",
+        "Attachment" => "NetworkInterfaceAttachment",
+        "Association" => "NetworkInterfaceAssociation",
+        "PrivateIpAddresses" => "NetworkInterfacePrivateIpAddress",
+        "Ipv6Addresses" => "NetworkInterfaceIpv6Address",
+        "Routes" => "Route",
+        "Associations" => "RouteTableAssociation",
+        "Attachments" => "VolumeAttachment",
+        _ => fail Invalid { detail: "unsupported EC2 inventory field $ty.$member" },
+    }
+}
+
+priv fn ec2_record(shapes: std.json.Value, target: str, ty: str, id: str) -> str fails { Invalid } {
+    if xml_type(target)? != ty { fail Invalid { detail: "expected EC2 $ty, found $target" } }
+    let nested = ""
+    let decl = "@derive(Eq)\npub struct $ty {\n"
+    let body = "priv fn decode_${snake(ty)}(doc: aws.xmlcodec.Document, node: u64) -> $ty fails { aws.Error } {\n"
+    let values = "    $ty {\n"
+    for m in ec2_bound_fields(shapes, target, ec2_projection(ty)?)? {
+        let key = if m.name == "TagSet" { "tags" } else { snake(m.name) }
+        if m.name == id {
+            decl.push("    pub $key: str\n")
+            values.push("        $key: doc.required_text(node, \"${m.xml}\")?,\n")
+        } else if m.name == "Tags" || m.name == "TagSet" {
+            decl.push("    pub tags: Vec<Tag> = []\n")
+            body.push(ec2_tags(shapes, m, "")?)
+            values.push("        tags,\n")
+        } else if m.name == "Groups" {
+            decl.push("    pub groups: Vec<GroupIdentifier> = []\n")
+            body.push(ec2_groups(shapes, m, "", key)?)
+            values.push("        groups,\n")
+        } else if m.kind == "list:structure" || m.kind == "structure" {
+            let child = ec2_child(ty, m.name)?
+            nested.push(ec2_record(shapes, m.target, child, "")?)
+            let read = "decode_${snake(child)}(doc, row)?"
+            if m.kind == "structure" {
+                decl.push("    pub $key: Option<$child> = .None\n")
+                values.push("        $key: if doc.optional(node, \"${m.xml}\")? is .Some(row) { .Some($read) } else { .None },\n")
+            } else {
+                decl.push("    pub $key: Vec<$child> = []\n")
+                body.push("    let $key: Vec<$child> = []\n")
+                body.push("    for row in checked_rows(doc, node, \"${m.xml}\", \"${m.item}\", false)? {\n        $key.push($read)\n    }\n")
+                values.push("        $key,\n")
+            }
+        } else {
+            let (scalar, read) = match m.kind {
+                "boolean" => ("bool", "inventory_bool"),
+                "integer" => ("u64", "inventory_count"),
+                "enum" | "string" | "timestamp" => ("str", "doc.optional_text"),
+                _ => fail Invalid { detail: "unsupported EC2 scalar ${m.kind}" },
+            }
+            let args = if scalar == "str" { "node" } else { "doc, node" }
+            decl.push("    pub $key: Option<$scalar> = .None\n")
+            values.push("        $key: $read($args, \"${m.xml}\")?,\n")
+        }
+    }
+    "$nested${decl}}\n\n$body${values}    }\n}\n\n"
+}
+
+priv fn ec2_inventory(shapes: std.json.Value, op: Operation, resource: str) -> str fails { Invalid } {
+    let request = ec2_describe(shapes, op, resource)?
+    let result = ec2_bound_fields(shapes, op.output, "${resource}s NextToken")?
+    let rows = result[0]
+    let name = op.name
+    let items = snake(rows.name)
+    let id = "${resource}Id"
+    let key = snake(id)
+    let code = ec2_record(shapes, rows.target, resource, id)?
+    code.push("@derive(Eq)\npub struct ${name}Input {\n${request.fields}}\n\n")
+    code.push("@derive(Eq)\npub struct ${name}Output {\n    pub $items: Vec<$resource> = []\n    pub next_token: Option<str> = .None\n}\n\n")
+    code.push("priv fn op_${snake(name)}(input: ${name}Input) -> ${name}Output needs { aws.Transport } fails { aws.Error } {\n")
+    code.push(request.params)
+    code.push(ec2_send(op)?)
+    let response = r##"    defer doc.clear()
+    let root = response_root(doc, "@nameResponse")?
+    let @items: Vec<@resource> = []
+    let ids = Set.new<str>()
+    for node in checked_rows(doc, root, "@wrapper", "@row", true)? {
+        let item = decode_@decoder(doc, node)?
+        if (!input.@keys.is_empty() && !input.@keys.contains(item.@key)) || !ids.insert(item.@key.clone()) {
+            fail aws.Error.InvalidResponse { detail: "unexpected EC2 @resource ID" }
+        }
+        @items.push(move item)
+    }
+    let token = doc.optional_text(root, "@token")?
+    let next: Option<str> = if token == .Some("") { .None } else { move token }
+    if next.is_some() && next == input.next_token { fail aws.Error.InvalidResponse { detail: "repeated EC2 page token" } }
+    @nameOutput { @items, next_token: next }
+}
+"##
+    code.push(response.replace("@name", name).replace("@items", items).replace("@resource", resource)
+        .replace("@wrapper", rows.xml).replace("@row", rows.item).replace("@decoder", snake(resource))
+        .replace("@keys", "${key}s").replace("@key", key).replace("@token", result[1].xml))
+    code
+}
