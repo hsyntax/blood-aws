@@ -3,7 +3,7 @@
 # AWS conformance scenarios
 
 The [registry](../tests/conformance.json) assigns every operation selected in
-[models.lock](../models/models.lock) to a scenario. The 89 live probes are separate from the two synthetic
+[models.lock](../models/models.lock) to a scenario. The 94 live probes are separate from the two synthetic
 Identity Center exchanges. The latter use [scripted attempts](../aws/runtime/bootstrap_tests.blood)
 so the live test launcher never sends the operator’s SSO tokens. Only a live report records which calls worked with a given
 backend, region and set of fixtures.
@@ -11,7 +11,7 @@ backend, region and set of fixtures.
 ## Live coverage
 
 The first live run verified 10 operations. Subsequent curl
-runs in `us-west-1` verified **68 of the 89 live operations** with
+runs in `us-west-1` verified **68 of the 94 live operations** with
 restricted roles. This counts unique operations across successful runs
 on multiple revisions.
 It covers specific requests and responses in one region. The experimental
@@ -20,7 +20,7 @@ native backend was tested on loopback only.
 | Service | Passed | Remaining live checks |
 | --- | ---: | --- |
 | S3 | 15/15 | None |
-| DynamoDB | 10/10 | None |
+| DynamoDB | 10/15 | CreateTable, DescribeTable, ListTables, ListTagsOfResource and DeleteTable |
 | Lambda | 30/42 | Six durable execution operations, three Managed Instances operations, `GetFunction`, `GetFunctionConfiguration` and `GetLayer` |
 | Secrets Manager | 3/5 | DescribeSecret and PutSecretValue. The version selectors on GetSecretValue also await a live run. |
 | KMS | 1/1 | None |
@@ -130,11 +130,12 @@ skip the corresponding checks. An invocation with no runnable checks fails.
 | --- | --- | --- |
 | `inventory` | The three comparisons above | No |
 | `ec2-inventory` | Compare VPCs, subnets, network interfaces, route tables and volumes with Go, up to 20 pages of five resources per operation. | No |
+| `tables` | Compare DynamoDB table names with the Go SDK over up to twenty pages of five names. Requires `dynamodb:ListTables` on a dedicated test role. | No |
 | `lambda` | Individual list and fixture reads, with Invoke limited to DryRun. Supply unqualified function, layer and capacity provider names. | No |
 | `assume-role`, `web-identity` | Check a 900-second session for a same-account, pathless `blood-aws-it-*` role. Web identity also needs a token. | No |
 | `kms` | Generate a MAC using a regional HMAC_256 test key and verify it with Go VerifyMac. | No |
 | `storage` | [Disposable S3 and DynamoDB checks](integration.md) plus Scan and Go verification | Yes |
-| `storage-extended` | Includes storage, object versions, copy, multipart completion and abort, deletion of absent keys, batch requests, updates, queries and transactions. | Yes |
+| `storage-extended` | Includes storage, object versions, copy, multipart completion and abort, deletion of absent keys, table creation, description, ownership tags and deletion, batch requests, updates, queries and transactions. | Yes |
 | `secretsmanager` | Create a synthetic secret, describe it and write a new current version. Verify the previous and current versions by ARN, ID, stage and value before force-deletion. Go checks deletion with DescribeSecret. | Yes |
 | `ses` | Send one test message from a verified sender to `success@simulator.amazonses.com`. | Yes |
 | `ingress` | Create an unattached security group in a tagged non-default VPC. Test TCP 65535 from `192.0.2.1/32`, duplicate rejection, description update, revocation and group deletion. | Yes |
@@ -144,6 +145,11 @@ Storage requires an exclusive namespace outside `us-east-1`. Add
 `dynamodb:Scan` to the [basic permissions](integration.md#scope-and-permissions).
 Extended storage also needs version and multipart listing, part listing and
 abort, plus DynamoDB batch read/write, update and query permissions.
+In extended storage, Blood creates and deletes the disposable table. The
+launcher still checks ownership independently with the CLI and waits for
+deletion. Before deleting, Blood rechecks the active table ARN, creation ID
+when available, and the single per-run tag. The separate `tables` scenario
+keeps account-wide listing outside both restricted storage roles.
 
 Use a dedicated sandbox role for `ec2-inventory`. In addition to STS identity,
 grant `ec2:DescribeVpcs`, `ec2:DescribeSubnets`, `ec2:DescribeNetworkInterfaces`,

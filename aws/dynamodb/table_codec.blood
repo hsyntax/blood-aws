@@ -1,0 +1,131 @@
+namespace dynamodb
+
+// Check the entire object before get_view can choose between duplicate fields.
+// Unknown fields are allowed for forward compatibility.
+priv fn json_record(doc: std.json.Value) fails { aws.Error } {
+    let .Object { keys, .. } = doc else { fail aws.Error.InvalidResponse { detail: "expected JSON object" } }
+    let seen = Set.new<str>()
+    for i in 0..keys.len() {
+        if !seen.insert(keys.get(i).clone()) { fail aws.Error.InvalidResponse { detail: "duplicate JSON field" } }
+    }
+}
+
+priv fn json_length(count: u64, minimum: u64, maximum: u64) fails { aws.Error } {
+    if count < minimum || count > maximum { fail aws.Error.InvalidResponse { detail: "invalid JSON length" } }
+}
+
+// Smithy string lengths count Unicode scalar values, including in map keys.
+priv fn json_text_length(text: str, minimum: u64, maximum: u64) fails { aws.Error } {
+    if minimum == 0 && text.len() <= maximum { return }
+    let count: u64 = 0
+    for _ in text.chars() { count += 1 }
+    json_length(count, minimum, maximum)?
+}
+
+priv fn json_text(doc: std.json.Value, minimum: u64, maximum: u64) -> str fails { aws.Error } {
+    let value = doc.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected JSON string" }
+    json_text_length(value, minimum, maximum)?
+    value
+}
+
+priv fn json_uint(doc: std.json.Value, minimum: u64, maximum: u64) -> u64 fails { aws.Error } {
+    let value = doc.as_u64() ?? fail aws.Error.InvalidResponse { detail: "expected non-negative integer" }
+    if value < minimum || value > maximum { fail aws.Error.InvalidResponse { detail: "integer out of range" } }
+    value
+}
+
+priv fn json_bool(doc: std.json.Value) -> bool fails { aws.Error } {
+    doc.as_bool() ?? fail aws.Error.InvalidResponse { detail: "expected JSON boolean" }
+}
+
+priv fn decode_opt_table_description(doc: std.json.Value, name: str) -> Option<TableDescription> fails { aws.Error } {
+    let .Some(v) = doc.get_view(name) else { return .None }
+    if v.is_null() { return .None }
+    .Some(decode_table_description(v)?)
+}
+
+priv fn decode_table_cursor(doc: std.json.Value, name: str) -> Option<str> fails { aws.Error } {
+    let .Some(v) = doc.get_view(name) else { return .None }
+    if v.is_null() { return .None }
+    let token = v.as_str() ?? fail aws.Error.InvalidResponse { detail: "expected $name string" }
+    if token.is_empty() { return .None }
+    if token.trim().is_empty() { fail aws.Error.InvalidResponse { detail: "blank $name" } }
+    .Some(move token)
+}
+
+priv fn validate_create_table(input: CreateTableInput) fails { aws.Error } {
+    let keys = input.key_schema
+    let attrs = input.attribute_definitions
+    let invalid = aws.Error.Config { detail: "CreateTable requires a HASH key, optional RANGE key and matching attribute definitions" }
+    if keys.is_empty() || keys.len() > 2 || keys.len() != attrs.len() || keys[0].key_type != .HASH { fail invalid }
+    if keys.len() == 2 && (keys[1].key_type != .RANGE || keys[0].attribute_name == keys[1].attribute_name) { fail invalid }
+    for key in keys {
+        if key.attribute_name.is_empty() || key.attribute_name.len() > 255 { fail invalid }
+        let found = for attr in attrs {
+            if attr.attribute_name == key.attribute_name { break true }
+        } else { false }
+        if !found { fail invalid }
+    }
+    // Omitting BillingMode selects PROVISIONED. Sending an incomplete
+    // request must never silently switch the caller's billing choice.
+    if (input.billing_mode == .Some(.PAY_PER_REQUEST)) == input.provisioned_throughput.is_some() {
+        fail aws.Error.Config { detail: "CreateTable requires throughput only for provisioned billing" }
+    }
+    if input.provisioned_throughput is .Some(capacity) {
+        for units in [capacity.read_capacity_units, capacity.write_capacity_units] {
+            if units == 0 || units > 9223372036854775807 {
+                fail aws.Error.Config { detail: "CreateTable capacity must be a positive signed long" }
+            }
+        }
+    }
+    let seen = Set.new<str>()
+    for tag in input.tags {
+        let key_length = 0u64
+        let value_length = 0u64
+        for _ in tag.key.chars() { key_length += 1 }
+        for _ in tag.value.chars() { value_length += 1 }
+        if key_length == 0 || key_length > 128 || value_length > 256 || !seen.insert(tag.key.clone()) {
+            fail aws.Error.Config { detail: "invalid or duplicate CreateTable tag" }
+        }
+    }
+}
+
+priv fn write_attribute_definitions(mut w: std.json.Writer, attrs: Vec<AttributeDefinitionInput>) {
+    w.begin_array()
+    for attr in attrs {
+        w.begin_object()
+        w.field_str("AttributeName", attr.attribute_name)
+        w.field_str("AttributeType", scalar_attribute_type_wire(attr.attribute_type))
+        w.end_object()
+    }
+    w.end_array()
+}
+
+priv fn write_key_schema(mut w: std.json.Writer, keys: Vec<KeySchemaElementInput>) {
+    w.begin_array()
+    for key in keys {
+        w.begin_object()
+        w.field_str("AttributeName", key.attribute_name)
+        w.field_str("KeyType", key_type_wire(key.key_type))
+        w.end_object()
+    }
+    w.end_array()
+}
+
+priv fn write_tags(mut w: std.json.Writer, tags: Vec<Tag>) {
+    w.begin_array()
+    for tag in tags {
+        w.begin_object()
+        w.field_str("Key", tag.key)
+        w.field_str("Value", tag.value)
+        w.end_object()
+    }
+    w.end_array()
+}
+
+priv fn write_provisioned_throughput(mut w: std.json.Writer, capacity: ProvisionedThroughput) {
+    w.begin_object()
+    w.field_u64("ReadCapacityUnits", capacity.read_capacity_units)
+    w.field_u64("WriteCapacityUnits", capacity.write_capacity_units)
+    w.end_object()
+}

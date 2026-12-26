@@ -5,8 +5,13 @@ priv fn dynamodb_replay_cases() -> Vec<ReplayCase> {
     [
         ReplayCase { operation: "BatchGetItem", safe: true },
         ReplayCase { operation: "BatchWriteItem", safe: false },
+        ReplayCase { operation: "CreateTable", safe: false },
         ReplayCase { operation: "DeleteItem", safe: false },
+        ReplayCase { operation: "DeleteTable", safe: false },
+        ReplayCase { operation: "DescribeTable", safe: true },
         ReplayCase { operation: "GetItem", safe: true },
+        ReplayCase { operation: "ListTables", safe: true },
+        ReplayCase { operation: "ListTagsOfResource", safe: true },
         ReplayCase { operation: "PutItem", safe: false },
         ReplayCase { operation: "Query", safe: true },
         ReplayCase { operation: "Scan", safe: true },

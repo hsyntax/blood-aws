@@ -10,8 +10,13 @@
       "operations": [
         "BatchGetItem",
         "BatchWriteItem",
+        "CreateTable",
         "DeleteItem",
+        "DeleteTable",
+        "DescribeTable",
         "GetItem",
+        "ListTables",
+        "ListTagsOfResource",
         "PutItem",
         "Query",
         "Scan",

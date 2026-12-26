@@ -1,0 +1,206 @@
+namespace codegen
+
+priv fn ddb_table_operation(name: str) -> bool {
+    match name {
+        "CreateTable" | "DeleteTable" | "DescribeTable" | "ListTables" | "ListTagsOfResource" => true,
+        _ => false,
+    }
+}
+
+// The ordinary signed AWS JSON transport has no endpoint discovery step.
+priv fn check_table_operation(shapes: std.json.Value, op: Operation) fails { Invalid } {
+    let traits = field(field(shapes, op.id)?, "traits")?
+    let allowed: Vec<str> = ["aws.api#clientDiscoveredEndpoint", "smithy.api#examples", "smithy.test#smokeTests"]
+    if op.name == "DescribeTable" { allowed.push("smithy.waiters#waitable") }
+    if op.name == "ListTables" { allowed.push("smithy.api#paginated") }
+    rpc_traits(traits, allowed, op.id)?
+    if traits.get_view("aws.api#clientDiscoveredEndpoint") is .Some(discovery)
+        && field(discovery, "required")?.as_bool() != .Some(false) {
+        fail Invalid { detail: "unsupported endpoint discovery on ${op.id}" }
+    }
+}
+
+// ListTagsOfResource has matching NextToken members but no paginated trait
+// in this revision. Require review if Smithy starts specifying its cursor.
+priv fn ddb_cursor(name: str, shape: std.json.Value) -> (str, str) fails { Invalid } {
+    let traits = field(shape, "traits")?
+    if name == "ListTagsOfResource" {
+        if traits.get_view("smithy.api#paginated").is_some() {
+            fail Invalid { detail: "review new ListTagsOfResource pagination" }
+        }
+        return ("next_token", "next_token")
+    }
+    let page = field(traits, "smithy.api#paginated")?
+    let start = string_field(page, "inputToken")?
+    let end = string_field(page, "outputToken")?
+    if name == "ListTables" {
+        if start != "ExclusiveStartTableName" || end != "LastEvaluatedTableName"
+            || string_field(page, "items")? != "TableNames" || string_field(page, "pageSize")? != "Limit" {
+            fail Invalid { detail: "unsupported ListTables pagination" }
+        }
+    } else if start != "ExclusiveStartKey" || end != "LastEvaluatedKey" {
+        fail Invalid { detail: "unrecognized $name cursor" }
+    }
+    (snake(start), snake(end))
+}
+
+priv fn ddb_table_binding(shapes: std.json.Value, op: str, m: Member) -> DdbBinding fails { Invalid } {
+    let name = m.name
+    let wire = "\"$name\""
+    let value = "input.${snake(name)}"
+    let required = name == "TableName" || name == "ResourceArn"
+    let (target, kind) = match name {
+        "TableName" => ("TableArn", "string"),
+        "ResourceArn" => ("ResourceArnString", "string"),
+        "ExclusiveStartTableName" | "LastEvaluatedTableName" => ("TableName", "string"),
+        "Limit" => ("ListTablesInputLimit", "integer"),
+        "TableNames" => ("TableNameList", "list"),
+        "NextToken" => ("NextTokenString", "string"),
+        "Tags" => ("TagList", "list"),
+        "Table" | "TableDescription" => ("TableDescription", "structure"),
+        "AttributeDefinitions" | "KeySchema" => (name.clone(), "list"),
+        "BillingMode" => ("BillingMode", "enum"),
+        "ProvisionedThroughput" => ("ProvisionedThroughput", "structure"),
+        "DeletionProtectionEnabled" => ("DeletionProtectionEnabled", "boolean"),
+        _ => fail Invalid { detail: "unsupported table field $op.$name" },
+    }
+    let shape = field(shapes, m.target)?
+    let allowed: Vec<str> = if required { ["smithy.api#required", "smithy.rules#contextParam"] } else { [] }
+    rpc_traits(m.traits, allowed, "$op.$name")?
+    if m.target != "$DDB_NAMESPACE$target" || string_field(shape, "type")? != kind || m.required != required {
+        fail Invalid { detail: "unexpected binding for $op.$name" }
+    }
+    match name {
+        "TableName" | "ResourceArn" => DdbBinding {
+            declaration: "str",
+            write: "if $value.trim().is_empty() { fail aws.Error.Config { detail: \"$op requires $name\" } }\n    w.field_str($wire, $value)",
+        },
+        "Table" | "TableDescription" => DdbBinding {
+            declaration: "Option<TableDescription> = .None",
+            read: "decode_opt_table_description(doc, $wire)?",
+        },
+        "ExclusiveStartTableName" | "NextToken" | "LastEvaluatedTableName" => DdbBinding {
+            declaration: "Option<str> = .None",
+            write: "write_nonblank(mut w, $wire, \"${snake(name)}\", $value)?",
+            read: "decode_table_cursor(doc, $wire)?",
+        },
+        "Limit" => {
+            let bounds = public_bounds(data_shape(shape, m.target)?)?
+            if bounds.min != 1 || bounds.max != 100 { fail Invalid { detail: "review ListTables limit bounds" } }
+            DdbBinding {
+                declaration: "Option<u64> = .None",
+                write: "if $value is .Some(v) {\n        if v < 1 || v > 100 { fail aws.Error.Config { detail: \"ListTables limit must be 1..100\" } }\n        w.field_u64($wire, v)\n    }",
+            }
+        },
+        "TableNames" => DdbBinding {
+            declaration: "Vec<str> = []",
+            read: "if doc.get_view($wire) is .Some(v) && !v.is_null() { decode_table_name_list(v)? } else { [] }",
+        },
+        "Tags" => DdbBinding {
+            declaration: "Vec<Tag> = []",
+            write: "if !$value.is_empty() { w.key($wire); write_tags(mut w, $value) }",
+            read: "if doc.get_view($wire) is .Some(v) && !v.is_null() { decode_tag_list(v)? } else { [] }",
+        },
+        // This projection creates standalone tables only. Both lists are
+        // mandatory without the model's alternative GlobalTableSourceArn.
+        "AttributeDefinitions" | "KeySchema" => DdbBinding {
+            declaration: if name == "KeySchema" { "Vec<KeySchemaElementInput>" } else { "Vec<AttributeDefinitionInput>" },
+            write: "w.key($wire)\n    write_${snake(name)}(mut w, $value)",
+        },
+        "BillingMode" => DdbBinding {
+            declaration: "Option<BillingMode> = .None",
+            write: "if $value is .Some(v) { w.field_str($wire, billing_mode_wire(v)) }",
+        },
+        "ProvisionedThroughput" => DdbBinding {
+            declaration: "Option<ProvisionedThroughput> = .None",
+            write: "if $value is .Some(v) { w.key($wire); write_provisioned_throughput(mut w, v) }",
+        },
+        "DeletionProtectionEnabled" => DdbBinding {
+            declaration: "Option<bool> = .None",
+            write: "if $value is .Some(v) { w.field_bool($wire, v) }",
+        },
+        _ => fail Invalid { detail: "unsupported table binding $op.$name" },
+    }
+}
+
+// Limit the shared JSON emitter to reviewed fields. A new required member
+// cannot be silently dropped, even in a nested response.
+priv fn table_record(mut graph: ShapeGraph, name: str, required: bool, fields: Vec<(str, str, ShapeKind)>) fails { Invalid } {
+    let id = "$DDB_NAMESPACE$name"
+    let node = graph.nodes.remove(id) ?? fail Invalid { detail: "missing $id" }
+    let keep = Set.new<str>()
+    for (field_name, _, _) in fields { let _ = keep.insert(field_name.clone()) }
+    let selected: Vec<Member> = []
+    for m in node.members {
+        if keep.contains(m.name) { selected.push(m.clone()) }
+        else if m.required { fail Invalid { detail: "unbound required member $id.${m.name}" } }
+    }
+    node.members = move selected
+    graph.nodes.insert(id, move node)
+    let _ = ddb_members(graph, name, .Structure, required, fields)?
+}
+
+priv fn check_table_enum(graph: ShapeGraph, name: str, values: Vec<str>) fails { Invalid } {
+    let .Some(node) = graph.nodes.get_view("$DDB_NAMESPACE$name") else { fail Invalid { detail: "missing $name" } }
+    if node.kind != .Enum || node.members.len() != values.len() { fail Invalid { detail: "review $name values" } }
+    for m in node.members {
+        if !values.contains(m.name) || string_field(m.traits, "smithy.api#enumValue")? != m.name {
+            fail Invalid { detail: "review $name.${m.name}" }
+        }
+    }
+}
+
+priv fn emit_table_types(model: ShapeGraph, ops: Vec<str>) -> str fails { Invalid } {
+    let create = ops.contains("CreateTable")
+    let describe = create || ops.contains("DeleteTable") || ops.contains("DescribeTable")
+    if !describe && !ops.contains("ListTables") && !ops.contains("ListTagsOfResource") { return "" }
+    let graph = model.clone()
+    let src = PublicSource {
+        code: "// Generated by blood-aws codegen from AWS Smithy. Edit the generator and run make generate.\nnamespace dynamodb\n",
+        emitted: Map.new(), active: Set.new(), symbols: Set.new(),
+    }
+    if ops.contains("ListTables") {
+        let _ = ddb_members(graph, "TableNameList", .List, false, [("member", "TableName", .String)])?
+        let _ = public_shape(graph, "${DDB_NAMESPACE}TableNameList", "", true, mut src)?
+    }
+    if create || ops.contains("ListTagsOfResource") {
+        let _ = ddb_members(graph, "TagList", .List, false, [("member", "Tag", .Structure)])?
+        table_record(mut graph, "Tag", true, [("Key", "TagKeyString", .String), ("Value", "TagValueString", .String)])?
+        let _ = public_shape(graph, "${DDB_NAMESPACE}TagList", "", true, mut src)?
+    }
+    if !describe { return src.code }
+    let _ = ddb_members(graph, "AttributeDefinitions", .List, false, [("member", "AttributeDefinition", .Structure)])?
+    let _ = ddb_members(graph, "KeySchema", .List, false, [("member", "KeySchemaElement", .Structure)])?
+    table_record(mut graph, "AttributeDefinition", true, [
+        ("AttributeName", "KeySchemaAttributeName", .String), ("AttributeType", "ScalarAttributeType", .Enum),
+    ])?
+    table_record(mut graph, "KeySchemaElement", true, [
+        ("AttributeName", "KeySchemaAttributeName", .String), ("KeyType", "KeyType", .Enum),
+    ])?
+    if create {
+        check_table_enum(graph, "BillingMode", ["PAY_PER_REQUEST", "PROVISIONED"])?
+        check_table_enum(graph, "ScalarAttributeType", ["S", "N", "B"])?
+        check_table_enum(graph, "KeyType", ["HASH", "RANGE"])?
+        table_record(mut graph, "ProvisionedThroughput", true, [
+            ("ReadCapacityUnits", "PositiveLongObject", .Long), ("WriteCapacityUnits", "PositiveLongObject", .Long),
+        ])?
+        let _ = public_shape(graph, "${DDB_NAMESPACE}AttributeDefinition", "AttributeDefinitionInput", false, mut src)?
+        let _ = public_shape(graph, "${DDB_NAMESPACE}KeySchemaElement", "KeySchemaElementInput", false, mut src)?
+        let _ = public_shape(graph, "${DDB_NAMESPACE}BillingMode", "", false, mut src)?
+        let _ = public_shape(graph, "${DDB_NAMESPACE}ProvisionedThroughput", "", false, mut src)?
+    }
+    table_record(mut graph, "BillingModeSummary", false, [("BillingMode", "BillingMode", .Enum)])?
+    table_record(mut graph, "ProvisionedThroughputDescription", false, [
+        ("ReadCapacityUnits", "NonNegativeLongObject", .Long), ("WriteCapacityUnits", "NonNegativeLongObject", .Long),
+    ])?
+    table_record(mut graph, "TableDescription", false, [
+        ("TableName", "TableName", .String), ("TableArn", "String", .String), ("TableId", "TableId", .String),
+        ("TableStatus", "TableStatus", .Enum), ("AttributeDefinitions", "AttributeDefinitions", .List),
+        ("KeySchema", "KeySchema", .List), ("TableSizeBytes", "LongObject", .Long), ("ItemCount", "LongObject", .Long),
+        ("BillingModeSummary", "BillingModeSummary", .Structure),
+        ("ProvisionedThroughput", "ProvisionedThroughputDescription", .Structure),
+        ("DeletionProtectionEnabled", "DeletionProtectionEnabled", .Boolean),
+    ])?
+    let _ = public_shape(graph, "${DDB_NAMESPACE}TableDescription", "", true, mut src)?
+    src.code
+}
