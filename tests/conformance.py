@@ -265,23 +265,31 @@ class Live(Run):
             versions = info.get("VersionIdsToStages")
             if not versions:
                 continue
-            if versions != {self.id: ["AWSCURRENT"]}:
+            # Either write may have committed before a lost response. Verify
+            # every version by ID, exact label and synthetic value.
+            expected = {self.id: ("AWSCURRENT", self.name + " π")}
+            if isinstance(versions, dict) and f"{self.id}-next" in versions:
+                expected = {self.id: ("AWSPREVIOUS", self.name + " π"),
+                            f"{self.id}-next": ("AWSCURRENT", self.name + " π next")}
+            if versions != {key: [stage] for key, (stage, _) in expected.items()}:
                 raise Failed("unexpected secret versions")
-            try:
-                saved = self.aws("secretsmanager", "get-secret-value", "--secret-id", arn,
-                                 "--version-id", self.id, "--version-stage", "AWSCURRENT")
-            except Failed:
-                continue
-            if (saved.get("ARN") != arn or saved.get("Name") != self.name or saved.get("VersionId") != self.id
-                    or saved.get("VersionStages") != ["AWSCURRENT"] or "SecretBinary" in saved
-                    or saved.get("SecretString") != self.name + " π"):
-                raise Failed("unverified test secret")
-            try:
-                self.aws("secretsmanager", "delete-secret", "--secret-id", arn, "--force-delete-without-recovery")
-            except Failed:
-                # The delete may have committed. Let Go check without replaying it.
-                pass
-            break
+            for key, (stage, value) in expected.items():
+                try:
+                    saved = self.aws("secretsmanager", "get-secret-value", "--secret-id", arn,
+                                     "--version-id", key, "--version-stage", stage)
+                except Failed:
+                    break
+                if (saved.get("ARN") != arn or saved.get("Name") != self.name or saved.get("VersionId") != key
+                        or saved.get("VersionStages") != [stage] or "SecretBinary" in saved
+                        or saved.get("SecretString") != value):
+                    raise Failed("unverified test secret")
+            else:
+                try:
+                    self.aws("secretsmanager", "delete-secret", "--secret-id", arn, "--force-delete-without-recovery")
+                except Failed:
+                    # The delete may have committed. Let Go check without replaying it.
+                    pass
+                break
         # Go distinguishes absence or pending deletion from permission errors.
         self.reference("secretsmanager")
 

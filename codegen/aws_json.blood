@@ -1,12 +1,17 @@
 namespace codegen
 
-// Reviewed projections for single-request, flat AWS JSON 1.1 operations.
-// All exposed success fields are required by the caller, even where the
-// service model permits partial results (e.g. a binary-only secret).
+// Reviewed projections for single-request AWS JSON 1.1 operations.
+// Require the identity and text payload even when the wire model allows
+// partial results. Keep optional metadata distinct from required fields.
 priv fn rpc_projection(id: str) -> (str, str, str) fails { Invalid } {
     match id {
         "com.amazonaws.secretsmanager#CreateSecret" => ("secretsmanager", "ClientRequestToken Name SecretString", "ARN Name VersionId"),
-        "com.amazonaws.secretsmanager#GetSecretValue" => ("secretsmanager", "SecretId", "ARN SecretString VersionId"),
+        "com.amazonaws.secretsmanager#DescribeSecret" => ("secretsmanager", "SecretId",
+            "ARN Name Description KmsKeyId RotationEnabled CreatedDate LastChangedDate DeletedDate VersionIdsToStages"),
+        "com.amazonaws.secretsmanager#GetSecretValue" => ("secretsmanager", "SecretId VersionId VersionStage",
+            "ARN Name SecretString VersionId VersionStages CreatedDate"),
+        "com.amazonaws.secretsmanager#PutSecretValue" => ("secretsmanager", "ClientRequestToken SecretId SecretString VersionStages",
+            "ARN Name VersionId VersionStages"),
         "com.amazonaws.secretsmanager#DeleteSecret" => ("secretsmanager", "ForceDeleteWithoutRecovery SecretId", ""),
         "com.amazonaws.kms#GenerateMac" => ("TrentService", "KeyId MacAlgorithm Message", "KeyId MacAlgorithm Mac"),
         _ => fail Invalid { detail: "unsupported AWS JSON operation $id" },
@@ -55,7 +60,8 @@ priv fn rpc_scalar(shapes: std.json.Value, m: Member, input: bool) -> DataShape 
     let kind: ShapeKind = match m.name {
         "Message" | "Mac" => ShapeKind.Blob,
         "MacAlgorithm" => .Enum,
-        "ForceDeleteWithoutRecovery" => .Boolean,
+        "ForceDeleteWithoutRecovery" | "RotationEnabled" => .Boolean,
+        "CreatedDate" | "DeletedDate" | "LastChangedDate" => .Timestamp,
         _ => .String,
     }
     let names: Vec<str> = ["SecretId", "Name", "Message", "KeyId", "MacAlgorithm"]
@@ -71,39 +77,42 @@ priv fn rpc_scalar(shapes: std.json.Value, m: Member, input: bool) -> DataShape 
     if required { allowed.push("smithy.api#required") }
     if kind == .Boolean {
         if !field(m.traits, "smithy.api#default")?.is_null() || field(shape.traits, "smithy.api#default")?.as_bool() != .Some(false) {
-            fail Invalid { detail: "unexpected deletion default" }
+            fail Invalid { detail: "unexpected boolean default" }
         }
         allowed.push("smithy.api#default")
         rpc_traits(shape.traits, ["smithy.api#default"], m.target)?
+    } else if kind == .Timestamp {
+        rpc_traits(shape.traits, [], m.target)?
     } else if kind == .Enum {
         rpc_traits(shape.traits, [], m.target)?
         if m.target != "com.amazonaws.kms#MacAlgorithmSpec" { fail Invalid { detail: "unsupported MAC enum" } }
     } else {
         rpc_traits(shape.traits, ["smithy.api#length", "smithy.api#sensitive"], m.target)?
         let bounds = public_bounds(shape)?
-        if bounds.min == 0 || bounds.max == std.u64.MAX { fail Invalid { detail: "missing AWS JSON length constraints" } }
+        let empty_allowed = m.name == "Description" || m.name == "KmsKeyId"
+        if (!empty_allowed && bounds.min == 0) || bounds.max == std.u64.MAX { fail Invalid { detail: "missing AWS JSON length constraints" } }
         if token && (bounds.min > 36 || bounds.max < 36) { fail Invalid { detail: "token must admit a UUID" } }
     }
     rpc_traits(m.traits, allowed, m.name)?
     shape
 }
 
-// CreateSecret echoes the name and uses the request token as VersionId.
+// CreateSecret echoes the name. Both writes use the token as VersionId.
 // Only send values representable by both sides of this non-replayable write.
 priv fn rpc_input_bounds(shapes: std.json.Value, op: Operation, name: str, shape: DataShape) -> JsonBounds fails { Invalid } {
     let b = public_bounds(shape)?
-    if op.name != "CreateSecret" { return b }
+    if op.name != "CreateSecret" && op.name != "PutSecretValue" && op.name != "GetSecretValue" { return b }
     let echo = match name {
         "Name" => "Name",
-        "ClientRequestToken" => "VersionId",
+        "ClientRequestToken" | "VersionId" => "VersionId",
         _ => return b,
     }
     let member = data_member(field(field(shapes, op.output)?, "members")?, op.output, echo)?
     let out = public_bounds(rpc_scalar(shapes, member, false)?)?
     b.min = std.num.max(b.min, out.min)
     b.max = std.num.min(b.max, out.max)
-    if b.min > b.max || (echo == "VersionId" && (b.min > 36 || b.max < 36)) {
-        fail Invalid { detail: "incompatible CreateSecret bounds for $name and $echo" }
+    if b.min > b.max || (name == "ClientRequestToken" && (b.min > 36 || b.max < 36)) {
+        fail Invalid { detail: "incompatible ${op.name} bounds for $name and $echo" }
     }
     b
 }
@@ -131,7 +140,7 @@ priv fn emit_aws_json(shapes: std.json.Value, op: Operation) -> str fails { Inva
     }
     rpc_traits(data_traits(field(shapes, op.input)?, op.input)?, ["smithy.api#input"], op.input)?
     rpc_traits(data_traits(field(shapes, op.output)?, op.output)?, ["smithy.api#output"], op.output)?
-    rpc_traits(data_traits(field(shapes, op.id)?, op.id)?, ["smithy.api#examples"], op.id)?
+    rpc_traits(data_traits(field(shapes, op.id)?, op.id)?, ["smithy.api#examples", "smithy.test#smokeTests"], op.id)?
     let types = ""
     let fields = ""
     let checks = ""
@@ -140,8 +149,22 @@ priv fn emit_aws_json(shapes: std.json.Value, op: Operation) -> str fails { Inva
     let reader = ""
     let result = ""
     for m in projected_members(shapes, op.input, inputs)? {
-        let shape = rpc_scalar(shapes, m, true)?
         let key = snake(m.name)
+        if m.name == "VersionStages" {
+            secret_stages(shapes, m)?
+            fields.push("    pub version_stages: Option<Vec<str>> = .None\n")
+            checks.push("    if input.version_stages is .Some(stages) { check_stages(stages)? }\n")
+            writer.push("    if input.version_stages is .Some(stages) {\n        w.key(\"VersionStages\")\n        w.begin_array()\n        for stage in stages { w.str(stage) }\n        w.end_array()\n    }\n")
+            continue
+        }
+        let shape = rpc_scalar(shapes, m, true)?
+        if m.name == "VersionId" || m.name == "VersionStage" {
+            let b = rpc_input_bounds(shapes, op, m.name, shape)?
+            fields.push("    pub $key: Option<str> = .None\n")
+            checks.push("    if input.$key is .Some(v) { aws.jsonrpc.check_text(v, ${b.min}, ${b.max})? }\n")
+            writer.push("    if input.$key is .Some(v) { w.field_str(\"${m.name}\", v) }\n")
+            continue
+        }
         fields.push("    pub $key: ${rpc_type(m.name, shape.kind)}\n")
         let value = "input.$key"
         if m.name == "ClientRequestToken" {
@@ -182,8 +205,36 @@ priv fn emit_aws_json(shapes: std.json.Value, op: Operation) -> str fails { Inva
         }
     } else {
         for m in projected_members(shapes, op.output, outputs)? {
-            let shape = rpc_scalar(shapes, m, false)?
             let key = snake(m.name)
+            if m.name == "VersionStages" {
+                secret_stages(shapes, m)?
+                types.push("    pub version_stages: Vec<str> = []\n")
+                result.push("        version_stages: version_stages(doc)?,\n")
+                continue
+            }
+            if m.name == "VersionIdsToStages" {
+                secret_map(shapes, m)?
+                types.push("    pub version_ids_to_stages: Map<str, Vec<str>>\n")
+                result.push("        version_ids_to_stages: version_map(doc)?,\n")
+                continue
+            }
+            let shape = rpc_scalar(shapes, m, false)?
+            if shape.kind == .Timestamp {
+                types.push("    pub $key: Option<std.time.Timestamp> = .None\n")
+                result.push("        $key: optional_date(doc, \"${m.name}\")?,\n")
+                continue
+            }
+            if m.name == "RotationEnabled" {
+                types.push("    pub rotation_enabled: Option<bool> = .None\n")
+                result.push("        rotation_enabled: rotation_enabled(doc)?,\n")
+                continue
+            }
+            if (op.name == "GetSecretValue" && m.name == "Name") || m.name == "Description" || m.name == "KmsKeyId" {
+                let b = public_bounds(shape)?
+                types.push("    pub $key: Option<str> = .None\n")
+                result.push("        $key: optional_text(doc, \"${m.name}\", ${b.min}, ${b.max})?,\n")
+                continue
+            }
             types.push("    pub $key: ${rpc_type(m.name, shape.kind)}\n")
             match shape.kind {
                 .Enum => {
@@ -205,7 +256,7 @@ priv fn emit_aws_json(shapes: std.json.Value, op: Operation) -> str fails { Inva
     if op.name == "GetSecretValue" {
         reader.push("    if doc.get_view(\"SecretBinary\").is_some() { fail aws.Error.InvalidResponse { detail: \"expected a text secret\" } }\n")
     }
-    let random = if op.name == "CreateSecret" { ", std.sys.Random" } else { "" }
+    let random = if op.name == "CreateSecret" || op.name == "PutSecretValue" { ", std.sys.Random" } else { "" }
     types.push("}\n\npriv fn op_${snake(op.name)}(input: ${op.name}Input) -> ${op.name}Output needs { aws.Transport$random } fails { aws.Error } {\n")
     types.push("${checks}    let w = std.json.Writer.new()\n    w.begin_object()\n${writer}    w.end_object()\n")
     let bind = if outputs.is_empty() { "_" } else { "doc" }
@@ -216,6 +267,15 @@ priv fn emit_aws_json(shapes: std.json.Value, op: Operation) -> str fails { Inva
         types.push("${reader}    let created = $output\n")
         types.push("    if created.name != input.name || created.version_id != token {\n")
         types.push("        fail aws.Error.InvalidResponse { detail: \"unexpected secret name or version\" }\n    }\n    created\n}\n")
+    } else if op.name == "PutSecretValue" {
+        types.push("    let saved = $output\n")
+        types.push("    if saved.version_id != token { fail aws.Error.InvalidResponse { detail: \"unexpected secret version\" } }\n")
+        types.push("    if input.version_stages is .Some(stages) {\n        for stage in stages {\n")
+        types.push("            if !saved.version_stages.contains(stage) { fail aws.Error.InvalidResponse { detail: \"missing secret stage\" } }\n        }\n    }\n    saved\n}\n")
+    } else if op.name == "GetSecretValue" {
+        types.push("${reader}    let saved = $output\n")
+        types.push("    if input.version_id is .Some(id) && saved.version_id != id { fail aws.Error.InvalidResponse { detail: \"unexpected secret version\" } }\n")
+        types.push("    if input.version_stage is .Some(stage) && !saved.version_stages.contains(stage) { fail aws.Error.InvalidResponse { detail: \"missing secret stage\" } }\n    saved\n}\n")
     } else {
         types.push("${reader}    $output\n}\n")
     }

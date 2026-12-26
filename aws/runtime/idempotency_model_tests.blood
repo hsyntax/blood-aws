@@ -35,6 +35,8 @@ priv fn submit_operation(operation: str, deletion: Option<bool>)
                 group_id: "sg-123", ip_permissions: [ssh_rule()],
             })?
         },
+        "DescribeSecret" => { let _ = secretsmanager.Client.describe_secret(secretsmanager.DescribeSecretInput { secret_id: "boiler" })? },
+        "PutSecretValue" => { let _ = secretsmanager.Client.put_secret_value(test_put_secret())? },
         "CreateSecret" => { let _ = secretsmanager.Client.create_secret(test_secret())? },
         "GetSecretValue" => { let _ = secretsmanager.Client.get_secret_value(secretsmanager.GetSecretValueInput { secret_id: "boiler" })? },
         "DeleteSecret" => {
@@ -333,7 +335,8 @@ priv fn successful_reply(operation: str) -> aws.Response {
         "DescribeSecurityGroups" => "<DescribeSecurityGroupsResponse><securityGroupInfo><item><groupId>sg-123</groupId><ipPermissions/></item></securityGroupInfo></DescribeSecurityGroupsResponse>",
         "AuthorizeSecurityGroupIngress" | "RevokeSecurityGroupIngress" | "UpdateSecurityGroupRuleDescriptionsIngress" =>
             "<${operation}Response><return>true</return></${operation}Response>",
-        "CreateSecret" => r#"{"ARN":"arn:aws:secretsmanager:us-east-2:123456789012:secret:boiler-abcdef","Name":"boiler","VersionId":"12345678-1234-4321-8321-123456789012"}"#,
+        "PutSecretValue" => r#"{"ARN":"arn:aws:secretsmanager:us-east-2:123456789012:secret:boiler-abcdef","Name":"boiler","VersionId":"12345678-1234-4321-8321-123456789012-next","VersionStages":["AWSCURRENT","blue"]}"#,
+        "DescribeSecret" | "CreateSecret" => r#"{"ARN":"arn:aws:secretsmanager:us-east-2:123456789012:secret:boiler-abcdef","Name":"boiler","VersionId":"12345678-1234-4321-8321-123456789012"}"#,
         "GetSecretValue" => r#"{"ARN":"arn:aws:secretsmanager:us-east-2:123456789012:secret:boiler-abcdef","SecretString":"fake","VersionId":"12345678-1234-4321-8321-123456789012"}"#,
         "DeleteSecret" => "{}",
         "GenerateMac" => r#"{"KeyId":"key","MacAlgorithm":"HMAC_SHA_256","Mac":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}"#,

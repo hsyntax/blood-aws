@@ -14,6 +14,15 @@ priv fn test_secret() -> secretsmanager.CreateSecretInput {
     }
 }
 
+priv const NEXT_VERSION: str = "12345678-1234-4321-8321-123456789012-next"
+
+priv fn test_put_secret() -> secretsmanager.PutSecretValueInput {
+    secretsmanager.PutSecretValueInput {
+        secret_id: "boiler", client_request_token: .Some(NEXT_VERSION), secret_string: "next\nvalue",
+        version_stages: .Some(["AWSCURRENT", "blue"]),
+    }
+}
+
 priv fn test_mac() -> kms.GenerateMacInput {
     kms.GenerateMacInput { key_id: "alias/otp", message: [0, 255, 1], mac_algorithm: .HMAC_SHA_256 }
 }
@@ -47,6 +56,28 @@ test "Secrets Manager, KMS and SES v1 match AWS Go SDK v2 requests, endpoints an
                         let out = secretsmanager.Client.get_secret_value(secretsmanager.GetSecretValueInput { secret_id: "boiler" })?
                         assert out.secret_string == want.get("value")? && out.version_id == want.get("version")? && out.arn == want.get("arn")?
                     },
+                    "put-version" => {
+                        let out = secretsmanager.Client.put_secret_value(test_put_secret())?
+                        assert out.arn == want.get("arn")? && out.name == want.get("name")? && out.version_id == want.get("version")?
+                        assert out.version_stages == ["AWSCURRENT", want.get("stage")?]
+                    },
+                    "describe" => {
+                        let out = secretsmanager.Client.describe_secret(secretsmanager.DescribeSecretInput { secret_id: "boiler" })?
+                        assert out.arn == want.get("arn")? && out.name == want.get("name")?
+                        assert out.description == .Some(want.get("description")?) && out.rotation_enabled == .Some(false)
+                        assert out.deleted_date is .Some(date) && "${date.ns}" == want.get("deleted")?
+                        assert out.version_ids_to_stages.get(NEXT_VERSION)? == ["AWSCURRENT", want.get("stage")?]
+                        assert out.version_ids_to_stages.get("12345678-1234-4321-8321-123456789012")? == [want.get("previous")?]
+                    },
+                    "read-version" => {
+                        let out = secretsmanager.Client.get_secret_value(secretsmanager.GetSecretValueInput {
+                            secret_id: "boiler", version_id: .Some(NEXT_VERSION), version_stage: .Some("blue"),
+                        })?
+                        assert out.arn == want.get("arn")? && out.name == .Some(want.get("name")?)
+                        assert out.version_id == want.get("version")? && out.secret_string == want.get("value")?
+                        assert out.version_stages == ["AWSCURRENT", want.get("stage")?]
+                        assert out.created_date is .Some(date) && "${date.ns}" == want.get("created")?
+                    },
                     "delete" => {
                         let _ = secretsmanager.Client.delete_secret(secretsmanager.DeleteSecretInput {
                             secret_id: "boiler", force_delete_without_recovery: true,
@@ -66,7 +97,7 @@ test "Secrets Manager, KMS and SES v1 match AWS Go SDK v2 requests, endpoints an
                 let sent = aws.mock.Recorder.requests()
                 assert sent.len() == 1
                 let req = sent[0]
-                assert req.service_name == service && req.retryable == (c.name == "read")
+                assert req.service_name == service && req.retryable == (c.name == "read" || c.name == "read-version" || c.name == "describe")
                 assert aws.resolve_endpoint(cfg, service)?.host_header == c.request.host
                 assert req.method == c.request.method && aws.request_target(req) == c.request.target
                 assert std.enc.hex_str(req.body.view_of()) == c.request.body_hex
@@ -77,5 +108,5 @@ test "Secrets Manager, KMS and SES v1 match AWS Go SDK v2 requests, endpoints an
             }
         }
     }
-    assert seen.len() == 5
+    assert seen.len() == 8
 }

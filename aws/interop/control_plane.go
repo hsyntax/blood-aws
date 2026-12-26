@@ -70,6 +70,25 @@ func controlPlaneCases(ctx context.Context, instances *ec2.Client, mock *mockHTT
 		return err
 	}
 	record("secretsmanager", "GetSecretValue", "read", map[string]any{"arn": aws.ToString(read.ARN), "value": aws.ToString(read.SecretString), "version": aws.ToString(read.VersionId)})
+	const next = version + "-next"
+	reply(`{"ARN":"` + arn + `","Name":"boiler","VersionId":"` + next + `","VersionStages":["AWSCURRENT","blue"]}`)
+	put, err := vault.PutSecretValue(ctx, &secretsmanager.PutSecretValueInput{SecretId: name, ClientRequestToken: aws.String(next), SecretString: aws.String("next\nvalue"), VersionStages: []string{"AWSCURRENT", "blue"}})
+	if err != nil {
+		return err
+	}
+	record("secretsmanager", "PutSecretValue", "put-version", map[string]any{"arn": aws.ToString(put.ARN), "name": aws.ToString(put.Name), "version": aws.ToString(put.VersionId), "stage": put.VersionStages[1]})
+	reply(`{"ARN":"` + arn + `","Name":"boiler","Description":"synthetic","RotationEnabled":false,"DeletedDate":1700000000.125,"VersionIdsToStages":{"` + version + `":["AWSPREVIOUS"],"` + next + `":["AWSCURRENT","blue"]}}`)
+	info, err := vault.DescribeSecret(ctx, &secretsmanager.DescribeSecretInput{SecretId: name})
+	if err != nil {
+		return err
+	}
+	record("secretsmanager", "DescribeSecret", "describe", map[string]any{"arn": aws.ToString(info.ARN), "name": aws.ToString(info.Name), "description": aws.ToString(info.Description), "deleted": fmt.Sprint(info.DeletedDate.UnixNano()), "previous": info.VersionIdsToStages[version][0], "stage": info.VersionIdsToStages[next][1]})
+	reply(`{"ARN":"` + arn + `","Name":"boiler","VersionId":"` + next + `","VersionStages":["AWSCURRENT","blue"],"SecretString":"next\nvalue","CreatedDate":1700000000.125}`)
+	pinned, err := vault.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: name, VersionId: aws.String(next), VersionStage: aws.String("blue")})
+	if err != nil {
+		return err
+	}
+	record("secretsmanager", "GetSecretValue", "read-version", map[string]any{"arn": aws.ToString(pinned.ARN), "name": aws.ToString(pinned.Name), "version": aws.ToString(pinned.VersionId), "value": aws.ToString(pinned.SecretString), "stage": pinned.VersionStages[1], "created": fmt.Sprint(pinned.CreatedDate.UnixNano())})
 	reply(`{}`)
 	if _, err = vault.DeleteSecret(ctx, &secretsmanager.DeleteSecretInput{SecretId: name, ForceDeleteWithoutRecovery: aws.Bool(true)}); err != nil {
 		return err

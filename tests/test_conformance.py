@@ -248,6 +248,33 @@ class Conformance(unittest.TestCase):
         self.assertEqual(run.aws.call_args_list, [describe, describe, pinned, read, pinned, read, delete])
         run.reference.assert_called_once_with("secretsmanager")
 
+    def test_secret_recovery_after_lost_put_requires_both_pinned_values(self):
+        run = self.run_fixture
+        info, saved = self.secret_fixture()
+        next_id = run.id + "-next"
+        info["VersionIdsToStages"] = {run.id: ["AWSPREVIOUS"], next_id: ["AWSCURRENT"]}
+        previous = dict(saved, VersionStages=["AWSPREVIOUS"])
+        current = dict(saved, VersionId=next_id, SecretString=run.name + " π next")
+        run.reference = Mock()
+        for replies in ([info, saved], [info, previous, dict(current, SecretString="foreign")],
+                        [info, previous, dict(current, VersionId=run.id)]):
+            run.aws = Mock(side_effect=replies)
+            with self.assertRaisesRegex(c.Failed, "unverified test secret"):
+                run.recover_secret()
+            self.assertFalse(any(req.args[1] == "delete-secret" for req in run.aws.call_args_list))
+        run.aws = Mock(side_effect=[info, previous, current, {}])
+        run.recover_secret()
+        arn = info["ARN"]
+        self.assertEqual(run.aws.call_args_list, [
+            call("secretsmanager", "describe-secret", "--secret-id", run.name),
+            call("secretsmanager", "get-secret-value", "--secret-id", arn,
+                 "--version-id", run.id, "--version-stage", "AWSPREVIOUS"),
+            call("secretsmanager", "get-secret-value", "--secret-id", arn,
+                 "--version-id", next_id, "--version-stage", "AWSCURRENT"),
+            call("secretsmanager", "delete-secret", "--secret-id", arn, "--force-delete-without-recovery"),
+        ])
+        run.reference.assert_called_once_with("secretsmanager")
+
     def test_secret_recovery_refuses_ambiguous_or_foreign_secrets(self):
         run = self.run_fixture
         info, saved = self.secret_fixture()

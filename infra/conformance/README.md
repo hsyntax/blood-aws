@@ -51,7 +51,7 @@ terraform apply "$D/setup.tfplan"
 | Group | Resources and access |
 | --- | --- |
 | Storage | Runner role and policy for disposable, tagged S3 buckets and DynamoDB tables. The probe owns setup and cleanup of those resources. |
-| Control | One HMAC key and permission to create, read and force-delete synthetic secrets in the namespace. |
+| Control | One HMAC key and permission to create, describe, read, update and force-delete synthetic secrets in the namespace. |
 | Lambda | Python echo function, published version and alias, one reserved and one provisioned concurrency unit, IAM-authenticated URL, disabled SQS mapping, layer, permissions, event configuration and signing profile. The signing configuration uses Warn for the unsigned test archive. The execution role can read and delete messages only on the fixture queue. Some list operations can see regional inventory. |
 | SES | Set `-var=ses_source=fixture@example.com` with a real verified mailbox or an address under a verified domain. This alone enables a separate role for one sender and the SES success simulator. No identity or DNS changes. |
 | Ingress | Isolated VPC and a role for a temporary, unattached security group. |

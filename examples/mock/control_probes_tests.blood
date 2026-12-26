@@ -45,27 +45,64 @@ test "control probe sends to the SES simulator and forwards only the synthetic M
     }
 }
 
-test "control probe deletes only a verified version by ARN even after lost creation" {
+test "control probe pins both secret versions and never updates after a lost create" {
     let name = "blood-aws-it-$RUN"
     let arn = "arn:aws:secretsmanager:us-west-1:$ACCOUNT:secret:$name-Abc123"
-    let created = "{\"ARN\":\"$arn\",\"Name\":\"$name\",\"VersionId\":\"$RUN\"}"
-    let saved = "{\"ARN\":\"$arn\",\"SecretString\":\"$name π\",\"VersionId\":\"$RUN\"}"
+    let identity = "\"ARN\":\"$arn\",\"Name\":\"$name\""
+    let current = "\"VersionStages\":[\"AWSCURRENT\"]"
+    let created = "{$identity,\"VersionId\":\"$RUN\"}"
+    let initial = "{$identity,\"VersionIdsToStages\":{\"$RUN\":[\"AWSCURRENT\"]}}"
+    let saved = "{$identity,\"SecretString\":\"$name π\",\"VersionId\":\"$RUN\",$current}"
+    let updated = "{$identity,\"VersionId\":\"$RUN-next\",$current}"
+    let after = "{$identity,\"VersionIdsToStages\":{\"$RUN\":[\"AWSPREVIOUS\"],\"$RUN-next\":[\"AWSCURRENT\"]}}"
+    let previous = saved.replace("AWSCURRENT", "AWSPREVIOUS")
+    let latest = "{$identity,\"SecretString\":\"$name π next\",\"VersionId\":\"$RUN-next\",$current}"
     let missing = aws.mock.text(400, r#"{"__type":"ResourceNotFoundException"}"#)
-    for lost in [false, true] {
-        let reply: Result<aws.Response, aws.Error> = if lost { .Err(aws.Error.Transport { detail: "lost" }) } else { aws.mock.text(200, created) }
-        provide { std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Env.Fixed(fixture_env()?), aws.mock.Backend([
-            missing.clone(), reply, aws.mock.text(200, saved), aws.mock.text(200, "{}"),
-        ]) } {
+    let lost: Result<aws.Response, aws.Error> = .Err(aws.Error.Transport { detail: "lost" })
+    for fault in ["none", "lost create", "lost put", "wrong updated ARN", "extra version", "wrong previous", "wrong latest"] {
+        let script: Vec<Result<aws.Response, aws.Error>> = [missing.clone(), aws.mock.text(200, created), aws.mock.text(200, initial), aws.mock.text(200, saved)]
+        if fault == "lost create" {
+            script[1] = lost.clone()
+        } else {
+            script.push(if fault == "lost put" { lost.clone() } else if fault == "wrong updated ARN" {
+                aws.mock.text(200, updated.replace("Abc123", "Xyz789"))
+            } else { aws.mock.text(200, updated) })
+            script.push(if fault == "extra version" {
+                aws.mock.text(200,
+                    after.replace(":[\"AWSPREVIOUS\"]", ":[\"AWSPREVIOUS\"],\"$RUN-extra\":[\"foreign\"]")
+                )
+            } else { aws.mock.text(200, after) })
+            script.push(if fault == "wrong previous" { aws.mock.text(200, previous.replace("π", "other")) } else { aws.mock.text(200, previous) })
+            script.push(if fault == "wrong latest" { aws.mock.text(200, latest.replace("π", "other")) } else { aws.mock.text(200, latest) })
+        }
+        script.push(aws.mock.text(200, "{}"))
+        provide { std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Env.Fixed(fixture_env()?), aws.mock.Backend(move script) } {
             let result = try sample.control_probe("secretsmanager", RUN, ACCOUNT)
-            if lost { assert result is .Err(.Transport { detail: "lost" }) } else { assert result.is_ok() }
             let sent = aws.mock.Recorder.requests()
-            assert sent.len() == 4 && !sent[1].retryable && !sent[3].retryable
-            assert std.text.from_utf8(sent[3].body)? == "{\"ForceDeleteWithoutRecovery\":true,\"SecretId\":\"$arn\"}"
+            let expected: u64 = match fault {
+                "none" => 9,
+                "lost create" | "lost put" | "wrong updated ARN" => 5,
+                "extra version" => 6,
+                "wrong previous" => 7,
+                _ => 8,
+            }
+            assert sent.len() == expected && !sent[1].retryable
+            assert std.text.from_utf8(sent[3].body)? == "{\"SecretId\":\"$arn\",\"VersionId\":\"$RUN\",\"VersionStage\":\"AWSCURRENT\"}"
+            if fault == "none" || fault == "lost create" {
+                assert std.text.from_utf8(sent[expected - 1].body)? == "{\"ForceDeleteWithoutRecovery\":true,\"SecretId\":\"$arn\"}"
+            }
+            if fault != "lost create" {
+                assert !sent[4].retryable && std.text.from_utf8(sent[4].body)?.contains("\"SecretId\":\"$arn\"")
+            }
+            if fault == "none" { assert result.is_ok() }
+            else if fault.starts_with("lost") { assert result is .Err(.Transport { detail: "lost" }) }
+            else { assert result is .Err(.InvalidResponse { .. }) }
             assert std.sys.Stdio.Capture.stdout_text()? == ""
         }
     }
-    for other in [saved.replace(ACCOUNT, "111111111111"), saved.replace("Abc123", "Xyz789"),
-        saved.replace("π", "other"), saved.replace("\"VersionId\":\"", "\"VersionId\":\"1")] {
+    for other in [initial.replace(ACCOUNT, "111111111111"), initial.replace("Abc123", "Xyz789"),
+        initial.replace("AWSCURRENT", "AWSPREVIOUS"), initial.replace("VersionIdsToStages", "Other"),
+        initial.replace("\"Name\"", "\"DeletedDate\":1,\"Name\"")] {
         provide { std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Env.Fixed(fixture_env()?), aws.mock.Backend([
             missing.clone(), aws.mock.text(200, created), aws.mock.text(200, other),
         ]) } {
@@ -73,7 +110,7 @@ test "control probe deletes only a verified version by ARN even after lost creat
             assert aws.mock.Recorder.requests().len() == 3
         }
     }
-    provide { std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Env.Fixed(fixture_env()?), aws.mock.Backend([aws.mock.text(200, saved)]) } {
+    provide { std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Env.Fixed(fixture_env()?), aws.mock.Backend([aws.mock.text(200, initial)]) } {
         assert (try sample.control_probe("secretsmanager", RUN, ACCOUNT)) is .Err(.InvalidResponse { .. })
         assert aws.mock.Recorder.requests().len() == 1
     }
