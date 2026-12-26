@@ -23,6 +23,13 @@ priv fn test_put_secret() -> secretsmanager.PutSecretValueInput {
     }
 }
 
+priv fn test_parameter() -> ssm.PutParameterInput {
+    ssm.PutParameterInput {
+        name: "/demo/config", value: "fake\nvalue", parameter_type: .SecureString,
+        key_id: .Some("alias/demo"), overwrite: .Some(true),
+    }
+}
+
 priv fn test_mac() -> kms.GenerateMacInput {
     kms.GenerateMacInput { key_id: "alias/otp", message: [0, 255, 1], mac_algorithm: .HMAC_SHA_256 }
 }
@@ -38,15 +45,15 @@ priv fn test_email() -> ses.SendEmailInput {
     }
 }
 
-test "Secrets Manager, KMS and SES v1 match AWS Go SDK v2 requests, endpoints and decoded values" {
+test "SSM, Secrets Manager, KMS and SES v1 match AWS Go SDK v2 requests, endpoints and decoded values" {
     let cfg = aws.Config.default_for_region("us-east-2")?
     let seen = Set.new<str>()
-    for service in ["secretsmanager", "kms", "ses"] {
+    for service in ["secretsmanager", "kms", "ses", "ssm"] {
         let fixtures = provide { std.sys.Host } { compute_fixtures(service)? }
         for c in fixtures.cases {
             let want = c.decoded
             assert seen.insert(c.name.clone())
-            provide { std.sys.Random.Fixed, aws.mock.Backend([compute_reply(c)?]), secretsmanager.Live(), kms.Live(), ses.Live() } {
+            provide { std.sys.Random.Fixed, aws.mock.Backend([compute_reply(c)?]), secretsmanager.Live(), kms.Live(), ses.Live(), ssm.Live() } {
                 match c.name {
                     "create" => {
                         let out = secretsmanager.Client.create_secret(test_secret())?
@@ -83,6 +90,23 @@ test "Secrets Manager, KMS and SES v1 match AWS Go SDK v2 requests, endpoints an
                             secret_id: "boiler", force_delete_without_recovery: true,
                         })?
                     },
+                    "put_parameter" => {
+                        let out = ssm.Client.put_parameter(test_parameter())?
+                        assert "${out.version}" == want.get("version")? && out.tier == .Some(.Standard) && want.get("tier")? == "Standard"
+                    },
+                    "get_parameter" => {
+                        let out = ssm.Client.get_parameter(ssm.GetParameterInput { name: "/demo/config:7", with_decryption: .Some(true) })?
+                        let p = out.parameter
+                        assert p.name == want.get("name")? && p.value == want.get("value")? && p.selector == .Some(want.get("selector")?)
+                        assert "${p.version}" == want.get("version")? && p.parameter_type == .SecureString && want.get("type")? == "SecureString"
+                    },
+                    "get_parameters" => {
+                        let out = ssm.Client.get_parameters(ssm.GetParametersInput {
+                            names: ["/demo/missing", "/demo/plain"], with_decryption: .Some(false),
+                        })?
+                        assert out.invalid_parameters == [want.get("invalid")?] && out.parameters.len() == 1
+                        assert out.parameters[0].value == want.get("value")? && out.parameters[0].parameter_type == .StringList
+                    },
                     "mac" => {
                         let out = kms.Client.generate_mac(test_mac())?
                         assert out.mac_algorithm == .HMAC_SHA_256 && want.get("algorithm")? == "HMAC_SHA_256"
@@ -97,7 +121,9 @@ test "Secrets Manager, KMS and SES v1 match AWS Go SDK v2 requests, endpoints an
                 let sent = aws.mock.Recorder.requests()
                 assert sent.len() == 1
                 let req = sent[0]
-                assert req.service_name == service && req.retryable == (c.name == "read" || c.name == "read-version" || c.name == "describe")
+                let read = c.name == "read" || c.name == "read-version" || c.name == "describe" ||
+                    c.name == "get_parameter" || c.name == "get_parameters"
+                assert req.service_name == service && req.retryable == read
                 assert aws.resolve_endpoint(cfg, service)?.host_header == c.request.host
                 assert req.method == c.request.method && aws.request_target(req) == c.request.target
                 assert std.enc.hex_str(req.body.view_of()) == c.request.body_hex
@@ -108,5 +134,5 @@ test "Secrets Manager, KMS and SES v1 match AWS Go SDK v2 requests, endpoints an
             }
         }
     }
-    assert seen.len() == 8
+    assert seen.len() == 11
 }

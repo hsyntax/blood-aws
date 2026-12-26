@@ -9,7 +9,7 @@ priv struct ReplayCase {
 }
 
 priv fn submit_operation(operation: str, deletion: Option<bool>)
-    needs { ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client, secretsmanager.Client, kms.Client, ses.Client, sso.Client, ssooidc.Client } fails { aws.Error } {
+    needs { ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client, secretsmanager.Client, kms.Client, ses.Client, ssm.Client, sso.Client, ssooidc.Client } fails { aws.Error } {
     match operation {
         "RunInstances" | "RunInstances:tokenized" => {
             let token: Option<str> = if operation == "RunInstances:tokenized" { .Some("a+b") } else { .None }
@@ -37,6 +37,9 @@ priv fn submit_operation(operation: str, deletion: Option<bool>)
         },
         "DescribeSecret" => { let _ = secretsmanager.Client.describe_secret(secretsmanager.DescribeSecretInput { secret_id: "boiler" })? },
         "PutSecretValue" => { let _ = secretsmanager.Client.put_secret_value(test_put_secret())? },
+        "GetParameter" => { let _ = ssm.Client.get_parameter(ssm.GetParameterInput { name: "/demo/config", with_decryption: .Some(true) })? },
+        "GetParameters" => { let _ = ssm.Client.get_parameters(ssm.GetParametersInput { names: ["/demo/missing"] })? },
+        "PutParameter" => { let _ = ssm.Client.put_parameter(test_parameter())? },
         "CreateSecret" => { let _ = secretsmanager.Client.create_secret(test_secret())? },
         "GetSecretValue" => { let _ = secretsmanager.Client.get_secret_value(secretsmanager.GetSecretValueInput { secret_id: "boiler" })? },
         "DeleteSecret" => {
@@ -374,6 +377,9 @@ priv fn successful_reply(operation: str) -> aws.Response {
             "<${operation}Response><return>true</return></${operation}Response>",
         "PutSecretValue" => r#"{"ARN":"arn:aws:secretsmanager:us-east-2:123456789012:secret:boiler-abcdef","Name":"boiler","VersionId":"12345678-1234-4321-8321-123456789012-next","VersionStages":["AWSCURRENT","blue"]}"#,
         "DescribeSecret" | "CreateSecret" => r#"{"ARN":"arn:aws:secretsmanager:us-east-2:123456789012:secret:boiler-abcdef","Name":"boiler","VersionId":"12345678-1234-4321-8321-123456789012"}"#,
+        "GetParameter" => r#"{"Parameter":{"Name":"/demo/config","Type":"SecureString","Value":"fake","Version":7}}"#,
+        "GetParameters" => r#"{"InvalidParameters":["/demo/missing"]}"#,
+        "PutParameter" => r#"{"Version":7,"Tier":"Standard"}"#,
         "GetSecretValue" => r#"{"ARN":"arn:aws:secretsmanager:us-east-2:123456789012:secret:boiler-abcdef","SecretString":"fake","VersionId":"12345678-1234-4321-8321-123456789012"}"#,
         "DeleteSecret" => "{}",
         "GenerateMac" => r#"{"KeyId":"key","MacAlgorithm":"HMAC_SHA_256","Mac":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}"#,
@@ -432,7 +438,7 @@ priv fn successful_reply(operation: str) -> aws.Response {
 }
 
 priv fn replay_operation(m: ReplayCase, events: Vec<str>, last: str) -> str
-    needs { Recorded, aws.Captured, ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client, secretsmanager.Client, kms.Client, ses.Client, sso.Client, ssooidc.Client } {
+    needs { Recorded, aws.Captured, ec2.Client, lambda.Client, s3.Client, dynamodb.Client, sts.Client, secretsmanager.Client, kms.Client, ses.Client, ssm.Client, sso.Client, ssooidc.Client } {
     let result = try submit_operation(m.operation, m.delete_on_termination)
     let log = Recorded.log()
     if !log.fault.is_empty() { return log.fault.clone() }
@@ -517,7 +523,7 @@ impl verify.Model<ReplayTrace, str> for ReplayCase {
 test "model: idempotency of generated operations and ambiguous writes across all clients" {
     let cases: Vec<ReplayCase> = []
     for generated in [s3_replay_cases(), sts_replay_cases(), sso_replay_cases(), ssooidc_replay_cases(), dynamodb_replay_cases(),
-                      ec2_replay_cases(), lambda_replay_cases(), kms_replay_cases(), secretsmanager_replay_cases(), ses_replay_cases()] {
+                      ec2_replay_cases(), lambda_replay_cases(), kms_replay_cases(), secretsmanager_replay_cases(), ses_replay_cases(), ssm_replay_cases()] {
         assert !generated.is_empty()
         for item in generated {
             cases.push(item.clone())
@@ -543,7 +549,7 @@ test "model: idempotency of generated operations and ambiguous writes across all
             if space.get_cloned(i) is .Some(s) && s.terminal {
                 let fault = provide { Scenario(s.events, successful_reply(op)), Live(scenario_config(3)), aws.Capture,
                     ec2.Live(), lambda.Live(), s3.Live(), dynamodb.Live(), sts.Live(), secretsmanager.Live(), kms.Live(), ses.Live(),
-                    sso.Live(), ssooidc.Live() } {
+                    ssm.Live(), sso.Live(), ssooidc.Live() } {
                     replay_operation(model, s.events, s.events[s.events.len() - 1])
                 }
                 if !fault.is_empty() { std.test.fail_msg("$op ($deletion): $fault") }

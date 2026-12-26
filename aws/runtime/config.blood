@@ -18,6 +18,7 @@ pub fn from_env() -> aws.Config needs { std.sys.Env } fails { aws.Error } {
     cfg.dynamodb_endpoint = endpoint("AWS_ENDPOINT_URL_DYNAMODB", cfg.dynamodb_endpoint)?
     cfg.lambda_endpoint = endpoint("AWS_ENDPOINT_URL_LAMBDA", cfg.lambda_endpoint)?
     cfg.secretsmanager_endpoint = endpoint("AWS_ENDPOINT_URL_SECRETS_MANAGER", cfg.secretsmanager_endpoint)?
+    cfg.ssm_endpoint = endpoint("AWS_ENDPOINT_URL_SSM", cfg.ssm_endpoint)?
     cfg.kms_endpoint = endpoint("AWS_ENDPOINT_URL_KMS", cfg.kms_endpoint)?
     cfg.ses_endpoint = endpoint("AWS_ENDPOINT_URL_SES", cfg.ses_endpoint)?
     cfg.sts_endpoint = endpoint("AWS_ENDPOINT_URL_STS", cfg.sts_endpoint)?

@@ -32,7 +32,7 @@ pub fn client_reactor_config(cfg: aws.Config) -> http.ClientReactorConfig fails 
     let need_http: bool = false
     let need_private: bool = false
     for origin in [cfg.s3_endpoint.clone(), cfg.dynamodb_endpoint.clone(), cfg.lambda_endpoint.clone(), cfg.ec2_endpoint.clone(), cfg.sts_endpoint.clone(),
-        cfg.secretsmanager_endpoint.clone(), cfg.kms_endpoint.clone(), cfg.ses_endpoint.clone()] {
+        cfg.secretsmanager_endpoint.clone(), cfg.kms_endpoint.clone(), cfg.ses_endpoint.clone(), cfg.ssm_endpoint.clone()] {
         if origin.is_empty() { continue }
         let ep = aws.parse_endpoint(origin)?
         if ep.loopback {

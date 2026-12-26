@@ -55,6 +55,15 @@ class Conformance(unittest.TestCase):
         with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
             c.configure(["--live", "--warptech", "--scenario", "ec2-inventory"])
 
+    def test_ssm_synthetic_probes_match_the_offline_go_client(self):
+        cases = json.loads((c.ROOT / "aws/interop/fixtures/ssm_protocol_vectors.json").read_text())["cases"]
+        registered = {key for key in self.rows if key.startswith("com.amazonaws.ssm#")}
+        self.assertEqual(registered, {"com.amazonaws.ssm#" + case["operation"] for case in cases})
+        for shape in registered:
+            self.assertEqual(self.rows[shape], ["synthetic"])
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            c.configure(ARGS + ["--scenario", "ssm", "--allow-writes"])
+
     def test_offline_default_and_write_guards(self):
         with patch.object(c, "session") as credentials, redirect_stderr(StringIO()), redirect_stdout(StringIO()):
             self.assertEqual(c.main([]), 0)

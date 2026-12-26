@@ -23,7 +23,7 @@ func buildComputeCases() (map[string]*ProtocolFixtureFile, error) {
 		"ec2":    {Generator: "aws-sdk-go-v2/service/ec2"},
 		"lambda": {Generator: "aws-sdk-go-v2/service/lambda"},
 	}
-	for _, name := range []string{"secretsmanager", "kms", "ses"} {
+	for _, name := range []string{"secretsmanager", "kms", "ses", "ssm"} {
 		cases[name] = &ProtocolFixtureFile{Generator: "aws-sdk-go-v2/service/" + name}
 	}
 	mock := &mockHTTPClient{}

@@ -169,6 +169,7 @@ priv fn replay_safe(op: Operation, traits: std.json.Value) -> bool {
     // Credential exchange is single-shot even for the portal's GET.
     if op.service == "sso" || op.service == "ssooidc" { return false }
     if op.service == "ses" || op.service == "kms" { return false }
+    if op.service == "ssm" { return op.name == "GetParameter" || op.name == "GetParameters" }
     if op.service == "secretsmanager" { return op.name == "GetSecretValue" || op.name == "DescribeSecret" }
     if op.service == "sts" { return op.name == "GetCallerIdentity" }
     if op.service == "ec2" {

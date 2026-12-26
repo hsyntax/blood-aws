@@ -34,6 +34,8 @@ github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.53.1 h1:2j50nw3UhVrUPzCB7
 github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.53.1/go.mod h1:Oh5RaK5otvOR+5gjlyKEsX39LWINe6Q6kh4as4CRhQw=
 github.com/aws/aws-sdk-go-v2/service/ses v1.45.1 h1:apWSVttnXCvpLpfJN/RYbcw0Ocq9oMmWgiNDfRkJgCU=
 github.com/aws/aws-sdk-go-v2/service/ses v1.45.1/go.mod h1:HB4UhqAM+C66kVIazEZWwabEu2G1uydD2aXwnkmtAKQ=
+github.com/aws/aws-sdk-go-v2/service/ssm v1.86.1 h1:Xhz/X88y3xoDCObo42KK2i55OkTngR6cbX3uE8k7oxo=
+github.com/aws/aws-sdk-go-v2/service/ssm v1.86.1/go.mod h1:GRIeQZxlBFvaZzoFE4Ovz8p4u3uFf7EfFR09zI341FY=
 github.com/aws/aws-sdk-go-v2/service/sts v1.56.1 h1:qPglvwzK4FOvCm8sZGNJboohdZEbTS3lv3mWisny6xA=
 github.com/aws/aws-sdk-go-v2/service/sts v1.56.1/go.mod h1:4ahSZmLh0i3JnZlNIe8n6JyJTul+3aHLvXvi8MHspVQ=
 github.com/aws/smithy-go v1.31.0 h1:3UFIb1khhlIxojO6NfH6E8OpPISTXNKYv2aYAGxOW6A=

@@ -25,7 +25,11 @@ FIXTURES = {
 }
 SCENARIOS = set(FIXTURES) | {"lambda"}
 # Never send the test operator's login or OIDC registration to a live fixture.
-SYNTHETIC = {"com.amazonaws.sso#GetRoleCredentials", "com.amazonaws.ssooidc#CreateToken"}
+# Parameter Store has no disposable live fixture or reviewed delete operation.
+SYNTHETIC = {
+    "com.amazonaws.sso#GetRoleCredentials", "com.amazonaws.ssooidc#CreateToken",
+    "com.amazonaws.ssm#GetParameter", "com.amazonaws.ssm#GetParameters", "com.amazonaws.ssm#PutParameter",
+}
 WRITES = {"storage", "storage-extended", "secretsmanager", "ses", "instances", "ingress"}
 
 
@@ -72,7 +76,7 @@ def registry():
         service = service.split(".")[-1]
         if shape in SYNTHETIC:
             if row != ["synthetic"]:
-                raise Failed(f"credential exchange requires a synthetic fixture for {shape}")
+                raise Failed(f"synthetic fixture required for {shape}")
             continue
         scenario = scenario_for(service, op)
         method = re.sub(r"(?<!^)(?=[A-Z])", "_", op).lower()
@@ -654,7 +658,7 @@ def main(argv):
     args = configure(argv)
     rows = registry()
     if not args.live:
-        print(f"Registered {len(rows) - len(SYNTHETIC)} live operations and {len(SYNTHETIC)} synthetic credential exchanges. No AWS calls.")
+        print(f"Registered {len(rows) - len(SYNTHETIC)} live operations and {len(SYNTHETIC)} synthetic operations. No AWS calls.")
         return 0
     backend = "experimental-native" if args.experimental_native else "curl"
     (ROOT / "target").mkdir(exist_ok=True)

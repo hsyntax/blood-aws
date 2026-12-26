@@ -1,0 +1,141 @@
+namespace codegen
+
+@derive(Copy)
+priv struct SsmProjectionModel {}
+
+impl verify.Named<str> for SsmProjectionModel {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+impl verify.Model<ProjectionChanges, str> for SsmProjectionModel {
+    fn init(_m: Self, mut out: Vec<ProjectionChanges>) { out.push(ProjectionChanges {}) }
+
+    fn actions(_m: Self, s: ProjectionChanges, mut out: Vec<str>) {
+        let choices: Vec<str> = match s.edits.len() {
+            0 => ["ordered", "reversed"],
+            1 => ["as modeled", "optional", "required"],
+            2 => ["signed", "optional auth"],
+            3 => ["sensitive", "unmarked"],
+            4 => ["reviewed", "remapped", "default", "binding", "bounds"],
+            _ => [],
+        }
+        for choice in choices { out.push(choice.clone()) }
+    }
+
+    fn step(_m: Self, s: ProjectionChanges, a: str) -> Option<ProjectionChanges> {
+        let next = s.clone()
+        next.edits.push(a.clone())
+        .Some(move next)
+    }
+}
+
+// Use a small, independent service so exhaustive exploration does not have
+// to rebuild the graph for the other 151 operations on every step.
+priv fn ssm_fixture(name: str, edits: Vec<str>) -> str {
+    let source = r##"{
+        "@AmazonSSM":{"type":"service","operations":[{"target":"@%op"}],"traits":{%auth}},
+        "@%op":{"type":"operation","input":{"target":"In"},"output":{"target":"Out"}},
+        "In":{"type":"structure","members":{%inputs}},
+        "Out":{"type":"structure","members":{%outputs}},
+        "@PSParameterName":{"type":"string","traits":{"smithy.api#length":{"min":1,"max":2048}}},
+        "@PSParameterValue":{"type":"string","traits":{%sensitive}},
+        "@PSParameterVersion":{"type":"long","traits":{"smithy.api#default":0}},
+        "@Boolean":{"type":"boolean","traits":{"smithy.api#default":false}},
+        "@ParameterType":{"type":"enum","members":{
+            "STRING":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"String"}},
+            "STRING_LIST":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"StringList"}},
+            "SECURE_STRING":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"SecureString"}}}},
+        "@ParameterTier":{"type":"enum","members":{
+            "ADVANCED":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"Advanced"}},
+            "STANDARD":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"Standard"}},
+            "INTELLIGENT_TIERING":{"target":"smithy.api#Unit","traits":{"smithy.api#enumValue":"Intelligent-Tiering"}}}},
+        "@ParameterKeyId":{"type":"string","traits":{"smithy.api#length":{"min":1,"max":256},"smithy.api#pattern":"^([a-zA-Z0-9:/_-]+)$"}},
+        "@ParameterNameList":{"type":"list","member":{"target":"@PSParameterName"},"traits":{"smithy.api#length":{"min":1,"max":10}}},
+        "@ParameterList":{"type":"list","member":{"target":"@Parameter"}},
+        "@String":{"type":"string"},
+        "@PSParameterSelector":{"type":"string","traits":{"smithy.api#length":{"min":0,"max":128}}},
+        "@Parameter":{"type":"structure","members":{
+            "Name":{"target":"@PSParameterName"},"Type":{"target":"@ParameterType"},"Value":{"target":"@PSParameterValue"},
+            "Version":{"target":"@PSParameterVersion","traits":{"smithy.api#default":0}},
+            "Selector":{"target":"@PSParameterSelector"},"ARN":{"target":"@String"}}}
+    }"##
+    let inputs: Vec<str> = []
+    let outputs = ""
+    if name == "GetParameters" {
+        inputs.push(r##""Names":{"target":"@ParameterNameList","traits":{"smithy.api#required":{}}}"##)
+        outputs = r#""Parameters":{"target":"@ParameterList"},"InvalidParameters":{"target":"@ParameterNameList"}"#
+    } else {
+        inputs.push(r##""Name":{"target":"@PSParameterName","traits":{"smithy.api#required":{}}}"##)
+        outputs = r#""Parameter":{"target":"@Parameter"}"#
+    }
+    if name == "PutParameter" {
+        inputs.push(r##""Value":{"target":"@PSParameterValue","traits":{"smithy.api#required":{}}}"##)
+        inputs.push(r#""Type":{"target":"@ParameterType"},"KeyId":{"target":"@ParameterKeyId"}"#)
+        inputs.push(r##""Overwrite":{"target":"@Boolean","traits":{"smithy.api#default":null}}"##)
+        outputs = r##""Tier":{"target":"@ParameterTier"},"Version":{"target":"@PSParameterVersion","traits":{"smithy.api#default":0}}"##
+    } else {
+        inputs.push(r##""WithDecryption":{"target":"@Boolean","traits":{"smithy.api#default":null}}"##)
+    }
+    if edits.contains("optional") { inputs.push(r#""Future":{"target":"@String"}"#) }
+    if edits.contains("required") { inputs.push(r##""Future":{"target":"@String","traits":{"smithy.api#required":{}}}"##) }
+    if edits.contains("reversed") {
+        let reversed: Vec<str> = []
+        while !inputs.is_empty() { reversed.push(inputs.pop() ?? "") }
+        inputs = move reversed
+    }
+    source = source.replace("%op", name).replace("%inputs", std.text.join(inputs, ",")).replace("%outputs", outputs)
+        .replace("%auth", if edits.contains("signed") { "" } else { r##""smithy.api#optionalAuth":{}"## })
+        .replace("%sensitive", if edits.contains("sensitive") { r##""smithy.api#sensitive":{}"## } else { "" })
+    if edits.contains("remapped") { source = source.replace("SecureString", "String") }
+    if edits.contains("default") { source = source.replace(":null", ":false") }
+    if edits.contains("binding") {
+        source = if name == "GetParameters" {
+            source.replace(r#""member":{"target":"@Parameter"}"#, r#""member":{"target":"@String"}"#)
+        } else { source.replace(r#""Value":{"target":"@PSParameterValue""#, r#""Value":{"target":"@String""#) }
+    }
+    if edits.contains("bounds") {
+        source = match name {
+            "GetParameters" => source.replace(":10}", ":11}"),
+            "PutParameter" => source.replace(":256}", ":128}"),
+            _ => source.replace(":128}", ":256}"),
+        }
+    }
+    source.replace("@", "com.amazonaws.ssm#")
+}
+
+test "model: SSM projections preserve protected values, list bindings and default semantics" {
+    let graph = verify.spec<SsmProjectionModel, ProjectionChanges, str>(SsmProjectionModel {})
+        .explore(.{ name: "SSM Smithy changes" })
+    for name in ["GetParameter", "GetParameters", "PutParameter"] {
+        let pin = Pin { service: "ssm", shape: "com.amazonaws.ssm#AmazonSSM", version: "1",
+            protocol: "awsJson1_1", sha256: "", operations: [name.clone()] }
+        let accepted = 0u64
+        let rejected = 0u64
+        let baseline = ""
+        for i in 0..graph.states_len() {
+            let s = graph.get_cloned(i) ?? continue
+            let edits = s.edits
+            if edits.len() != 5 { continue }
+            let shapes = std.json.Value.parse(ssm_fixture(name, edits))?
+            let model = service_model(shapes, pin)?
+            let op = selected_operation(model, pin, name, .Null)?
+            let emitted = try generate(shapes, op)
+            if edits.contains("required") || !edits.contains("signed") || !edits.contains("sensitive") || !edits.contains("reviewed") {
+                if emitted.is_ok() { std.test.fail_msg("accepted $name $edits") }
+                rejected += 1
+                continue
+            }
+            let .Ok(code) = emitted else { std.test.fail_msg("rejected $name $edits"); return }
+            if baseline.is_empty() { baseline = code.clone() }
+            assert code == baseline && code.contains("AmazonSSM.$name") && !code.contains("pub future:")
+            if name == "PutParameter" {
+                assert code.contains("@derive(Copy, Eq)\npub struct PutParameterOutput")
+                assert code.contains("input.replay_policy(), input.value)?") && code.contains("aws.ReplayPolicy { .Never }")
+            } else {
+                assert code.contains("pub with_decryption: Option<bool> = .None") && code.contains("aws.ReplayPolicy { .ReadOnly }")
+            }
+            accepted += 1
+        }
+        assert accepted == 4 && rejected == 116
+    }
+}

@@ -127,8 +127,7 @@ priv fn rpc_type(name: str, kind: ShapeKind) -> str {
     }
 }
 
-priv fn emit_aws_json(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
-    let (prefix, inputs, outputs) = rpc_projection(op.id)?
+priv fn rpc_envelope(shapes: std.json.Value, op: Operation, prefix: str) fails { Invalid } {
     let ns = "com.amazonaws.${op.service}#"
     if op.protocol != "awsJson1_1" || op.method != "POST" || op.uri != "/" || op.id != "$ns${op.name}" ||
         string_field(field(shapes, "$ns$prefix")?, "type")? != "service" {
@@ -141,6 +140,11 @@ priv fn emit_aws_json(shapes: std.json.Value, op: Operation) -> str fails { Inva
     rpc_traits(data_traits(field(shapes, op.input)?, op.input)?, ["smithy.api#input"], op.input)?
     rpc_traits(data_traits(field(shapes, op.output)?, op.output)?, ["smithy.api#output"], op.output)?
     rpc_traits(data_traits(field(shapes, op.id)?, op.id)?, ["smithy.api#examples", "smithy.test#smokeTests"], op.id)?
+}
+
+priv fn emit_aws_json(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
+    let (prefix, inputs, outputs) = rpc_projection(op.id)?
+    rpc_envelope(shapes, op, prefix)?
     let types = ""
     let fields = ""
     let checks = ""

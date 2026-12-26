@@ -7,7 +7,7 @@
 `aws.runtime.from_env()` reads `AWS_REGION` first and then
 `AWS_DEFAULT_REGION`. For explicit configuration, use
 `aws.Config.default_for_region("us-west-2")?`. Both use regional HTTPS
-origins. The SDK resolves Lambda, KMS, Secrets Manager and SES v1 using
+origins. The SDK resolves Lambda, KMS, Secrets Manager, SSM and SES v1 using
 the region’s partition. Other services retain their standard AWS partition defaults.
 Pass raw keys and query values so the signer encodes them exactly once.
 
@@ -19,6 +19,7 @@ Pass raw keys and query values so the signer encodes them exactly once.
 | Lambda | `AWS_ENDPOINT_URL_LAMBDA` |
 | STS | `AWS_ENDPOINT_URL_STS` |
 | Secrets Manager | `AWS_ENDPOINT_URL_SECRETS_MANAGER` |
+| SSM | `AWS_ENDPOINT_URL_SSM` |
 | KMS | `AWS_ENDPOINT_URL_KMS` |
 | SES v1 | `AWS_ENDPOINT_URL_SES` |
 
@@ -80,6 +81,7 @@ retry transient transport failures and HTTP 408, 429, 500, 502, 503 and 504
 with bounded full jitter and numeric `Retry-After`.
 
 - [EC2](services/ec2.md) retries launches only with a nonempty client token.
+- [Parameter Store](services/ssm.md) reads may retry. `PutParameter` runs once.
 - Security group reads, `DescribeSecret` and `GetSecretValue` may retry.
   Ingress changes, secret writes and deletion, `GenerateMac` and `SendEmail` run once.
   A lost email response leaves delivery uncertain. Reconcile at the
@@ -96,7 +98,7 @@ with bounded full jitter and numeric `Retry-After`.
 
 Every operation exposes a [typed error classifier](client-api.md#errors-and-retries).
 The underlying service error retains the status, code and message.
-STS role exchanges, SES, KMS and Secrets Manager replace potentially
+STS role exchanges, SES, KMS, SSM and Secrets Manager replace potentially
 sensitive service messages. The
 refresh cache also sanitizes credential source failures.
 

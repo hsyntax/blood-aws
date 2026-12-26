@@ -66,6 +66,7 @@ pub struct Config {
     pub lambda_fips: bool = false
     pub lambda_dual_stack: bool = false
     pub secretsmanager_endpoint: str = ""
+    pub ssm_endpoint: str = ""
     pub kms_endpoint: str = ""
     pub ses_endpoint: str = ""
     pub sts_endpoint: str = ""

@@ -1,0 +1,92 @@
+namespace ssm
+
+priv const PARAM: str = r#"{"Name":"/demo","Type":"SecureString","Value":"synthetic","Version":7}"#
+
+test "SSM partial and all-invalid batches keep server order and optional metadata" {
+    let batch = r#"{"Parameters":[{"Name":"/a","Type":"String","Value":"a","Version":1,"ARN":"arn:example","Selector":":stable","Extra":true},@],"InvalidParameters":["/missing"]}"#.replace("@", PARAM)
+    provide { aws.mock.Backend([aws.mock.text(200, batch), aws.mock.text(200, r#"{"InvalidParameters":["bad"]}"#)]), Live() } {
+        let page = Client.get_parameters(GetParametersInput { names: ["/demo", "/missing", "/a:stable"] })?
+        assert page.invalid_parameters == ["/missing"] && page.parameters.len() == 2
+        let a = page.parameters[0]
+        assert a.name == "/a" && a.arn == .Some("arn:example") && a.selector == .Some(":stable")
+        assert a.parameter_type == .String && page.parameters[1].parameter_type == .SecureString
+        let missing = Client.get_parameters(GetParametersInput { names: ["bad"] })?
+        assert missing.parameters.is_empty() && missing.invalid_parameters == ["bad"]
+        assert std.text.from_utf8(aws.mock.Recorder.requests()[0].body)? == r#"{"Names":["/demo","/missing","/a:stable"]}"#
+    }
+}
+
+test "SSM validation refuses invalid counts, lengths and KMS key bindings before dispatch" {
+    let long = ""
+    for _ in 0..2049 { long.push("x") }
+    provide { aws.mock.Backend([]), Live() } {
+        for name in ["", long.clone()] {
+            assert (try Client.get_parameter(GetParameterInput { name: name.clone() })) is .Err(.Config { .. })
+            assert (try Client.get_parameters(GetParametersInput { names: ["ok", name.clone()] })) is .Err(.Config { .. })
+            assert (try Client.put_parameter(PutParameterInput { name: name.clone(), value: "v", parameter_type: .String })) is .Err(.Config { .. })
+        }
+        for count in [0u64, 11] {
+            assert (try Client.get_parameters(GetParametersInput { names: Vec.filled(count, "x") })) is .Err(.Config { .. })
+        }
+        let put = PutParameterInput { name: "/key", value: "v", parameter_type: .SecureString }
+        for bad in ["", "alias/with space", long.clone()] {
+            put.key_id = .Some(bad.clone())
+            assert (try Client.put_parameter(put)) is .Err(.Config { .. })
+        }
+        put.parameter_type = .String
+        put.key_id = .Some("alias/demo")
+        assert (try Client.put_parameter(put)) is .Err(.Config { .. })
+        put.key_id = .None
+        put.value = ""
+        assert (try Client.put_parameter(put)) is .Err(.Config { .. })
+        assert aws.mock.Recorder.requests().is_empty()
+    }
+}
+
+test "SSM malformed successful responses cannot silently return partial records" {
+    for record in ["null", "[]", "{}", PARAM.replace("7", "0"), PARAM.replace("7", "9223372036854775808"),
+        PARAM.replace("7", "7.5"), PARAM.replace("SecureString", "Future"), PARAM.replace("\"synthetic\"", "null"),
+        PARAM.replace("\"Value\"", "\"Value\":\"first\",\"Value\""), PARAM.replace("\"Name\"", "\"Selector\":false,\"Name\"")] {
+        let single = r#"{"Parameter":@}"#.replace("@", record)
+        let batch = r#"{"Parameters":[@]}"#.replace("@", record)
+        provide { aws.mock.Backend([aws.mock.text(200, single), aws.mock.text(200, batch)]), Live() } {
+            assert (try Client.get_parameter(GetParameterInput { name: "/demo" })) is .Err(.InvalidResponse { .. })
+            assert (try Client.get_parameters(GetParametersInput { names: ["/demo"] })) is .Err(.InvalidResponse { .. })
+        }
+    }
+    for bad in ["{}", r#"{"Parameters":[],"InvalidParameters":[]}"#, r#"{"Parameters":{}}"#,
+        r#"{"InvalidParameters":["a","b"]}"#, r#"{"InvalidParameters":[""]}"#, r#"{"InvalidParameters":[false]}"#] {
+        provide { aws.mock.Backend([aws.mock.text(200, bad)]), Live() } {
+            assert (try Client.get_parameters(GetParametersInput { names: ["a"] })) is .Err(.InvalidResponse { .. })
+        }
+    }
+    for bad in ["{}", r#"{"Version":"2"}"#, r#"{"Version":1,"Version":2}"#, r#"{"Version":1,"Tier":"Future"}"#] {
+        provide { aws.mock.Backend([aws.mock.text(200, bad)]), Live() } {
+            let input = PutParameterInput { name: "a", parameter_type: .String, value: "test" }
+            assert (try Client.put_parameter(input)) is .Err(.InvalidResponse { .. })
+        }
+    }
+}
+
+test "SSM errors classify wire codes without retaining messages or reflected secret fragments" {
+    let replies: Vec<Result<aws.Response, aws.Error>> = [
+        aws.mock.text(400, r#"{"__type":"com.amazonaws.ssm#ParameterNotFound","message":"private"}"#),
+        aws.mock.text(400, r#"{"Code":"InvalidKeyId"}"#),
+        aws.mock.text(400, r#"{"code":"ParameterAlreadyExists"}"#),
+        aws.mock.text(400, r#"{"__type":"UnknownFailure"}"#),
+        .Ok(aws.Response { status: 400, headers: [aws.Header { name: "x-amzn-errortype", value: "aws#private:info" }], body: [] }),
+    ]
+    provide { aws.mock.Backend(move replies), Live() } {
+        let single = try Client.get_parameter(GetParameterInput { name: "/demo" })
+        assert single is .Err(e) && GetParameterError.classify(e) == .Some(.ParameterNotFound)
+        assert single is .Err(.Service { message: "AWS JSON request failed", .. })
+        let batch = try Client.get_parameters(GetParametersInput { names: ["/demo"] })
+        assert batch is .Err(e) && GetParametersError.classify(e) == .Some(.InvalidKeyId)
+        let put = PutParameterInput { name: "/demo", value: r#"{"key":"private"}"#, parameter_type: .SecureString }
+        let duplicate = try Client.put_parameter(put)
+        assert duplicate is .Err(e) && PutParameterError.classify(e) == .Some(.ParameterAlreadyExists)
+        let future = try Client.put_parameter(put)
+        assert future is .Err(e) && PutParameterError.classify(e) == .Some(.Other("UnknownFailure"))
+        assert (try Client.put_parameter(put)) is .Err(.Service { code: "Unknown", message: "AWS JSON request failed", .. })
+    }
+}

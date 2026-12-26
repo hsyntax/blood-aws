@@ -44,7 +44,7 @@ services = {s["service"]: s for s in report["services"]}
 assert read("lambda.json")["services"] == [services["lambda"]]
 assert {k: len(v["operations"]) for k, v in services.items()} == {
     "dynamodb": 62, "ec2": 869, "kms": 56, "lambda": 99, "s3": 115,
-    "secretsmanager": 26, "ses": 71, "sso": 4, "ssooidc": 4, "sts": 15,
+    "secretsmanager": 26, "ses": 71, "ssm": 154, "sso": 4, "ssooidc": 4, "sts": 15,
 }
 streams = set()
 for pin in lock["models"]:
@@ -73,7 +73,7 @@ for service in coverage["services"]:
         scoped = read("lambda-coverage.json")
         assert scoped["services"] == [service] and scoped["summary"] == service["summary"]
 summary = coverage["summary"]
-assert summary["total"] == len(rows) == 1321
+assert summary["total"] == len(rows) == 1475
 assert summary["selected"] == sum(o["selected"] for o in rows) == sum(len(p["operations"]) for p in lock["models"])
 assert summary["unreviewed"] == sum(o["replay"] == "Unreviewed" for o in rows)
 assert summary["candidates"] == sum(o["status"] == "candidate" for o in rows) == 0

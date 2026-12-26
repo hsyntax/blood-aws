@@ -25,12 +25,18 @@ pub fn text(doc: std.json.Value, key: str, minimum: u64, maximum: u64) -> str fa
 priv fn parse_record(body: [u8]) -> std.json.Value fails { aws.Error } {
     let invalid = aws.Error.InvalidResponse { detail: "expected AWS JSON object with unique fields" }
     let doc = std.json.Value.parse_bytes(body) ?? fail invalid
+    check_record(doc)?
+    doc
+}
+
+/// Reject ambiguous nested records before reading any projected fields.
+pub fn check_record(doc: std.json.Value) fails { aws.Error } {
+    let invalid = aws.Error.InvalidResponse { detail: "expected AWS JSON object with unique fields" }
     let .Object { keys, .. } = doc else { fail invalid }
     let seen = Set.new<str>()
     for i in 0..keys.len() {
         if !seen.insert(keys.get(i).clone()) { fail invalid }
     }
-    doc
 }
 
 // AWS JSON error messages can echo secret material. Keep only the status

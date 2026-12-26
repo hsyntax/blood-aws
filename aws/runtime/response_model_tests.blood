@@ -132,7 +132,7 @@ test "model: KMS accepts only the requested algorithm and a canonical MAC of its
 // AP8B is the wire representation of [0, 255, 1]. Add whole base64 quanta
 // before and after it so the same fragment occurs at each modeled position.
 priv fn send_sensitive_input(field: str, position: str)
-    needs { secretsmanager.Client, kms.Client, ses.Client } fails { aws.Error } {
+    needs { secretsmanager.Client, kms.Client, ses.Client, ssm.Client } fails { aws.Error } {
     if field == "kms" {
         let input = test_mac()
         input.key_id = "DisabledException"
@@ -151,7 +151,12 @@ priv fn send_sensitive_input(field: str, position: str)
         "end" => "Your code is 123456",
         _ => "123456",
     }
-    if field == "secret" {
+    if field == "parameter" {
+        let input = test_parameter()
+        input.name = "ParameterAlreadyExists"
+        input.value = value.clone()
+        let _ = ssm.Client.put_parameter(input)?
+    } else if field == "secret" {
         let input = test_secret()
         input.name = "ResourceExistsException"
         input.secret_string = value.clone()
@@ -186,10 +191,11 @@ test "model: sensitive error codes redact reflected fragments while retaining id
     // normalization and escaping. All service messages contain the fragment.
     let checked: u64 = 0
     let redacted: u64 = 0
-    for field in ["secret", "kms", "body", "subject"] {
+    for field in ["secret", "kms", "body", "subject", "parameter"] {
         let xml = field == "body" || field == "subject"
         let sources: Vec<str> = if xml { ["XML"] } else { ["__type", "code", "Code", "header"] }
         let known = match field {
+            "parameter" => "ParameterAlreadyExists",
             "secret" => "ResourceExistsException",
             "kms" => "DisabledException",
             _ => "MessageRejected",
@@ -208,13 +214,14 @@ test "model: sensitive error codes redact reflected fragments while retaining id
             }
             let reply = reflected_response(parts[2], code, fragment)
             let message = if xml { "SES SendEmail failed" } else { "AWS JSON request failed" }
-            provide { std.sys.Random.Fixed, aws.mock.Backend([.Ok(reply)]), secretsmanager.Live(), kms.Live(), ses.Live() } {
+            provide { std.sys.Random.Fixed, aws.mock.Backend([.Ok(reply)]), secretsmanager.Live(), kms.Live(), ses.Live(), ssm.Live() } {
                 let label = "redaction $field: ${std.text.join(parts, ", ")}"
                 let .Err(err) = try send_sensitive_input(field, parts[0]) else { std.test.fail_msg(label); continue }
                 let want = aws.Error.Service { status: 400, code: expected.clone(), message: message.clone() }
                 if err != want { std.test.fail_msg(label) }
                 if parts[1] == "known" {
                     match field {
+                        "parameter" => assert ssm.PutParameterError.classify(err) == .Some(.ParameterAlreadyExists),
                         "secret" => assert secretsmanager.CreateSecretError.classify(err) == .Some(.ResourceExistsException),
                         "kms" => assert kms.GenerateMacError.classify(err) == .Some(.DisabledException),
                         _ => assert ses.SendEmailError.classify(err) == .Some(.MessageRejected),
@@ -225,5 +232,5 @@ test "model: sensitive error codes redact reflected fragments while retaining id
             }
         }
     }
-    assert checked == 160 && redacted == 80
+    assert checked == 224 && redacted == 112
 }
