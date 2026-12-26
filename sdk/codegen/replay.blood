@@ -1,0 +1,65 @@
+namespace aws.codegen
+
+// Match both full IDs. Reusing another service's operation or adding a
+// similarly named operation must not grant it another attempt. Operations
+// outside this review, including unreviewed reads, are sent once.
+priv fn replay_rule(service: str, id: str) -> str {
+    let parts = id.split("#")
+    if parts.len() != 2 || !service.starts_with("${parts[0]}#") { return "" }
+    let op = parts[1]
+    let allowed = match service {
+        "com.amazonaws.dynamodb#DynamoDB_20120810" => match op {
+            "BatchGetItem" | "DescribeTable" | "GetItem" |
+            "ListTables" | "ListTagsOfResource" | "Query" |
+            "Scan" | "TransactGetItems" => true,
+            _ => false,
+        },
+        "com.amazonaws.ec2#AmazonEC2" => match op {
+            "RunInstances" => return "RunInstances:token",
+            "DescribeInstances" | "DescribeNetworkInterfaces" | "DescribeRouteTables" |
+            "DescribeSecurityGroups" | "DescribeSubnets" | "DescribeVolumes" |
+            "DescribeVpcs" | "TerminateInstances" => true,
+            _ => false,
+        },
+        "com.amazonaws.lambda#AWSGirApiService" => match op {
+            "Invoke" => return "Invoke:dry-run",
+            "GetAccountSettings" | "GetAlias" | "GetCapacityProvider" |
+            "GetCodeSigningConfig" | "GetDurableExecution" | "GetDurableExecutionHistory" |
+            "GetDurableExecutionJob" | "GetDurableExecutionState" | "GetEventSourceMapping" |
+            "GetFunction" | "GetFunctionCodeSigningConfig" | "GetFunctionConcurrency" |
+            "GetFunctionConfiguration" | "GetFunctionEventInvokeConfig" | "GetFunctionRecursionConfig" |
+            "GetFunctionScalingConfig" | "GetFunctionUrlConfig" | "GetLayer" |
+            "GetLayerVersion" | "GetLayerVersionByArn" | "GetLayerVersionPolicy" |
+            "GetPolicy" | "GetProvisionedConcurrencyConfig" | "GetResourcePolicy" |
+            "GetRuntimeManagementConfig" | "ListAliases" | "ListCapacityProviders" |
+            "ListCodeSigningConfigs" | "ListDurableExecutionJobs" | "ListDurableExecutionsByFunction" |
+            "ListEventSourceMappings" | "ListFunctionEventInvokeConfigs" | "ListFunctionUrlConfigs" |
+            "ListFunctionVersionsByCapacityProvider" | "ListFunctions" | "ListFunctionsByCodeSigningConfig" |
+            "ListLayerVersions" | "ListLayers" | "ListProvisionedConcurrencyConfigs" |
+            "ListTags" | "ListVersionsByFunction" => true,
+            _ => false,
+        },
+        "com.amazonaws.s3#AmazonS3" => match op {
+            // GetObjectTagging reads the specified object's tags, even
+            // when a redirect requires sending that GET to another region.
+            "GetBucketTagging" | "GetObject" | "GetObjectTagging" | "HeadBucket" |
+            "HeadObject" | "ListMultipartUploads" | "ListObjectVersions" |
+            "ListObjectsV2" | "ListParts" | "UploadPart" => true,
+            _ => false,
+        },
+        "com.amazonaws.secretsmanager#secretsmanager" => match op {
+            "DescribeSecret" | "GetSecretValue" => true,
+            _ => false,
+        },
+        "com.amazonaws.ssm#AmazonSSM" => match op {
+            "GetParameter" | "GetParameters" => true,
+            _ => false,
+        },
+        "com.amazonaws.sts#AWSSecurityTokenServiceV20110615" => match op {
+            "GetCallerIdentity" => true,
+            _ => false,
+        },
+        _ => false,
+    }
+    if allowed { op.clone() } else { "" }
+}

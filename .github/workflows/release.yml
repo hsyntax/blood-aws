@@ -28,7 +28,7 @@ jobs:
       - uses: ./.github/actions/setup-blood
       - name: Install fresh consumers from the release tag
         run: |
-          grep -F "version: \"${GITHUB_REF_NAME#v}\"" aws/core/package.blood
+          grep -F "version: \"${GITHUB_REF_NAME#v}\"" sdk/aws/package.blood
           make install-release-test
       # Look up the result after installation so an overlapping PR can finish.
       - name: Check for successful verification of this revision
@@ -38,7 +38,7 @@ jobs:
         run: |
           if curl -fsS --max-time 20 -H "Authorization: Bearer $GH_TOKEN" \
               "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/models.yml/runs?head_sha=$GITHUB_SHA&status=success" |
-              python3 tests/verified_revision.py; then
+              python3 selective/tests/verified_revision.py; then
             echo "verified=true" >> "$GITHUB_OUTPUT"
           else
             echo "No matching verification found. Running the full suite."

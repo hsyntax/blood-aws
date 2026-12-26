@@ -1,6 +1,0 @@
-Package {
-    name: "aws"
-    version: "1.0.0"
-    caps: [.Clock, .Env, .Random]
-    test_caps: [.Scheduler]
-}

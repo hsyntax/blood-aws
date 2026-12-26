@@ -1,0 +1,12 @@
+namespace aws.codegen
+
+test "install: fresh consumer can build generated clients and curl without the generator" {
+    provide { std.sys.Host } {
+        let cmd = std.sys.command("bash")
+        std.sys.arg(mut cmd, "install-generated.sh")
+        cmd.stdout = .Inherit
+        cmd.stderr = .Inherit
+        let out = std.sys.Process.run_status(cmd)?
+        assert out.status is .Code { code: 0 }
+    }
+}

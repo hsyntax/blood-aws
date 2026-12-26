@@ -1,0 +1,11 @@
+Package {
+    name: "inventory"
+    entry: "inventory.main"
+    deps: [
+        Dep { name: "aws", caps: [.Clock, .Env, .Random] }
+        Dep { name: "aws.curl", caps: [.Clock, .Env, .Random], allow_ffi: true }
+        Dep { name: "aws.sts", caps: [.Clock, .Env, .Random] }
+        Dep { name: "aws.lambda", caps: [.Clock, .Env, .Random] }
+        Dep { name: "aws.ec2", caps: [.Clock, .Env, .Random] }
+    ]
+}

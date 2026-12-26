@@ -1,0 +1,16 @@
+Package {
+    name: "aws.curl"
+    version: "0.5.0"
+    caps: [.Clock, .Env, .Random]
+    deps: [
+        Dep { name: "aws", caps: [.Clock, .Env, .Random] }
+    ]
+    ffi: Ffi {
+        symbols: ["blood_aws_open", "blood_aws_close", "blood_aws_perform", "blood_aws_body"]
+        common: Link {
+            c_sources: ["transport.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra"]
+            libs: ["curl"]
+        }
+    }
+}

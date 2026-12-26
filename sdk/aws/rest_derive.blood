@@ -1,0 +1,452 @@
+/// The derivers behind `aws.RestInput`, `aws.RestOutput` and `aws.HttpValue`.
+namespace aws.internal
+
+/// The deriver of `aws.Http`, which only owns an attribute.
+@budget(max_steps: 100000)
+pub fn derive_nothing(s: std.meta.Schema) -> std.meta.DerivePlan {
+    let b = std.meta.builder(s)
+    std.meta.emit(b, [])
+}
+
+/// Where `@aws.Http(...)` puts one member.
+priv struct Binding {
+    /// `label`, `query`, `query_map`, `header`, `prefix_headers`, `status`, `payload` or `body`.
+    priv place: str
+    /// The label, query parameter, header, header prefix or body member; for a payload, its kind.
+    priv name: str
+    priv host_label: str
+    /// The member is the idempotency token.
+    priv token: bool
+    /// The header carries the member in base64.
+    priv base64: bool = false
+}
+
+priv fn binding_of(f: std.meta.Field) -> Binding fails { std.meta.Refused } {
+    let label = std.meta.attr_str(f.attrs, "label", "")?
+    let query = std.meta.attr_str(f.attrs, "query", "")?
+    let header = std.meta.attr_str(f.attrs, "header", "")?
+    let payload = std.meta.attr_str(f.attrs, "payload", "")?
+    let body = std.meta.attr_str(f.attrs, "body", "")?
+    let query_map = std.meta.attr_bool(f.attrs, "query_map")?
+    let prefix_headers = std.meta.attr_bool(f.attrs, "prefix_headers")?
+    let status = std.meta.attr_bool(f.attrs, "status")?
+    let host_label = std.meta.attr_str(f.attrs, "host_label", "")?
+    let token = std.meta.attr_bool(f.attrs, "token")?
+    let base64 = std.meta.attr_bool(f.attrs, "base64")?
+
+    if !payload.is_empty() && payload != "blob" && payload != "text" && payload != "data" {
+        fail refused(f.name, "`payload` is `blob`, `text` or `data`, not `${payload}`")
+    }
+    // Each place a member may be given, with what names it there.
+    let places: Vec<str> = []
+    let names: Vec<str> = []
+    if !label.is_empty() {
+        places.push("label")
+        names.push(label)
+    }
+    if !query.is_empty() {
+        places.push("query")
+        names.push(query)
+    }
+    if !header.is_empty() {
+        places.push("header")
+        names.push(header)
+    }
+    if query_map {
+        places.push("query_map")
+        names.push("")
+    }
+    if prefix_headers {
+        places.push("prefix_headers")
+        names.push(std.meta.attr_str(f.attrs, "prefix", "")?)
+    }
+    if status {
+        places.push("status")
+        names.push("")
+    }
+    if !payload.is_empty() {
+        places.push("payload")
+        names.push(payload)
+    }
+    if places.len() > 1 { fail refused(f.name, "`@aws.Http` gives the member more than one place: `${places[0]}` and `${places[1]}`") }
+    if base64 && !(places.len() == 1 && places[0] == "header") {
+        fail refused(f.name, "`base64` is for a header: `@aws.Http(header: \"...\", base64: true)`")
+    }
+    if places.len() == 1 { return Binding { place: places[0].clone(), name: names[0].clone(), host_label, token, base64 } }
+    // A member that names no place is in the body, under its own name unless `body` says another.
+    Binding { place: "body", name: if body.is_empty() { f.name.clone() } else { body }, host_label, token }
+}
+
+/// The bindings of the fields of the structure, checked as a whole.
+priv fn bindings_of(fields: Vec<std.meta.Field>, output: bool, xml: bool) -> Vec<Binding> fails { std.meta.Refused } {
+    let out: Vec<Binding> = []
+    let shared = ""
+    let whole = ""
+    let token = ""
+    for f in fields {
+        let bound = binding_of(f)?
+        if (!xml || bound.place != "body") && std.meta.attr_bool(f.attrs, "attribute")? {
+            fail refused(f.name, "`attribute` requires a member of a shared XML body")
+        }
+        if bound.place == "status" && !output { fail refused(f.name, "only an output has a status code") }
+        if bound.token {
+            if output { fail refused(f.name, "only an input has an idempotency token") }
+            if !token.is_empty() { fail refused(f.name, "an operation has one idempotency token, and `${token}` is it") }
+            let whole_value = bound.place == "payload" || bound.place == "query_map" || bound.place == "prefix_headers"
+            if whole_value || !bound.host_label.is_empty() {
+                fail refused(f.name, "an idempotency token is a label, a query parameter, a header or a member of the body")
+            }
+            token = f.name.clone()
+        }
+        if bound.place == "body" { shared = f.name.clone() }
+        if bound.place == "payload" {
+            if !whole.is_empty() { fail refused(f.name, "the body has one payload, and `${whole}` is it") }
+            whole = f.name.clone()
+        }
+        out.push(bound)
+    }
+    if !shared.is_empty() && !whole.is_empty() {
+        fail refused(whole, "`${whole}` is the whole body, so `${shared}` cannot be a member of it: give `${shared}` a place with `@aws.Http(...)`")
+    }
+    out
+}
+
+/// Whether the member a header carries in base64 is an `Option<str>`; a `str` otherwise, and
+/// nothing else.
+priv fn base64_optional(s: std.meta.Schema, f: std.meta.Field) -> bool fails { std.meta.Refused } {
+    if std.meta.ty_node(s, f.ty) is std.meta.TyNode.Str { return false }
+    if std.meta.instance_item(s, f.ty, "std.Option") is .Some(inner) && std.meta.ty_node(s, inner) is std.meta.TyNode.Str { return true }
+    fail refused(f.name, "a header in base64 carries a text: a `str` or an `Option<str>`")
+}
+
+priv fn has_shared_body(bindings: Vec<Binding>) -> bool {
+    for bound in bindings {
+        if bound.place == "body" { return true }
+    }
+    false
+}
+
+/// Whether the body of the structure is XML, as `@aws.Http(format: "xml")` above it says.
+priv fn is_xml(s: std.meta.Schema) -> bool fails { std.meta.Refused } {
+    let header = std.meta.def_attrs(s, s.target)
+    let format = std.meta.attr_str(header, "format", "json")?
+    if format != "json" && format != "xml" { fail refused("", "`@aws.Http(format: \"${format}\")`: a body is `json` or `xml`") }
+    format == "xml"
+}
+
+/// Map a shared XML body member to the same writer and reader as a nested XML member.
+priv fn xml_body_member(s: std.meta.Schema, f: std.meta.Field, name: str) -> XmlMember fails { std.meta.Refused } {
+    let list = std.meta.attr_str(f.attrs, "list", "")?
+    let flattened = std.meta.attr_bool(f.attrs, "flattened")?
+    if flattened && !list.is_empty() { fail refused(f.name, "a flattened list has no element for its items: give `flattened` or `list`, not both") }
+    let m = xml_member(s, f.ty, name, list, flattened, time_attr(s, f)?)
+    if (flattened || !list.is_empty()) && (m.kind == "plain" || m.kind == "opt") {
+        fail refused(f.name, "`list` and `flattened` are for a `Vec` or a `Map<str, V>`, and `${f.name}` is neither")
+    }
+    if std.meta.attr_bool(f.attrs, "attribute")? {
+        if m.kind != "plain" && m.kind != "opt" { fail refused(f.name, "an XML attribute holds a single value") }
+        // The attribute codec handles Option itself, including absent versus empty.
+        m.kind = "attr"
+        m.over = f.ty
+    }
+    m
+}
+
+/// Whether `ty`, or what its `Option` holds, is a structure.
+priv fn is_struct(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    let inner = std.meta.instance_item(s, ty, "std.Option") ?? ty
+    if std.meta.ty_node(s, inner) is std.meta.TyNode.Named { def, .. } {
+        return std.meta.def_info(s, def).shape is std.meta.DefShape.Struct { .. }
+    }
+    false
+}
+
+/// The root element of a payload that is an XML document: what `body` names.
+priv fn payload_root(f: std.meta.Field) -> str fails { std.meta.Refused } {
+    let root = std.meta.attr_str(f.attrs, "body", "")?
+    if root.is_empty() { fail refused(f.name, "an XML payload needs the name of its root element: `@aws.Http(payload: \"data\", body: \"...\")`") }
+    root
+}
+
+priv fn build_rest_input(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let or_token = std.meta.declared_use(s, "aws.internal.or_token")?
+    let put_label = std.meta.declared_use(s, "aws.internal.put_label")?
+    let put_host_label = std.meta.declared_use(s, "aws.internal.put_host_label")?
+    let put_query = std.meta.declared_use(s, "aws.internal.put_query")?
+    let put_query_map = std.meta.declared_use(s, "aws.internal.put_query_map")?
+    let put_header = std.meta.declared_use(s, "aws.internal.put_header")?
+    let put_header_base64 = std.meta.declared_use(s, "aws.internal.put_header_base64")?
+    let put_header_base64_opt = std.meta.declared_use(s, "aws.internal.put_header_base64_opt")?
+    let put_prefix_headers = std.meta.declared_use(s, "aws.internal.put_prefix_headers")?
+    let begin_json = std.meta.declared_use(s, "aws.internal.begin_json")?
+    let put_json = std.meta.declared_use(s, "aws.internal.put_json")?
+    let put_json_float = std.meta.declared_use(s, "aws.internal.put_json_float")?
+    let end_json = std.meta.declared_use(s, "aws.internal.end_json")?
+    let put_payload_raw = std.meta.declared_use(s, "aws.internal.put_payload_raw")?
+    let put_payload_json = std.meta.declared_use(s, "aws.internal.put_payload_json")?
+    let put_payload_json_struct = std.meta.declared_use(s, "aws.internal.put_payload_json_struct")?
+
+    let begin_xml = std.meta.declared_use(s, "aws.internal.begin_xml")?
+    let end_xml = std.meta.declared_use(s, "aws.internal.end_xml")?
+    let put_payload_xml = std.meta.declared_use(s, "aws.internal.put_payload_xml")?
+    let put_payload_xml_opt = std.meta.declared_use(s, "aws.internal.put_payload_xml_opt")?
+
+    let xml = is_xml(s)?
+    let fields = s.fields()
+    let bindings = bindings_of(fields, false, xml)?
+    let shared = has_shared_body(bindings)
+    let root_name = std.meta.attr_str(std.meta.def_attrs(s, s.target), "root", "")?
+    if xml && shared && root_name.is_empty() {
+        fail refused("", "an XML body needs the name of its root element: `@aws.Http(format: \"xml\", root: \"...\")`")
+    }
+
+    let b = std.meta.builder(s)
+    let x = std.meta.param(mut b, 0)
+    let parts = std.meta.param(mut b, 1)
+    let stmts: Vec<std.meta.Expr> = []
+    if shared && xml {
+        let root = std.meta.str_lit(mut b, root_name)
+        stmts.push(quote { $begin_xml(mut $parts, $root) })
+    } else if shared {
+        stmts.push(quote { $begin_json(mut $parts) })
+    }
+    for i in 0..fields.len() {
+        let f = fields[i]
+        let bound = bindings[i]
+        let ty = f.ty
+        let value = std.meta.field_expr(mut b, x, f.name)
+        if bound.token {
+            let optional_text = std.meta.instance_item(s, ty, "std.Option") is .Some(inner) && std.meta.ty_node(s, inner) is std.meta.TyNode.Str
+            if !optional_text { fail refused(f.name, "an idempotency token is an `Option<str>`") }
+            // The member travels as `token`, which is settled below before it is put.
+            value = std.meta.local(mut b, "token")
+        }
+        let name = std.meta.str_lit(mut b, bound.name)
+        // A timestamp travels as a wire type, which the member is turned into. In an XML
+        // body `xml_put` does it.
+        let time = time_attr(s, f)?
+        let in_xml_body = bound.place == "body" && xml
+        if holds_time(s, ty) && !in_xml_body {
+            let (wire, wired) = timed_put(s, mut b, ty, time, f.name, value)?
+            ty = wire
+            value = wired
+        }
+        let put: std.meta.Expr = if bound.place == "label" {
+            quote { $put_label::<$(ty)>(mut $parts, $name, $value) }
+        } else if bound.place == "query" {
+            quote { $put_query::<$(ty)>(mut $parts, $name, $value) }
+        } else if bound.place == "query_map" {
+            quote { $put_query_map::<$(ty)>(mut $parts, $value) }
+        } else if bound.place == "header" && bound.base64 {
+            if base64_optional(s, f)? {
+                quote { $put_header_base64_opt(mut $parts, $name, $value) }
+            } else {
+                quote { $put_header_base64(mut $parts, $name, $value) }
+            }
+        } else if bound.place == "header" {
+            quote { $put_header::<$(ty)>(mut $parts, $name, $value) }
+        } else if bound.place == "prefix_headers" {
+            quote { $put_prefix_headers::<$(ty)>(mut $parts, $name, $value) }
+        } else if bound.place == "payload" {
+            if bound.name == "data" && xml {
+                let root = std.meta.str_lit(mut b, payload_root(f)?)
+                if std.meta.instance_item(s, ty, "std.Option") is .Some(inner) {
+                    quote { $put_payload_xml_opt::<$(inner)>(mut $parts, $root, $value) }
+                } else {
+                    quote { $put_payload_xml::<$(ty)>(mut $parts, $root, $value) }
+                }
+            } else if bound.name == "data" && is_struct(s, ty) && !std.meta.attr_bool(f.attrs, "union")? {
+                quote { $put_payload_json_struct::<$(ty)>(mut $parts, $value) }
+            } else if bound.name == "data" {
+                quote { $put_payload_json::<$(ty)>(mut $parts, $value) }
+            } else {
+                let declared = std.meta.attr_str(f.attrs, "media_type", "")?
+                let fallback = if bound.name == "blob" { "application/octet-stream" } else { "text/plain" }
+                let media_type = std.meta.str_lit(mut b, if declared.is_empty() { fallback } else { declared })
+                quote { $put_payload_raw::<$(ty)>(mut $parts, $value, $media_type) }
+            }
+        } else if xml {
+            let w = std.meta.field_expr(mut b, parts, "xml")
+            xml_put(s, mut b, xml_body_member(s, f, bound.name)?, w, value)?
+        } else if std.meta.attr_bool(f.attrs, "float")? {
+            // `std.Json` has no way to write a float that is no number.
+            quote { $put_json_float::<$(ty)>(mut $parts, $name, $value) }
+        } else {
+            quote { $put_json::<$(ty)>(mut $parts, $name, $value) }
+        }
+        if bound.token {
+            // `let token = or_token(mut parts, x.member)`, then the member is put as `token`.
+            let given = std.meta.field_expr(mut b, x, f.name)
+            let settled: std.meta.Expr = quote { $or_token(mut $parts, $given) }
+            stmts.push(std.meta.let_expr(mut b, "token", ty, settled, put))
+        } else {
+            stmts.push(put)
+        }
+        if !bound.host_label.is_empty() {
+            if holds_time(s, f.ty) { fail refused(f.name, "a timestamp fills no label of a host") }
+            let again = std.meta.field_expr(mut b, x, f.name)
+            let host_label = std.meta.str_lit(mut b, bound.host_label)
+            stmts.push(quote { $put_host_label::<$(ty)>(mut $parts, $host_label, $again) })
+        }
+    }
+    if shared && xml {
+        stmts.push(quote { $end_xml(mut $parts) })
+    } else if shared {
+        stmts.push(quote { $end_json(mut $parts) })
+    }
+    let body = std.meta.block_stmts(mut b, stmts)
+    std.meta.emit_one(b, "bind", .Default, body)
+}
+
+@budget(max_steps: 20000000)
+pub fn derive_rest_input(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { build_rest_input(s)? } catch {
+        std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason },
+    }
+}
+
+priv fn build_rest_output(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let absent = std.meta.declared_use(s, "aws.internal.absent")?
+    let get_header = std.meta.declared_use(s, "aws.internal.get_header")?
+    let get_header_base64 = std.meta.declared_use(s, "aws.internal.get_header_base64")?
+    let get_header_base64_opt = std.meta.declared_use(s, "aws.internal.get_header_base64_opt")?
+    let get_prefix_headers = std.meta.declared_use(s, "aws.internal.get_prefix_headers")?
+    let get_status = std.meta.declared_use(s, "aws.internal.get_status")?
+    let get_json = std.meta.declared_use(s, "aws.internal.get_json")?
+    let get_json_float = std.meta.declared_use(s, "aws.internal.get_json_float")?
+    let get_payload_raw = std.meta.declared_use(s, "aws.internal.get_payload_raw")?
+    let get_payload_json = std.meta.declared_use(s, "aws.internal.get_payload_json")?
+
+    let xml_body = std.meta.declared_use(s, "aws.internal.xml_body")?
+    let get_payload_xml = std.meta.declared_use(s, "aws.internal.get_payload_xml")?
+    let get_payload_xml_opt = std.meta.declared_use(s, "aws.internal.get_payload_xml_opt")?
+    let node = std.meta.declared_use(s, "aws.xml.Node")?
+
+    let xml = is_xml(s)?
+    let fields = s.fields()
+    let bindings = bindings_of(fields, true, xml)?
+    let shared = has_shared_body(bindings)
+
+    let b = std.meta.builder(s)
+    let resp = std.meta.param(mut b, 0)
+    let inits: Vec<std.meta.FieldInit> = []
+    for i in 0..fields.len() {
+        let f = fields[i]
+        let bound = bindings[i]
+        let plain = f.ty
+        let time = time_attr(s, f)?
+        // A timestamp is read as the wire type it travels as, and turned back. In an XML
+        // body `xml_get` does it.
+        let timed = holds_time(s, plain) && !(bound.place == "body" && xml)
+        let ty = if timed { wire_ty(s, mut b, plain, wire_time(s, time, f.name)?) } else { plain }
+        let name = std.meta.str_lit(mut b, bound.name)
+        let value: std.meta.Expr = if bound.place == "header" && bound.base64 {
+            if base64_optional(s, f)? {
+                quote { $get_header_base64_opt($resp, $name)? }
+            } else {
+                quote { $get_header_base64($resp, $name)? }
+            }
+        } else if bound.place == "header" {
+            quote { $get_header::<$(ty)>($resp, $name)? }
+        } else if bound.place == "prefix_headers" {
+            quote { $get_prefix_headers::<$(ty)>($resp, $name)? }
+        } else if bound.place == "status" {
+            quote { $get_status::<$(ty)>($resp)? }
+        } else if bound.place == "payload" {
+            if bound.name == "data" && xml {
+                if std.meta.instance_item(s, ty, "std.Option") is .Some(inner) {
+                    quote { $get_payload_xml_opt::<$(inner)>($resp)? }
+                } else {
+                    quote { $get_payload_xml::<$(ty)>($resp)? }
+                }
+            } else if bound.name == "data" {
+                quote { $get_payload_json::<$(ty)>($resp)? }
+            } else {
+                quote { $get_payload_raw::<$(ty)>($resp) }
+            }
+        } else if bound.place == "body" && xml {
+            // The body is read once, into `root`, which the members then share.
+            let root = std.meta.local(mut b, "root")
+            xml_get(s, mut b, xml_body_member(s, f, bound.name)?, root)?
+        } else if bound.place == "body" && std.meta.attr_bool(f.attrs, "float")? {
+            quote { $get_json_float::<$(ty)>($resp, $name)? }
+        } else if bound.place == "body" {
+            quote { $get_json::<$(ty)>($resp, $name)? }
+        } else {
+            // A label or a query parameter: a response has neither.
+            quote { $absent::<$(ty)>() }
+        }
+        if timed { value = timed_get(s, mut b, plain, time, f.name, value)? }
+        inits.push(std.meta.FieldInit { name: f.name.clone(), value })
+    }
+    let target = s.target
+    let made: std.meta.Expr = quote { $target { ..$inits } }
+    if !xml { return std.meta.emit_one(b, "unbind", .Default, made) }
+    // An output whose body is an XML document says so: an error document in a successful
+    // answer is then the failure of the call, and a retry layer is told to look for one.
+    let document = shared
+    for bound in bindings {
+        if bound.place == "payload" && bound.name == "data" { document = true }
+    }
+    let reads = std.meta.ImplFn { name: "xml_document", overflow: .Default, body: std.meta.bool_lit(mut b, document) }
+    if !shared { return std.meta.emit(b, [std.meta.ImplFn { name: "unbind", overflow: .Default, body: made }, reads]) }
+    let unwrapped = std.meta.bool_lit(mut b, std.meta.attr_bool(std.meta.def_attrs(s, s.target), "unwrapped")?)
+    let node_ty = std.meta.named_ty(mut b, node)
+    let read: std.meta.Expr = quote { $xml_body($resp, $unwrapped)? }
+    let body = std.meta.let_expr(mut b, "root", node_ty, read, made)
+    std.meta.emit(b, [std.meta.ImplFn { name: "unbind", overflow: .Default, body }, reads])
+}
+
+@budget(max_steps: 20000000)
+pub fn derive_rest_output(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { build_rest_output(s)? } catch {
+        std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason },
+    }
+}
+
+/// `T.to_http`, for the deriver to call with the type written out.
+pub fn put_inner<T: aws.HttpValue>(value: T, at: aws.Place, mut out: Vec<str>) {
+    T.to_http(value, at, mut out)
+}
+
+/// `T.from_http`, for the deriver to call with the type written out.
+pub fn get_inner<T: aws.HttpValue>(texts: Vec<str>, at: aws.Place) -> T fails { aws.Error } {
+    T.from_http(texts, at)?
+}
+
+priv fn build_http_value(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let put_inner = std.meta.declared_use(s, "aws.internal.put_inner")?
+    let get_inner = std.meta.declared_use(s, "aws.internal.get_inner")?
+    let fields = s.fields()
+    if fields.len() != 1 {
+        fail refused("", "`@derive(aws.HttpValue)` is for a structure with one field, whose text it travels as")
+    }
+    let f = fields[0]
+    let ty = f.ty
+    let b = std.meta.builder(s)
+
+    let x = std.meta.param(mut b, 0)
+    let at = std.meta.param(mut b, 1)
+    let out = std.meta.param(mut b, 2)
+    let inner = std.meta.field_expr(mut b, x, f.name)
+    let to_body: std.meta.Expr = quote { $put_inner::<$(ty)>($inner, $at, mut $out) }
+
+    let texts = std.meta.param(mut b, 0)
+    let from_at = std.meta.param(mut b, 1)
+    let read: std.meta.Expr = quote { $get_inner::<$(ty)>($texts, $from_at)? }
+    let inits: Vec<std.meta.FieldInit> = [std.meta.FieldInit { name: f.name.clone(), value: read }]
+    let target = s.target
+    let from_body: std.meta.Expr = quote { $target { ..$inits } }
+
+    std.meta.emit(b, [
+        std.meta.ImplFn { name: "to_http", overflow: .Default, body: to_body },
+        std.meta.ImplFn { name: "from_http", overflow: .Default, body: from_body },
+    ])
+}
+
+@budget(max_steps: 1000000)
+pub fn derive_http_value(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { build_http_value(s)? } catch {
+        std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason },
+    }
+}

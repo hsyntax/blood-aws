@@ -1,0 +1,812 @@
+/// The Smithy model: the parts of a Smithy 2.0 JSON AST document the generator reads, as plain
+/// values. `load_model` is the only place that looks at JSON.
+namespace aws.codegen
+
+/// Why a model cannot be generated; `main` prints the message and exits non-zero. Private:
+/// `run` and `main` are the generator's whole public surface.
+priv struct Error {
+    message: str
+}
+
+priv fn refuse(message: str) -> Error {
+    Error { message: message.clone() }
+}
+
+@derive(Copy, Eq)
+priv enum Kind {
+    Service
+    Resource
+    Operation
+    Structure
+    Union
+    Enum
+    IntEnum
+    List
+    Map
+    String
+    Boolean
+    Byte
+    Short
+    Integer
+    Long
+    Float
+    Double
+    BigInteger
+    BigDecimal
+    Timestamp
+    Blob
+    Document
+    /// A `type` this generator does not know.
+    Other
+}
+
+priv fn kind_of(type_name: str) -> Kind {
+    if type_name == "structure" { return .Structure }
+    if type_name == "string" { return .String }
+    if type_name == "list" || type_name == "set" { return .List }
+    if type_name == "operation" { return .Operation }
+    if type_name == "enum" { return .Enum }
+    if type_name == "integer" { return .Integer }
+    if type_name == "map" { return .Map }
+    if type_name == "boolean" { return .Boolean }
+    if type_name == "timestamp" { return .Timestamp }
+    if type_name == "long" { return .Long }
+    if type_name == "union" { return .Union }
+    if type_name == "resource" { return .Resource }
+    if type_name == "service" { return .Service }
+    if type_name == "double" { return .Double }
+    if type_name == "blob" { return .Blob }
+    if type_name == "float" { return .Float }
+    if type_name == "document" { return .Document }
+    if type_name == "intEnum" { return .IntEnum }
+    if type_name == "short" { return .Short }
+    if type_name == "byte" { return .Byte }
+    if type_name == "bigInteger" { return .BigInteger }
+    if type_name == "bigDecimal" { return .BigDecimal }
+    .Other
+}
+
+/// A member of a structure, a union or an enum.
+priv struct Member {
+    priv name: str
+    /// The id of the member's shape; `smithy.api#Unit` for an enum member.
+    priv target: str = ""
+    /// `smithy.api#required` without `smithy.api#clientOptional`.
+    priv required: bool = false
+    /// `smithy.api#documentation`, HTML.
+    priv doc: str = ""
+    /// `smithy.api#enumValue` when it is a string.
+    priv enum_value: str = ""
+    /// `smithy.api#timestampFormat` on the member: `date-time`, `epoch-seconds`, `http-date`.
+    priv timestamp_format: str = ""
+    /// `smithy.api#jsonName`: the member's key in a restJson1 body.
+    priv json_name: str = ""
+    /// `smithy.api#idempotencyToken`: a client makes the token its caller did not give.
+    priv idempotency_token: bool = false
+    /// Where an HTTP binding trait puts the member: `label` (`smithy.api#httpLabel`), `query`
+    /// (`httpQuery`), `query_map` (`httpQueryParams`), `header` (`httpHeader`),
+    /// `prefix_headers` (`httpPrefixHeaders`), `status` (`httpResponseCode`) or `payload`
+    /// (`httpPayload`). Empty for a member no trait binds: it is in the body.
+    priv http_place: str = ""
+    /// The query parameter, the header or the header prefix the binding trait names.
+    priv http_name: str = ""
+    /// `smithy.api#hostLabel`: the member fills a label of the operation's host prefix.
+    priv host_label: bool = false
+    /// The name `smithy.rules#contextParam` gives the member for the endpoint rules: `Bucket`.
+    priv context_param: str = ""
+    /// `smithy.api#xmlName`.
+    priv xml_name: str = ""
+    /// `smithy.api#xmlFlattened`.
+    priv xml_flattened: bool = false
+    /// `smithy.api#xmlAttribute`.
+    priv xml_attribute: bool = false
+    /// `smithy.api#xmlNamespace` on the member.
+    priv xml_ns_prefix: str = ""
+    priv xml_ns_uri: str = ""
+    /// `aws.protocols#ec2QueryName`: the member's key in the form of an ec2Query request.
+    priv ec2_query_name: str = ""
+    /// `smithy.api#eventPayload`: the member of an event that is the payload of its message.
+    priv event_payload: bool = false
+    /// `smithy.api#eventHeader`: the member of an event that travels as a header of its message.
+    priv event_header: bool = false
+    /// `smithy.api#default` as the model writes it, JSON: `3128`, `true`, `"PUBLIC"`. Empty
+    /// without the trait and for `null`, which says that the member has no default.
+    priv default: str = ""
+}
+
+/// One entry of `smithy.rules#operationContextParams`: the parameter of the endpoint rules,
+/// and the JMESPath expression that finds its value in the operation's input.
+priv struct ContextPath {
+    priv name: str
+    priv path: str
+}
+
+/// `smithy.api#paginated`, on an operation or as what a service says for all of its own: the
+/// member of the input that takes the token, the one of the output that gives the next (a
+/// path: `Result.NextToken`), the one that holds the items and the one that takes the size
+/// of a page. Each is empty where the trait does not name it.
+priv struct Paging {
+    /// Whether the shape has the trait at all: an operation may have it empty, and take every
+    /// name from the service.
+    priv present: bool = false
+    priv input_token: str = ""
+    priv output_token: str = ""
+    priv items: str = ""
+    priv page_size: str = ""
+}
+
+/// One acceptor of a waiter.
+priv struct AcceptorModel {
+    /// `success`, `failure` or `retry`.
+    priv state: str
+    /// The member of the matcher: `success`, `errorType`, `output` or `inputOutput`.
+    priv matcher: str
+    /// Of `success`: whether the call is to succeed.
+    priv flag: bool = false
+    /// Of `errorType`: the name of the error. Of a path matcher: what is expected.
+    priv text: str = ""
+    /// Of a path matcher: the JMESPath expression and the comparator.
+    priv path: str = ""
+    priv comparator: str = ""
+}
+
+/// One waiter of an operation's `smithy.waiters#waitable`.
+priv struct WaiterModel {
+    /// `TableExists`.
+    priv name: str
+    /// HTML.
+    priv doc: str = ""
+    /// Seconds; Smithy's 2 and 120 where the trait gives none.
+    priv min_delay: u64 = 2
+    priv max_delay: u64 = 120
+    priv acceptors: Vec<AcceptorModel> = []
+}
+
+priv struct Shape {
+    priv id: str
+    /// The part of `id` after `#`.
+    priv name: str
+    priv kind: Kind
+    /// `smithy.api#documentation`, HTML.
+    priv doc: str = ""
+    /// Structure, union and enum members, in model order.
+    priv members: Vec<Member> = []
+    /// The target of a map's `key`.
+    priv key: str = ""
+    /// The target of a list's `member` or a map's `value`.
+    priv element: str = ""
+    /// `smithy.api#timestampFormat` on that `member` or `value`.
+    priv element_timestamp_format: str = ""
+    priv sparse: bool = false
+    /// `smithy.api#streaming`: a blob that is a stream of bytes, or a union that is a stream
+    /// of events.
+    priv streaming: bool = false
+    /// `smithy.api#error` on a structure: an error of the service.
+    priv error: bool = false
+    /// `smithy.api#timestampFormat` on a timestamp shape.
+    priv timestamp_format: str = ""
+    /// An operation's input and output targets; `smithy.api#Unit` when it has none.
+    priv input: str = ""
+    priv output: str = ""
+    /// The error targets of an operation, or the ones a service binds to every operation.
+    priv errors: Vec<str> = []
+    /// Every operation a service or resource binds directly: `operations`,
+    /// `collectionOperations` and the lifecycle operations.
+    priv operations: Vec<str> = []
+    /// The resources of a service or resource.
+    priv resources: Vec<str> = []
+    /// `smithy.api#mediaType` on a string or a blob.
+    priv media_type: str = ""
+    /// `smithy.api#http` on an operation: `PUT` and `/{Bucket}/{Key+}?x-id=PutObject`.
+    priv http_method: str = ""
+    priv http_uri: str = ""
+    /// The `hostPrefix` of `smithy.api#endpoint` on an operation: `{AccountId}.`.
+    priv host_prefix: str = ""
+    /// The service refuses the operation's request without a checksum of its body:
+    /// `smithy.api#httpChecksumRequired`, or `aws.protocols#httpChecksum` saying so.
+    priv checksum_required: bool = false
+    /// `aws.protocols#httpChecksum`: the member of the input that names the algorithm of a
+    /// checksum of the request body (`requestAlgorithmMember`), the member that asks for a
+    /// checksum of the answer (`requestValidationModeMember`), and the algorithms such a
+    /// checksum can be of (`responseAlgorithms`).
+    priv checksum_algorithm_member: str = ""
+    priv checksum_mode_member: str = ""
+    priv checksum_answers: Vec<str> = []
+    /// `aws.auth#unsignedPayload`: the service takes the body of the request without a
+    /// signature over it.
+    priv unsigned_payload: bool = false
+    /// `aws.customizations#s3UnwrappedXmlOutput`: the output's members are the response
+    /// body's root element, not its children.
+    priv unwrapped_output: bool = false
+    /// An operation's `smithy.rules#staticContextParams`, as `static_params_text` writes them.
+    priv static_params: str = ""
+    /// An operation's `smithy.rules#operationContextParams`: the parameters of the endpoint
+    /// rules it fills with what a JMESPath expression finds in its input.
+    priv context_paths: Vec<ContextPath> = []
+    /// `aws.api#clientDiscoveredEndpoint` with `required: true`: the regional endpoint does
+    /// not handle the operation, which must go to an address the service's discovery
+    /// operation gives.
+    priv discovered: bool = false
+    /// The same trait without `required: true`: the regional endpoint handles the operation,
+    /// and it can go to an address the service's discovery operation gives as well.
+    priv discoverable: bool = false
+    /// `smithy.api#auth` on an operation: the ways it authenticates, most wanted first, where
+    /// the model says so for the operation itself. An empty list is an operation that takes
+    /// no authentication.
+    priv auth_given: bool = false
+    priv auth: Vec<str> = []
+    /// `smithy.api#xmlName` on a structure, and on the `member` of a list or the `value` of a map.
+    priv xml_name: str = ""
+    priv element_xml_name: str = ""
+    /// `smithy.api#xmlName` on the `key` of a map.
+    priv key_xml_name: str = ""
+    /// The `code` of `aws.protocols#awsQueryError` on an error: what an awsQuery service
+    /// calls the error on the wire, where that is not the shape's name.
+    priv query_error_code: str = ""
+    /// The HTTP status of an error: see `error_status`. 0 for a shape that is none.
+    priv error_status: u16 = 0
+    /// `smithy.api#retryable` on an error: another try can get past it.
+    priv retryable: bool = false
+    /// `throttling: true` of that trait: the service says it is sent too much.
+    priv throttling: bool = false
+    /// `smithy.api#paginated` on an operation, without what the service says for all.
+    priv paging: Paging = Paging {}
+    /// The waiters of an operation (`smithy.waiters#waitable`), in the order of the model.
+    priv waiters: Vec<WaiterModel> = []
+}
+
+/// What the service shape's traits say.
+priv struct ServiceTraits {
+    priv version: str = ""
+    /// `smithy.api#title`.
+    priv title: str = ""
+    priv sdk_id: str = ""
+    priv endpoint_prefix: str = ""
+    priv arn_namespace: str = ""
+    /// `aws.auth#sigv4`'s `name`.
+    priv signing_name: str = ""
+    /// The ways the service authenticates, most wanted first: what `smithy.api#auth` lists,
+    /// or without it every scheme the service declares, in the order of their names.
+    priv auth: Vec<str> = []
+    /// The names of the protocol traits, without their namespace: `awsJson1_0`, `restJson1`.
+    priv protocols: Vec<str> = []
+    /// Those of `protocols` in which the service sends event streams over HTTP/2 only: see
+    /// `events_over_http1`.
+    priv http2_events: Vec<str> = []
+    /// The `uri` of `smithy.api#xmlNamespace` on the service.
+    priv xml_namespace: str = ""
+    /// `smithy.rules#endpointRuleSet` as `rule_set_text` writes it; empty when the model has
+    /// none.
+    priv endpoint_rules: str = ""
+    /// The id of the operation that says where the operations with a discovered endpoint
+    /// go: `aws.api#clientEndpointDiscovery`'s `operation`.
+    priv discovery_operation: str = ""
+    /// `smithy.api#paginated` on the service: what holds for each paginated operation that
+    /// does not say otherwise.
+    priv paging: Paging = Paging {}
+}
+
+priv struct Model {
+    priv shapes: Vec<Shape>
+    /// Shape id to its place in `shapes`.
+    priv index: Map<str, u64>
+    /// The places of the service shapes in `shapes`; a model that can be generated has one.
+    priv services: Vec<u64>
+    /// The traits of the first service shape.
+    priv service: ServiceTraits
+}
+
+/// The place of the shape `id` in `model.shapes`.
+priv fn find_shape(model: Model, id: str) -> Option<u64> {
+    model.index.lookup(id)
+}
+
+priv const UNIT: str = "smithy.api#Unit"
+
+/// The string under `key`, or `""`.
+priv fn text_at(node: std.json.DocNode, key: str) -> str {
+    let .Some(value) = node.get(key) else { return "" }
+    value.as_str() ?? ""
+}
+
+/// The `target` of the reference under `key`: `{"input": {"target": "ns#Shape"}}`.
+priv fn target_at(node: std.json.DocNode, key: str) -> str {
+    let .Some(reference) = node.get(key) else { return "" }
+    text_at(reference, "target")
+}
+
+/// Appends the `target` of each reference in the list under `key`.
+priv fn targets_at(node: std.json.DocNode, key: str, mut into: Vec<str>) {
+    let .Some(list) = node.get(key) else { return }
+    let it = list.elems()
+    while it.next(list) is .Some(reference) {
+        let target = text_at(reference, "target")
+        if !target.is_empty() { into.push(target) }
+    }
+}
+
+/// The authentication schemes a service can declare, in the order of their names: the order
+/// they are tried in when `smithy.api#auth` does not give one.
+priv const AUTH_SCHEMES: [str; 6] = [
+    "aws.auth#sigv4",
+    "aws.auth#sigv4a",
+    "smithy.api#httpApiKeyAuth",
+    "smithy.api#httpBasicAuth",
+    "smithy.api#httpBearerAuth",
+    "smithy.api#httpDigestAuth",
+]
+
+/// Appends each string of the list under `key`.
+priv fn texts_at(node: std.json.DocNode, key: str, mut into: Vec<str>) {
+    let .Some(list) = node.get(key) else { return }
+    let it = list.elems()
+    while it.next(list) is .Some(item) {
+        if item.as_str() is .Some(text) { into.push(text) }
+    }
+}
+
+priv fn has_trait(traits: Option<std.json.DocNode>, name: str) -> bool {
+    let .Some(node) = traits else { return false }
+    node.get(name) is .Some(_)
+}
+
+priv fn trait_text(traits: Option<std.json.DocNode>, name: str) -> str {
+    let .Some(node) = traits else { return "" }
+    text_at(node, name)
+}
+
+/// The string under `key` of the object trait `name`: the `uri` of `smithy.api#xmlNamespace`.
+priv fn trait_field(traits: Option<std.json.DocNode>, name: str, key: str) -> str {
+    let .Some(node) = traits else { return "" }
+    let .Some(value) = node.get(name) else { return "" }
+    text_at(value, key)
+}
+
+/// The HTTP status of an error: what `smithy.api#httpError` says, and without it what Smithy
+/// gives the fault `smithy.api#error` names, 500 for the server's and 400 for the client's.
+/// 0 for a shape that is no error.
+priv fn error_status(traits: Option<std.json.DocNode>) -> u16 {
+    let .Some(node) = traits else { return 0 }
+    let .Some(fault) = node.get("smithy.api#error") else { return 0 }
+    if node.get("smithy.api#httpError") is .Some(given) && given.as_u64() is .Some(status) && status >= 100 && status <= 599 {
+        return status.to_u16()
+    }
+    if (fault.as_str() ?? "") == "server" { 500 } else { 400 }
+}
+
+/// Whether the object trait `name` says `key: true`.
+priv fn trait_flag(traits: Option<std.json.DocNode>, name: str, key: str) -> bool {
+    let .Some(node) = traits else { return false }
+    let .Some(value) = node.get(name) else { return false }
+    let .Some(flag) = value.get(key) else { return false }
+    flag.as_bool() ?? false
+}
+
+/// Writes `node` as JSON without white space and without the `documentation` members, which
+/// say nothing to the program that evaluates the rules.
+priv fn write_compact(node: std.json.DocNode, mut out: str) {
+    if node.is_object() {
+        out.push("{")
+        let first = true
+        let it = node.fields()
+        while it.next(node) is .Some(field) {
+            if field.key_eq("documentation") { continue }
+            if !first { out.push(",") }
+            first = false
+            out.push(std.json.encode(field.key_str()))
+            out.push(":")
+            write_compact(field.value, mut out)
+        }
+        out.push("}")
+    } else if node.is_array() {
+        out.push("[")
+        let first = true
+        let it = node.elems()
+        while it.next(node) is .Some(item) {
+            if !first { out.push(",") }
+            first = false
+            write_compact(item, mut out)
+        }
+        out.push("]")
+    } else {
+        out.push(node.encode())
+    }
+}
+
+/// The members of the object or the elements of the array `node`, one a line.
+priv fn write_lines(node: std.json.DocNode, mut out: str) {
+    let first = true
+    if node.is_object() {
+        out.push("{\n")
+        let it = node.fields()
+        while it.next(node) is .Some(field) {
+            if !first { out.push(",\n") }
+            first = false
+            out.push(std.json.encode(field.key_str()))
+            out.push(":")
+            write_compact(field.value, mut out)
+        }
+        out.push("}")
+    } else if node.is_array() {
+        out.push("[\n")
+        let it = node.elems()
+        while it.next(node) is .Some(item) {
+            if !first { out.push(",\n") }
+            first = false
+            write_compact(item, mut out)
+        }
+        out.push("]")
+    } else {
+        write_compact(node, mut out)
+    }
+}
+
+/// An endpoint rule set as the JSON document a client carries: without the documentation,
+/// each parameter and each top-level rule on a line of its own.
+priv fn rule_set_text(rule_set: std.json.DocNode) -> str {
+    let out = "{"
+    let first = true
+    let it = rule_set.fields()
+    while it.next(rule_set) is .Some(field) {
+        if field.key_eq("documentation") { continue }
+        if !first { out.push(",\n") }
+        first = false
+        out.push(std.json.encode(field.key_str()))
+        out.push(":")
+        if field.key_eq("parameters") || field.key_eq("rules") {
+            write_lines(field.value, mut out)
+        } else {
+            write_compact(field.value, mut out)
+        }
+    }
+    out.push("}")
+    out
+}
+
+/// What `smithy.rules#staticContextParams` fixes for an operation, as a JSON object of
+/// parameter name to value: `{"ApiType":"DataPlane"}`. Empty when it fixes nothing.
+priv fn static_params_text(traits: Option<std.json.DocNode>) -> str {
+    let .Some(node) = traits else { return "" }
+    let .Some(params) = node.get("smithy.rules#staticContextParams") else { return "" }
+    let out = "{"
+    let it = params.fields()
+    while it.next(params) is .Some(field) {
+        let .Some(value) = field.value.get("value") else { continue }
+        if out.len() > 1 { out.push(",") }
+        out.push(std.json.encode(field.key_str()))
+        out.push(":")
+        write_compact(value, mut out)
+    }
+    if out.len() == 1 { return "" }
+    out.push("}")
+    out
+}
+
+/// What `smithy.rules#operationContextParams` says of an operation, in the model's order.
+priv fn context_paths_of(traits: Option<std.json.DocNode>) -> Vec<ContextPath> {
+    let out: Vec<ContextPath> = []
+    let .Some(node) = traits else { return out }
+    let .Some(params) = node.get("smithy.rules#operationContextParams") else { return out }
+    let it = params.fields()
+    while it.next(params) is .Some(field) {
+        out.push(ContextPath { name: field.key_str(), path: text_at(field.value, "path") })
+    }
+    out
+}
+
+priv fn paging_of(traits: Option<std.json.DocNode>) -> Paging {
+    let .Some(node) = traits else { return Paging {} }
+    let .Some(said) = node.get("smithy.api#paginated") else { return Paging {} }
+    Paging {
+        present: true,
+        input_token: text_at(said, "inputToken"),
+        output_token: text_at(said, "outputToken"),
+        items: text_at(said, "items"),
+        page_size: text_at(said, "pageSize"),
+    }
+}
+
+priv fn read_acceptor(node: std.json.DocNode) -> AcceptorModel {
+    let out = AcceptorModel { state: text_at(node, "state"), matcher: "" }
+    let .Some(matcher) = node.get("matcher") else { return out }
+    // A matcher is a union: it has one member.
+    let it = matcher.fields()
+    while it.next(matcher) is .Some(field) {
+        out.matcher = field.key_str()
+        if out.matcher == "success" {
+            out.flag = field.value.as_bool() ?? false
+        } else if out.matcher == "errorType" {
+            out.text = field.value.as_str() ?? ""
+        } else {
+            out.path = text_at(field.value, "path")
+            out.text = text_at(field.value, "expected")
+            out.comparator = text_at(field.value, "comparator")
+        }
+    }
+    out
+}
+
+/// Appends the waiters of an operation's `smithy.waiters#waitable`.
+priv fn read_waiters(traits: Option<std.json.DocNode>, mut into: Vec<WaiterModel>) {
+    let .Some(node) = traits else { return }
+    let .Some(waiters) = node.get("smithy.waiters#waitable") else { return }
+    let it = waiters.fields()
+    while it.next(waiters) is .Some(field) {
+        let w = WaiterModel { name: field.key_str(), doc: text_at(field.value, "documentation") }
+        if field.value.get("minDelay") is .Some(given) && given.as_u64() is .Some(seconds) { w.min_delay = seconds }
+        if field.value.get("maxDelay") is .Some(given) && given.as_u64() is .Some(seconds) { w.max_delay = seconds }
+        if field.value.get("acceptors") is .Some(acceptors) {
+            let each = acceptors.elems()
+            while each.next(acceptors) is .Some(acceptor) {
+                w.acceptors.push(read_acceptor(acceptor))
+            }
+        }
+        into.push(w)
+    }
+}
+
+/// The traits that bind a member to a place of an HTTP message, in the order Smithy checks.
+priv const HTTP_BINDINGS: [(str, str); 7] = [
+    ("smithy.api#httpLabel", "label"),
+    ("smithy.api#httpQuery", "query"),
+    ("smithy.api#httpQueryParams", "query_map"),
+    ("smithy.api#httpHeader", "header"),
+    ("smithy.api#httpPrefixHeaders", "prefix_headers"),
+    ("smithy.api#httpResponseCode", "status"),
+    ("smithy.api#httpPayload", "payload"),
+]
+
+/// The JSON of the trait `smithy.api#default`; empty without it, and for `null`.
+priv fn default_text(traits: Option<std.json.DocNode>) -> str {
+    let .Some(node) = traits else { return "" }
+    let .Some(value) = node.get("smithy.api#default") else { return "" }
+    if value.is_null() { "" } else { value.encode() }
+}
+
+priv fn read_members(node: std.json.DocNode, mut into: Vec<Member>) {
+    let .Some(members) = node.get("members") else { return }
+    let it = members.fields()
+    while it.next(members) is .Some(field) {
+        let traits = field.value.get("traits")
+        let m = Member {
+            name: field.key_str(),
+            target: text_at(field.value, "target"),
+            required: has_trait(traits, "smithy.api#required") && !has_trait(traits, "smithy.api#clientOptional"),
+            doc: trait_text(traits, "smithy.api#documentation"),
+            enum_value: trait_text(traits, "smithy.api#enumValue"),
+            timestamp_format: trait_text(traits, "smithy.api#timestampFormat"),
+            json_name: trait_text(traits, "smithy.api#jsonName"),
+            idempotency_token: has_trait(traits, "smithy.api#idempotencyToken"),
+            host_label: has_trait(traits, "smithy.api#hostLabel"),
+            context_param: trait_field(traits, "smithy.rules#contextParam", "name"),
+            xml_name: trait_text(traits, "smithy.api#xmlName"),
+            xml_flattened: has_trait(traits, "smithy.api#xmlFlattened"),
+            xml_attribute: has_trait(traits, "smithy.api#xmlAttribute"),
+            xml_ns_prefix: trait_field(traits, "smithy.api#xmlNamespace", "prefix"),
+            xml_ns_uri: trait_field(traits, "smithy.api#xmlNamespace", "uri"),
+            ec2_query_name: trait_text(traits, "aws.protocols#ec2QueryName"),
+            event_payload: has_trait(traits, "smithy.api#eventPayload"),
+            event_header: has_trait(traits, "smithy.api#eventHeader"),
+            default: default_text(traits),
+        }
+        for (name, place) in HTTP_BINDINGS {
+            if m.http_place.is_empty() && has_trait(traits, name) {
+                m.http_place = place.clone()
+                // The label, status and payload traits carry no name.
+                m.http_name = trait_text(traits, name)
+            }
+        }
+        into.push(m)
+    }
+}
+
+/// The string trait `name` on the member `key` of a list or map shape: `member`, `key`,
+/// `value`.
+priv fn member_trait(node: std.json.DocNode, key: str, name: str) -> str {
+    let .Some(reference) = node.get(key) else { return "" }
+    trait_text(reference.get("traits"), name)
+}
+
+priv fn member_xml_name(node: std.json.DocNode, key: str) -> str {
+    member_trait(node, key, "smithy.api#xmlName")
+}
+
+priv const LIFECYCLE: [str; 6] = ["create", "put", "read", "update", "delete", "list"]
+
+priv fn read_shape(id: str, node: std.json.DocNode) -> Shape {
+    let kind = kind_of(text_at(node, "type"))
+    let traits = node.get("traits")
+    let shape = Shape {
+        id: id.clone(),
+        name: shape_name(id),
+        kind,
+        doc: trait_text(traits, "smithy.api#documentation"),
+        sparse: has_trait(traits, "smithy.api#sparse"),
+        streaming: has_trait(traits, "smithy.api#streaming"),
+        error: has_trait(traits, "smithy.api#error"),
+        timestamp_format: trait_text(traits, "smithy.api#timestampFormat"),
+        media_type: trait_text(traits, "smithy.api#mediaType"),
+        xml_name: trait_text(traits, "smithy.api#xmlName"),
+        query_error_code: trait_field(traits, "aws.protocols#awsQueryError", "code"),
+        error_status: error_status(traits),
+        retryable: has_trait(traits, "smithy.api#retryable"),
+        throttling: trait_flag(traits, "smithy.api#retryable", "throttling"),
+    }
+    // The older spelling of an enum: a string whose trait `smithy.api#enum` lists the values,
+    // each under a name of its own or else under what it says.
+    if kind == .String && traits is .Some(given) && given.get("smithy.api#enum") is .Some(entries) {
+        shape.kind = .Enum
+        let it = entries.elems()
+        while it.next(entries) is .Some(entry) {
+            let value = text_at(entry, "value")
+            let name = text_at(entry, "name")
+            shape.members.push(Member {
+                name: if name.is_empty() { value.clone() } else { name },
+                target: UNIT,
+                doc: text_at(entry, "documentation"),
+                enum_value: value,
+            })
+        }
+        return shape
+    }
+    if kind == .Structure || kind == .Union || kind == .Enum {
+        read_members(node, mut shape.members)
+    } else if kind == .List {
+        shape.element = target_at(node, "member")
+        shape.element_xml_name = member_xml_name(node, "member")
+        shape.element_timestamp_format = member_trait(node, "member", "smithy.api#timestampFormat")
+    } else if kind == .Map {
+        shape.key = target_at(node, "key")
+        shape.element = target_at(node, "value")
+        shape.key_xml_name = member_xml_name(node, "key")
+        shape.element_xml_name = member_xml_name(node, "value")
+        shape.element_timestamp_format = member_trait(node, "value", "smithy.api#timestampFormat")
+    } else if kind == .Operation {
+        // An operation that names no input or no output has the unit shape for it.
+        shape.input = target_at(node, "input")
+        if shape.input.is_empty() { shape.input = UNIT }
+        shape.output = target_at(node, "output")
+        if shape.output.is_empty() { shape.output = UNIT }
+        targets_at(node, "errors", mut shape.errors)
+        shape.http_method = trait_field(traits, "smithy.api#http", "method")
+        shape.http_uri = trait_field(traits, "smithy.api#http", "uri")
+        shape.host_prefix = trait_field(traits, "smithy.api#endpoint", "hostPrefix")
+        shape.checksum_required = has_trait(traits, "smithy.api#httpChecksumRequired") || trait_flag(traits, "aws.protocols#httpChecksum", "requestChecksumRequired")
+        shape.checksum_algorithm_member = trait_field(traits, "aws.protocols#httpChecksum", "requestAlgorithmMember")
+        shape.checksum_mode_member = trait_field(traits, "aws.protocols#httpChecksum", "requestValidationModeMember")
+        if traits is .Some(given) && given.get("aws.protocols#httpChecksum") is .Some(checksum) {
+            texts_at(checksum, "responseAlgorithms", mut shape.checksum_answers)
+        }
+        shape.unsigned_payload = has_trait(traits, "aws.auth#unsignedPayload")
+        shape.unwrapped_output = has_trait(traits, "aws.customizations#s3UnwrappedXmlOutput")
+        shape.static_params = static_params_text(traits)
+        shape.context_paths = context_paths_of(traits)
+        shape.discovered = trait_flag(traits, "aws.api#clientDiscoveredEndpoint", "required")
+        shape.discoverable = has_trait(traits, "aws.api#clientDiscoveredEndpoint") && !shape.discovered
+        shape.paging = paging_of(traits)
+        read_waiters(traits, mut shape.waiters)
+        if traits is .Some(given) {
+            shape.auth_given = given.get("smithy.api#auth") is .Some(_)
+            texts_at(given, "smithy.api#auth", mut shape.auth)
+        }
+    } else if kind == .Service || kind == .Resource {
+        targets_at(node, "operations", mut shape.operations)
+        targets_at(node, "collectionOperations", mut shape.operations)
+        for step in LIFECYCLE {
+            let target = target_at(node, step)
+            if !target.is_empty() { shape.operations.push(target) }
+        }
+        targets_at(node, "resources", mut shape.resources)
+        targets_at(node, "errors", mut shape.errors)
+    }
+    shape
+}
+
+/// Whether a service whose protocol trait is `node` sends event streams over HTTP/1.1: the
+/// versions its `eventStreamHttp` lists, or without it those of its `http`, have `http/1.1`
+/// among them. A trait that lists neither means HTTP/1.1. Amazon Kinesis says
+/// `"http": ["http/1.1", "h2"], "eventStreamHttp": ["h2"]`: its `SubscribeToShard` is not to
+/// be had over HTTP/1.1.
+priv fn events_over_http1(node: std.json.DocNode) -> bool {
+    let versions: Vec<str> = []
+    texts_at(node, "eventStreamHttp", mut versions)
+    if versions.is_empty() { texts_at(node, "http", mut versions) }
+    versions.is_empty() || versions.contains("http/1.1")
+}
+
+priv fn read_service_traits(node: std.json.DocNode) -> ServiceTraits {
+    let out = ServiceTraits { version: text_at(node, "version") }
+    let .Some(traits) = node.get("traits") else { return out }
+    out.title = text_at(traits, "smithy.api#title")
+    out.paging = paging_of(node.get("traits"))
+    if traits.get("aws.api#service") is .Some(api) {
+        out.sdk_id = text_at(api, "sdkId")
+        out.endpoint_prefix = text_at(api, "endpointPrefix")
+        out.arn_namespace = text_at(api, "arnNamespace")
+    }
+    if traits.get("aws.auth#sigv4") is .Some(sigv4) {
+        out.signing_name = text_at(sigv4, "name")
+    }
+    if traits.get("smithy.api#auth") is .Some(_) {
+        texts_at(traits, "smithy.api#auth", mut out.auth)
+    } else {
+        for scheme in AUTH_SCHEMES {
+            if traits.get(scheme) is .Some(_) { out.auth.push(scheme.clone()) }
+        }
+    }
+    if traits.get("smithy.api#xmlNamespace") is .Some(declared) {
+        out.xml_namespace = text_at(declared, "uri")
+    }
+    if traits.get("aws.api#clientEndpointDiscovery") is .Some(discovery) {
+        out.discovery_operation = text_at(discovery, "operation")
+    }
+    if traits.get("smithy.rules#endpointRuleSet") is .Some(rule_set) {
+        if rule_set.is_object() { out.endpoint_rules = rule_set_text(rule_set) }
+    }
+    let it = traits.fields()
+    while it.next(traits) is .Some(field) {
+        let name = field.key_str()
+        if (try name.find("protocols#")).ok() is .Some(at) {
+            let protocol: str = name[at + 10..].clone()
+            // A foreign trait can have a supported protocol's local name.
+            // Keep its full ID for diagnostics and out of protocol selection.
+            for known in PROTOCOLS {
+                if protocol != known { continue }
+                let ns = if known == "rpcv2Cbor" { "smithy.protocols" } else { "aws.protocols" }
+                if name != "${ns}#${known}" { protocol = name.clone() }
+            }
+            if !events_over_http1(field.value) { out.http2_events.push(protocol.clone()) }
+            out.protocols.push(protocol)
+        }
+    }
+    out
+}
+
+/// Reads a Smithy 2.0 JSON AST document, and refuses one whose shape ids are not what Smithy
+/// writes: see `shape_id_fault`.
+priv fn load_model(text: str) -> Model fails { Error } {
+    let model = parse_model(text)?
+    check_shape_ids(model)?
+    model
+}
+
+/// Refuses a model one of whose shapes has an id that is none: its name would be written
+/// into the client as the name of a type.
+priv fn check_shape_ids(model: Model) fails { Error } {
+    for shape in model.shapes {
+        let fault = shape_id_fault(shape.id)
+        if !fault.is_empty() { fail refuse(fault) }
+    }
+}
+
+/// Reads a Smithy 2.0 JSON AST document as it is: `load_model` without the look at its
+/// shape ids. `add` takes the two steps apart, since a file that is no model and a model
+/// that is refused end with different statuses.
+priv fn parse_model(text: str) -> Model fails { Error } {
+    let doc = try { std.json.Doc.parse(text)? } catch {
+        std.json.Bad { at, expected, .. } => fail refuse("it is not JSON: expected ${expected} at byte ${at}"),
+    }
+    let root = doc.root()
+    let .Some(shapes) = root.get("shapes") else {
+        fail refuse("it has no `shapes`: not a Smithy JSON AST model")
+    }
+    if !shapes.is_object() { fail refuse("its `shapes` is not an object: not a Smithy JSON AST model") }
+    let version = text_at(root, "smithy")
+    if !version.starts_with("2") {
+        fail refuse("it is a Smithy `${version}` model: only the Smithy 2.0 JSON AST is supported")
+    }
+    let model = Model { shapes: [], index: [], services: [], service: ServiceTraits {} }
+    let it = shapes.fields()
+    while it.next(shapes) is .Some(field) {
+        let id = field.key_str()
+        let shape = read_shape(id, field.value)
+        let at = model.shapes.len()
+        if shape.kind == .Service {
+            if model.services.is_empty() { model.service = read_service_traits(field.value) }
+            model.services.push(at)
+        }
+        model.index.insert(id, at)
+        model.shapes.push(shape)
+    }
+    model
+}

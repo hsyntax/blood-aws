@@ -1,0 +1,90 @@
+namespace aws.curl
+
+pub shareable extern service Raw {
+    priv fn open() -> u64 = "blood_aws_open";
+    priv fn close(handle: u64) = "blood_aws_close";
+    priv fn body(handle: u64, mut out: [u8]) = "blood_aws_body";
+    priv fn perform(handle: u64, url: std.ffi.CStr, method: std.ffi.CStr,
+        fields: [u8], payload: [u8],
+        timeout_ms: u64, limit: u64, mut headers: [u8],
+        mut header_len: u64, mut body_len: u64, mut status: u64) -> u64 = "blood_aws_perform";
+}
+
+priv fn invalid(detail: str) -> aws.Error {
+    aws.Error { kind: .Config, code: "InvalidRequest", message: detail.clone() }
+}
+
+priv fn cstr(s: str) -> std.ffi.CStr needs { std.mem.Arena } fails { aws.Error } {
+    std.ffi.CStr.from_str(s) ?? fail invalid("NUL in libcurl parameter")
+}
+
+priv fn validate(req: aws.HttpRequest) fails { aws.Error } {
+    if req.http2 { fail invalid("HTTP/2 required by operation") }
+    if !req.url.starts_with("https://") || req.url.contains("\u{0}") || req.url.contains("\r") || req.url.contains("\n") {
+        fail invalid("HTTPS URL required")
+    }
+    match req.method {
+        "GET" | "HEAD" | "POST" | "PUT" | "DELETE" | "PATCH" | "OPTIONS" => (),
+        _ => fail invalid("unsupported HTTP method"),
+    }
+    for h in req.headers {
+        if h.name.is_empty() { fail invalid("empty header name") }
+        for c in h.name.chars() {
+            if c <= 32 || c >= 127 || c == 58 || c == 59 { fail invalid("invalid HTTP header name") }
+        }
+        for c in h.value.chars() {
+            if (c < 32 && c != 9) || c == 127 { fail invalid("invalid HTTP header value") }
+        }
+    }
+}
+
+priv fn parse_headers(raw: str) -> Vec<aws.Header> fails { aws.Error } {
+    let headers: Vec<aws.Header> = []
+    for line in raw.lines() {
+        if line.starts_with("HTTP/") { headers.clear() }
+        else if !line.trim().is_empty() {
+            let i = line.find(":") ?? fail aws.Error { kind: .Transport, code: "MalformedHeaders", message: "malformed response header" }
+            headers.push(aws.Header { name: line[0..i].clone(), value: line[(i + 1)..line.len()].trim() })
+        }
+    }
+    headers
+}
+
+/// Buffered HTTPS only. The Blood signer has already signed this exact request.
+pub layer Live: aws.Transport needs { Raw } {
+    fn send(req: aws.HttpRequest) -> aws.HttpResponse fails { aws.Error } {
+        validate(req)?
+        let handle = Raw.open()
+        if handle == 0 { fail aws.Error { kind: .Transport, code: "CurlInit", message: "libcurl initialization failed" } }
+        defer Raw.close(handle)
+        let fields = std.bytes.Bytes.new()
+        defer fields.zeroize()
+        for h in req.headers {
+            fields.push_str(h.name)
+            if h.value.is_empty() { fields.push_str(";") }
+            else { fields.push_str(": "); fields.push_str(h.value) }
+            fields.push_byte(0)
+        }
+        if req.header("content-type").is_none() {
+            fields.push_str("Content-Type:")
+            fields.push_byte(0)
+        }
+        let heads = std.bytes.Bytes.zeroed(65536)
+        let header_len = 0u64
+        let body_len = 0u64
+        let status = 0u64
+        let rc = provide { std.mem.Arena } {
+            Raw.perform(handle, cstr(req.url)?, cstr(req.method)?,
+                fields.view_of(), req.body.view_of(), 30000, 16777216,
+                mut heads.slice_mut(0, 65536), mut header_len, mut body_len, mut status)
+        }
+        if rc != 0 {
+            fail aws.Error { kind: .Transport, code: "CurlError", message: "libcurl error $rc", retryable: rc == 6 || rc == 7 || rc == 28 }
+        }
+        let body = std.bytes.Bytes.zeroed(body_len)
+        Raw.body(handle, mut body.slice_mut(0, body_len))
+        heads.resize(header_len, 0)
+        let raw = heads.to_str() ?? fail aws.Error { kind: .Transport, code: "MalformedHeaders", message: "invalid HTTP header encoding" }
+        aws.HttpResponse { status: status.to_u16(), headers: parse_headers(raw)?, body: std.bytes.Bytes.into_vec(move body) }
+    }
+}

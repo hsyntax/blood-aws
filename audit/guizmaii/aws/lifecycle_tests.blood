@@ -1,80 +1,115 @@
 namespace aws
 
-// Enumerate all four-response traces. An immediate repeat is terminal, but
-// an earlier token returning after an intervening page can still loop.
+// Exercise all four-response traces of absent, empty, A, B, including
+// repeats after intervening pages. The same model drives both token types.
 @derive(Copy)
-priv struct CursorModel {}
+priv struct LifecycleModel { cursor: bool }
 
 @derive(Eq, Hash)
-priv struct CursorTrace { answers: Vec<str> = [] }
+priv struct LifecycleTrace { answers: Vec<str> = [] }
 
-impl verify.Named<str> for CursorModel {
+impl verify.Named<str> for LifecycleModel {
     fn action_name(_m: Self, a: str) -> str { a.clone() }
 }
 
-impl verify.Model<CursorTrace, str> for CursorModel {
-    fn init(_m: Self, mut out: Vec<CursorTrace>) { out.push(CursorTrace {}) }
-    fn actions(_m: Self, s: CursorTrace, mut out: Vec<str>) {
-        if s.answers.len() < 4 {
-            for answer in ["absent", "", "A", "B"] { out.push(answer.clone()) }
+impl verify.Model<LifecycleTrace, str> for LifecycleModel {
+    fn init(_m: Self, mut out: Vec<LifecycleTrace>) { out.push(LifecycleTrace {}) }
+    fn actions(m: Self, s: LifecycleTrace, mut out: Vec<str>) {
+        let choices: Vec<str> = match s.answers.len() {
+            n if m.cursor && n < 4 => ["absent", "", "A", "B"],
+            _ if m.cursor => [],
+            0 => ["GetItem", "PutItem", "NewOperation", "DryRun", "Event", "explicit", "automatic"],
+            1 => ["timeout", "server", "validation"],
+            2 => ["standard", "adaptive", "simple"],
+            _ => [],
         }
+        for answer in choices { out.push(answer.clone()) }
     }
-    fn step(_m: Self, state: CursorTrace, a: str) -> Option<CursorTrace> {
+    fn step(_m: Self, state: LifecycleTrace, a: str) -> Option<LifecycleTrace> {
         let next = state.clone()
         next.answers.push(a.clone())
         .Some(move next)
     }
 }
 
-test "model: string cursors stop on absent, empty and consecutive repeats only" {
-    let graph = verify.spec<CursorModel, CursorTrace, str>(CursorModel {}).explore(.{ name: "page cursor" })
+test "model: generated page helpers detect cycles including reordered map keys" {
+    let graph = verify.spec<LifecycleModel, LifecycleTrace, str>(LifecycleModel { cursor: true }).explore(.{ name: "page cursor" })
     let finished = 0u64
-    let cycling = 0u64
     for i in 0..graph.states_len() {
         let s = graph.get_cloned(i) ?? continue
         if s.answers.len() != 4 { continue }
         let sent: Option<str> = .None
-        let previous = ""
-        let done = false
+        let mapped: Option<Map<str, str>> = .None
+        let history: Set<str> = []
+        let map_history: Set<str> = []
+        let asked: Vec<str> = []
         for answer in s.answers {
             let got: Option<str> = if answer == "absent" { .None } else { .Some(answer.clone()) }
+            let key: Map<str, str> = []
+            if !answer.is_empty() {
+                if asked.contains(answer) { key.insert("group", "g") }
+                key.insert("id", answer.clone())
+                key.insert("group", "g")
+            }
+            let next: Option<Map<str, str>> = if got is .None { .None } else { .Some(key.clone()) }
+            let done = got is .None || answer.is_empty() || asked.contains(answer)
             let before = sent.clone()
-            done = aws.internal.last_page(mut sent, got)
-            assert done == (answer == "absent" || answer.is_empty() || answer == previous)
-            if done { assert sent == before; break }
-            assert sent == got
-            previous = answer.clone()
+            let prior = mapped.clone()
+            assert aws.internal.last_page(mut history, mut sent, got) == done
+            assert aws.internal.last_page_of(mut map_history, mut mapped, next) == done
+            if done {
+                assert sent == before && mapped == prior
+                finished += 1
+                break
+            }
+            assert sent == got && mapped == next
+            asked.push(answer.clone())
         }
-        if done { finished += 1 } else { cycling += 1 }
     }
-    // ABAB and BABA are counterexamples to a general cycle guarantee.
-    assert finished == 254 && cycling == 2
+    assert finished == 256
 }
 
-// Drive the actual retry layer with a scripted ambiguous failure. The
-// transport cannot infer whether the service already performed the write.
-test "audit: retrying a buffered request needs an operation-specific replay policy" {
-    let request = rt_call("DynamoDB")
-    request.operation = "PutItem"
-    request.body = std.bytes.of_str(r#"{"TableName":"audit","Item":{"pk":{"S":"k"}}}"#)
-    for limit in [1u32, 2u32, 3u32] {
-        let failures = [rt_timeout(), rt_failed(503, "ServiceUnavailable"), rt_failed(400, "ValidationException")]
-        for i in 0..failures.len() {
-            provide {
-                std.sys.Clock.Test,
-                RtDice(0),
-                RtScripted([failures[i].clone(), rt_ok()]),
-                Call.Retry(RetryPolicy { max_attempts: limit }),
-            } {
-                let answer = try Call.send(request)
-                let may_repeat = limit > 1 && i < 2
-                let sent = RtCtl.sent()
-                assert sent.len() == (if may_repeat { 2 } else { 1 })
-                assert answer.is_ok() == may_repeat
-                for attempt in sent {
-                    assert attempt.operation == request.operation && attempt.body == request.body
+test "model: every retry strategy requires a reviewed request and a retryable error" {
+    let graph = verify.spec<LifecycleModel, LifecycleTrace, str>(LifecycleModel { cursor: false }).explore(.{ name: "retry" })
+    let cases = 0u64
+    for i in 0..graph.states_len() {
+        let s = graph.get_cloned(i) ?? continue
+        let a = s.answers
+        if a.len() != 3 { continue }
+        let req = rt_call("Example")
+        req.api.replayable = "GetItem RunInstances:token Invoke:dry-run"
+        req.operation = a[0].clone()
+        if a[0] == "DryRun" || a[0] == "Event" {
+            req.operation = "Invoke"
+            req.headers = [Header { name: "X-Amz-Invocation-Type", value: a[0].clone() }]
+        }
+        if a[0] == "explicit" || a[0] == "automatic" {
+            req.operation = "RunInstances"
+            req.supplied_token = a[0] == "explicit"
+        }
+        req.body = std.bytes.of_str("unchanged")
+        let first = match a[1] {
+            "timeout" => rt_timeout(),
+            "server" => rt_failed(503, "ServiceUnavailable"),
+            _ => rt_failed(400, "ValidationException"),
+        }
+        let safe = a[0] == "GetItem" || a[0] == "DryRun" || a[0] == "explicit"
+        for limit in [1u32, 2u32] {
+            provide { std.sys.Clock.Test, RtDice(0), RtScripted([first.clone(), rt_ok()]) } {
+                let policy = RetryPolicy { max_attempts: limit }
+                let answer = match a[2] {
+                    "adaptive" => provide { Call.Retry.Adaptive(policy) } { try Call.send(req) },
+                    "standard" => provide { Call.Retry(policy) } { try Call.send(req) },
+                    _ => provide { Call.Retry.Simple(policy) } { try Call.send(req) },
                 }
+                let repeat = limit > 1 && safe && a[1] != "validation"
+                let sent = RtCtl.sent()
+                assert sent.len() == (if repeat { 2 } else { 1 })
+                assert answer.is_ok() == repeat
+                for attempt in sent { assert attempt.operation == req.operation && attempt.body == req.body }
+                cases += 1
             }
         }
     }
+    assert cases == 126
 }

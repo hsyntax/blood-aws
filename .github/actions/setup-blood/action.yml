@@ -22,4 +22,4 @@ runs:
       run: |
         blood --version
         blood pkg fetch
-        cd codegen && blood pkg fetch
+        (cd selective && blood pkg fetch && cd codegen && blood pkg fetch)

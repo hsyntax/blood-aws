@@ -1,0 +1,44 @@
+namespace inventory
+
+// Print aggregate digests only. The launcher compares them with an
+// independent AWS CLI request under the same temporary session.
+priv fn digest(mut ids: Vec<str>) -> str {
+    ids.sort()
+    std.enc.hex_32(std.crypto.sha256(std.text.join(ids, "\n")))
+}
+
+priv fn probe() needs { std.sys.Clock, std.sys.Random, std.sys.Env, aws.Transport, std.sys.Stdio } fails { aws.Error, std.sys.IoError } {
+    let config = aws.Config { region_name: "us-west-1" }
+    let creds = aws.Credentials.from_env()?
+    provide {
+        aws.CredentialsProvider.Static(creds), aws.Signer.SigV4,
+        aws.Call.Live(config), aws.sts.Sts.Live, aws.ec2.Ec2.Live, aws.lambda.Lambda.Live,
+    } {
+        let who = aws.sts.Sts.get_caller_identity(aws.sts.GetCallerIdentityRequest {})?
+        let expected = std.sys.Env.var("EXPECTED_ARN") ?? ""
+        if expected.is_empty() || who.arn != .Some(expected.clone()) {
+            fail aws.Error { kind: .Credentials, code: "IdentityMismatch", message: "unexpected identity" }
+        }
+        std.sys.Stdio.write_out("GetCallerIdentity ok\n")?
+        let ec2 = aws.ec2.Ec2.describe_instances(aws.ec2.DescribeInstancesRequest { max_results: .Some(5) })?
+        let ids: Vec<str> = []
+        for reservation in ec2.reservations ?? [] {
+            for instance in reservation.instances ?? [] { ids.push(instance.instance_id.clone() ?? "") }
+        }
+        std.sys.Stdio.write_out("DescribeInstances ${digest(mut ids)}\n")?
+        let functions = aws.lambda.Lambda.list_functions(aws.lambda.ListFunctionsRequest { max_items: .Some(5) })?
+        let names: Vec<str> = []
+        for f in functions.functions ?? [] { names.push(f.function_name.clone() ?? "") }
+        std.sys.Stdio.write_out("ListFunctions ${digest(mut names)}\n")?
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, aws.curl.Raw, aws.curl.Live } {
+        probe() catch {
+            aws.Error { code, status, .. } => { std.sys.Stdio.eprintln("AWS probe failed $code HTTP $status"); return 1 },
+            std.sys.IoError { .. } => return 1,
+        }
+    }
+    0
+}

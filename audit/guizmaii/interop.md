@@ -1,7 +1,7 @@
 # Generated clients against the Go SDK
 
-Run `audit/guizmaii/run.sh codegen/inventory_tests.blood --show-output` from the repository root.
-The tests read the [checked-in Go v2 recordings](../../aws/interop/fixtures)
+Run `audit/guizmaii/run.sh sdk/codegen/inventory_tests.blood --show-output` from the repository root.
+The tests read the [checked-in Go v2 recordings](../../selective/aws/interop/fixtures)
 directly. Each call goes through the freshly generated service's `Live` implementation,
 `aws.Call.Live` and endpoint resolution. A pass-through signer and an in-memory
 transport capture one request and replay the recorded response. The tests use

@@ -1,0 +1,36 @@
+namespace aws
+
+// Deliberately place the attributes after a child element, and use the
+// same name for the child and one attribute.
+@derive(aws.RestInput, aws.RestOutput, Eq, Default)
+@aws.Http(format: "xml", root: "Sample")
+priv struct RootAttributes {
+    @aws.Http(body: "key")
+    priv child: str
+    @aws.Http(body: "key", attribute: true)
+    priv key: Option<str> = .None
+    @aws.Http(body: "enabled", attribute: true)
+    priv enabled: bool
+    @aws.Http(body: "id", attribute: true)
+    priv id: i32
+    @aws.Http(body: "time", attribute: true, time: "date-time")
+    priv instant: Option<std.time.Timestamp> = .None
+}
+
+test "property: XML root attributes preserve whitespace, entities, absent values and scalar types" (seed: u64) {
+    let tape: std.Tape = std.tape.fresh(seed)
+    let pieces = ["", "A", "&", "<", ">", "'", "\"", "\n", "\r", "\t", " ", "λ", "🧪"]
+    let value = ""
+    for _ in 0..tape.pick(32) { value.push(pieces[tape.pick(pieces.len())]) }
+    let fields = RootAttributes {
+        child: "child value",
+        key: if tape.pick(5) == 0 { .None } else { .Some(value) },
+        enabled: tape.pick(2) == 1,
+        id: tape.pick(2000).to_i32() - 1000,
+        instant: if tape.pick(2) == 0 { .None } else { .Some(from_epoch_seconds(tape.pick(2000000).to_i64())) },
+    }
+    let parts = HttpParts { xml_namespace: "https://example.org/sample" }
+    RestInput.bind<RootAttributes>(fields, mut parts)
+    assert parts.content_type == "application/xml"
+    assert RestOutput.unbind<RootAttributes>(HttpResponse { status: 200, body: parts.body })? == fields
+}

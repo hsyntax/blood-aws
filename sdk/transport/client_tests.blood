@@ -1,0 +1,25 @@
+namespace aws.curl
+
+test "refuse plaintext, unsupported HTTP/2 and header injection before signing data leaves the client" {
+    let req = aws.HttpRequest { method: "GET", url: "https://s3.us-west-1.amazonaws.com/" }
+    validate(req)?
+    for url in ["http://example.com/", "file:///test", "https://example.com/\u{0}"] {
+        let bad = req.clone()
+        bad.url = url.clone()
+        assert (try validate(bad)).is_err()
+    }
+    for h in [aws.Header { name: "x-demo", value: "bad\r\nHost: elsewhere" },
+              aws.Header { name: "x-demo:other", value: "value" },
+              aws.Header { name: "x-demo", value: "bad\u{0}other" }] {
+        let bad = req.clone()
+        bad.headers = [h.clone()]
+        assert (try validate(bad)).is_err()
+    }
+    req.http2 = true
+    assert (try validate(req)).is_err()
+}
+
+test "return only final headers after a provisional response" {
+    let headers = parse_headers("HTTP/1.1 100 Continue\r\nTransient: yes\r\n\r\nHTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n")?
+    assert headers == [aws.Header { name: "Content-Type", value: "text/plain" }]
+}

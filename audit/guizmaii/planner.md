@@ -2,13 +2,13 @@
 
 ## Protocol identity
 
-The imported reader extracts everything after `protocols#` in a service
+The upstream reader extracted everything after `protocols#` in a service
 trait. A [Smithy shape ID](https://smithy.io/2.0/spec/model.html#shape-id)
 includes the namespace. On the unmodified snapshot a service declaring
 `aws.protocols#restJson1` and `demo.protocols#awsJson1_0` selected AWS JSON
 1.0. The foreign trait alone could also select a backend.
 
-[The overlay](protocol-ids.patch) checks the full trait ID before a supported
+[The service trait reader](../../sdk/codegen/model.blood) checks the full trait ID before a supported
 name can participate in selection or require HTTP/2 for event streams.
 For a foreign lookalike the diagnostic keeps the complete ID. The model
 checks seven protocols in four namespaces under two event transport
@@ -38,6 +38,6 @@ Run the models and properties from the repository root. The second command
 replays 100 cases for each seeded property.
 
 ```sh
-audit/guizmaii/run.sh codegen/planner_tests.blood
-audit/guizmaii/run.sh codegen/planner_tests.blood --seeds 73603:100
+audit/guizmaii/run.sh sdk/codegen/planner_tests.blood
+audit/guizmaii/run.sh sdk/codegen/planner_tests.blood --seeds 73603:100
 ```

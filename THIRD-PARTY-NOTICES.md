@@ -31,7 +31,7 @@ The [Smithy JSON models](models/) come from
 [aws/api-models-aws](https://github.com/aws/api-models-aws/tree/2db75858fb106a3570a7f936172e785c7b2f12c1).
 The SSO OIDC model omits the upstream `smithy.api#examples` traits, which
 contain credential examples. The other models are unmodified.
-The Blood sources under each service's `generated/` directory adapt selected
+The generated clients under `sdk/aws/` and `selective/aws/` adapt
 operations from these models. See the [Apache 2.0 license](models/LICENSE)
 and [upstream notice](models/NOTICE).
 
@@ -39,20 +39,20 @@ Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
 ## AWS endpoint partitions
 
-The [generator's partition DNS suffixes](codegen/endpoint_rules.blood) are
+The [generator's partition DNS suffixes](selective/codegen/endpoint_rules.blood) are
 adapted from [AWS SDK for Go v2 v1.49.1](https://github.com/aws/aws-sdk-go-v2/blob/v1.49.1/internal/endpoints/awsrulesfn/partitions.json)
 under the [Apache 2.0 license](models/LICENSE).
 
-## Generator evaluation
+## Smithy generator and runtime
 
-[The isolated snapshot](vendor/guizmaii/) comes from
+[The adapted SDK](sdk/) comes from
 [guizmaii-opensource/blood-aws](https://github.com/guizmaii-opensource/blood-aws/tree/0dba515f041e0038d2b4e97ae1ecf1697a3bf86b).
 Copyright 2026 The blood-aws authors. Distributed under the
-[Apache 2.0 license](vendor/guizmaii/LICENSE) with the original
-[notices for models, protocol cases and test vectors](vendor/guizmaii/NOTICE).
+[Apache 2.0 license](sdk/LICENSE) with the original
+[notices for models, protocol cases and test vectors](sdk/NOTICE).
 
 The [REST audit cases](audit/guizmaii/rest.md) adapt tests from
 [Smithy](https://github.com/smithy-lang/smithy/tree/3109c8e7815d26375dc8f123afc6edff31f8defc/smithy-aws-protocol-tests/model).
 Copyright 2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
-The EC2 fixture patch adapts the AWS API models above. The
-[Apache 2.0 license](vendor/guizmaii/LICENSE) applies to these adaptations.
+The generated clients adapt the AWS API models above. The
+[Apache 2.0 license](sdk/LICENSE) applies to these adaptations.

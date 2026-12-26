@@ -1,0 +1,18 @@
+namespace aws.codegen
+
+// Emit one complete package per test. The driver verifies every file digest
+// before replacing a checked-in client.
+priv fn export_package(service: str, version: str, digest: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Error } {
+    let text = std.sys.Fs.read_text("models/$service.json")?
+    if std.enc.hex_32(std.crypto.sha256(text)) != digest { fail refuse("model digest mismatch for $service") }
+    let p = plan(load_model(text)?, "$service-$version.json")?
+    for op in p.ops {
+        if !op.skipped.is_empty() { fail refuse("$service.${op.wire} ${op.skipped}") }
+    }
+    for file in render(p) {
+        let hash = std.enc.hex_32(std.crypto.sha256(file.text))
+        std.sys.Stdio.write_out("AWS-FILE $service ${file.name} $hash ${file.text.len()}\n")?
+        std.sys.Stdio.write_out(file.text)?
+    }
+    std.sys.Stdio.write_out("AWS-END $service\n")?
+}

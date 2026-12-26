@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [sdk, generator-and-loopback, conformance, install]
+        suite: [sdk, selective, generator-and-loopback, conformance, install]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -36,31 +36,34 @@ jobs:
       - name: Run offline SDK tests, type checks and lint
         if: matrix.suite == 'sdk'
         run: |
-          python3 tests/test_verified_revision.py
-          make test check
+          python3 selective/tests/test_verified_revision.py
+          make verify
+      - name: Verify the previous SDK workspace
+        if: matrix.suite == 'selective'
+        run: make -C selective test check
       - name: Verify generated clients and replay cases
         if: matrix.suite == 'generator-and-loopback'
-        run: make check-generated
+        run: make -C selective check-generated
       - name: Verify curl and native signatures and role exchanges on loopback
         if: matrix.suite == 'generator-and-loopback'
-        run: make loopback
+        run: make -C selective loopback
       - name: Set up Go and cache modules and build outputs
         if: matrix.suite == 'conformance'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: aws/interop/go.mod
+          go-version-file: selective/aws/interop/go.mod
           cache: true
           cache-dependency-path: |
-            aws/interop/go.mod
-            aws/interop/go.sum
+            selective/aws/interop/go.mod
+            selective/aws/interop/go.sum
       - name: Compile live probes and test the reference client offline
         if: matrix.suite == 'conformance'
         run: |
-          make conformance-build
-          cd aws/interop && go test -mod=readonly ./cmd/live
+          make -C selective conformance-build
+          cd selective/aws/interop && go test -mod=readonly ./cmd/live
       - name: Install fresh consumers from the checkout
         if: matrix.suite == 'install'
-        run: make install-test
+        run: make -C selective install-test
 
   # Branch protection requires this exact check. A skipped or cancelled matrix
   # must not turn into a successful required check.
@@ -85,4 +88,6 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-blood
       - name: Sweep SDK and generator properties
-        run: make properties TRIALS=512 SEED=0
+        run: |
+          make properties TRIALS=512 SEED=0
+          make -C selective properties TRIALS=512 SEED=0

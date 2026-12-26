@@ -1,0 +1,87 @@
+namespace aws
+
+/// The pages of one paginated operation, asked for one at a time. `input` is the request of the
+/// next page: the caller's own at first, then the same with the token of the last answer in
+/// it. The generator writes one function for each operation the model marks as paginated
+/// (`smithy.api#paginated`), in the namespace `pages` of the service's package; it makes the
+/// call through the service, so a fake of the service answers it.
+///
+/// ```blood
+/// let pages = aws.Pages.new(aws.dynamodb.ScanInput { table_name: "jobs" })
+/// while aws.dynamodb.pages.scan(mut pages)? is .Some(page) {
+///     for item in page.items ?? [] { ... }
+/// }
+/// ```
+///
+/// Leaving the loop early is how to stop: nothing is held open. The size of a page is a member
+/// of the input, where the operation has one. A call that fails leaves the value as it was,
+/// so asking again asks for the same page, and `input` can be kept to go on from later.
+///
+/// The pages end with an answer that has no token or an empty one, and with one that has the
+/// token of any earlier request. One token is retained per page. Where the structure that
+/// holds the token also has a boolean `IsTruncated` (S3, IAM, Route 53, CloudFront), an answer
+/// in which it is false is the last page too, whatever token it names: S3 `ListParts` names
+/// one on every page. An answer without the flag ends by its token alone.
+pub struct Pages<I> {
+    /// The input the next page is asked with: the one the pages began with, with the token of
+    /// the last page read in it.
+    pub input: I
+    /// The last page was handed over: there is nothing more to ask for.
+    pub done: bool = false
+    /// Support for generated paginators, including a caller-supplied initial cursor.
+    pub seen: Set<str> = []
+}
+
+/// The pages of the operation asked with `input`, before the first one: what the functions of
+/// a generated `pages` namespace take (`aws.dynamodb.pages.list_tables(mut pages)`).
+pub fn Pages.new<I>(move input: I) -> Pages<I> {
+    Pages { input }
+}
+
+namespace aws.internal
+
+/// Remember the token supplied for the first request, then each new one.
+pub fn last_page(mut seen: Set<str>, mut sent: Option<str>, got: Option<str>) -> bool {
+    let .Some(token) = got else { return true }
+    if seen.is_empty() && sent is .Some(start) { let _ = seen.insert(start.clone()) }
+    if token.is_empty() || !seen.insert(token.clone()) { return true }
+    sent = .Some(token.clone())
+    false
+}
+
+// A map can come back in a different order. Serialize keys and values
+// separately before sorting so strings containing delimiters stay distinct.
+priv fn cursor_value(v: std.json.Value) -> str {
+    match v {
+        .Object { keys, values } => {
+            let entries: Vec<str> = []
+            for i in 0..keys.len() {
+                entries.push("${std.json.encode(keys.get(i))}:${cursor_value(values.get(i))}")
+            }
+            entries.sort()
+            "{${std.text.join(entries, ",")}}"
+        },
+        .List { items } => {
+            let entries: Vec<str> = []
+            for i in 0..items.len() { entries.push(cursor_value(items.get(i))) }
+            "[${std.text.join(entries, ",")}]"
+        },
+        _ => std.json.encode(v),
+    }
+}
+
+priv fn cursor_text<T: std.Json>(token: T) -> str {
+    let text = std.json.encode(token)
+    let value = std.json.Value.parse(text) ?? return text
+    cursor_value(value)
+}
+
+/// Structured tokens include DynamoDB's LastEvaluatedKey.
+pub fn last_page_of<T: std.Json + std.Clone>(mut seen: Set<str>, mut sent: Option<T>, got: Option<T>) -> bool {
+    let .Some(token) = got else { return true }
+    if seen.is_empty() && sent is .Some(start) { let _ = seen.insert(cursor_text<T>(start)) }
+    let text = cursor_text<T>(token)
+    if text == "{}" || text == "[]" || text == "\"\"" || !seen.insert(text) { return true }
+    sent = .Some(token.clone())
+    false
+}
