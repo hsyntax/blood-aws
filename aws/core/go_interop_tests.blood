@@ -273,7 +273,7 @@ test "aws.sign reproduces exact AWS Go SDK v2 signatures on captured service req
         ("kms_protocol_vectors.json", "kms", 1),
         ("secretsmanager_protocol_vectors.json", "secretsmanager", 3),
         ("ses_protocol_vectors.json", "ses", 1),
-        ("lambda_protocol_vectors.json", "lambda", 40),
+        ("lambda_protocol_vectors.json", "lambda", 43),
     ]
     for spec in fixture_specs {
         let (filename, service_name, expected) = spec

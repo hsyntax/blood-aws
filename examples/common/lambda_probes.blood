@@ -7,7 +7,7 @@ priv fn lambda_fixture(key: str) -> str needs { std.sys.Env } fails { aws.Error 
     if value.trim() != value || value.contains("\n") || value.contains("\r") {
         fail aws.Error.Config { detail: "invalid Lambda fixture" }
     }
-    if key == "FUNCTION" || key == "CAPACITY_PROVIDER" || key == "LAYER" {
+    if key == "FUNCTION" || key == "CAPACITY_PROVIDER" || key == "LAYER" || key == "LAYER_RESOURCE" {
         if value.contains(":") || value.contains("/") {
             fail aws.Error.Config { detail: "expected an unqualified Lambda fixture name" }
         }
@@ -116,6 +116,19 @@ pub fn lambda_probe(operation: str) -> Option<Vec<u8>> needs { aws.Transport, st
                 let input = lambda.GetEventSourceMappingInput { uuid: lambda_fixture("MAPPING_UUID")? }
                 lambda_check(lambda.Client.get_event_source_mapping(input)?.uuid == .Some(input.uuid.clone()))?
             },
+            "GetFunction" => {
+                let input = lambda.GetFunctionInput { function_name: lambda_fixture("FUNCTION")? }
+                let result = lambda.Client.get_function(input)?
+                let .Some(config) = result.configuration else { fail aws.Error.InvalidResponse { detail: "missing Lambda configuration" } }
+                lambda_check(config.function_name == .Some(input.function_name.clone()))?
+                lambda_function_arn(config.function_arn, input.function_name)?
+            },
+            "GetFunctionConfiguration" => {
+                let input = lambda.GetFunctionConfigurationInput { function_name: lambda_fixture("FUNCTION")? }
+                let result = lambda.Client.get_function_configuration(input)?
+                lambda_check(result.function_name == .Some(input.function_name.clone()))?
+                lambda_function_arn(result.function_arn, input.function_name)?
+            },
             "GetFunctionCodeSigningConfig" => {
                 let input = lambda.GetFunctionCodeSigningConfigInput { function_name: lambda_fixture("FUNCTION")? }
                 let result = lambda.Client.get_function_code_signing_config(input)?
@@ -144,6 +157,12 @@ pub fn lambda_probe(operation: str) -> Option<Vec<u8>> needs { aws.Transport, st
                 let result = lambda.Client.get_function_url_config(input)?
                 lambda_function_arn(.Some(result.function_arn.clone()), input.function_name)?
                 lambda_check(result.function_url.starts_with("https://"))?
+            },
+            "GetLayer" => {
+                let input = lambda.GetLayerInput { layer_name: lambda_fixture("LAYER_RESOURCE")? }
+                let result = lambda.Client.get_layer(input)?
+                lambda_check(result.layer_name == .Some(input.layer_name.clone()) &&
+                    result.layer_arn is .Some(arn) && arn.ends_with(":layer:${input.layer_name}"))?
             },
             "GetLayerVersion" => {
                 let input = lambda.GetLayerVersionInput { layer_name: lambda_fixture("LAYER")?, version_number: lambda_version()? }

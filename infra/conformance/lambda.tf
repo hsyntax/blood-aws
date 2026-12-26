@@ -1,4 +1,4 @@
-# Single-purpose fixtures for the 29 standard Lambda probes. The execution
+# Single-purpose fixtures for the 31 standard Lambda probes. The execution
 # role is separate from the role used by the test client.
 locals {
   lambda_count = var.enable_lambda ? 1 : 0
@@ -182,6 +182,7 @@ locals {
     {
       Sid = "ReadEchoConfiguration"
       Action = [
+        "lambda:GetFunction", "lambda:GetFunctionConfiguration",
         "lambda:GetAlias", "lambda:GetFunctionCodeSigningConfig", "lambda:GetFunctionConcurrency",
         "lambda:GetFunctionEventInvokeConfig", "lambda:GetFunctionRecursionConfig", "lambda:GetFunctionUrlConfig",
         "lambda:GetPolicy", "lambda:GetResourcePolicy", "lambda:GetRuntimeManagementConfig", "lambda:ListAliases",
