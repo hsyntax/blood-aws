@@ -1,0 +1,158 @@
+namespace codegen
+
+// Pin the shapes consumed by the shared Parameter Store codec, including
+// list elements and enum wire values. The two reads share a nested record.
+priv fn ssm_shape(shapes: std.json.Value, name: str, kind: ShapeKind, allowed: Vec<str>) -> DataShape fails { Invalid } {
+    let id = "com.amazonaws.ssm#$name"
+    let shape = data_shape(field(shapes, id)?, id)?
+    if shape.kind != kind { fail Invalid { detail: "unexpected SSM shape $id" } }
+    rpc_traits(shape.traits, allowed, id)?
+    shape
+}
+
+priv fn ssm_enum(shapes: std.json.Value, name: str, variants: Vec<(str, str)>) fails { Invalid } {
+    let shape = ssm_shape(shapes, name, .Enum, [])?
+    if shape.members.len() != variants.len() { fail Invalid { detail: "changed SSM enum $name" } }
+    for i in 0..variants.len() {
+        let (key, value) = variants[i]
+        let m = shape.members[i]
+        rpc_traits(m.traits, ["smithy.api#enumValue"], m.name)?
+        if m.name != key || string_field(m.traits, "smithy.api#enumValue")? != value {
+            fail Invalid { detail: "changed SSM enum $name.$key" }
+        }
+    }
+}
+
+priv fn ssm_bounds(shape: DataShape, min: u64, max: u64) fails { Invalid } {
+    let b = public_bounds(shape)?
+    if b.min != min || b.max != max { fail Invalid { detail: "changed SSM length constraints" } }
+}
+
+priv fn ssm_list(shapes: std.json.Value, name: str, element: str) fails { Invalid } {
+    let allowed: Vec<str> = if name == "ParameterNameList" { ["smithy.api#length"] } else { [] }
+    let shape = ssm_shape(shapes, name, .List, allowed)?
+    if name == "ParameterNameList" { ssm_bounds(shape, 1, 10)? }
+    rpc_traits(shape.members[0].traits, [], name)?
+    if shape.members[0].target != "com.amazonaws.ssm#$element" { fail Invalid { detail: "changed SSM list $name" } }
+}
+
+priv fn ssm_record(shapes: std.json.Value, id: str, name: str, fields: str, input: bool) -> str fails { Invalid } {
+    let derive = if name == "PutParameterOutput" { "@derive(Copy, Eq)" } else { "@derive(Eq)" }
+    let code = "$derive\npub struct $name {\n"
+    for m in projected_members(shapes, id, fields)? {
+        let (target, ty) = match m.name {
+            "Name" => ("PSParameterName", "str"),
+            "Value" => ("PSParameterValue", "str"),
+            "Names" | "InvalidParameters" => ("ParameterNameList", "Vec<str>"),
+            "WithDecryption" | "Overwrite" => ("Boolean", "Option<bool> = .None"),
+            "Type" => ("ParameterType", "ParameterType"),
+            "KeyId" => ("ParameterKeyId", "Option<str> = .None"),
+            "Version" => ("PSParameterVersion", "u64"),
+            "Tier" => ("ParameterTier", "Option<ParameterTier>"),
+            "Selector" => ("PSParameterSelector", "Option<str>"),
+            "ARN" => ("String", "Option<str>"),
+            "Parameter" => ("Parameter", "Parameter"),
+            "Parameters" => ("ParameterList", "Vec<Parameter>"),
+            _ => fail Invalid { detail: "unsupported SSM field ${m.name}" },
+        }
+        let required = input && (m.name == "Name" || m.name == "Names" || m.name == "Value")
+        if m.required != required || m.target != "com.amazonaws.ssm#$target" {
+            fail Invalid { detail: "changed SSM binding $id.${m.name}" }
+        }
+        let allowed: Vec<str> = []
+        if required { allowed.push("smithy.api#required") }
+        if target == "Boolean" || m.name == "Version" {
+            allowed.push("smithy.api#default")
+            let value = field(m.traits, "smithy.api#default")?
+            if (target == "Boolean" && !value.is_null()) || (m.name == "Version" && value.as_u64() != .Some(0)) {
+                fail Invalid { detail: "changed SSM default on ${m.name}" }
+            }
+        }
+        rpc_traits(m.traits, allowed, m.name)?
+        let key = if m.name == "Type" { "parameter_type" } else { snake(m.name) }
+        code.push("    pub $key: $ty\n")
+    }
+    code.push("}\n\n")
+    code
+}
+
+priv fn ssm_parameter(shapes: std.json.Value) -> str fails { Invalid } {
+    let _ = ssm_shape(shapes, "Parameter", .Structure, [])?
+    let _ = ssm_shape(shapes, "String", .String, [])?
+    ssm_bounds(ssm_shape(shapes, "PSParameterSelector", .String, ["smithy.api#length"])?, 0, 128)?
+    ssm_record(shapes, "com.amazonaws.ssm#Parameter", "Parameter", "Name Type Value Version Selector ARN", false)?
+}
+
+priv fn emit_ssm(shapes: std.json.Value, op: Operation) -> str fails { Invalid } {
+    let (inputs, outputs) = match op.id {
+        "com.amazonaws.ssm#GetParameter" => ("Name WithDecryption", "Parameter"),
+        "com.amazonaws.ssm#GetParameters" => ("Names WithDecryption", "Parameters InvalidParameters"),
+        "com.amazonaws.ssm#PutParameter" => ("KeyId Name Overwrite Type Value", "Version Tier"),
+        _ => fail Invalid { detail: "unsupported SSM operation ${op.id}" },
+    }
+    rpc_envelope(shapes, op, "AmazonSSM")?
+    ssm_bounds(ssm_shape(shapes, "PSParameterName", .String, ["smithy.api#length"])?, 1, 2048)?
+    let secret = ssm_shape(shapes, "PSParameterValue", .String, ["smithy.api#sensitive"])?
+    let flag = ssm_shape(shapes, "Boolean", .Boolean, ["smithy.api#default"])?
+    let version = ssm_shape(shapes, "PSParameterVersion", .Long, ["smithy.api#default"])?
+    if !field(secret.traits, "smithy.api#sensitive")?.is_object() ||
+        field(flag.traits, "smithy.api#default")?.as_bool() != .Some(false) ||
+        field(version.traits, "smithy.api#default")?.as_u64() != .Some(0) {
+        fail Invalid { detail: "changed SSM sensitivity or default" }
+    }
+    ssm_enum(shapes, "ParameterType", [("SECURE_STRING", "SecureString"), ("STRING", "String"), ("STRING_LIST", "StringList")])?
+    let put = op.name == "PutParameter"
+    let batch = op.name == "GetParameters"
+    if put {
+        let key = ssm_shape(shapes, "ParameterKeyId", .String, ["smithy.api#length", "smithy.api#pattern"])?
+        ssm_bounds(key, 1, 256)?
+        if string_field(key.traits, "smithy.api#pattern")? != r"^([a-zA-Z0-9:/_-]+)$" {
+            fail Invalid { detail: "changed SSM key pattern" }
+        }
+        ssm_enum(shapes, "ParameterTier", [("ADVANCED", "Advanced"), ("INTELLIGENT_TIERING", "Intelligent-Tiering"), ("STANDARD", "Standard")])?
+    } else {
+        let _ = ssm_parameter(shapes)?
+        if batch {
+            ssm_list(shapes, "ParameterList", "Parameter")?
+            ssm_list(shapes, "ParameterNameList", "PSParameterName")?
+        }
+    }
+    let out = ssm_record(shapes, op.input, "${op.name}Input", inputs, true)?
+    out.push(ssm_record(shapes, op.output, "${op.name}Output", outputs, false)?)
+    out.push("priv fn op_${snake(op.name)}(input: ${op.name}Input) -> ${op.name}Output needs { aws.Transport } fails { aws.Error } {\n")
+    if batch {
+        out.push(r#"    if input.names.is_empty() || input.names.len() > 10 { fail aws.Error.Config { detail: "expected 1 to 10 parameter names" } }
+    for name in input.names { aws.jsonrpc.check_text(name, 1, 2048)? }
+"#)
+    } else {
+        out.push("    aws.jsonrpc.check_text(input.name, 1, 2048)?\n")
+    }
+    if put {
+        out.push(r#"    if input.value.is_empty() { fail aws.Error.Config { detail: "empty parameter value" } }
+    if input.key_id is .Some(key) { check_key(key, input.parameter_type)? }
+"#)
+    }
+    out.push("    let w = std.json.Writer.new()\n    w.begin_object()\n")
+    for key in inputs.split(" ") {
+        match key {
+            "Names" => out.push("    w.key(\"Names\")\n    w.begin_array()\n    for name in input.names { w.str(name) }\n    w.end_array()\n"),
+            "Type" => out.push("    w.field_str(\"Type\", parameter_type_wire(input.parameter_type))\n"),
+            "KeyId" => out.push("    if input.key_id is .Some(key) { w.field_str(\"KeyId\", key) }\n"),
+            "WithDecryption" | "Overwrite" => out.push("    if input.${snake(key)} is .Some(flag) { w.field_bool(\"$key\", flag) }\n"),
+            _ => out.push("    w.field_str(\"$key\", input.${snake(key)})\n"),
+        }
+    }
+    let protected = if put { "input.value" } else { "\"\"" }
+    out.push("    w.end_object()\n    let doc = aws.jsonrpc.send(\"ssm\", \"AmazonSSM.${op.name}\", move w, input.replay_policy(), $protected)?\n")
+    if put {
+        out.push("    PutParameterOutput { version: read_version(doc)?, tier: read_tier(doc)? }\n")
+    } else if batch {
+        out.push("    read_batch(doc, input.names.len())?\n")
+    } else {
+        out.push(r#"    let node = doc.get_view("Parameter") ?? fail aws.Error.InvalidResponse { detail: "missing SSM parameter" }
+    GetParameterOutput { parameter: read_parameter(node)? }
+"#)
+    }
+    out.push("}\n")
+    out
+}

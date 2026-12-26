@@ -118,3 +118,17 @@ test "installed control plane clients use generated types over a shared mock" {
         assert sent.message_id == "mid"
     }
 }
+
+test "installed SSM client shares the parameter type across reads and writes" {
+    let replies: Vec<Result<aws.Response, aws.Error>> = [
+        aws.mock.text(200, r#"{"Version":1}"#),
+        aws.mock.text(200, r#"{"Parameter":{"Name":"test","Type":"String","Value":"sample","Version":1}}"#),
+        aws.mock.text(200, r#"{"Parameters":[{"Name":"test","Type":"String","Value":"sample","Version":1}]}"#),
+    ]
+    provide { aws.mock.Backend(move replies), ssm.Live() } {
+        let created = ssm.Client.put_parameter(ssm.PutParameterInput { name: "test", parameter_type: .String, value: "sample" })?
+        let read = ssm.Client.get_parameter(ssm.GetParameterInput { name: "test" })?
+        let batch = ssm.Client.get_parameters(ssm.GetParametersInput { names: ["test"] })?
+        assert read.parameter.version == created.version && batch.parameters == [read.parameter.clone()]
+    }
+}

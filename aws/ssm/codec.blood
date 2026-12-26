@@ -1,0 +1,82 @@
+namespace ssm
+
+@derive(Copy, Eq)
+pub enum ParameterType { String, StringList, SecureString }
+
+@derive(Copy, Eq)
+pub enum ParameterTier { Standard, Advanced, IntelligentTiering }
+
+priv fn parameter_type_wire(kind: ParameterType) -> str {
+    match kind {
+        .String => "String",
+        .StringList => "StringList",
+        .SecureString => "SecureString",
+    }
+}
+
+priv fn check_key(key: str, kind: ParameterType) fails { aws.Error } {
+    let invalid = aws.Error.Config { detail: "expected a valid KMS key for SecureString" }
+    if kind != .SecureString || key.is_empty() || key.len() > 256 { fail invalid }
+    for c in key.chars() {
+        if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { continue }
+        if c != ':' && c != '/' && c != '_' && c != '-' { fail invalid }
+    }
+}
+
+priv fn read_version(doc: std.json.Value) -> u64 fails { aws.Error } {
+    let invalid = aws.Error.InvalidResponse { detail: "expected a positive SSM version" }
+    let version = (doc.get_view("Version") ?? fail invalid).as_u64() ?? fail invalid
+    if version == 0 || version > std.i64.MAX.to_u64() { fail invalid }
+    version
+}
+
+priv fn read_tier(doc: std.json.Value) -> Option<ParameterTier> fails { aws.Error } {
+    if doc.get_view("Tier").is_none() { return .None }
+    match aws.jsonrpc.text(doc, "Tier", 1, 64)? {
+        "Standard" => .Some(.Standard),
+        "Advanced" => .Some(.Advanced),
+        "Intelligent-Tiering" => .Some(.IntelligentTiering),
+        _ => fail aws.Error.InvalidResponse { detail: "unknown parameter tier" },
+    }
+}
+
+priv fn read_parameter(doc: std.json.Value) -> Parameter fails { aws.Error } {
+    aws.jsonrpc.check_record(doc)?
+    let kind: ParameterType = match aws.jsonrpc.text(doc, "Type", 1, 64)? {
+        "String" => .String,
+        "StringList" => .StringList,
+        "SecureString" => .SecureString,
+        _ => fail aws.Error.InvalidResponse { detail: "unknown parameter type" },
+    }
+    Parameter {
+        name: aws.jsonrpc.text(doc, "Name", 1, 2048)?,
+        parameter_type: kind,
+        value: aws.jsonrpc.text(doc, "Value", 1, std.u64.MAX)?,
+        version: read_version(doc)?,
+        selector: if doc.get_view("Selector").is_some() { .Some(aws.jsonrpc.text(doc, "Selector", 0, 128)?) } else { .None },
+        arn: if doc.get_view("ARN").is_some() { .Some(aws.jsonrpc.text(doc, "ARN", 1, std.u64.MAX)?) } else { .None },
+    }
+}
+
+// Results need not follow request order. A missing list means no entries
+// on that side. Accept all-invalid replies and empty InvalidParameters.
+priv fn read_batch(doc: std.json.Value, requested: u64) -> GetParametersOutput fails { aws.Error } {
+    let invalid = aws.Error.InvalidResponse { detail: "invalid SSM parameter batch" }
+    let out = GetParametersOutput { parameters: [], invalid_parameters: [] }
+    if doc.get_view("Parameters") is .Some(values) {
+        let .List { items } = values else { fail invalid }
+        if items.len() > requested { fail invalid }
+        for i in 0..items.len() { out.parameters.push(read_parameter(items.get(i))?) }
+    }
+    if doc.get_view("InvalidParameters") is .Some(values) {
+        let .List { items } = values else { fail invalid }
+        if items.len() + out.parameters.len() > requested { fail invalid }
+        for i in 0..items.len() {
+            let name = items.get(i).as_str() ?? fail invalid
+            aws.jsonrpc.check_text(name, 1, 2048) ?? fail invalid
+            out.invalid_parameters.push(move name)
+        }
+    }
+    if out.parameters.is_empty() && out.invalid_parameters.is_empty() { fail invalid }
+    out
+}

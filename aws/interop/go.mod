@@ -12,6 +12,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.118.1
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.53.1
 	github.com/aws/aws-sdk-go-v2/service/ses v1.45.1
+	github.com/aws/aws-sdk-go-v2/service/ssm v1.86.1
 	github.com/aws/aws-sdk-go-v2/service/sts v1.56.1
 	github.com/aws/smithy-go v1.31.0
 )

@@ -24,7 +24,7 @@ to `aws.runtime` and `aws.curl`. See the [migration guide](docs/client-api.md#up
 for changes to custom transports.
 
 Use curl for live requests. The [conformance report](docs/conformance.md#live-coverage)
-covers 68 of 98 live probes in `us-west-1`. The two Identity Center operations
+covers 68 of 98 live probes in `us-west-1`. Identity Center and Parameter Store
 have separate synthetic tests.
 
 ## Quickstart
@@ -97,6 +97,7 @@ typed errors, pagination and replay policies.
 | [S3](docs/services/s3.md) | 19 | Bucket creation, metadata, tags and deletion, objects, versions, copies, multipart transfers and bulk deletes |
 | [EC2](docs/services/ec2.md) | 12 | Inspect instances, VPCs, subnets, interfaces, routes and volumes, manage workers and ingress |
 | [Secrets Manager](docs/services/secretsmanager.md) | 5 | Describe secrets, create and retrieve text versions, and delete secrets |
+| [SSM Parameter Store](docs/services/ssm.md) | 3 | Read individual parameters or batches and write versioned values |
 | [KMS](docs/services/kms.md) | 1 | Generate a MAC from a byte message using an HMAC key |
 | [SES v1](docs/services/ses.md) | 1 | Send a plain-text email |
 | [Lambda](docs/services/lambda.md) | 42 | Invoke functions and inspect their configuration, durable executions, jobs, event sources, capacity, policies, aliases, URLs, layers and versions |
@@ -104,9 +105,9 @@ typed errors, pagination and replay policies.
 | [IAM Identity Center](docs/credentials.md#iam-identity-center-sso) | 1 | GetRoleCredentials |
 | [IAM Identity Center OIDC](docs/credentials.md#iam-identity-center-sso) | 1 | CreateToken with a refresh token |
 
-The [Blood Smithy generator](docs/codegen.md) produces all 100 operation
-bindings. The SDK ships the generated Blood sources, so applications can
-build without running the generator.
+The [Blood Smithy generator](docs/codegen.md) produces all 103 operation
+bindings across 11 services in this checkout. The SDK ships the generated
+Blood sources, so applications can build without running the generator.
 
 ## Working with AWS
 

@@ -150,6 +150,7 @@ test "control plane services resolve partition DNS independently of their signin
     assert (try aws.resolve_endpoint(cfg, "email")) is .Err(aws.Error.Config { .. })
     cfg.r#region = "cn-north-1"
     assert aws.resolve_endpoint(cfg, "secretsmanager")?.origin == "https://secretsmanager.cn-north-1.amazonaws.com.cn"
+    assert aws.resolve_endpoint(cfg, "ssm")?.origin == "https://ssm.cn-north-1.amazonaws.com.cn"
     cfg.r#region = "us-iso-east-1"
     assert aws.resolve_endpoint(cfg, "kms")?.origin == "https://kms.us-iso-east-1.c2s.ic.gov"
     cfg.r#region = "us-isob-east-1"
@@ -158,12 +159,12 @@ test "control plane services resolve partition DNS independently of their signin
 
 test "control plane endpoint overrides are independent and reject non-loopback cleartext" {
     for (service, variable) in [("kms", "AWS_ENDPOINT_URL_KMS"), ("ses", "AWS_ENDPOINT_URL_SES"),
-        ("secretsmanager", "AWS_ENDPOINT_URL_SECRETS_MANAGER")] {
+        ("ssm", "AWS_ENDPOINT_URL_SSM"), ("secretsmanager", "AWS_ENDPOINT_URL_SECRETS_MANAGER")] {
         let vars = env_map_of([("AWS_REGION", "us-east-1"), (variable.clone(), "http://127.0.0.1:8080/")])
         provide { std.sys.Env.Fixed(move vars) } {
             let cfg = from_env()?
             aws.validate_config(cfg)?
-            for name in ["kms", "ses", "secretsmanager"] {
+            for name in ["kms", "ses", "ssm", "secretsmanager"] {
                 assert aws.resolve_endpoint(cfg, name)?.loopback == (name == service)
             }
         }

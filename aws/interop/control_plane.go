@@ -13,6 +13,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	"github.com/aws/aws-sdk-go-v2/service/ses"
 	st "github.com/aws/aws-sdk-go-v2/service/ses/types"
+	"github.com/aws/aws-sdk-go-v2/service/ssm"
+	pt "github.com/aws/aws-sdk-go-v2/service/ssm/types"
 )
 
 // Drive the official serializers and decoders through the same recording peer.
@@ -94,6 +96,32 @@ func controlPlaneCases(ctx context.Context, instances *ec2.Client, mock *mockHTT
 		return err
 	}
 	record("secretsmanager", "DeleteSecret", "delete", map[string]any{})
+
+	params := ssm.New(ssm.Options{Region: region, Credentials: creds, HTTPClient: mock, HTTPSignerV4: signer, RetryMaxAttempts: 1, DisableClockSkewCorrection: true})
+	path := aws.String("/demo/config")
+	reply(`{"Version":7,"Tier":"Standard"}`)
+	storedParameter, err := params.PutParameter(ctx, &ssm.PutParameterInput{Name: path, Value: aws.String("fake\nvalue"), Type: pt.ParameterTypeSecureString, KeyId: aws.String("alias/demo"), Overwrite: aws.Bool(true)})
+	if err != nil {
+		return err
+	}
+	record("ssm", "PutParameter", "put_parameter", map[string]any{"version": fmt.Sprint(storedParameter.Version), "tier": string(storedParameter.Tier)})
+	const parameter = `{"Name":"/demo/config","Type":"SecureString","Value":"fake\nvalue","Version":7,"Selector":":7"}`
+	reply(`{"Parameter":` + parameter + `}`)
+	single, err := params.GetParameter(ctx, &ssm.GetParameterInput{Name: aws.String(*path + ":7"), WithDecryption: aws.Bool(true)})
+	if err != nil {
+		return err
+	}
+	param := single.Parameter
+	record("ssm", "GetParameter", "get_parameter", map[string]any{"name": aws.ToString(param.Name), "value": aws.ToString(param.Value), "type": string(param.Type), "version": fmt.Sprint(param.Version), "selector": aws.ToString(param.Selector)})
+	reply(`{"Parameters":[{"Name":"/demo/plain","Type":"StringList","Value":"a,b","Version":4}],"InvalidParameters":["/demo/missing"]}`)
+	batch, err := params.GetParameters(ctx, &ssm.GetParametersInput{Names: []string{"/demo/missing", "/demo/plain"}, WithDecryption: aws.Bool(false)})
+	if err != nil {
+		return err
+	}
+	if len(batch.Parameters) != 1 || len(batch.InvalidParameters) != 1 {
+		return fmt.Errorf("expected partial SSM batch")
+	}
+	record("ssm", "GetParameters", "get_parameters", map[string]any{"value": aws.ToString(batch.Parameters[0].Value), "invalid": batch.InvalidParameters[0]})
 
 	keys := kms.New(kms.Options{Region: region, Credentials: creds, HTTPClient: mock, HTTPSignerV4: signer, RetryMaxAttempts: 1, DisableClockSkewCorrection: true})
 	reply(`{"KeyId":"arn:aws:kms:us-east-2:123456789012:key/` + version + `","MacAlgorithm":"HMAC_SHA_256","Mac":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="}`)

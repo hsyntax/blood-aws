@@ -160,6 +160,18 @@
       ]
     },
     {
+      "service": "ssm",
+      "shape": "com.amazonaws.ssm#AmazonSSM",
+      "version": "2014-11-06",
+      "protocol": "awsJson1_1",
+      "sha256": "3e9f18b3c806ea87af6d215431753f2db4694d502d3749cd6cc7b9b55a554030",
+      "operations": [
+        "GetParameter",
+        "GetParameters",
+        "PutParameter"
+      ]
+    },
+    {
       "service": "sso",
       "shape": "com.amazonaws.sso#SWBPortalService",
       "version": "2019-06-10",

@@ -86,6 +86,7 @@ Package {
         $runtime
         Dep { name: "kms", source: .Git { $sdk, path: "aws/kms" } }
         Dep { name: "secretsmanager", source: .Git { $sdk, path: "aws/secretsmanager" }, caps: [.Random] }
+        Dep { name: "ssm", source: .Git { $sdk, path: "aws/ssm" } }
         Dep { name: "ses", source: .Git { $sdk, path: "aws/ses" } }
         Dep { name: "lambda", source: .Git { $sdk, path: "aws/lambda" } }
         Dep { name: "s3", source: .Git { $sdk, path: "aws/s3" } }

@@ -9,6 +9,7 @@ Package {
         Dep { name: "secretsmanager" }
         Dep { name: "kms" }
         Dep { name: "ses" }
+        Dep { name: "ssm" }
         Dep { name: "lambda" }
         Dep { name: "s3" }
         Dep { name: "sts" }

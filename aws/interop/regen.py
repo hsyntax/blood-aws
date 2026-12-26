@@ -21,6 +21,7 @@ EXPECTED_FILES = (
     "secretsmanager_protocol_vectors.json",
     "kms_protocol_vectors.json",
     "ses_protocol_vectors.json",
+    "ssm_protocol_vectors.json",
 )
 
 

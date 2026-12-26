@@ -3,10 +3,14 @@
 # AWS conformance scenarios
 
 The [registry](../tests/conformance.json) assigns every operation selected in
-[models.lock](../models/models.lock) to a scenario. The 98 live probes are separate from the two synthetic
-Identity Center exchanges. The latter use [scripted attempts](../aws/runtime/bootstrap_tests.blood)
-so the live test launcher never sends the operator’s SSO tokens. Only a live report records which calls worked with a given
-backend, region and set of fixtures.
+[models.lock](../models/models.lock) to a scenario. There are 98 live probes and five synthetic operations.
+Both Identity Center exchanges use [scripted attempts](../aws/runtime/bootstrap_tests.blood)
+so the live test launcher never sends the operator’s SSO tokens.
+The three SSM operations use [Go SDK fixtures](../aws/interop/fixtures/ssm_protocol_vectors.json)
+and [mock client comparisons](../aws/runtime/control_plane_go_tests.blood).
+There is no disposable Parameter Store fixture or cleanup operation.
+Only a live report records which calls worked with a given backend,
+region and set of fixtures.
 
 ## Live coverage
 
