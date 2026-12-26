@@ -32,7 +32,7 @@ This directory provides deterministic, offline differential tests comparing Bloo
    - Blood compares the encoded form fields independent of order, re-signs the exact captured bytes for signed requests, and checks that the web identity request cannot be signed. The mock client verifies nested temporary credentials, expiration, and error status and code for `AccessDenied` and `InvalidIdentityToken`.
 
 6. **Secrets Manager, KMS and SES v1** ([Go calls](control_plane.go) and [Blood comparisons](../runtime/control_plane_go_tests.blood))
-   - The mock receives five synthetic POST requests. Tests compare regional hosts, request bodies, JSON targets, media types, decoded fields and replay eligibility. The version token is fixed for deterministic comparison. The MAC response is a sequence of test bytes.
+   - The mock receives eight synthetic POST requests. Secrets Manager covers unqualified and pinned reads, a write with two stage labels, and a description with two versions and a fractional deletion timestamp. Tests compare regional hosts, request bodies, JSON targets, media types, decoded fields and replay eligibility. The version token is fixed for deterministic comparison. The MAC response is a sequence of test bytes.
 
 ## Commands
 

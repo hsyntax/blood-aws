@@ -1,7 +1,7 @@
 namespace aws.jsonrpc
 
 // Smithy string lengths count Unicode scalar values.
-priv fn in_bounds(value: str, minimum: u64, maximum: u64) -> bool {
+pub fn in_bounds(value: str, minimum: u64, maximum: u64) -> bool {
     let n = 0u64
     for _ in value.chars() {
         n += 1

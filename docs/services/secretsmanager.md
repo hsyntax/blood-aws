@@ -43,6 +43,48 @@ For concurrent first use, match `GetSecretValueError.classify(err)` against
 read the stored value again and discard the competing local value. The
 [client tests](../../aws/secretsmanager/client_tests.blood) exercise this race.
 
+## Inspect and update versions
+
+`describe_secret` takes a name or ARN. It returns `arn`, `name` and a
+`version_ids_to_stages` map from version ID to staging labels. An omitted
+map decodes as empty. Optional fields include `description`, `kms_key_id`,
+`rotation_enabled`, `created_date`, `last_changed_date` and `deleted_date`.
+Dates are `std.time.Timestamp` values. Check `deleted_date` before updating a
+secret that might be scheduled for deletion.
+
+```blood
+priv fn update(arn: str, value: str, token: str) -> str needs { secretsmanager.Client } fails { aws.Error } {
+    let saved = secretsmanager.Client.put_secret_value(secretsmanager.PutSecretValueInput {
+        secret_id: arn.clone(), secret_string: value.clone(),
+        client_request_token: .Some(token.clone()), version_stages: .Some(["AWSCURRENT"]),
+    })?
+    saved.version_id
+}
+
+priv fn pinned(arn: str, version: str) -> str needs { secretsmanager.Client } fails { aws.Error } {
+    let read = secretsmanager.Client.get_secret_value(secretsmanager.GetSecretValueInput {
+        secret_id: arn.clone(), version_id: .Some(version.clone()), version_stage: .Some("AWSCURRENT"),
+    })?
+    read.secret_string
+}
+```
+
+Omit both selectors to read the current version. Specify either selector
+alone or both for a single version. The SDK checks the returned ID and
+label against any supplied selectors. Reads also expose optional `name` and
+`created_date`. Both reads and writes return `version_stages` as a list,
+empty when omitted by the service.
+
+`put_secret_value` creates a text version. Omit `version_stages` to let
+Secrets Manager move `AWSCURRENT` and mark the old version `AWSPREVIOUS`.
+An explicit list must contain 1–20 distinct labels of 1–256 characters.
+The SDK checks that the response includes those labels and echoes the
+version token. As with creation, the default token is a generated UUID.
+To reconcile a lost response, supply a fresh 32–64 character token for
+each new version and retain it for a pinned read. Reuse that token only
+with the same contents. Neither write retries automatically. A successful
+write can precede an `InvalidResponse` or transport error.
+
 ## Delete a secret
 
 `secretsmanager.Client.delete_secret` takes a `DeleteSecretInput` with a

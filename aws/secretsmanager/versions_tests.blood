@@ -1,0 +1,130 @@
+namespace secretsmanager
+
+priv fn version_reply(stages: str) -> str {
+    CREATED.replace("{", "{\"VersionStages\":$stages,")
+}
+
+test "DescribeSecret rejects malformed version maps and metadata without exposing their contents" {
+    let input = DescribeSecretInput { secret_id: "boiler" }
+    let stages = "\"$VERSION\":[\"private\"]"
+    for field in [
+        "\"VersionIdsToStages\":[]", "\"VersionIdsToStages\":{\"private\":[\"blue\"]}",
+        "\"VersionIdsToStages\":{$stages,$stages}", "\"VersionIdsToStages\":{$stages,\"$VERSION-other\":[\"private\"]}",
+        "\"VersionIdsToStages\":{\"$VERSION\":[]}", "\"VersionIdsToStages\":{\"$VERSION\":[1]}",
+        "\"RotationEnabled\":1", "\"DeletedDate\":\"private\"", "\"CreatedDate\":1e80",
+        "\"Description\":false", "\"KmsKeyId\":[]",
+    ] {
+        provide { NoEntropy(), aws.mock.Backend([aws.mock.text(200, CREATED.replace("{", "{$field,"))]), Live() } {
+            let res = try Client.describe_secret(input)
+            assert res is .Err(.InvalidResponse { detail }) && !detail.contains("private")
+        }
+    }
+    provide { NoEntropy(), aws.mock.Backend([aws.mock.text(200, CREATED)]), Live() } {
+        let info = Client.describe_secret(input)?
+        assert info.name == "boiler" && info.version_ids_to_stages.len() == 0 && info.deleted_date.is_none()
+        assert info.rotation_enabled.is_none() && info.description.is_none()
+    }
+}
+
+test "secret versions reject invalid selectors, token, labels and payload before dispatch" {
+    let long = ""
+    for _ in 0..257 { long.push("π") }
+    let many: Vec<str> = []
+    for i in 0..21 { many.push("label-$i") }
+    provide { NoEntropy(), aws.mock.Backend([]), Live() } {
+        let put = PutSecretValueInput { secret_id: "boiler", secret_string: "private" }
+        assert (try Client.put_secret_value(put)) is .Err(.Config { .. })
+        let get = GetSecretValueInput { secret_id: "boiler" }
+        for bad in ["", "short", long.clone()] {
+            get.version_id = .Some(bad.clone())
+            put.client_request_token = .Some(bad.clone())
+            assert (try Client.get_secret_value(get)) is .Err(.Config { .. })
+            assert (try Client.put_secret_value(put)) is .Err(.Config { .. })
+        }
+        get.version_id = .None
+        for bad in ["", long.clone()] {
+            get.version_stage = .Some(bad.clone())
+            assert (try Client.get_secret_value(get)) is .Err(.Config { .. })
+        }
+        put.client_request_token = .Some(VERSION)
+        let invalid: Vec<Vec<str>> = [[], [""], [long], ["blue", "blue"], many]
+        for labels in invalid {
+            put.version_stages = .Some(labels.clone())
+            assert (try Client.put_secret_value(put)) is .Err(.Config { .. })
+        }
+        put.version_stages = .None
+        put.secret_string = ""
+        assert (try Client.put_secret_value(put)) is .Err(.Config { .. })
+        assert (try Client.describe_secret(DescribeSecretInput { secret_id: "" })) is .Err(.Config { .. })
+        assert aws.mock.Recorder.requests().is_empty()
+    }
+}
+
+test "secret versions require matching selectors and write receipts, suppress reflected errors" {
+    let put = PutSecretValueInput {
+        secret_id: "boiler", secret_string: r#"{"token":"private"}"#,
+        client_request_token: .Some(VERSION), version_stages: .Some(["blue"]),
+    }
+    let get = GetSecretValueInput { secret_id: "boiler", version_id: .Some(VERSION), version_stage: .Some("blue") }
+    for bad in [CREATED, version_reply("null"), version_reply("[]"), version_reply("[\"green\"]"),
+        version_reply("[\"blue\",\"blue\"]"), version_reply("[\"blue\"]").replace(VERSION, "$VERSION-wrong")] {
+        let value = bad.replace("{", "{\"SecretString\":\"private\",")
+        provide { NoEntropy(), aws.mock.Backend([aws.mock.text(200, bad), aws.mock.text(200, value)]), Live() } {
+            let saved = try Client.put_secret_value(put)
+            assert saved is .Err(.InvalidResponse { detail }) && !detail.contains("private")
+            let read = try Client.get_secret_value(get)
+            assert read is .Err(.InvalidResponse { detail }) && !detail.contains("private")
+        }
+    }
+    provide { NoEntropy(), aws.mock.Backend([
+        aws.mock.text(400, r#"{"__type":"svc#private:extra","message":"private"}"#),
+        aws.mock.text(400, r#"{"code":"ResourceExistsException","Message":"private"}"#),
+        aws.mock.text(400, r#"{"code":"ResourceNotFoundException"}"#),
+    ]), Live() } {
+        let reflected = try Client.put_secret_value(put)
+        assert reflected is .Err(.Service { code: "Unknown", message, .. }) && !message.contains("private")
+        let collision = try Client.put_secret_value(put)
+        assert collision is .Err(e) && PutSecretValueError.classify(e) == .Some(.ResourceExistsException)
+        let missing = try Client.describe_secret(DescribeSecretInput { secret_id: "boiler" })
+        assert missing is .Err(e) && DescribeSecretError.classify(e) == .Some(.ResourceNotFoundException)
+    }
+}
+
+test "property: secret version selectors, generated tokens and labels round trip independently" (seed: u64) {
+    let tape = std.tape.fresh(seed)
+    let labels: Vec<str> = []
+    for i in 0..(1 + tape.pick(20)) {
+        let label = "$i-π\"\\"
+        for _ in 0..tape.pick(250) { label.push("π") }
+        labels.push(move label)
+    }
+    let generated = tape.pick(2) == 0
+    let id = if generated { provide { std.sys.Random.Fixed } { new_version_token()? } } else { "$VERSION-$seed" }
+    let value = "private-$seed\n\"π\\"
+    let put = PutSecretValueInput { secret_id: "boiler", secret_string: value.clone() }
+    if !generated { put.client_request_token = .Some(id.clone()) }
+    if tape.pick(2) == 0 { put.version_stages = .Some(labels.clone()) }
+    let get = GetSecretValueInput { secret_id: "boiler" }
+    if tape.pick(2) == 0 { get.version_id = .Some(id.clone()) }
+    if tape.pick(2) == 0 { get.version_stage = .Some(labels[tape.pick(labels.len())].clone()) }
+    let reply = version_reply(std.json.encode(labels)).replace(VERSION, id)
+    let saved = reply.replace("{", "{\"SecretString\":${std.json.encode(value)},")
+    let info = CREATED.replace("{", "{\"VersionIdsToStages\":{\"$id\":${std.json.encode(labels)}},")
+    provide { std.sys.Random.Fixed, aws.mock.Backend([
+        aws.mock.text(200, reply), aws.mock.text(200, saved), aws.mock.text(200, info),
+    ]), Live() } {
+        let written = Client.put_secret_value(put)?
+        let read = Client.get_secret_value(get)?
+        let description = Client.describe_secret(DescribeSecretInput { secret_id: "boiler" })?
+        assert written.version_id == id && written.version_stages == labels
+        assert read.secret_string == value && read.version_id == id && read.version_stages == labels
+        assert description.version_ids_to_stages.get(id)? == labels
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 3 && !sent[0].retryable && sent[1].retryable && sent[2].retryable
+        let stages = if put.version_stages.is_some() { ",\"VersionStages\":${std.json.encode(labels)}" } else { "" }
+        let version = if get.version_id.is_some() { ",\"VersionId\":\"$id\"" } else { "" }
+        let stage = if get.version_stage is .Some(v) { ",\"VersionStage\":${std.json.encode(v)}" } else { "" }
+        assert std.text.from_utf8(sent[0].body)? == "{\"ClientRequestToken\":\"$id\",\"SecretId\":\"boiler\",\"SecretString\":${std.json.encode(value)}$stages}"
+        assert std.text.from_utf8(sent[1].body)? == "{\"SecretId\":\"boiler\"$version$stage}"
+    }
+}

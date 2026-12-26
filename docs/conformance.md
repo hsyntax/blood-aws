@@ -3,7 +3,7 @@
 # AWS conformance scenarios
 
 The [registry](../tests/conformance.json) assigns every operation selected in
-[models.lock](../models/models.lock) to a scenario. The 82 live probes are separate from the two synthetic
+[models.lock](../models/models.lock) to a scenario. The 84 live probes are separate from the two synthetic
 Identity Center exchanges. The latter use [scripted attempts](../aws/runtime/bootstrap_tests.blood)
 so the live test launcher never sends the operator’s SSO tokens. Only a live report records which calls worked with a given
 backend, region and set of fixtures.
@@ -11,7 +11,7 @@ backend, region and set of fixtures.
 ## Live coverage
 
 The first live run verified 10 operations. Subsequent curl
-runs in `us-west-1` verified **68 of the 82 live operations** with
+runs in `us-west-1` verified **68 of the 84 live operations** with
 restricted roles. This counts unique operations across successful runs
 on multiple revisions.
 It covers specific requests and responses in one region. The experimental
@@ -22,7 +22,7 @@ native backend was tested on loopback only.
 | S3 | 15/15 | None |
 | DynamoDB | 10/10 | None |
 | Lambda | 30/42 | Six durable execution operations, three Managed Instances operations, `GetFunction`, `GetFunctionConfiguration` and `GetLayer` |
-| Secrets Manager | 3/3 | None |
+| Secrets Manager | 3/5 | DescribeSecret and PutSecretValue. The version selectors on GetSecretValue also await a live run. |
 | KMS | 1/1 | None |
 | STS | 1/3 | Both role exchanges |
 | EC2 | 7/7 | None |
@@ -134,7 +134,7 @@ skip the corresponding checks. An invocation with no runnable checks fails.
 | `kms` | Generate a MAC using a regional HMAC_256 test key and verify it with Go VerifyMac. | No |
 | `storage` | [Disposable S3 and DynamoDB checks](integration.md) plus Scan and Go verification | Yes |
 | `storage-extended` | Includes storage, object versions, copy, multipart completion and abort, deletion of absent keys, batch requests, updates, queries and transactions. | Yes |
-| `secretsmanager` | Create a synthetic secret and force-delete it without recovery after matching ARN, version and value. Go also requires DescribeSecret to check deletion. | Yes |
+| `secretsmanager` | Create a synthetic secret, describe it and write a new current version. Verify the previous and current versions by ARN, ID, stage and value before force-deletion. Go checks deletion with DescribeSecret. | Yes |
 | `ses` | Send one test message from a verified sender to `success@simulator.amazonses.com`. | Yes |
 | `ingress` | Create an unattached security group in a tagged non-default VPC. Test TCP 65535 from `192.0.2.1/32`, duplicate rejection, description update, revocation and group deletion. | Yes |
 | `instances` | Launch one instance from a pinned template in a tagged test subnet. Resolve it by random client token, verify ownership, terminate it and wait. | Yes |
@@ -176,8 +176,9 @@ above. Other probes assert modeled responses, expected errors or state changes.
 If an instance lookup fails or tags are delayed, the launcher retries the
 read for a bounded time. Conflicting ownership or multiple matches stop
 automatic termination. If the secret probe fails, the launcher checks the
-exact ARN, sole current version and synthetic contents before attempting
-deletion. Cleanup cannot turn a failed probe into a passing result.
+exact ARN, expected version map and synthetic contents of every version
+before attempting deletion. Recovery accepts either the initial version alone
+or the verified pair after a committed update. Cleanup cannot turn a failed probe into a passing result.
 
 On failure, check for remaining resources before retrying or tearing down the
 role. A timeout can hide a successful create. Use the printed run ID to find

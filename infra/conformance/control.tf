@@ -13,7 +13,7 @@ locals {
   control_mac_arn = one(aws_kms_key.mac[*].arn)
   # AWS appends a hyphen and six random characters to the secret name.
   control_secret_arn = "arn:aws:secretsmanager:${local.region}:${var.account_id}:secret:${local.name}-??????"
-  control_secrets    = ["secretsmanager:CreateSecret", "secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret", "secretsmanager:DeleteSecret"]
+  control_secrets    = ["secretsmanager:CreateSecret", "secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue", "secretsmanager:DescribeSecret", "secretsmanager:DeleteSecret"]
   control_mac        = ["kms:GenerateMac", "kms:VerifyMac"]
   control_data_key   = ["kms:GenerateDataKey", "kms:Decrypt"]
   ses_domain         = try(split("@", var.ses_source)[1], "")
@@ -50,9 +50,9 @@ locals {
       }
     },
     {
-      Sid      = "ReadAndRemoveTestSecret"
+      Sid      = "ReadUpdateAndRemoveTestSecret"
       Effect   = "Allow"
-      Action   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret", "secretsmanager:DeleteSecret"]
+      Action   = ["secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue", "secretsmanager:DescribeSecret", "secretsmanager:DeleteSecret"]
       Resource = local.control_secret_arn
     },
     # The explicit action ceiling above applies to forwarded requests as well.

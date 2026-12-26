@@ -12,54 +12,6 @@ priv fn json_double(doc: std.json.Value, minimum: f64, maximum: f64) -> f64 fail
     value
 }
 
-// The JSON parser already checked number syntax. Use the original decimal
-// digits so a large epoch never rounds away a fractional nanosecond via f64.
 priv fn json_epoch(doc: std.json.Value) -> std.time.Timestamp fails { aws.Error } {
-    let .Number { value } = doc else { fail aws.Error.InvalidResponse { detail: "expected epoch seconds" } }
-    let invalid = aws.Error.InvalidResponse { detail: "epoch seconds outside nanosecond precision or range" }
-    let text = value.text
-    let negative = text.starts_with("-")
-    let scale = 9i64
-    let fraction = false
-    let magnitude = 0u64
-    let i = if negative { 1u64 } else { 0u64 }
-    while i < text.len() {
-        let b = text.byte(i)
-        i += 1
-        if b == '.' { fraction = true; continue }
-        if b == 'e' || b == 'E' {
-            if i < text.len() && text.byte(i) == '+' { i += 1 }
-            let exponent = std.num.parse_i64(text[i..text.len()].clone()) ?? fail invalid
-            // No exponent larger than the mantissa plus 19 digits can
-            // produce a representable, nonzero timestamp.
-            if magnitude == 0 { break }
-            let bound = text.len().to_i64() + 19
-            if exponent < -bound || exponent > bound { fail invalid }
-            scale += exponent
-            break
-        }
-        if fraction { scale -= 1 }
-        // Keep at most 19 significant digits. Only extra zeros can be exact.
-        if magnitude >= 1_000_000_000_000_000_000 {
-            if b != '0' { fail invalid }
-            scale += 1
-        } else {
-            magnitude = magnitude * 10 + (b - '0').to_u64()
-        }
-    }
-    if magnitude == 0 { return std.time.Timestamp { ns: 0 } }
-    if scale < -18 || scale > 18 { fail invalid }
-    while scale < 0 {
-        if magnitude % 10 != 0 { fail invalid }
-        magnitude /= 10
-        scale += 1
-    }
-    while scale > 0 {
-        if magnitude >= 1_000_000_000_000_000_000 { fail invalid }
-        magnitude *= 10
-        scale -= 1
-    }
-    if negative && magnitude == 9223372036854775808 { return std.time.Timestamp { ns: std.i64.MIN } }
-    if magnitude > std.i64.MAX.to_u64() { fail invalid }
-    std.time.Timestamp { ns: if negative { -magnitude.to_i64() } else { magnitude.to_i64() } }
+    aws.json_epoch(doc)?
 }

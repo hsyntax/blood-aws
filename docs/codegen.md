@@ -48,7 +48,7 @@ streaming union, including through recursive shapes. A streaming blob such as
 an S3 object does not set it.
 
 The ten pinned services currently contain 1,321 reachable operations.
-The SDK exposes 84 of them. Run [`./target/codegen --coverage`](coverage.md)
+The SDK exposes 86 of them. Run [`./target/codegen --coverage`](coverage.md)
 to see which remaining operations pass the generator’s individual checks
 and which traits or shapes prevent generation. Inventory can inspect a new service pin with
 `operations: []` before its endpoint, signing name or protocol emitter is
@@ -96,7 +96,7 @@ outside the reviewed contract. Run it with `make models` or `make check-generate
 | Protocol | Selected operations | Generated behavior |
 | --- | --- | --- |
 | [AWS JSON 1.0](../codegen/dynamodb_core.blood) | [All ten supported DynamoDB operations](../aws/dynamodb/generated) | Ordered structures, JSON readers and writers, batch and transaction limits, pagination checks and [BatchGetItem](../codegen/dynamodb.blood) |
-| [AWS JSON 1.1](../codegen/aws_json.blood) | [Secrets Manager](services/secretsmanager.md) and [KMS](services/kms.md) | JSON target headers, explicit or generated version tokens, sensitive fields, binary payloads and MAC lengths |
+| [AWS JSON 1.1](../codegen/aws_json.blood) | [Secrets Manager](services/secretsmanager.md) and [KMS](services/kms.md) | JSON target headers, version tokens and stage maps, sensitive fields, binary payloads and MAC lengths |
 | [REST XML](../codegen/s3.blood) | [All 15 supported S3 operations](../aws/s3/generated) | Labels, queries, headers, payloads, XML fields, expected status and [original object API bindings](../codegen/s3_core.blood) |
 | [EC2 Query](../codegen/ec2_query.blood) | [Instance and security group operations](../aws/ec2/generated) | Numbered form fields, nested ingress rules, instance tags, launch templates, XML paths, pagination and token-aware retries |
 | [REST JSON](../codegen/rest_json.blood) | [42 Lambda operations](../aws/lambda/generated) | [GET bindings](../codegen/get_bindings.blood), repeated query parameters, header enums, raw byte payloads, JSON records, maps and markers |
@@ -130,7 +130,10 @@ members, wire types, modeled bounds and sensitivity traits before generating
 each client. The [shared runtime](../aws/jsonrpc) handles the target header,
 bounded JSON responses and redacted service errors. KMS verifies the
 algorithm and decoded byte count. The Secrets Manager layer requires
-`std.sys.Random` to supply a version token when the caller omits one.
+`std.sys.Random` to supply a version token when the caller omits one on either write.
+The [version projection](../codegen/secret_versions.blood) checks the key,
+list and element shapes against the bounds enforced by the
+[decoder](../aws/secretsmanager/versions.blood).
 
 The [EC2 ingress emitter](../codegen/ec2_ingress.blood) validates nested
 numbered query bindings and keeps all four ingress source collections
