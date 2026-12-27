@@ -1,6 +1,6 @@
 Package {
     name: "aws.credentials"
-    version: "0.5.0"
+    version: "0.5.0-beta.1"
     caps: [.Clock, .Env, .Random, .Fs, .Scheduler]
     deps: [
         Dep { name: "aws", caps: [.Clock, .Env, .Random] }

@@ -173,7 +173,7 @@ priv fn target_text(facts: ProjectFacts, runtime_checked: bool) -> str {
 }
 
 test "a workspace that holds the runtime gets the client as a package" {
-    let facts = ProjectFacts { workspace: true, runtime_manifest: "Package {\n    name: \"aws\"\n    version: \"0.5.0\"\n}\n", manifest: "", lock: "" }
+    let facts = ProjectFacts { workspace: true, runtime_manifest: "Package {\n    name: \"aws\"\n    version: \"0.5.0-beta.1\"\n}\n", manifest: "", lock: "" }
     assert target_text(facts, true) == "member"
 }
 
