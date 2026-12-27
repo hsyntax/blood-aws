@@ -1,0 +1,178 @@
+namespace aws.dynamodb
+
+/// Constructs a string (`S`) attribute value.
+pub fn AttributeValue.s(value: str) -> AttributeValue {
+    .S(value.clone())
+}
+
+/// Constructs a number (`N`) attribute value from canonical decimal text.
+pub fn AttributeValue.n(value: str) -> AttributeValue {
+    .N(value.clone())
+}
+
+/// Constructs a number (`N`) attribute value from an unsigned 64-bit integer.
+pub fn AttributeValue.n_u64(value: u64) -> AttributeValue {
+    let text: str = ""
+    std.text.push_u64(mut text, value)
+    .N(text)
+}
+
+/// Constructs a number (`N`) attribute value from a signed 64-bit integer.
+pub fn AttributeValue.n_i64(value: i64) -> AttributeValue {
+    let text: str = ""
+    std.text.push_i64(mut text, value)
+    .N(text)
+}
+
+/// Constructs a binary (`B`) attribute value.
+pub fn AttributeValue.b(move value: Vec<u8>) -> AttributeValue {
+    .B(aws.Blob { bytes: move value })
+}
+
+/// Constructs a boolean (`BOOL`) attribute value.
+pub fn AttributeValue.bool(value: bool) -> AttributeValue {
+    .BOOL(value)
+}
+
+/// Constructs a null (`NULL`) attribute value.
+pub fn AttributeValue.null() -> AttributeValue {
+    .NULL(true)
+}
+
+/// Constructs a string set (`SS`) attribute value.
+pub fn AttributeValue.ss(move values: Vec<str>) -> AttributeValue {
+    .SS(move values)
+}
+
+/// Constructs a number set (`NS`) attribute value.
+pub fn AttributeValue.ns(move values: Vec<str>) -> AttributeValue {
+    .NS(move values)
+}
+
+/// Constructs a binary set (`BS`) attribute value.
+pub fn AttributeValue.bs(move values: Vec<Vec<u8>>) -> AttributeValue {
+    let blobs: Vec<aws.Blob> = []
+    for value in values { blobs.push(aws.Blob.from_bytes(value)) }
+    .BS(blobs)
+}
+
+/// Constructs a list (`L`) attribute value.
+pub fn AttributeValue.l(move items: Vec<AttributeValue>) -> AttributeValue {
+    .L(move items)
+}
+
+/// Constructs a map (`M`) attribute value.
+pub fn AttributeValue.m(move fields: Map<str, AttributeValue>) -> AttributeValue {
+    .M(move fields)
+}
+
+/// Extracts the string payload if this value is `AttributeValue.S`.
+pub fn AttributeValue.as_s(v: AttributeValue) -> Option<str> {
+    match v {
+        .S(s) => .Some(s.clone()),
+        _ => .None,
+    }
+}
+
+/// Extracts the raw decimal number text if this value is `AttributeValue.N`.
+pub fn AttributeValue.as_n(v: AttributeValue) -> Option<str> {
+    match v {
+        .N(n) => .Some(n.clone()),
+        _ => .None,
+    }
+}
+
+/// Parses an unsigned 64-bit integer if this value is a valid `AttributeValue.N`.
+pub fn AttributeValue.as_u64(v: AttributeValue) -> Option<u64> {
+    match v {
+        .N(n) => {
+            try {
+                .Some(std.num.parse_u64(n)?)
+            } catch {
+                std.Malformed { .. } => .None,
+                std.Overflow { .. } => .None,
+            }
+        },
+        _ => .None,
+    }
+}
+
+/// Parses a signed 64-bit integer if this value is a valid `AttributeValue.N`.
+pub fn AttributeValue.as_i64(v: AttributeValue) -> Option<i64> {
+    match v {
+        .N(n) => {
+            try {
+                .Some(std.num.parse_i64(n)?)
+            } catch {
+                std.Malformed { .. } => .None,
+                std.Overflow { .. } => .None,
+            }
+        },
+        _ => .None,
+    }
+}
+
+/// Extracts the binary payload if this value is `AttributeValue.B`.
+pub fn AttributeValue.as_b(v: AttributeValue) -> Option<Vec<u8>> {
+    match v {
+        .B(bs) => .Some(bs.bytes.clone()),
+        _ => .None,
+    }
+}
+
+/// Extracts the boolean payload if this value is `AttributeValue.BOOL`.
+pub fn AttributeValue.as_bool(v: AttributeValue) -> Option<bool> {
+    match v {
+        .BOOL(b) => .Some(b),
+        _ => .None,
+    }
+}
+
+/// Returns `true` when this value is `AttributeValue.NULL`.
+pub fn AttributeValue.is_null(v: AttributeValue) -> bool {
+    v is .NULL(true)
+}
+
+/// Extracts the string set if this value is `AttributeValue.SS`.
+pub fn AttributeValue.as_ss(v: AttributeValue) -> Option<Vec<str>> {
+    match v {
+        .SS(xs) => .Some(xs.clone()),
+        _ => .None,
+    }
+}
+
+/// Extracts the number set if this value is `AttributeValue.NS`.
+pub fn AttributeValue.as_ns(v: AttributeValue) -> Option<Vec<str>> {
+    match v {
+        .NS(xs) => .Some(xs.clone()),
+        _ => .None,
+    }
+}
+
+/// Extracts the binary set if this value is `AttributeValue.BS`.
+pub fn AttributeValue.as_bs(v: AttributeValue) -> Option<Vec<Vec<u8>>> {
+    match v {
+        .BS(xs) => {
+            let items: Vec<Vec<u8>> = []
+            for blob in xs { items.push(blob.bytes.clone()) }
+            .Some(items)
+        },
+        _ => .None,
+    }
+}
+
+/// Extracts the list elements if this value is `AttributeValue.L`.
+pub fn AttributeValue.as_l(v: AttributeValue) -> Option<Vec<AttributeValue>> {
+    match v {
+        .L(xs) => .Some(xs.clone()),
+        _ => .None,
+    }
+}
+
+/// Extracts the map entries if this value is `AttributeValue.M`.
+pub fn AttributeValue.as_m(v: AttributeValue) -> Option<Map<str, AttributeValue>> {
+    match v {
+        .M(m) => .Some(m.clone()),
+        _ => .None,
+    }
+}
