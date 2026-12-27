@@ -180,6 +180,7 @@ priv fn map_client_error(err: http.ClientError) -> aws.Error {
             http.RequestError.InvalidUrl { .. } => aws.Error.Config { detail: "invalid HTTP request URL" },
             http.RequestError.InvalidHeader { .. } => aws.Error.Config { detail: "invalid HTTP request header" },
             http.RequestError.Insecure => aws.Error.Config { detail: "cleartext HTTP blocked by HTTP client policy" },
+            http.RequestError.PrivateAddress { .. } => aws.Error.Config { detail: "private address blocked by HTTP client policy" },
             http.RequestError.Downgrade { .. } => aws.Error.Config { detail: "HTTPS downgrade blocked by HTTP client policy" },
             http.RequestError.BadRedirect { .. } => aws.Error.InvalidResponse { detail: "unexpected redirect error" },
             http.RequestError.TooManyRedirects { .. } => aws.Error.InvalidResponse { detail: "unexpected redirect limit error" },
