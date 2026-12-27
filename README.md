@@ -35,10 +35,18 @@ pub fn caller() -> aws.sts.GetCallerIdentityResponse
 For a consumer outside this repository, use the same Git revision for all
 packages. See the [tested manifest](tests/install-generated.sh) for paths,
 capabilities and FFI grants. The [pooled curl transport](sdk/transport/README.md)
-accepts buffered HTTPS requests and defaults to a 16 MiB response limit. It cannot send duplex or
-HTTP/2-only requests. The Blood signer supports SigV4. The upstream CRT
-bindings and SigV4A implementation are outside this distribution. The Blood
-signer uses unaudited `std.crypto`. Treat it as development and test software.
+accepts buffered HTTPS requests. The examples use `aws.curl.SigV4` with
+`aws.curl.Signed` to sign ordinary requests in libcurl. Use libcurl 8.10
+or later for S3 operations that combine certain headers. Duplex calls,
+HTTP/2-only requests and SigV4A are unsupported. The separate Blood signer
+supports presigning and S3 Express sessions. It uses unaudited `std.crypto`
+and is intended for development and testing.
+
+See the [runtime guide](sdk/README.md#runtime) for retries, deadlines and
+response limits, [DynamoDB helpers](docs/dynamodb.md) for batch and
+transaction handling, and [diagnostics and mocks](docs/diagnostics.md) for
+observing and scripting calls. The [HTTPS benchmark](docs/benchmarks.md)
+exercises both signers with synthetic credentials.
 
 ## Authentication
 

@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := test
-.PHONY: generator generate check-generated test check build models properties verify install-test install-release-test conformance-check conformance-build integration-build interop
+.PHONY: generator generate check-generated test check build models properties verify install-test install-release-test conformance-check conformance-build integration-build interop bench
 
 generator:
 	mkdir -p target
@@ -47,6 +47,9 @@ conformance-build:
 
 integration-build:
 	python3 tests/conformance/conformance_build.py --integration-only
+
+bench:
+	tests/bench/run.sh
 
 interop:
 	cd tests/interop && go test -mod=readonly ./cmd/live

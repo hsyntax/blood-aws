@@ -45,9 +45,22 @@ workspace. The suite requires no AWS credentials.
 - [The runtime models](../../sdk/aws/lifecycle_tests.blood) explore 256 four-step
   cursor traces with both strings and maps, including reordered keys.
   Every trace over this finite token set terminates. A separate model
-  checks 126 retry configurations. The [generated client tests](../../sdk/codegen/replay_tests.blood)
+  checks 168 retry configurations across the default and three explicit
+  strategies. The [budget tests](../../sdk/aws/budget_tests.blood) exercise
+  deadlines, backoff and per-call response limits.
+  The [generated client tests](../../sdk/codegen/replay_tests.blood)
   exercise caller-supplied EC2 tokens and Lambda DryRun through the real
   request encoder.
+- [Protected errors](../../sdk/codegen/protected_errors_tests.blood) cover 36
+  combinations of service, rendering path and incoming error code. A
+  [fresh-client check](../../tests/generated/conformance/protected_errors_tests.blood)
+  verifies that the generated APIs retain modeled wire names.
+- [Validation tests](../../sdk/aws/validation_tests.blood) cover selected
+  cross-field contracts, including XML namespaces and S3 range arithmetic.
+  [DynamoDB models](../../sdk/codegen/dynamodb_model_tests.blood) check
+  partial batches, token stability, transaction outcomes and clock samples.
+  [S3 transfer models](../../sdk/aws/s3transfer/) exercise pinned downloads,
+  multipart cleanup, cancellation and uncertain completion.
 - The [consumer test](../../tests/install-generated.sh) builds a fresh Git
   consumer with the runtime, credential chain, curl transport and three service packages.
   A second package resolves a session through the public role and cache
@@ -58,11 +71,15 @@ workspace. The suite requires no AWS credentials.
   tests twelve web identity histories through the generated STS client.
 - The [HTTPS peer](../../sdk/transport/loopback.py) independently verifies
   signatures with synthetic credentials and observes reuse of one connection.
+  The [benchmark](../benchmarks.md) exercises both signing paths on loopback.
   A [pool model](../../sdk/transport/pool_model_tests.blood) checks handle ownership.
 - The [disposable fixture tests](../../sdk/live/disposable_tests.blood) use
   scripted replies to verify ownership and cleanup without touching AWS.
 
 ## Live AWS
+
+The live results below predate the switch to libcurl signing in the probes.
+The current signer was exercised offline with an independent HTTPS peer.
 
 The following explicit opt-in requires the [restricted deployment](../../infra/warptech/README.md)
 and the local CLI profile `blood-aws-test`. Run it only on trusted source.

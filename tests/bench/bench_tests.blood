@@ -1,0 +1,89 @@
+namespace inventory
+
+priv const WARMUPS: u64 = 10
+priv const CALLS: u64 = 500
+priv const ROUNDS: u64 = 5
+
+priv fn measure(config: aws.Config) -> u64
+    needs { aws.Signer, aws.Transport, std.sys.Clock, std.sys.Random } fails { aws.Error } {
+    provide { aws.Call.Live(config), aws.lambda.Lambda.Live } {
+        let input = aws.lambda.ListFunctionsRequest { max_items: .Some(1) }
+        for _ in 0..WARMUPS { let _ = aws.lambda.Lambda.list_functions(input)? }
+        let started = std.sys.Clock.now()
+        for _ in 0..CALLS {
+            let page = aws.lambda.Lambda.list_functions(input)?
+            assert page.next_marker == .Some("next")
+        }
+        std.sys.Clock.now() - started
+    }
+}
+
+priv fn peer_error(message: str) -> aws.Error {
+    aws.Error { kind: .Config, code: "PeerError", message: message.clone() }
+}
+
+priv fn greeting(mut peer: std.sys.IoChild) -> (aws.Config, aws.curl.Options)
+    fails { aws.Error } {
+    let ready = std.bytes.Bytes.new()
+    while ready.len() == 0 || ready.view_of()[ready.len() - 1] != 10 {
+        let n = peer.read_stdout_within(mut ready, 10_000_000_000) ?? fail peer_error("HTTPS peer unavailable")
+        if n == 0 || ready.len() > 4096 { fail peer_error("HTTPS peer failed to start") }
+    }
+    let line = ready.to_str() ?? fail peer_error("invalid peer greeting")
+    let i = line.find(" ") ?? fail peer_error("invalid peer greeting")
+    let config = aws.Config { region_name: "us-east-1", endpoint_url: "https://127.0.0.1:${line[0..i]}" }
+    let options = aws.curl.Options { ca_bundle: line[(i + 1)..line.len()].trim() }
+    (config, options)
+}
+
+priv fn start_peer() -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("python3")
+    std.sys.arg(mut cmd, "sdk/transport/bench.py")
+    std.sys.arg(mut cmd, "${WARMUPS + CALLS}")
+    cmd.timeout_ns = 30_000_000_000
+    std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Pipe, stdout: .Capture, stderr: .Inherit,
+        own_group: true, reset_sigpipe: true, detached: false,
+    })?
+}
+
+priv fn finish_peer(move peer: std.sys.IoChild) needs { std.sys.Process } {
+    let status = try std.sys.IoChild.close_exit(move peer)
+    assert status is .Ok(.Code { code: 0 })
+}
+
+priv fn report(signer: str, mut samples: Vec<u64>) needs { std.sys.Stdio } {
+    let rounds: Vec<str> = []
+    for elapsed in samples { rounds.push("${(elapsed / CALLS).to_f64() / 1000.0}") }
+    samples.sort()
+    let median = (samples[ROUNDS / 2] / CALLS).to_f64() / 1000.0
+    std.sys.Stdio.eprintln("$signer SigV4: $median us/call median, rounds [${std.text.join(rounds, ", ")}]")
+}
+
+test "benchmark: signed warm Lambda ListFunctions over HTTPS" {
+    provide { std.sys.Host, aws.curl.Raw } {
+        let blood: Vec<u64> = []
+        let curl: Vec<u64> = []
+        let synthetic = aws.Credentials {
+            access_key_id: "TESTONLY", secret_access_key: "test-secret", session_token: "test-token",
+        }
+        provide { aws.CredentialsProvider.Static(synthetic) } {
+            for i in 0..ROUNDS {
+                let curl_first = i % 2 == 1
+                for use_curl in [curl_first, !curl_first] {
+                    let peer = start_peer()?
+                    defer finish_peer(move peer)
+                    let (config, options) = greeting(mut peer)?
+                    if use_curl {
+                        provide { aws.curl.SigV4, aws.curl.Signed(options) } { curl.push(measure(config)?) }
+                    } else {
+                        provide { aws.Signer.SigV4, aws.curl.Configured(options) } { blood.push(measure(config)?) }
+                    }
+                }
+            }
+        }
+        std.sys.Stdio.eprintln("ListFunctions HTTPS: $ROUNDS rounds of $CALLS calls after $WARMUPS warmups each")
+        report("Blood", mut blood)
+        report("libcurl", mut curl)
+    }
+}

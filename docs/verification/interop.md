@@ -42,8 +42,8 @@ names the algorithm by default. Go omits that header unless the fixture
 selects CRC32 explicitly. The query forms `?delete` and `?delete=` both
 sign as an empty value.
 
-The [HTTPS peer](../../sdk/transport/loopback.py) also checks the actual
-curl requests for PutObject, HeadObject, GetObject and DeleteObject.
+The [HTTPS peer](../../sdk/transport/loopback.py) also checks the Blood
+signer over curl for PutObject, HeadObject, GetObject and DeleteObject.
 It verifies both signatures independently using each request's own host
 and signed fields. It checks SDK telemetry and curl framing separately.
 The [transport tests](../../sdk/transport/s3_headers_tests.blood) compare
@@ -51,3 +51,8 @@ every raw response field, including a repeated extension, before decoding.
 The [generated client checks](../../tests/generated/conformance/s3_bindings_tests.blood) cover
 conditions, version IDs, ETags, metadata, cache policy, content headers,
 SSE-KMS and SHA-256. A corrupted body of the same length must fail validation.
+
+The [libcurl signing tests](../../sdk/transport/loopback_tests.blood)
+use the same peer to check session credentials on STS, Lambda and S3,
+including escaped paths and copy conditions. The [transport guide](../../sdk/transport/README.md)
+describes the header combinations refused on older libcurl versions.

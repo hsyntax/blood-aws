@@ -34,11 +34,51 @@ transport. Supply credentials using `aws.CredentialsProvider`. The
 [inventory example](probe/main.blood) wires the [default provider](providers/README.md)
 to the [pooled transport](transport/README.md). Use [aws.roles](roles/README.md)
 for renewable STS credentials.
-The optional retry layers all consult [reviewed operations](codegen/replay.blood).
+
+### Buffered requests
+
+`aws.Config.retry_policy` defaults to three attempts within 30 seconds for
+each buffered `Call.Live.send`. Signing, backoff and dispatch share the
+deadline. A blocking credential provider can finish late. The transport
+checks the remaining time again before sending. Set `max_attempts` to 1
+to disable retries. Uploads started through `begin` are sent once.
+
+An explicit outer `Call.Retry`, `Call.Retry.Adaptive` or `Call.Retry.Simple`
+owns the retry budget and overrides the live policy. Place the retry layer
+outside optional redirect, discovery and S3 Express layers to share one
+deadline across the sends they perform.
+All strategies consult [reviewed operations](codegen/replay.blood).
 Unknown operations and unsafe writes get a single attempt. RunInstances
 requires a caller-supplied nonempty client token for replay. Lambda Invoke
 requires DryRun. The SDK applies the replay decision to S3 region redirects
 and endpoint rediscovery too.
+
+The curl response limit defaults to 16 MiB, or 64 MiB for S3 GetObject.
+Wrap a call in `provide { aws.Call.ResponseLimit(bytes) }` to change it
+for that scope. The transport's `Options.max_response_bytes` remains an
+upper bound on every attempt.
+
+STS, SES, SSM, KMS and Secrets Manager service errors retain HTTP status,
+retryability, a bounded numeric retry delay and modeled or recognized
+common error names. Unrecognized names become `Unknown`.
+The runtime discards the original message, headers
+and body. Clearing temporary buffers cannot erase all parser or compiler
+copies. Selected operations also check input combinations and bind replies
+to request fields. These checks cover specific contracts across the
+[JSON](aws/validation_json.blood), [Query](aws/validation_query.blood) and
+[REST](aws/validation_rest.blood) protocols.
+
+For an explicit S3 byte range, GetObject expects the entire requested
+interval. If S3 shortens a valid 206 reply at the end of the object, the
+client returns `InvalidRange` with status 416. Use an open-ended range
+such as `bytes=100-` to read through the last byte. A streaming transport
+is responsible for checking the length of the body as it arrives.
+
+See [diagnostics and mocks](../docs/diagnostics.md) for observing final
+outcomes and scripting calls, and [DynamoDB helpers](../docs/dynamodb.md)
+for attributes, batches, transactions and clock probes.
+
+### Pagination
 
 Generated paginators remember the starting token and every distinct token.
 They stop before asking for a page a second time. Map tokens are compared
