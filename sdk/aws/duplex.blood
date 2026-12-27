@@ -142,11 +142,11 @@ priv fn duplex_over<I, O, E>(mut d: Duplex<I, O, E>) -> Error needs { Call } {
 /// failure nothing more is written, since what the service has of the message is not known.
 priv fn duplex_write<I, O, E>(mut d: Duplex<I, O, E>, message: Vec<u8>) needs { Call } fails { Error } {
     if d.broken { fail duplex_misuse(d.request, "a write of its events failed before: what the service has of them is not known, so nothing more is sent") }
-    let framed = try Call.frame(d.chain, message)
-    let .Ok(ready) = framed else {
-        d.broken = true
-        let .Err(e) = framed else { return }
-        fail same(e)
+    let ready = Call.frame(d.chain, message) catch {
+        e => {
+            d.broken = true
+            fail e
+        },
     }
     if ready.bytes.is_empty() {
         d.chain = ready.chain

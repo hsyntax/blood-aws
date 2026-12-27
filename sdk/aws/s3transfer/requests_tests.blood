@@ -318,7 +318,8 @@ test "a composite checksum lists the checksums of the parts" {
         assert seen.creates[0].checksum_type == .Some(aws.s3.ChecksumType.COMPOSITE)
         assert seen.parts[0].checksum_algorithm == .Some(aws.s3.ChecksumAlgorithm.SHA256)
         let complete = seen.completes[0]
-        let parts = (complete.multipart_upload ?? aws.s3.CompletedMultipartUpload {}).parts ?? []
+        let .Some(upload) = complete.multipart_upload else { fail std.NotFound {} }
+        let .Some(parts) = upload.parts else { fail std.NotFound {} }
         assert parts[0].checksum_sha256 == .Some("sha256-of-1") && parts[1].checksum_sha256 == .Some("sha256-of-2")
         assert parts[0].checksum_crc32.is_none()
         // No checksum of the whole body is stated: S3 makes one of those of the parts.
@@ -351,7 +352,8 @@ test "an upload that states no checksum adds nothing of one, and not the size ei
         // The size of the object is an extra that the upload states with a checksum, and not
         // without: nothing goes that the model does not require.
         assert last.mpu_object_size.is_none()
-        let listed = (last.multipart_upload ?? aws.s3.CompletedMultipartUpload {}).parts ?? []
+        let .Some(upload) = last.multipart_upload else { fail std.NotFound {} }
+        let .Some(listed) = upload.parts else { fail std.NotFound {} }
         assert listed.len() == 2 && listed[0].etag == .Some("\"p1\"") && listed[0].checksum_crc32.is_none()
 
         // Naming an algorithm, or stating a checksum, and stating none cannot both be meant.

@@ -2,7 +2,7 @@
 
 # blood-aws
 
-A typed AWS SDK for Blood 0.0.23. The root workspace now uses a Smithy
+A typed AWS SDK for Blood 0.0.24. The root workspace now uses a Smithy
 protocol generator for **1,475 operations** across the eleven
 [pinned models](models/models.lock). The generated API is a breaking change.
 The package manifests use 0.5.0 for development. No release tag is required
@@ -10,7 +10,7 @@ to build this checkout.
 
 ## Start here
 
-Install Blood 0.0.23, Clang 18, libcurl development headers, Python 3 and OpenSSL.
+Install Blood 0.0.24, Clang 18, libcurl development headers, Python 3 and OpenSSL.
 From the repository root run
 
 ```sh

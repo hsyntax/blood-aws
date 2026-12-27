@@ -100,7 +100,8 @@ test "a body of the threshold or more goes in parts, which are completed in thei
 
         let complete = seen.completes[0]
         assert complete.upload_id == "u-1"
-        let parts = (complete.multipart_upload ?? aws.s3.CompletedMultipartUpload {}).parts ?? []
+        let .Some(upload) = complete.multipart_upload else { fail std.NotFound {} }
+        let .Some(parts) = upload.parts else { fail std.NotFound {} }
         assert parts.len() == 3
         assert parts[0].part_number == .Some(1) && parts[0].etag == .Some("\"p1\"") && parts[0].checksum_crc32 == .Some("crc32-of-1")
         assert parts[1].part_number == .Some(2) && parts[1].etag == .Some("\"p2\"") && parts[1].checksum_crc32 == .Some("crc32-of-2")

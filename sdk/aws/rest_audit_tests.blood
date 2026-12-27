@@ -249,7 +249,7 @@ test "Smithy REST HttpPrefixHeadersArePresent" {
         let answer = AuditXml.prefix(AuditPrefix { foo: .Some("Foo"), foo_map: .Some(values) })?
         audit_get("/HttpPrefixHeaders", "restXml")
         let sent = RestSeen.last().headers
-        for h in response.headers { assert find_header(sent, h.name) == .Some(h.value) }
+        for h in response.headers { assert find_header(sent, h.name) == .Some(h.value.clone()) }
         assert answer.foo == .Some("Foo")
         let received = answer.foo_map ?? []
         assert received.len() == 2

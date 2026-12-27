@@ -1,1 +1,1 @@
-Workspace { members: ["sdk/aws", "sdk/aws/*", "sdk/codegen", "sdk/conformance", "sdk/transport", "sdk/probe", "sdk/providers", "sdk/roles", "sdk/live"], toolchain: "0.0.23" }
+Workspace { members: ["sdk/aws", "sdk/aws/*", "sdk/codegen", "sdk/conformance", "sdk/transport", "sdk/probe", "sdk/providers", "sdk/roles", "sdk/live"], toolchain: "0.0.24" }

@@ -11,7 +11,11 @@ if [[ ${1:-} == --release ]]; then
     source="url: \"https://github.com/hsyntax/blood-aws.git\", tag: \"v$version\""
     example=sdk/probe/main.blood
 else
-    if [[ -x /opt/blood/bin/blood ]]; then export PATH="/opt/blood/bin:$PATH"; fi
+    if [[ -n ${BLOOD_TEST_COMPILER:-} ]]; then
+        export PATH="$(dirname "$BLOOD_TEST_COMPILER"):$PATH"
+    elif [[ -x /opt/blood/bin/blood ]]; then
+        export PATH="/opt/blood/bin:$PATH"
+    fi
     export BLOOD_PKG_ALLOW_LOCAL=1
     git init -q "$work/repo"
     cp -R sdk "$work/repo/"

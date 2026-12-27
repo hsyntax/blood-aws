@@ -289,7 +289,10 @@ priv fn ev_shown(e: EvFeed) -> str {
             if tick.note is .Some(note) { out.push(" ${note}") }
             out
         },
-        .Chunk(chunk) => "chunk ${std.enc.hex_str((chunk.bytes ?? Blob { bytes: [] }).bytes)}",
+        .Chunk(chunk) => match chunk.bytes {
+            .Some(blob) => "chunk ${std.enc.hex_str(blob.bytes)}",
+            .None => "chunk ",
+        },
         .Done(_) => "done",
         .Unknown(_) => "nothing",
     }

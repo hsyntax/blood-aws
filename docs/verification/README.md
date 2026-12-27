@@ -1,6 +1,6 @@
 # Generated SDK verification
 
-From the repository root with Blood 0.0.23 and libcurl development headers,
+From the repository root with Blood 0.0.24 and libcurl development headers,
 run the offline checks with the following commands.
 
 ```sh
@@ -19,6 +19,11 @@ in an isolated runner. The generator, client
 checks and Git consumer build run inside the test environment. The nested
 compiler uses a separate store so it cannot silently check the parent
 workspace. The suite requires no AWS credentials.
+
+When staging a pinned compiler on a worker, set `BLOOD_TEST_COMPILER` to
+its absolute `blood` path inside the job. Both the regenerated clients and
+the Git consumer then use that compiler. The outer test must also run
+with the workspace's pinned toolchain.
 
 ## Evidence
 

@@ -189,7 +189,8 @@ test "Lambda list_functions decodes a page of nested structures" {
         assert f.runtime == .Some(aws.lambda.Runtime { value: "python3.13" })
         assert f.memory_size == .Some(128)
         assert f.code_size == .Some(9_007_199_254_740_993)
-        let variables = (f.environment ?? aws.lambda.EnvironmentResponse {}).variables ?? []
+        let .Some(environment) = f.environment else { fail std.NotFound {} }
+        let .Some(variables) = environment.variables else { fail std.NotFound {} }
         assert variables.get_cloned("STAGE") == .Some("prod")
         assert (f.architectures ?? []).len() == 1
     }

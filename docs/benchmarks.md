@@ -6,7 +6,7 @@ Run `make bench` from the checkout root with Git, Bash and Make installed.
 The [runner](../tests/bench/run.sh)
 stages the current SDK in a temporary Git workspace and runs a release-mode
 Blood test. With the Boiler shim, the test and the Python server both run on
-the worker. Use the workspace's Blood 0.0.23 toolchain, Clang, libcurl with
+the worker. Use the workspace's Blood 0.0.24 toolchain, Clang, libcurl with
 SigV4 support and development headers, Python 3 and OpenSSL. The client
 uses synthetic session credentials and connects only to `127.0.0.1`.
 

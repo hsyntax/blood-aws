@@ -85,7 +85,9 @@ test "audit: every pinned operation is planned once and regenerated deterministi
         }
         assert total == 1475
         stage_xml_fixture()?
-        let compiler = if std.sys.Fs.exists("/opt/blood/bin/blood")? { "/opt/blood/bin/blood" } else { "blood" }
+        // The worker image can lag the workspace's pinned compiler.
+        let compiler = std.sys.Env.var("BLOOD_TEST_COMPILER") ??
+            (if std.sys.Fs.exists("/opt/blood/bin/blood")? { "/opt/blood/bin/blood" } else { "blood" })
         for action in ["check", "lint", "test"] {
             let cmd = std.sys.command(compiler)
             // A worker exports its own store. Reusing it redirects checks to the parent workspace.
