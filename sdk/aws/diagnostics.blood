@@ -1,0 +1,80 @@
+namespace aws
+
+/// Fixed labels keep arbitrary request text out of diagnostics.
+@derive(Copy, Eq, Show)
+pub enum ServiceName {
+    BedrockRuntime, DynamoDB, EC2, EventBridgeV2, IAM, KMS, Lambda, S3, S3Control,
+    Scheduler, SecretsManager, SES, SNS, SQS, SSM, SSO, SSOOIDC, STS, Other,
+}
+
+priv fn service_label(sdk_id: str) -> ServiceName {
+    match sdk_id {
+        "Bedrock Runtime" => .BedrockRuntime,
+        "DynamoDB" => .DynamoDB,
+        "EC2" => .EC2,
+        "EventBridgeV2" => .EventBridgeV2,
+        "IAM" => .IAM,
+        "KMS" => .KMS,
+        "Lambda" => .Lambda,
+        "S3" => .S3,
+        "S3 Control" => .S3Control,
+        "Scheduler" => .Scheduler,
+        "Secrets Manager" => .SecretsManager,
+        "SES" => .SES,
+        "SNS" => .SNS,
+        "SQS" => .SQS,
+        "SSM" => .SSM,
+        "SSO" => .SSO,
+        "SSO OIDC" => .SSOOIDC,
+        "STS" => .STS,
+        _ => .Other,
+    }
+}
+
+/// One completed Call.send. Client-side failures carry no response.
+@derive(Eq)
+pub struct Diagnostic {
+    pub service_name: ServiceName
+    pub response: Option<ResponseMetadata>
+}
+
+pub shareable service Diagnostics {
+    fn record(event: Diagnostic)
+}
+
+/// Place after Call.Retry to see only the final outcome of each send.
+/// Pass through token generation, presigning and stream operations.
+pub layer Observe: Call needs { Call, Diagnostics } {
+    fn send(req: Request) -> HttpResponse fails { Error } {
+        let service_name = service_label(req.api.sdk_id)
+        let resp = Call.send(req) catch {
+            err => {
+                Diagnostics.record(Diagnostic { service_name, response: err.metadata() })
+                fail err
+            },
+        }
+        Diagnostics.record(Diagnostic { service_name, response: .Some(resp.metadata()) })
+        move resp
+    }
+    ..
+}
+
+pub shareable service Captured {
+    /// Atomically take all events recorded in this scope since the last drain.
+    fn drain() -> Vec<Diagnostic>
+}
+
+pub layer Collect: Diagnostics, Captured {
+    let state: std.sync.Mutex<Vec<Diagnostic>> = std.sync.Mutex.new(Vec.new<Diagnostic>())
+
+    fn record(event: Diagnostic) {
+        state.with { mut events => events.push(event.clone()) }
+    }
+
+    fn drain() -> Vec<Diagnostic> {
+        state.with { mut events => std.mem.take(mut events) }
+    }
+}
+
+/// Bind the generated client inside this scope to capture its calls.
+pub bundle Capture = { Collect, Observe }

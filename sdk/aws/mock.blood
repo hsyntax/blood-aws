@@ -1,0 +1,68 @@
+namespace aws.mock
+
+/// Test-only snapshots include full requests, which can contain secrets.
+pub shareable service Recorder {
+    fn requests() -> Vec<aws.Request>
+    fn remaining() -> u64
+}
+
+priv struct Script {
+    replies: Vec<Result<aws.HttpResponse, aws.Error>>
+    sent: Vec<aws.Request> = []
+    tokens: u64 = 0
+}
+
+priv fn new_script(move replies: Vec<Result<aws.HttpResponse, aws.Error>>) -> std.sync.Mutex<Script> {
+    replies.reverse()
+    std.sync.Mutex.new(Script { replies: move replies })
+}
+
+/// A buffered HTTP reply. A non-2xx status becomes the modeled service error.
+pub fn text(status: u16, body: str) -> Result<aws.HttpResponse, aws.Error> {
+    .Ok(aws.HttpResponse { status, body: std.bytes.of_str(body) })
+}
+
+/// Answer Call.send in order, recording each request even after exhaustion.
+/// No credentials, clock, randomness or network access are needed.
+pub layer Backend(move replies: Vec<Result<aws.HttpResponse, aws.Error>>): aws.Call, Recorder {
+    let state: std.sync.Mutex<Script> = new_script(move replies)
+
+    fn send(req: aws.Request) -> aws.HttpResponse fails { aws.Error } {
+        let result = state.with { mut s =>
+            s.sent.push(req.clone())
+            s.replies.pop() ?? .Err(aws.Error { kind: .Transport, code: "MockExhausted", message: "mock script exhausted" })
+        }
+        match move result {
+            .Err(err) => fail err,
+            .Ok(resp) => {
+                if resp.stream != 0 {
+                    fail aws.Error { kind: .Config, code: "MockStream", message: "mock replies must be buffered" }
+                }
+                if resp.status < 200 || resp.status >= 300 {
+                    fail aws.internal.error_for(req.api, move resp)
+                }
+                move resp
+            },
+        }
+    }
+
+    // Deterministic UUIDs, unique within this script. Tokens consume no reply.
+    fn token() -> str fails { aws.Error } {
+        let serial = state.with { mut s =>
+            s.tokens += 1
+            s.tokens
+        }
+        let bytes = std.bytes.Bytes.new()
+        bytes.push_u64_be(serial)
+        let hex = std.enc.hex_str(bytes.view_of())
+        "00000000-${hex[0..4]}-4000-8000-${hex[4..]}"
+    }
+
+    fn requests() -> Vec<aws.Request> {
+        state.with { mut s => s.sent.clone() }
+    }
+
+    fn remaining() -> u64 {
+        state.with { mut s => s.replies.len() }
+    }
+}

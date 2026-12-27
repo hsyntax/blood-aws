@@ -1,0 +1,129 @@
+namespace aws
+
+priv layer CheckDiagnostic: Diagnostics needs { Diagnostics } {
+    fn record(event: Diagnostic) {
+        assert event == Diagnostic { service_name: .SQS, response: .Some(ResponseMetadata {
+            status: 403, request_id: .Some("sqs-id"), server_date: .Some("Sun, 06 Nov 1994 08:49:37 GMT"),
+            server_time: .Some(std.time.Timestamp { ns: 784_111_777_000_000_000 }),
+        }) }
+        Diagnostics.record(event)
+    }
+}
+
+test "diagnostics: custom hook and collector see only selected response metadata" {
+    let denied = HttpResponse { status: 403, headers: [
+        Header { name: "x-amzn-requestid", value: "sqs-id" },
+        Header { name: "Date", value: "Sun, 06 Nov 1994 08:49:37 GMT" },
+        Header { name: "Authorization", value: "secret" },
+    ], body: std.bytes.of_str(r#"{"__type":"AccessDenied","message":"secret"}"#) }
+    provide { aws.mock.Backend([.Ok(move denied)]), Collect, CheckDiagnostic, Observe } {
+        assert rt_try("SQS") == "AccessDenied"
+        assert Captured.drain().len() == 1
+    }
+}
+
+test "diagnostics: capture wraps retries and runs before typed decoding" {
+    provide {
+        std.sys.Clock.Test, RtDice(0),
+        aws.mock.Backend([aws.mock.text(503, "{}"), aws.mock.text(200, "invalid")]),
+        Call.Retry(RetryPolicy {}), Capture, Demo.Live,
+    } {
+        let result = try Demo.echo(EchoInput { message: "private" })
+        assert result is .Err(Error { kind: .Serialization, .. })
+        assert aws.mock.Recorder.requests().len() == 2
+        assert Captured.drain() == [Diagnostic {
+            service_name: .Other, response: .Some(ResponseMetadata { status: 200 }),
+        }]
+    }
+}
+
+priv fn capture_one() -> bool needs { Call } {
+    provide { Capture } {
+        let .Ok(resp) = try Call.send(rt_call("S3")) else { return false }
+        let events = Captured.drain()
+        if events.len() != 1 { return false }
+        let .Some(meta) = events[0].response else { return false }
+        meta.request_id == .Some(resp.text())
+    }
+}
+
+test "diagnostics: concurrent calls share the backend and isolate per-call capture" {
+    let script: Vec<Result<HttpResponse, Error>> = []
+    for id in ["one", "two"] {
+        script.push(.Ok(HttpResponse {
+            status: 200, headers: [Header { name: "x-amz-request-id", value: id.clone() }],
+            body: std.bytes.of_str(id),
+        }))
+    }
+    provide { std.tasks.PoolTasks, aws.mock.Backend(move script) } {
+        scope {
+            let worker = fork { capture_one() }
+            let current = capture_one()
+            assert std.tasks.Task.join_ok(move worker) && current
+        }
+        assert aws.mock.Recorder.remaining() == 0
+        assert aws.mock.Recorder.requests().len() == 2
+    }
+}
+
+// Explore every sequence of five sends and drains against a three-reply
+// script. Include repeated drains and sends after exhaustion.
+priv struct CaptureModel {}
+
+@derive(Eq, Hash)
+priv struct CaptureTrace { actions: Vec<str> = [] }
+
+impl verify.Named<str> for CaptureModel {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+impl verify.Model<CaptureTrace, str> for CaptureModel {
+    fn init(_m: Self, mut out: Vec<CaptureTrace>) { out.push(CaptureTrace {}) }
+    fn actions(_m: Self, s: CaptureTrace, mut out: Vec<str>) {
+        if s.actions.len() < 5 {
+            out.push("send")
+            out.push("drain")
+        }
+    }
+    fn step(_m: Self, s: CaptureTrace, a: str) -> Option<CaptureTrace> {
+        let next = s.clone()
+        next.actions.push(a.clone())
+        .Some(move next)
+    }
+}
+
+test "model: mock consumes one reply per send and capture drains each outcome once" {
+    let graph = verify.spec<CaptureModel, CaptureTrace, str>(CaptureModel {}).explore(.{ name: "diagnostics" })
+    let cases: u64 = 0
+    for i in 0..graph.states_len() {
+        let trace = graph.get_cloned(i) ?? continue
+        if trace.actions.len() != 5 { continue }
+        let script: Vec<Result<HttpResponse, Error>> = [aws.mock.text(201, "{}"), rt_timeout(), aws.mock.text(503, "{}")]
+        provide { aws.mock.Backend(move script), Capture } {
+            let expected: Vec<Diagnostic> = []
+            let sent: u64 = 0
+            for action in trace.actions {
+                if action == "send" {
+                    let (code, response): (str, Option<ResponseMetadata>) = match sent {
+                        0 => ("ok", .Some(ResponseMetadata { status: 201 })),
+                        1 => ("Timeout", .None),
+                        2 => ("ServiceUnavailable", .Some(ResponseMetadata { status: 503 })),
+                        _ => ("MockExhausted", .None),
+                    }
+                    assert rt_try("DynamoDB") == code
+                    expected.push(Diagnostic { service_name: .DynamoDB, response })
+                    sent += 1
+                } else {
+                    assert Captured.drain() == expected
+                    expected.clear()
+                }
+                assert aws.mock.Recorder.requests().len() == sent
+                assert aws.mock.Recorder.remaining() == std.u64.saturating_sub(3, sent)
+            }
+            assert Captured.drain() == expected
+            assert Captured.drain().is_empty()
+        }
+        cases += 1
+    }
+    assert cases == 32
+}

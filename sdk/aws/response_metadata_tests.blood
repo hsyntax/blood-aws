@@ -1,0 +1,94 @@
+namespace aws
+
+test "metadata: only request IDs and a valid Date accompany status" {
+    let date = "Sun, 06 Nov 1994 08:49:37 GMT"
+    let response = HttpResponse {
+        status: 206,
+        headers: [
+            Header { name: "X-AmZ-ReQuEsT-Id", value: "  S3-id\t" },
+            Header { name: "X-AmZ-Id-2", value: "Ab+/9=" },
+            Header { name: "DATE", value: "\t$date " },
+            Header { name: "x-amz-security-token", value: "secret" },
+            Header { name: "Set-Cookie", value: "secret" },
+            Header { name: "x-amz-meta-request-id", value: "secret" },
+        ],
+        body: std.bytes.of_str("<RequestId>secret</RequestId>"),
+    }
+    assert response.metadata() == ResponseMetadata {
+        status: 206, request_id: .Some("S3-id"), extended_request_id: .Some("Ab+/9="),
+        server_date: .Some(date), server_time: .Some(std.time.Timestamp { ns: 784_111_777_000_000_000 }),
+    }
+    response.headers.clear()
+    assert response.metadata() == ResponseMetadata { status: 206 }
+}
+
+test "metadata: prefer AWS request ID spellings independently of wire order and keep the first occurrence" {
+    let resp = HttpResponse { status: 400 }
+    for (name, id) in [("x-amzn-request-id", "third"), ("x-amz-request-id", "second"), ("X-Amzn-RequestId", "first")] {
+        resp.headers.push(Header { name: name.clone(), value: id.clone() })
+        assert resp.metadata().request_id == .Some(id.clone())
+    }
+    resp.headers.push(Header { name: "x-amzn-requestid", value: "duplicate" })
+    assert resp.metadata().request_id == .Some("first")
+}
+
+test "metadata: invalid headers do not leak arbitrary text or replace earlier values" {
+    let long = ""
+    for _ in 0..257 { long.push("x") }
+    for bad in ["", "  ", "two words", "id\r\nheader", "a,b", "é", "id?token=abc", long] {
+        let resp = HttpResponse { status: 503, headers: [
+            Header { name: "x-amzn-requestid", value: bad.clone() },
+            Header { name: "x-amz-id-2", value: bad.clone() },
+            Header { name: "x-amz-request-id", value: "ignore" },
+            Header { name: "date", value: "secret" },
+            Header { name: "Date", value: "Thu, 01 Jan 1970 00:00:00 GMT" },
+        ] }
+        assert resp.metadata() == ResponseMetadata { status: 503 }
+    }
+}
+
+test "metadata: HTTP Date validates weekday, civil date, GMT and timestamp range" {
+    assert parse_server_date("Thu, 01 Jan 1970 00:00:00 GMT") == .Some(std.time.Timestamp { ns: 0 })
+    assert parse_server_date("Tue, 29 Feb 2000 00:00:00 GMT") == .Some(std.time.parse_rfc3339("2000-02-29T00:00:00Z")?)
+    for bad in ["Wed, 01 Jan 1970 00:00:00 GMT", "Mon, 29 Feb 2100 00:00:00 GMT",
+                "Thu, 01 Jan 1970 00:00:00 UTC", "Thu, 01 Jan 1970 24:00:00 GMT",
+                "Fri, 31 Dec 9999 23:59:59 GMT", "Thu, 01 Jan 1970 00:00:00 GMT\n"] {
+        assert parse_server_date(bad).is_none()
+    }
+}
+
+test "metadata: XML body IDs and client errors stay out of diagnostics" {
+    let response = HttpResponse {
+        status: 400, body: std.bytes.of_str("<Error><Code>Bad</Code><RequestId>body-id</RequestId></Error>"),
+    }
+    let err = aws.internal.error_of("restXml", move response)
+    assert err.request_id == "body-id"
+    assert err.metadata() == .Some(ResponseMetadata { status: 400 })
+    let local = Error { kind: .Transport, code: "Timeout", message: "private", status: 400 }
+    assert local.metadata().is_none()
+}
+
+test "property: metadata admits bounded AWS IDs and valid whole-second server dates" (seed: u64) {
+    let tape = std.tape.fresh(seed)
+    let alphabet = ["a", "Z", "0", "9", "-", "_", "+", "/", "="]
+    let id = ""
+    for _ in 0..(1 + tape.pick(256)) { id.push(alphabet[tape.pick(alphabet.len())]) }
+    let seconds = tape.pick(16_000_000_000).to_i64() - 8_000_000_000
+    let instant = std.time.Timestamp { ns: seconds * 1_000_000_000 }
+    let date = aws.internal.http_date(instant.ns)
+    let reply = HttpResponse { status: 200, headers: [
+        Header { name: "X-Amzn-RequestId", value: id.clone() },
+        Header { name: "X-Amz-Id-2", value: id.clone() },
+        Header { name: "Date", value: date.clone() },
+    ] }
+    assert reply.metadata() == ResponseMetadata {
+        status: 200, request_id: .Some(id.clone()), extended_request_id: .Some(id.clone()),
+        server_date: .Some(date.clone()), server_time: .Some(instant),
+    }
+    let invalid = ["\r", "\n", "\u{0}", " ", "\t", "λ", "?", ",", ":"]
+    let bad = "${id}${invalid[tape.pick(invalid.len())]}X"
+    reply.headers[0].value = bad.clone()
+    reply.headers[1].value = bad
+    reply.headers[2].value = "${date}\r"
+    assert reply.metadata() == ResponseMetadata { status: 200 }
+}
