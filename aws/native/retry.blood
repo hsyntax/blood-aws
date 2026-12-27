@@ -26,6 +26,7 @@ pub fn is_retryable_client_error(err: http.ClientError) -> bool {
             http.RequestError.InvalidUrl { .. }
                 | http.RequestError.InvalidHeader { .. }
                 | http.RequestError.Insecure
+                | http.RequestError.PrivateAddress { .. }
                 | http.RequestError.Downgrade { .. }
                 | http.RequestError.BadRedirect { .. }
                 | http.RequestError.TooManyRedirects { .. }

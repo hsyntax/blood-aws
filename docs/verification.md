@@ -2,11 +2,11 @@
 
 # Verification
 
-Use [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23)
+Use [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24)
 with the sealed standard library from the same archive. Check `blood --version`,
 then run `blood pkg fetch` from the SDK checkout and again in `codegen/`.
 The SDK and generator lockfiles pin the same test-only `verify` package.
-The SDK also pins `http`, `regex` and `xml` to v0.0.23. CI verifies the Linux x86-64
+The SDK also pins `http`, `regex` and `xml` to v0.0.24. CI verifies the Linux x86-64
 release archive against a pinned SHA-256 digest before extraction.
 
 | Command | Coverage |

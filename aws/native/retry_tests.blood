@@ -4,6 +4,13 @@ priv fn make_req_err(move kind: http.RequestError) -> http.ClientError {
     http.ClientError.Request { method: http.Method.Get, url: "https://example.com/", kind }
 }
 
+test "private addresses are refused without retrying or exposing the endpoint" {
+    let err = make_req_err(http.RequestError.PrivateAddress { host: "internal.example", addr: "10.0.0.1" })
+    assert !is_retryable_client_error(err)
+    let aws.Error.Config { detail } = map_client_error(err) else { assert false; return }
+    assert detail == "private address blocked by HTTP client policy"
+}
+
 test "is_retryable_client_error classifies transient vs fatal errors" {
     assert is_retryable_client_error(make_req_err(http.RequestError.Connect { detail: "refused" }))
     assert is_retryable_client_error(make_req_err(http.RequestError.Dns { host: "example.com", detail: "temp" }))
