@@ -63,7 +63,7 @@ priv fn stated_checksum(input: aws.s3.PutObjectRequest) -> Option<(str, str)> fa
 /// The checksum of the multipart upload of `input`, or why there is none to be had.
 priv fn plan_for(input: aws.s3.PutObjectRequest, checksum: ObjectChecksum) -> Plan fails { aws.Error } {
     let stated = stated_checksum(input)?
-    let named = if input.checksum_algorithm is .Some(a) { std.text.ascii_upper_str(a.value) } else { "" }
+    let named = if input.checksum_algorithm is .Some(a) { std.text.ascii_upper_str(a.as_str()) } else { "" }
     if stated is .Some((of, _)) && !named.is_empty() && named != of {
         fail refuse(aws.error.INVALID_REQUEST, "the request names the checksum algorithm ${named} and states a checksum of ${of}")
     }
@@ -103,7 +103,7 @@ priv fn plan_for(input: aws.s3.PutObjectRequest, checksum: ObjectChecksum) -> Pl
 
 priv fn algorithm_of(plan: Plan) -> Option<aws.s3.ChecksumAlgorithm> {
     if plan.algorithm.is_empty() { return .None }
-    .Some(aws.s3.ChecksumAlgorithm { value: plan.algorithm.clone() })
+    .Some(aws.s3.ChecksumAlgorithm.from_str(plan.algorithm))
 }
 
 /// The requests of the multipart upload that stores what `input` would have put.

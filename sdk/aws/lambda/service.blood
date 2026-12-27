@@ -43,7 +43,7 @@ pub shareable service Lambda {
     /// Errors: `InvalidParameterValueException`, `KMSAccessDeniedException`,
     /// `KMSDisabledException`, `KMSInvalidStateException`, `KMSNotFoundException`,
     /// `ServiceException`, `TooManyRequestsException`.
-    @aws.op(name: "CheckpointDurableExecution", method: "POST", uri: "/2025-12-01/durable-executions/{DurableExecutionArn}/checkpoint")
+    @aws.op(name: "CheckpointDurableExecution", method: "POST", uri: "/2025-12-01/durable-executions/{DurableExecutionArn}/checkpoint", check_input: valid_checkpoint_durable_execution_request, check_output: valid_checkpoint_durable_execution_response)
     fn checkpoint_durable_execution(input: CheckpointDurableExecutionRequest) -> CheckpointDurableExecutionResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.checkpoint_durable_execution") }
 
     /// Creates an alias for a Lambda Event Function version. Use aliases to provide clients with a
@@ -52,14 +52,14 @@ pub shareable service Lambda {
     /// Errors: `AliasLimitExceededException`, `InvalidParameterValueException`,
     /// `ResourceConflictException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "CreateAlias", method: "POST", uri: "/2015-03-31/functions/{FunctionName}/aliases")
+    @aws.op(name: "CreateAlias", method: "POST", uri: "/2015-03-31/functions/{FunctionName}/aliases", check_input: valid_create_alias_request, check_output: valid_alias_configuration)
     fn create_alias(input: CreateAliasRequest) -> AliasConfiguration fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.create_alias") }
 
     /// Creates a capacity provider that manages compute resources for Lambda Event Functions
     ///
     /// Errors: `CapacityProviderLimitExceededException`, `InvalidParameterValueException`,
     /// `ResourceConflictException`, `ServiceException`, `TooManyRequestsException`.
-    @aws.op(name: "CreateCapacityProvider", method: "POST", uri: "/2025-11-30/capacity-providers")
+    @aws.op(name: "CreateCapacityProvider", method: "POST", uri: "/2025-11-30/capacity-providers", check_input: valid_create_capacity_provider_request, check_output: valid_create_capacity_provider_response)
     fn create_capacity_provider(input: CreateCapacityProviderRequest) -> CreateCapacityProviderResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.create_capacity_provider") }
 
     /// Creates a code signing configuration. A code signing configuration defines a list of allowed
@@ -75,7 +75,7 @@ pub shareable service Lambda {
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceConflictException`,
     /// `ResourceNotFoundException`, `ServiceException`, `TooManyRequestsException`.
-    @aws.op(name: "CreateEventSourceMapping", method: "POST", uri: "/2015-03-31/event-source-mappings")
+    @aws.op(name: "CreateEventSourceMapping", method: "POST", uri: "/2015-03-31/event-source-mappings", check_input: valid_create_event_source_mapping_request, check_output: valid_event_source_mapping_configuration)
     fn create_event_source_mapping(input: CreateEventSourceMappingRequest) -> EventSourceMappingConfiguration fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.create_event_source_mapping") }
 
     /// Creates a Lambda Event Function. To create a function, you need a deployment package and an
@@ -90,7 +90,7 @@ pub shareable service Lambda {
     /// `InvalidCodeSignatureException`, `InvalidParameterValueException`,
     /// `ResourceConflictException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "CreateFunction", method: "POST", uri: "/2015-03-31/functions")
+    @aws.op(name: "CreateFunction", method: "POST", uri: "/2015-03-31/functions", check_input: valid_create_function_request, check_output: valid_function_configuration)
     fn create_function(input: CreateFunctionRequest) -> FunctionConfiguration fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.create_function") }
 
     /// Creates a Lambda function URL with the specified configuration parameters. A function URL is
@@ -98,7 +98,7 @@ pub shareable service Lambda {
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceConflictException`,
     /// `ResourceNotFoundException`, `ServiceException`, `TooManyRequestsException`.
-    @aws.op(name: "CreateFunctionUrlConfig", method: "POST", uri: "/2021-10-31/functions/{FunctionName}/url")
+    @aws.op(name: "CreateFunctionUrlConfig", method: "POST", uri: "/2021-10-31/functions/{FunctionName}/url", check_input: valid_create_function_url_config_request, check_output: valid_create_function_url_config_response)
     fn create_function_url_config(input: CreateFunctionUrlConfigRequest) -> CreateFunctionUrlConfigResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.create_function_url_config") }
 
     /// Creates an Lambda layer resource. You can add a description and tags to the layer. You can
@@ -123,7 +123,7 @@ pub shareable service Lambda {
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceConflictException`,
     /// `ResourceNotFoundException`, `ServiceException`, `TooManyRequestsException`.
-    @aws.op(name: "DeleteCapacityProvider", method: "DELETE", uri: "/2025-11-30/capacity-providers/{CapacityProviderName}")
+    @aws.op(name: "DeleteCapacityProvider", method: "DELETE", uri: "/2025-11-30/capacity-providers/{CapacityProviderName}", check_output: valid_delete_capacity_provider_response)
     fn delete_capacity_provider(input: DeleteCapacityProviderRequest) -> DeleteCapacityProviderResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.delete_capacity_provider") }
 
     /// Deletes the code signing configuration. You can delete the code signing configuration only
@@ -149,7 +149,7 @@ pub shareable service Lambda {
     /// Errors: `InvalidParameterValueException`, `ResourceConflictException`,
     /// `ResourceInUseException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "DeleteEventSourceMapping", method: "DELETE", uri: "/2015-03-31/event-source-mappings/{UUID}")
+    @aws.op(name: "DeleteEventSourceMapping", method: "DELETE", uri: "/2015-03-31/event-source-mappings/{UUID}", check_output: valid_event_source_mapping_configuration)
     fn delete_event_source_mapping(input: DeleteEventSourceMappingRequest) -> EventSourceMappingConfiguration fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.delete_event_source_mapping") }
 
     /// Deletes a Lambda Event Function. To delete a specific function version, use the Qualifier
@@ -226,14 +226,14 @@ pub shareable service Lambda {
     /// Retrieves details about your account's limits and usage in an Amazon Web Services Region.
     ///
     /// Errors: `InvalidParameterValueException`, `ServiceException`, `TooManyRequestsException`.
-    @aws.op(name: "GetAccountSettings", method: "GET", uri: "/2016-08-19/account-settings")
+    @aws.op(name: "GetAccountSettings", method: "GET", uri: "/2016-08-19/account-settings", check_output: valid_get_account_settings_response)
     fn get_account_settings(input: GetAccountSettingsRequest) -> GetAccountSettingsResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.get_account_settings") }
 
     /// Returns details about a Lambda Event Function alias.
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "GetAlias", method: "GET", uri: "/2015-03-31/functions/{FunctionName}/aliases/{Name}")
+    @aws.op(name: "GetAlias", method: "GET", uri: "/2015-03-31/functions/{FunctionName}/aliases/{Name}", check_output: valid_alias_configuration)
     fn get_alias(input: GetAliasRequest) -> AliasConfiguration fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.get_alias") }
 
     /// Retrieves information about a specific capacity provider, including its configuration,
@@ -241,7 +241,7 @@ pub shareable service Lambda {
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "GetCapacityProvider", method: "GET", uri: "/2025-11-30/capacity-providers/{CapacityProviderName}")
+    @aws.op(name: "GetCapacityProvider", method: "GET", uri: "/2025-11-30/capacity-providers/{CapacityProviderName}", check_output: valid_get_capacity_provider_response)
     fn get_capacity_provider(input: GetCapacityProviderRequest) -> GetCapacityProviderResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.get_capacity_provider") }
 
     /// Returns information about the specified code signing configuration.
@@ -257,7 +257,7 @@ pub shareable service Lambda {
     /// Errors: `InvalidParameterValueException`, `KMSAccessDeniedException`,
     /// `KMSDisabledException`, `KMSInvalidStateException`, `KMSNotFoundException`,
     /// `ResourceNotFoundException`, `ServiceException`, `TooManyRequestsException`.
-    @aws.op(name: "GetDurableExecution", method: "GET", uri: "/2025-12-01/durable-executions/{DurableExecutionArn}")
+    @aws.op(name: "GetDurableExecution", method: "GET", uri: "/2025-12-01/durable-executions/{DurableExecutionArn}", check_output: valid_get_durable_execution_response)
     fn get_durable_execution(input: GetDurableExecutionRequest) -> GetDurableExecutionResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.get_durable_execution") }
 
     /// Retrieves the execution history for a durable execution, showing all the steps, callbacks,
@@ -267,7 +267,7 @@ pub shareable service Lambda {
     /// Errors: `InvalidParameterValueException`, `KMSAccessDeniedException`,
     /// `KMSDisabledException`, `KMSInvalidStateException`, `KMSNotFoundException`,
     /// `ResourceNotFoundException`, `ServiceException`, `TooManyRequestsException`.
-    @aws.op(name: "GetDurableExecutionHistory", method: "GET", uri: "/2025-12-01/durable-executions/{DurableExecutionArn}/history")
+    @aws.op(name: "GetDurableExecutionHistory", method: "GET", uri: "/2025-12-01/durable-executions/{DurableExecutionArn}/history", check_input: valid_get_durable_execution_history_request, check_output: valid_get_durable_execution_history_response)
     fn get_durable_execution_history(input: GetDurableExecutionHistoryRequest) -> GetDurableExecutionHistoryResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.get_durable_execution_history") }
 
     /// Returns details about a job, including its status. For a StopDurableExecutionsByFunction
@@ -287,7 +287,7 @@ pub shareable service Lambda {
     /// Errors: `InvalidParameterValueException`, `KMSAccessDeniedException`,
     /// `KMSDisabledException`, `KMSInvalidStateException`, `KMSNotFoundException`,
     /// `ServiceException`, `TooManyRequestsException`.
-    @aws.op(name: "GetDurableExecutionState", method: "GET", uri: "/2025-12-01/durable-executions/{DurableExecutionArn}/state")
+    @aws.op(name: "GetDurableExecutionState", method: "GET", uri: "/2025-12-01/durable-executions/{DurableExecutionArn}/state", check_input: valid_get_durable_execution_state_request, check_output: valid_get_durable_execution_state_response)
     fn get_durable_execution_state(input: GetDurableExecutionStateRequest) -> GetDurableExecutionStateResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.get_durable_execution_state") }
 
     /// Returns details about an event source mapping. You can get the identifier of a mapping from
@@ -295,7 +295,7 @@ pub shareable service Lambda {
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "GetEventSourceMapping", method: "GET", uri: "/2015-03-31/event-source-mappings/{UUID}")
+    @aws.op(name: "GetEventSourceMapping", method: "GET", uri: "/2015-03-31/event-source-mappings/{UUID}", check_output: valid_event_source_mapping_configuration)
     fn get_event_source_mapping(input: GetEventSourceMappingRequest) -> EventSourceMappingConfiguration fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.get_event_source_mapping") }
 
     /// Returns information about a Lambda Event Function or function version, with a link to
@@ -304,7 +304,7 @@ pub shareable service Lambda {
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "GetFunction", method: "GET", uri: "/2015-03-31/functions/{FunctionName}")
+    @aws.op(name: "GetFunction", method: "GET", uri: "/2015-03-31/functions/{FunctionName}", check_output: valid_get_function_response)
     fn get_function(input: GetFunctionRequest) -> GetFunctionResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.get_function") }
 
     /// Returns the code signing configuration for the specified function.
@@ -319,7 +319,7 @@ pub shareable service Lambda {
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "GetFunctionConcurrency", method: "GET", uri: "/2019-09-30/functions/{FunctionName}/concurrency")
+    @aws.op(name: "GetFunctionConcurrency", method: "GET", uri: "/2019-09-30/functions/{FunctionName}/concurrency", check_output: valid_get_function_concurrency_response)
     fn get_function_concurrency(input: GetFunctionConcurrencyRequest) -> GetFunctionConcurrencyResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.get_function_concurrency") }
 
     /// Returns the version-specific settings of a Lambda Event Function or version. The output
@@ -328,14 +328,14 @@ pub shareable service Lambda {
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "GetFunctionConfiguration", method: "GET", uri: "/2015-03-31/functions/{FunctionName}/configuration")
+    @aws.op(name: "GetFunctionConfiguration", method: "GET", uri: "/2015-03-31/functions/{FunctionName}/configuration", check_output: valid_function_configuration)
     fn get_function_configuration(input: GetFunctionConfigurationRequest) -> FunctionConfiguration fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.get_function_configuration") }
 
     /// Retrieves the configuration for asynchronous invocation for a function, version, or alias.
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "GetFunctionEventInvokeConfig", method: "GET", uri: "/2019-09-25/functions/{FunctionName}/event-invoke-config")
+    @aws.op(name: "GetFunctionEventInvokeConfig", method: "GET", uri: "/2019-09-25/functions/{FunctionName}/event-invoke-config", check_output: valid_function_event_invoke_config)
     fn get_function_event_invoke_config(input: GetFunctionEventInvokeConfigRequest) -> FunctionEventInvokeConfig fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.get_function_event_invoke_config") }
 
     /// Returns your function's recursive loop detection configuration.
@@ -349,14 +349,14 @@ pub shareable service Lambda {
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "GetFunctionScalingConfig", method: "GET", uri: "/2025-11-30/functions/{FunctionName}/function-scaling-config")
+    @aws.op(name: "GetFunctionScalingConfig", method: "GET", uri: "/2025-11-30/functions/{FunctionName}/function-scaling-config", check_output: valid_get_function_scaling_config_response)
     fn get_function_scaling_config(input: GetFunctionScalingConfigRequest) -> GetFunctionScalingConfigResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.get_function_scaling_config") }
 
     /// Returns details about a Lambda function URL.
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "GetFunctionUrlConfig", method: "GET", uri: "/2021-10-31/functions/{FunctionName}/url")
+    @aws.op(name: "GetFunctionUrlConfig", method: "GET", uri: "/2021-10-31/functions/{FunctionName}/url", check_output: valid_get_function_url_config_response)
     fn get_function_url_config(input: GetFunctionUrlConfigRequest) -> GetFunctionUrlConfigResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.get_function_url_config") }
 
     /// Gets information about an Lambda layer resource, including its state and description. To get
@@ -402,7 +402,7 @@ pub shareable service Lambda {
     ///
     /// Errors: `InvalidParameterValueException`, `ProvisionedConcurrencyConfigNotFoundException`,
     /// `ResourceNotFoundException`, `ServiceException`, `TooManyRequestsException`.
-    @aws.op(name: "GetProvisionedConcurrencyConfig", method: "GET", uri: "/2019-09-30/functions/{FunctionName}/provisioned-concurrency")
+    @aws.op(name: "GetProvisionedConcurrencyConfig", method: "GET", uri: "/2019-09-30/functions/{FunctionName}/provisioned-concurrency", check_output: valid_get_provisioned_concurrency_config_response)
     fn get_provisioned_concurrency_config(input: GetProvisionedConcurrencyConfigRequest) -> GetProvisionedConcurrencyConfigResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.get_provisioned_concurrency_config") }
 
     /// Retrieves the resource-based policy attached to a Lambda resource.
@@ -519,20 +519,20 @@ pub shareable service Lambda {
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "ListAliases", method: "GET", uri: "/2015-03-31/functions/{FunctionName}/aliases")
+    @aws.op(name: "ListAliases", method: "GET", uri: "/2015-03-31/functions/{FunctionName}/aliases", check_input: valid_list_aliases_request, check_output: valid_list_aliases_response)
     fn list_aliases(input: ListAliasesRequest) -> ListAliasesResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.list_aliases") }
 
     /// Returns a list of capacity providers in your account.
     ///
     /// Errors: `InvalidParameterValueException`, `ServiceException`, `TooManyRequestsException`.
-    @aws.op(name: "ListCapacityProviders", method: "GET", uri: "/2025-11-30/capacity-providers")
+    @aws.op(name: "ListCapacityProviders", method: "GET", uri: "/2025-11-30/capacity-providers", check_input: valid_list_capacity_providers_request, check_output: valid_list_capacity_providers_response)
     fn list_capacity_providers(input: ListCapacityProvidersRequest) -> ListCapacityProvidersResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.list_capacity_providers") }
 
     /// Returns a list of code signing configurations. A request returns up to 10,000 configurations
     /// per call. You can use the MaxItems parameter to return fewer configurations per call.
     ///
     /// Errors: `InvalidParameterValueException`, `ServiceException`.
-    @aws.op(name: "ListCodeSigningConfigs", method: "GET", uri: "/2020-04-22/code-signing-configs")
+    @aws.op(name: "ListCodeSigningConfigs", method: "GET", uri: "/2020-04-22/code-signing-configs", check_input: valid_list_code_signing_configs_request)
     fn list_code_signing_configs(input: ListCodeSigningConfigsRequest) -> ListCodeSigningConfigsResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.list_code_signing_configs") }
 
     /// Returns the jobs for a Lambda durable function, newest first. You can filter the results by
@@ -540,7 +540,7 @@ pub shareable service Lambda {
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "ListDurableExecutionJobs", method: "GET", uri: "/2025-12-01/functions/{FunctionName}/durable-execution-jobs")
+    @aws.op(name: "ListDurableExecutionJobs", method: "GET", uri: "/2025-12-01/functions/{FunctionName}/durable-execution-jobs", check_input: valid_list_durable_execution_jobs_request)
     fn list_durable_execution_jobs(input: ListDurableExecutionJobsRequest) -> ListDurableExecutionJobsResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.list_durable_execution_jobs") }
 
     /// Returns a list of durable executions for a specified Lambda function. You can filter the
@@ -549,7 +549,7 @@ pub shareable service Lambda {
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "ListDurableExecutionsByFunction", method: "GET", uri: "/2025-12-01/functions/{FunctionName}/durable-executions")
+    @aws.op(name: "ListDurableExecutionsByFunction", method: "GET", uri: "/2025-12-01/functions/{FunctionName}/durable-executions", check_input: valid_list_durable_executions_by_function_request)
     fn list_durable_executions_by_function(input: ListDurableExecutionsByFunctionRequest) -> ListDurableExecutionsByFunctionResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.list_durable_executions_by_function") }
 
     /// Lists event source mappings. Specify an EventSourceArn to show only event source mappings
@@ -557,7 +557,7 @@ pub shareable service Lambda {
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "ListEventSourceMappings", method: "GET", uri: "/2015-03-31/event-source-mappings")
+    @aws.op(name: "ListEventSourceMappings", method: "GET", uri: "/2015-03-31/event-source-mappings", check_input: valid_list_event_source_mappings_request, check_output: valid_list_event_source_mappings_response)
     fn list_event_source_mappings(input: ListEventSourceMappingsRequest) -> ListEventSourceMappingsResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.list_event_source_mappings") }
 
     /// Retrieves a list of configurations for asynchronous invocation for a Lambda Event Function.
@@ -565,28 +565,28 @@ pub shareable service Lambda {
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "ListFunctionEventInvokeConfigs", method: "GET", uri: "/2019-09-25/functions/{FunctionName}/event-invoke-config/list")
+    @aws.op(name: "ListFunctionEventInvokeConfigs", method: "GET", uri: "/2019-09-25/functions/{FunctionName}/event-invoke-config/list", check_input: valid_list_function_event_invoke_configs_request, check_output: valid_list_function_event_invoke_configs_response)
     fn list_function_event_invoke_configs(input: ListFunctionEventInvokeConfigsRequest) -> ListFunctionEventInvokeConfigsResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.list_function_event_invoke_configs") }
 
     /// Returns a list of Lambda function URLs for the specified function.
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "ListFunctionUrlConfigs", method: "GET", uri: "/2021-10-31/functions/{FunctionName}/urls")
+    @aws.op(name: "ListFunctionUrlConfigs", method: "GET", uri: "/2021-10-31/functions/{FunctionName}/urls", check_input: valid_list_function_url_configs_request, check_output: valid_list_function_url_configs_response)
     fn list_function_url_configs(input: ListFunctionUrlConfigsRequest) -> ListFunctionUrlConfigsResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.list_function_url_configs") }
 
     /// Returns a list of function versions that are configured to use a specific capacity provider.
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "ListFunctionVersionsByCapacityProvider", method: "GET", uri: "/2025-11-30/capacity-providers/{CapacityProviderName}/function-versions")
+    @aws.op(name: "ListFunctionVersionsByCapacityProvider", method: "GET", uri: "/2025-11-30/capacity-providers/{CapacityProviderName}/function-versions", check_input: valid_list_function_versions_by_capacity_provider_request)
     fn list_function_versions_by_capacity_provider(input: ListFunctionVersionsByCapacityProviderRequest) -> ListFunctionVersionsByCapacityProviderResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.list_function_versions_by_capacity_provider") }
 
     /// Returns a list of Lambda Event Functions, with the version-specific configuration of each.
     /// Lambda returns up to 50 functions per call.
     ///
     /// Errors: `InvalidParameterValueException`, `ServiceException`, `TooManyRequestsException`.
-    @aws.op(name: "ListFunctions", method: "GET", uri: "/2015-03-31/functions")
+    @aws.op(name: "ListFunctions", method: "GET", uri: "/2015-03-31/functions", check_input: valid_list_functions_request, check_output: valid_list_functions_response)
     fn list_functions(input: ListFunctionsRequest) -> ListFunctionsResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.list_functions") }
 
     /// List the functions that use the specified code signing configuration. You can use this
@@ -594,7 +594,7 @@ pub shareable service Lambda {
     /// it.
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceNotFoundException`, `ServiceException`.
-    @aws.op(name: "ListFunctionsByCodeSigningConfig", method: "GET", uri: "/2020-04-22/code-signing-configs/{CodeSigningConfigArn}/functions")
+    @aws.op(name: "ListFunctionsByCodeSigningConfig", method: "GET", uri: "/2020-04-22/code-signing-configs/{CodeSigningConfigArn}/functions", check_input: valid_list_functions_by_code_signing_config_request)
     fn list_functions_by_code_signing_config(input: ListFunctionsByCodeSigningConfigRequest) -> ListFunctionsByCodeSigningConfigResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.list_functions_by_code_signing_config") }
 
     /// Lists the versions of an Lambda layer. Versions that have been deleted aren't listed.
@@ -604,7 +604,7 @@ pub shareable service Lambda {
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "ListLayerVersions", method: "GET", uri: "/2018-10-31/layers/{LayerName}/versions")
+    @aws.op(name: "ListLayerVersions", method: "GET", uri: "/2018-10-31/layers/{LayerName}/versions", check_input: valid_list_layer_versions_request)
     fn list_layer_versions(input: ListLayerVersionsRequest) -> ListLayerVersionsResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.list_layer_versions") }
 
     /// Lists Lambda layers and shows information about the latest version of each. Specify a
@@ -613,14 +613,14 @@ pub shareable service Lambda {
     /// that instruction set architecture.
     ///
     /// Errors: `InvalidParameterValueException`, `ServiceException`, `TooManyRequestsException`.
-    @aws.op(name: "ListLayers", method: "GET", uri: "/2018-10-31/layers")
+    @aws.op(name: "ListLayers", method: "GET", uri: "/2018-10-31/layers", check_input: valid_list_layers_request)
     fn list_layers(input: ListLayersRequest) -> ListLayersResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.list_layers") }
 
     /// Retrieves a list of provisioned concurrency configurations for a function.
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "ListProvisionedConcurrencyConfigs", method: "GET", uri: "/2019-09-30/functions/{FunctionName}/provisioned-concurrency?List=ALL")
+    @aws.op(name: "ListProvisionedConcurrencyConfigs", method: "GET", uri: "/2019-09-30/functions/{FunctionName}/provisioned-concurrency?List=ALL", check_input: valid_list_provisioned_concurrency_configs_request, check_output: valid_list_provisioned_concurrency_configs_response)
     fn list_provisioned_concurrency_configs(input: ListProvisionedConcurrencyConfigsRequest) -> ListProvisionedConcurrencyConfigsResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.list_provisioned_concurrency_configs") }
 
     /// Returns the tags of a function, event source mapping, code signing configuration, capacity
@@ -637,7 +637,7 @@ pub shareable service Lambda {
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "ListVersionsByFunction", method: "GET", uri: "/2015-03-31/functions/{FunctionName}/versions")
+    @aws.op(name: "ListVersionsByFunction", method: "GET", uri: "/2015-03-31/functions/{FunctionName}/versions", check_input: valid_list_versions_by_function_request, check_output: valid_list_versions_by_function_response)
     fn list_versions_by_function(input: ListVersionsByFunctionRequest) -> ListVersionsByFunctionResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.list_versions_by_function") }
 
     /// Pauses a running durable execution. While an execution is paused, Lambda doesn't invoke your
@@ -666,7 +666,7 @@ pub shareable service Lambda {
     /// `InvalidParameterValueException`, `PreconditionFailedException`,
     /// `ResourceConflictException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "PublishVersion", method: "POST", uri: "/2015-03-31/functions/{FunctionName}/versions")
+    @aws.op(name: "PublishVersion", method: "POST", uri: "/2015-03-31/functions/{FunctionName}/versions", check_output: valid_function_configuration)
     fn publish_version(input: PublishVersionRequest) -> FunctionConfiguration fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.publish_version") }
 
     /// Update the code signing configuration for the function. Changes to the code signing
@@ -684,7 +684,7 @@ pub shareable service Lambda {
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceConflictException`,
     /// `ResourceNotFoundException`, `ServiceException`, `TooManyRequestsException`.
-    @aws.op(name: "PutFunctionConcurrency", method: "PUT", uri: "/2017-10-31/functions/{FunctionName}/concurrency")
+    @aws.op(name: "PutFunctionConcurrency", method: "PUT", uri: "/2017-10-31/functions/{FunctionName}/concurrency", check_input: valid_put_function_concurrency_request, check_output: valid_concurrency)
     fn put_function_concurrency(input: PutFunctionConcurrencyRequest) -> Concurrency fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.put_function_concurrency") }
 
     /// Configures options for asynchronous invocation on a function, version, or alias. If a
@@ -694,7 +694,7 @@ pub shareable service Lambda {
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceConflictException`,
     /// `ResourceNotFoundException`, `ServiceException`, `TooManyRequestsException`.
-    @aws.op(name: "PutFunctionEventInvokeConfig", method: "PUT", uri: "/2019-09-25/functions/{FunctionName}/event-invoke-config")
+    @aws.op(name: "PutFunctionEventInvokeConfig", method: "PUT", uri: "/2019-09-25/functions/{FunctionName}/event-invoke-config", check_input: valid_put_function_event_invoke_config_request, check_output: valid_function_event_invoke_config)
     fn put_function_event_invoke_config(input: PutFunctionEventInvokeConfigRequest) -> FunctionEventInvokeConfig fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.put_function_event_invoke_config") }
 
     /// Sets the recursive loop detection configuration for a Lambda Event Function.
@@ -711,14 +711,14 @@ pub shareable service Lambda {
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceConflictException`,
     /// `ResourceNotFoundException`, `ServiceException`, `TooManyRequestsException`.
-    @aws.op(name: "PutFunctionScalingConfig", method: "PUT", uri: "/2025-11-30/functions/{FunctionName}/function-scaling-config")
+    @aws.op(name: "PutFunctionScalingConfig", method: "PUT", uri: "/2025-11-30/functions/{FunctionName}/function-scaling-config", check_input: valid_put_function_scaling_config_request)
     fn put_function_scaling_config(input: PutFunctionScalingConfigRequest) -> PutFunctionScalingConfigResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.put_function_scaling_config") }
 
     /// Adds a provisioned concurrency configuration to a function's alias or version.
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceConflictException`,
     /// `ResourceNotFoundException`, `ServiceException`, `TooManyRequestsException`.
-    @aws.op(name: "PutProvisionedConcurrencyConfig", method: "PUT", uri: "/2019-09-30/functions/{FunctionName}/provisioned-concurrency")
+    @aws.op(name: "PutProvisionedConcurrencyConfig", method: "PUT", uri: "/2019-09-30/functions/{FunctionName}/provisioned-concurrency", check_input: valid_put_provisioned_concurrency_config_request, check_output: valid_put_provisioned_concurrency_config_response)
     fn put_provisioned_concurrency_config(input: PutProvisionedConcurrencyConfigRequest) -> PutProvisionedConcurrencyConfigResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.put_provisioned_concurrency_config") }
 
     /// Adds a resource-based policy to a Lambda resource. Resource-based policies grant access to
@@ -837,14 +837,14 @@ pub shareable service Lambda {
     /// Errors: `InvalidParameterValueException`, `PreconditionFailedException`,
     /// `ResourceConflictException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "UpdateAlias", method: "PUT", uri: "/2015-03-31/functions/{FunctionName}/aliases/{Name}")
+    @aws.op(name: "UpdateAlias", method: "PUT", uri: "/2015-03-31/functions/{FunctionName}/aliases/{Name}", check_input: valid_update_alias_request, check_output: valid_alias_configuration)
     fn update_alias(input: UpdateAliasRequest) -> AliasConfiguration fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.update_alias") }
 
     /// Updates the configuration of an existing capacity provider.
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceConflictException`,
     /// `ResourceNotFoundException`, `ServiceException`, `TooManyRequestsException`.
-    @aws.op(name: "UpdateCapacityProvider", method: "PUT", uri: "/2025-11-30/capacity-providers/{CapacityProviderName}")
+    @aws.op(name: "UpdateCapacityProvider", method: "PUT", uri: "/2025-11-30/capacity-providers/{CapacityProviderName}", check_input: valid_update_capacity_provider_request, check_output: valid_update_capacity_provider_response)
     fn update_capacity_provider(input: UpdateCapacityProviderRequest) -> UpdateCapacityProviderResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.update_capacity_provider") }
 
     /// Update the code signing configuration. Changes to the code signing configuration take effect
@@ -860,7 +860,7 @@ pub shareable service Lambda {
     /// Errors: `InvalidParameterValueException`, `ResourceConflictException`,
     /// `ResourceInUseException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "UpdateEventSourceMapping", method: "PUT", uri: "/2015-03-31/event-source-mappings/{UUID}")
+    @aws.op(name: "UpdateEventSourceMapping", method: "PUT", uri: "/2015-03-31/event-source-mappings/{UUID}", check_input: valid_update_event_source_mapping_request, check_output: valid_event_source_mapping_configuration)
     fn update_event_source_mapping(input: UpdateEventSourceMappingRequest) -> EventSourceMappingConfiguration fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.update_event_source_mapping") }
 
     /// Updates a Lambda Event Function's code. If code signing is enabled for the function, the
@@ -872,7 +872,7 @@ pub shareable service Lambda {
     /// `InvalidParameterValueException`, `PreconditionFailedException`,
     /// `ResourceConflictException`, `ResourceNotFoundException`, `ServiceException`,
     /// `TooManyRequestsException`.
-    @aws.op(name: "UpdateFunctionCode", method: "PUT", uri: "/2015-03-31/functions/{FunctionName}/code")
+    @aws.op(name: "UpdateFunctionCode", method: "PUT", uri: "/2015-03-31/functions/{FunctionName}/code", check_output: valid_function_configuration)
     fn update_function_code(input: UpdateFunctionCodeRequest) -> FunctionConfiguration fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.update_function_code") }
 
     /// Modifies the version-specific settings of a Lambda Event Function.
@@ -881,21 +881,21 @@ pub shareable service Lambda {
     /// `InvalidCodeSignatureException`, `InvalidParameterValueException`,
     /// `PreconditionFailedException`, `ResourceConflictException`, `ResourceNotFoundException`,
     /// `ServiceException`, `TooManyRequestsException`.
-    @aws.op(name: "UpdateFunctionConfiguration", method: "PUT", uri: "/2015-03-31/functions/{FunctionName}/configuration")
+    @aws.op(name: "UpdateFunctionConfiguration", method: "PUT", uri: "/2015-03-31/functions/{FunctionName}/configuration", check_input: valid_update_function_configuration_request, check_output: valid_function_configuration)
     fn update_function_configuration(input: UpdateFunctionConfigurationRequest) -> FunctionConfiguration fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.update_function_configuration") }
 
     /// Updates the configuration for asynchronous invocation for a function, version, or alias.
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceConflictException`,
     /// `ResourceNotFoundException`, `ServiceException`, `TooManyRequestsException`.
-    @aws.op(name: "UpdateFunctionEventInvokeConfig", method: "POST", uri: "/2019-09-25/functions/{FunctionName}/event-invoke-config")
+    @aws.op(name: "UpdateFunctionEventInvokeConfig", method: "POST", uri: "/2019-09-25/functions/{FunctionName}/event-invoke-config", check_input: valid_update_function_event_invoke_config_request, check_output: valid_function_event_invoke_config)
     fn update_function_event_invoke_config(input: UpdateFunctionEventInvokeConfigRequest) -> FunctionEventInvokeConfig fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.update_function_event_invoke_config") }
 
     /// Updates the configuration for a function URL of a Lambda Event Function.
     ///
     /// Errors: `InvalidParameterValueException`, `ResourceConflictException`,
     /// `ResourceNotFoundException`, `ServiceException`, `TooManyRequestsException`.
-    @aws.op(name: "UpdateFunctionUrlConfig", method: "PUT", uri: "/2021-10-31/functions/{FunctionName}/url")
+    @aws.op(name: "UpdateFunctionUrlConfig", method: "PUT", uri: "/2021-10-31/functions/{FunctionName}/url", check_input: valid_update_function_url_config_request, check_output: valid_update_function_url_config_response)
     fn update_function_url_config(input: UpdateFunctionUrlConfigRequest) -> UpdateFunctionUrlConfigResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.update_function_url_config") }
 
     /// Updates the description of an Lambda layer resource. The layer must be in the Active state.
@@ -905,4 +905,829 @@ pub shareable service Lambda {
     /// `ResourceNotFoundException`, `ServiceException`, `TooManyRequestsException`.
     @aws.op(name: "UpdateLayer", method: "PUT", uri: "/2018-10-31/layers/{LayerName}")
     fn update_layer(input: UpdateLayerRequest) -> UpdateLayerResponse fails { aws.Error } { fail aws.internal.not_provided("aws.lambda.Lambda.update_layer") }
+}
+
+priv fn valid_account_limit(x: AccountLimit) -> bool {
+    if x.unreserved_concurrent_executions is .Some(v0) {
+        if v0 < 0 { return false }
+    }
+    true
+}
+
+priv fn valid_alias_configuration(x: AliasConfiguration) -> bool {
+    if x.routing_config is .Some(v0) {
+        if !valid_alias_routing_configuration(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_alias_routing_configuration(x: AliasRoutingConfiguration) -> bool {
+    if x.additional_version_weights is .Some(v0) {
+        for k1 in v0.keys_view() {
+            if v0.get_view(k1) is .Some(v1) {
+                if !std.f64.is_finite(v1) || v1 < 0.0 || v1 > 1.0 { return false }
+            }
+        }
+    }
+    true
+}
+
+priv fn valid_callback_options(x: CallbackOptions) -> bool {
+    if x.timeout_seconds is .Some(v0) {
+        if v0 < 0 || v0 > 99999999 { return false }
+    }
+    if x.heartbeat_timeout_seconds is .Some(v0) {
+        if v0 < 0 || v0 > 99999999 { return false }
+    }
+    true
+}
+
+priv fn valid_callback_started_details(x: CallbackStartedDetails) -> bool {
+    if x.heartbeat_timeout is .Some(v0) {
+        if v0 < 0 { return false }
+    }
+    if x.timeout is .Some(v0) {
+        if v0 < 0 { return false }
+    }
+    true
+}
+
+priv fn valid_capacity_provider(x: CapacityProvider) -> bool {
+    if x.capacity_provider_scaling_config is .Some(v0) {
+        if !valid_capacity_provider_scaling_config(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_capacity_provider_config(x: CapacityProviderConfig) -> bool {
+    if !valid_lambda_managed_instances_capacity_provider_config(x.lambda_managed_instances_capacity_provider_config) { return false }
+    true
+}
+
+priv fn valid_capacity_provider_scaling_config(x: CapacityProviderScalingConfig) -> bool {
+    if x.max_vcpu_count is .Some(v0) {
+        if v0 < 2 || v0 > 15000 { return false }
+    }
+    if x.scaling_policies is .Some(v0) {
+        for v1 in v0 {
+            if !valid_target_tracking_scaling_policy(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_checkpoint_durable_execution_request(x: CheckpointDurableExecutionRequest) -> bool {
+    if x.updates is .Some(v0) {
+        for v1 in v0 {
+            if !valid_operation_update(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_checkpoint_durable_execution_response(x: CheckpointDurableExecutionResponse) -> bool {
+    if !valid_checkpoint_updated_execution_state(x.new_execution_state) { return false }
+    true
+}
+
+priv fn valid_checkpoint_updated_execution_state(x: CheckpointUpdatedExecutionState) -> bool {
+    if x.operations is .Some(v0) {
+        for v1 in v0 {
+            if !valid_operation(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_concurrency(x: Concurrency) -> bool {
+    if x.reserved_concurrent_executions is .Some(v0) {
+        if v0 < 0 { return false }
+    }
+    true
+}
+
+priv fn valid_cors(x: Cors) -> bool {
+    if x.max_age is .Some(v0) {
+        if v0 < 0 || v0 > 86400 { return false }
+    }
+    true
+}
+
+priv fn valid_create_alias_request(x: CreateAliasRequest) -> bool {
+    if x.routing_config is .Some(v0) {
+        if !valid_alias_routing_configuration(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_create_capacity_provider_request(x: CreateCapacityProviderRequest) -> bool {
+    if x.capacity_provider_scaling_config is .Some(v0) {
+        if !valid_capacity_provider_scaling_config(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_create_capacity_provider_response(x: CreateCapacityProviderResponse) -> bool {
+    if !valid_capacity_provider(x.capacity_provider) { return false }
+    true
+}
+
+priv fn valid_create_event_source_mapping_request(x: CreateEventSourceMappingRequest) -> bool {
+    if x.batch_size is .Some(v0) {
+        if v0 < 1 || v0 > 10000 { return false }
+    }
+    if x.scaling_config is .Some(v0) {
+        if !valid_scaling_config(v0) { return false }
+    }
+    if x.maximum_batching_window_in_seconds is .Some(v0) {
+        if v0 < 0 || v0 > 300 { return false }
+    }
+    if x.parallelization_factor is .Some(v0) {
+        if v0 < 1 || v0 > 10 { return false }
+    }
+    if x.maximum_record_age_in_seconds is .Some(v0) {
+        if v0 < -1 || v0 > 604800 { return false }
+    }
+    if x.maximum_retry_attempts is .Some(v0) {
+        if v0 < -1 || v0 > 10000 { return false }
+    }
+    if x.tumbling_window_in_seconds is .Some(v0) {
+        if v0 < 0 || v0 > 900 { return false }
+    }
+    if x.provisioned_poller_config is .Some(v0) {
+        if !valid_provisioned_poller_config(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_create_function_request(x: CreateFunctionRequest) -> bool {
+    if x.timeout is .Some(v0) {
+        if v0 < 1 || v0 > 5400 { return false }
+    }
+    if x.memory_size is .Some(v0) {
+        if v0 < 128 || v0 > 32768 { return false }
+    }
+    if x.ephemeral_storage is .Some(v0) {
+        if !valid_ephemeral_storage(v0) { return false }
+    }
+    if x.capacity_provider_config is .Some(v0) {
+        if !valid_capacity_provider_config(v0) { return false }
+    }
+    if x.durable_config is .Some(v0) {
+        if !valid_durable_config(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_create_function_url_config_request(x: CreateFunctionUrlConfigRequest) -> bool {
+    if x.cors is .Some(v0) {
+        if !valid_cors(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_create_function_url_config_response(x: CreateFunctionUrlConfigResponse) -> bool {
+    if x.cors is .Some(v0) {
+        if !valid_cors(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_delete_capacity_provider_response(x: DeleteCapacityProviderResponse) -> bool {
+    if !valid_capacity_provider(x.capacity_provider) { return false }
+    true
+}
+
+priv fn valid_durable_config(x: DurableConfig) -> bool {
+    if x.retention_period_in_days is .Some(v0) {
+        if v0 < 1 || v0 > 90 { return false }
+    }
+    if x.execution_timeout is .Some(v0) {
+        if v0 < 1 || v0 > 31622400 { return false }
+    }
+    true
+}
+
+priv fn valid_ephemeral_storage(x: EphemeralStorage) -> bool {
+    if x.size < 512 || x.size > 32768 { return false }
+    true
+}
+
+priv fn valid_event(x: Event) -> bool {
+    if x.event_id is .Some(v0) {
+        if v0 < 1 { return false }
+    }
+    if x.execution_started_details is .Some(v0) {
+        if !valid_execution_started_details(v0) { return false }
+    }
+    if x.wait_started_details is .Some(v0) {
+        if !valid_wait_started_details(v0) { return false }
+    }
+    if x.wait_succeeded_details is .Some(v0) {
+        if !valid_wait_succeeded_details(v0) { return false }
+    }
+    if x.step_succeeded_details is .Some(v0) {
+        if !valid_step_succeeded_details(v0) { return false }
+    }
+    if x.step_failed_details is .Some(v0) {
+        if !valid_step_failed_details(v0) { return false }
+    }
+    if x.callback_started_details is .Some(v0) {
+        if !valid_callback_started_details(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_event_source_mapping_configuration(x: EventSourceMappingConfiguration) -> bool {
+    if x.batch_size is .Some(v0) {
+        if v0 < 1 || v0 > 10000 { return false }
+    }
+    if x.maximum_batching_window_in_seconds is .Some(v0) {
+        if v0 < 0 || v0 > 300 { return false }
+    }
+    if x.parallelization_factor is .Some(v0) {
+        if v0 < 1 || v0 > 10 { return false }
+    }
+    if x.scaling_config is .Some(v0) {
+        if !valid_scaling_config(v0) { return false }
+    }
+    if x.maximum_record_age_in_seconds is .Some(v0) {
+        if v0 < -1 || v0 > 604800 { return false }
+    }
+    if x.maximum_retry_attempts is .Some(v0) {
+        if v0 < -1 || v0 > 10000 { return false }
+    }
+    if x.tumbling_window_in_seconds is .Some(v0) {
+        if v0 < 0 || v0 > 900 { return false }
+    }
+    if x.provisioned_poller_config is .Some(v0) {
+        if !valid_provisioned_poller_config(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_execution_started_details(x: ExecutionStartedDetails) -> bool {
+    if x.execution_timeout < 0 { return false }
+    true
+}
+
+priv fn valid_function_configuration(x: FunctionConfiguration) -> bool {
+    if x.timeout is .Some(v0) {
+        if v0 < 1 || v0 > 5400 { return false }
+    }
+    if x.memory_size is .Some(v0) {
+        if v0 < 128 || v0 > 32768 { return false }
+    }
+    if x.ephemeral_storage is .Some(v0) {
+        if !valid_ephemeral_storage(v0) { return false }
+    }
+    if x.capacity_provider_config is .Some(v0) {
+        if !valid_capacity_provider_config(v0) { return false }
+    }
+    if x.durable_config is .Some(v0) {
+        if !valid_durable_config(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_function_event_invoke_config(x: FunctionEventInvokeConfig) -> bool {
+    if x.maximum_retry_attempts is .Some(v0) {
+        if v0 < 0 || v0 > 2 { return false }
+    }
+    if x.maximum_event_age_in_seconds is .Some(v0) {
+        if v0 < 60 || v0 > 21600 { return false }
+    }
+    true
+}
+
+priv fn valid_function_scaling_config(x: FunctionScalingConfig) -> bool {
+    if x.min_execution_environments is .Some(v0) {
+        if v0 < 0 || v0 > 15000 { return false }
+    }
+    if x.max_execution_environments is .Some(v0) {
+        if v0 < 0 || v0 > 15000 { return false }
+    }
+    true
+}
+
+priv fn valid_function_url_config(x: FunctionUrlConfig) -> bool {
+    if x.cors is .Some(v0) {
+        if !valid_cors(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_get_account_settings_response(x: GetAccountSettingsResponse) -> bool {
+    if x.account_limit is .Some(v0) {
+        if !valid_account_limit(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_get_capacity_provider_response(x: GetCapacityProviderResponse) -> bool {
+    if !valid_capacity_provider(x.capacity_provider) { return false }
+    true
+}
+
+priv fn valid_get_durable_execution_history_request(x: GetDurableExecutionHistoryRequest) -> bool {
+    if x.max_items is .Some(v0) {
+        if v0 < 0 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_durable_execution_history_response(x: GetDurableExecutionHistoryResponse) -> bool {
+    for v0 in x.events {
+        if !valid_event(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_get_durable_execution_response(x: GetDurableExecutionResponse) -> bool {
+    if x.durable_config is .Some(v0) {
+        if !valid_durable_config(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_get_durable_execution_state_request(x: GetDurableExecutionStateRequest) -> bool {
+    if x.max_items is .Some(v0) {
+        if v0 < 0 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_durable_execution_state_response(x: GetDurableExecutionStateResponse) -> bool {
+    for v0 in x.operations {
+        if !valid_operation(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_get_function_concurrency_response(x: GetFunctionConcurrencyResponse) -> bool {
+    if x.reserved_concurrent_executions is .Some(v0) {
+        if v0 < 0 { return false }
+    }
+    true
+}
+
+priv fn valid_get_function_response(x: GetFunctionResponse) -> bool {
+    if x.configuration is .Some(v0) {
+        if !valid_function_configuration(v0) { return false }
+    }
+    if x.concurrency is .Some(v0) {
+        if !valid_concurrency(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_get_function_scaling_config_response(x: GetFunctionScalingConfigResponse) -> bool {
+    if x.applied_function_scaling_config is .Some(v0) {
+        if !valid_function_scaling_config(v0) { return false }
+    }
+    if x.requested_function_scaling_config is .Some(v0) {
+        if !valid_function_scaling_config(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_get_function_url_config_response(x: GetFunctionUrlConfigResponse) -> bool {
+    if x.cors is .Some(v0) {
+        if !valid_cors(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_get_provisioned_concurrency_config_response(x: GetProvisionedConcurrencyConfigResponse) -> bool {
+    if x.requested_provisioned_concurrent_executions is .Some(v0) {
+        if v0 < 1 { return false }
+    }
+    if x.available_provisioned_concurrent_executions is .Some(v0) {
+        if v0 < 0 { return false }
+    }
+    if x.allocated_provisioned_concurrent_executions is .Some(v0) {
+        if v0 < 0 { return false }
+    }
+    true
+}
+
+priv fn valid_lambda_managed_instances_capacity_provider_config(x: LambdaManagedInstancesCapacityProviderConfig) -> bool {
+    if x.per_execution_environment_max_concurrency is .Some(v0) {
+        if v0 < 1 || v0 > 1600 { return false }
+    }
+    if x.execution_environment_memory_gib_per_vcpu is .Some(v0) {
+        if !std.f64.is_finite(v0) || v0 < 2.0 || v0 > 8.0 { return false }
+    }
+    true
+}
+
+priv fn valid_list_aliases_request(x: ListAliasesRequest) -> bool {
+    if x.max_items is .Some(v0) {
+        if v0 < 1 || v0 > 10000 { return false }
+    }
+    true
+}
+
+priv fn valid_list_aliases_response(x: ListAliasesResponse) -> bool {
+    if x.aliases is .Some(v0) {
+        for v1 in v0 {
+            if !valid_alias_configuration(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_list_capacity_providers_request(x: ListCapacityProvidersRequest) -> bool {
+    if x.max_items is .Some(v0) {
+        if v0 < 1 || v0 > 50 { return false }
+    }
+    true
+}
+
+priv fn valid_list_capacity_providers_response(x: ListCapacityProvidersResponse) -> bool {
+    for v0 in x.capacity_providers {
+        if !valid_capacity_provider(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_list_code_signing_configs_request(x: ListCodeSigningConfigsRequest) -> bool {
+    if x.max_items is .Some(v0) {
+        if v0 < 1 || v0 > 10000 { return false }
+    }
+    true
+}
+
+priv fn valid_list_durable_execution_jobs_request(x: ListDurableExecutionJobsRequest) -> bool {
+    if x.max_items is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_list_durable_executions_by_function_request(x: ListDurableExecutionsByFunctionRequest) -> bool {
+    if x.max_items is .Some(v0) {
+        if v0 < 0 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_list_event_source_mappings_request(x: ListEventSourceMappingsRequest) -> bool {
+    if x.max_items is .Some(v0) {
+        if v0 < 1 || v0 > 10000 { return false }
+    }
+    true
+}
+
+priv fn valid_list_event_source_mappings_response(x: ListEventSourceMappingsResponse) -> bool {
+    if x.event_source_mappings is .Some(v0) {
+        for v1 in v0 {
+            if !valid_event_source_mapping_configuration(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_list_function_event_invoke_configs_request(x: ListFunctionEventInvokeConfigsRequest) -> bool {
+    if x.max_items is .Some(v0) {
+        if v0 < 1 || v0 > 50 { return false }
+    }
+    true
+}
+
+priv fn valid_list_function_event_invoke_configs_response(x: ListFunctionEventInvokeConfigsResponse) -> bool {
+    if x.function_event_invoke_configs is .Some(v0) {
+        for v1 in v0 {
+            if !valid_function_event_invoke_config(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_list_function_url_configs_request(x: ListFunctionUrlConfigsRequest) -> bool {
+    if x.max_items is .Some(v0) {
+        if v0 < 1 || v0 > 50 { return false }
+    }
+    true
+}
+
+priv fn valid_list_function_url_configs_response(x: ListFunctionUrlConfigsResponse) -> bool {
+    for v0 in x.function_url_configs {
+        if !valid_function_url_config(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_list_function_versions_by_capacity_provider_request(x: ListFunctionVersionsByCapacityProviderRequest) -> bool {
+    if x.max_items is .Some(v0) {
+        if v0 < 1 || v0 > 50 { return false }
+    }
+    true
+}
+
+priv fn valid_list_functions_by_code_signing_config_request(x: ListFunctionsByCodeSigningConfigRequest) -> bool {
+    if x.max_items is .Some(v0) {
+        if v0 < 1 || v0 > 10000 { return false }
+    }
+    true
+}
+
+priv fn valid_list_functions_request(x: ListFunctionsRequest) -> bool {
+    if x.max_items is .Some(v0) {
+        if v0 < 1 || v0 > 10000 { return false }
+    }
+    true
+}
+
+priv fn valid_list_functions_response(x: ListFunctionsResponse) -> bool {
+    if x.functions is .Some(v0) {
+        for v1 in v0 {
+            if !valid_function_configuration(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_list_layer_versions_request(x: ListLayerVersionsRequest) -> bool {
+    if x.max_items is .Some(v0) {
+        if v0 < 1 || v0 > 50 { return false }
+    }
+    true
+}
+
+priv fn valid_list_layers_request(x: ListLayersRequest) -> bool {
+    if x.max_items is .Some(v0) {
+        if v0 < 1 || v0 > 50 { return false }
+    }
+    true
+}
+
+priv fn valid_list_provisioned_concurrency_configs_request(x: ListProvisionedConcurrencyConfigsRequest) -> bool {
+    if x.max_items is .Some(v0) {
+        if v0 < 1 || v0 > 50 { return false }
+    }
+    true
+}
+
+priv fn valid_list_provisioned_concurrency_configs_response(x: ListProvisionedConcurrencyConfigsResponse) -> bool {
+    if x.provisioned_concurrency_configs is .Some(v0) {
+        for v1 in v0 {
+            if !valid_provisioned_concurrency_config_list_item(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_list_versions_by_function_request(x: ListVersionsByFunctionRequest) -> bool {
+    if x.max_items is .Some(v0) {
+        if v0 < 1 || v0 > 10000 { return false }
+    }
+    true
+}
+
+priv fn valid_list_versions_by_function_response(x: ListVersionsByFunctionResponse) -> bool {
+    if x.versions is .Some(v0) {
+        for v1 in v0 {
+            if !valid_function_configuration(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_operation(x: Operation) -> bool {
+    if x.step_details is .Some(v0) {
+        if !valid_step_details(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_operation_update(x: OperationUpdate) -> bool {
+    if x.step_options is .Some(v0) {
+        if !valid_step_options(v0) { return false }
+    }
+    if x.wait_options is .Some(v0) {
+        if !valid_wait_options(v0) { return false }
+    }
+    if x.callback_options is .Some(v0) {
+        if !valid_callback_options(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_provisioned_concurrency_config_list_item(x: ProvisionedConcurrencyConfigListItem) -> bool {
+    if x.requested_provisioned_concurrent_executions is .Some(v0) {
+        if v0 < 1 { return false }
+    }
+    if x.available_provisioned_concurrent_executions is .Some(v0) {
+        if v0 < 0 { return false }
+    }
+    if x.allocated_provisioned_concurrent_executions is .Some(v0) {
+        if v0 < 0 { return false }
+    }
+    true
+}
+
+priv fn valid_provisioned_poller_config(x: ProvisionedPollerConfig) -> bool {
+    if x.minimum_pollers is .Some(v0) {
+        if v0 < 1 || v0 > 200 { return false }
+    }
+    if x.maximum_pollers is .Some(v0) {
+        if v0 < 1 || v0 > 10000 { return false }
+    }
+    true
+}
+
+priv fn valid_put_function_concurrency_request(x: PutFunctionConcurrencyRequest) -> bool {
+    if x.reserved_concurrent_executions < 0 { return false }
+    true
+}
+
+priv fn valid_put_function_event_invoke_config_request(x: PutFunctionEventInvokeConfigRequest) -> bool {
+    if x.maximum_retry_attempts is .Some(v0) {
+        if v0 < 0 || v0 > 2 { return false }
+    }
+    if x.maximum_event_age_in_seconds is .Some(v0) {
+        if v0 < 60 || v0 > 21600 { return false }
+    }
+    true
+}
+
+priv fn valid_put_function_scaling_config_request(x: PutFunctionScalingConfigRequest) -> bool {
+    if x.function_scaling_config is .Some(v0) {
+        if !valid_function_scaling_config(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_put_provisioned_concurrency_config_request(x: PutProvisionedConcurrencyConfigRequest) -> bool {
+    if x.provisioned_concurrent_executions < 1 { return false }
+    true
+}
+
+priv fn valid_put_provisioned_concurrency_config_response(x: PutProvisionedConcurrencyConfigResponse) -> bool {
+    if x.requested_provisioned_concurrent_executions is .Some(v0) {
+        if v0 < 1 { return false }
+    }
+    if x.allocated_provisioned_concurrent_executions is .Some(v0) {
+        if v0 < 0 { return false }
+    }
+    if x.available_provisioned_concurrent_executions is .Some(v0) {
+        if v0 < 0 { return false }
+    }
+    true
+}
+
+priv fn valid_retry_details(x: RetryDetails) -> bool {
+    if x.current_attempt is .Some(v0) {
+        if v0 < 0 { return false }
+    }
+    if x.next_attempt_delay_seconds is .Some(v0) {
+        if v0 < 0 { return false }
+    }
+    true
+}
+
+priv fn valid_scaling_config(x: ScalingConfig) -> bool {
+    if x.maximum_concurrency is .Some(v0) {
+        if v0 < 2 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_step_details(x: StepDetails) -> bool {
+    if x.attempt is .Some(v0) {
+        if v0 < 0 { return false }
+    }
+    true
+}
+
+priv fn valid_step_failed_details(x: StepFailedDetails) -> bool {
+    if !valid_retry_details(x.retry_details) { return false }
+    true
+}
+
+priv fn valid_step_options(x: StepOptions) -> bool {
+    if x.next_attempt_delay_seconds is .Some(v0) {
+        if v0 < 1 || v0 > 31622400 { return false }
+    }
+    true
+}
+
+priv fn valid_step_succeeded_details(x: StepSucceededDetails) -> bool {
+    if !valid_retry_details(x.retry_details) { return false }
+    true
+}
+
+priv fn valid_target_tracking_scaling_policy(x: TargetTrackingScalingPolicy) -> bool {
+    if !std.f64.is_finite(x.target_value) || x.target_value < 0.0 || x.target_value > 100.0 { return false }
+    true
+}
+
+priv fn valid_update_alias_request(x: UpdateAliasRequest) -> bool {
+    if x.routing_config is .Some(v0) {
+        if !valid_alias_routing_configuration(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_update_capacity_provider_request(x: UpdateCapacityProviderRequest) -> bool {
+    if x.capacity_provider_scaling_config is .Some(v0) {
+        if !valid_capacity_provider_scaling_config(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_update_capacity_provider_response(x: UpdateCapacityProviderResponse) -> bool {
+    if !valid_capacity_provider(x.capacity_provider) { return false }
+    true
+}
+
+priv fn valid_update_event_source_mapping_request(x: UpdateEventSourceMappingRequest) -> bool {
+    if x.batch_size is .Some(v0) {
+        if v0 < 1 || v0 > 10000 { return false }
+    }
+    if x.scaling_config is .Some(v0) {
+        if !valid_scaling_config(v0) { return false }
+    }
+    if x.maximum_batching_window_in_seconds is .Some(v0) {
+        if v0 < 0 || v0 > 300 { return false }
+    }
+    if x.parallelization_factor is .Some(v0) {
+        if v0 < 1 || v0 > 10 { return false }
+    }
+    if x.maximum_record_age_in_seconds is .Some(v0) {
+        if v0 < -1 || v0 > 604800 { return false }
+    }
+    if x.maximum_retry_attempts is .Some(v0) {
+        if v0 < -1 || v0 > 10000 { return false }
+    }
+    if x.tumbling_window_in_seconds is .Some(v0) {
+        if v0 < 0 || v0 > 900 { return false }
+    }
+    if x.provisioned_poller_config is .Some(v0) {
+        if !valid_provisioned_poller_config(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_update_function_configuration_request(x: UpdateFunctionConfigurationRequest) -> bool {
+    if x.timeout is .Some(v0) {
+        if v0 < 1 || v0 > 5400 { return false }
+    }
+    if x.memory_size is .Some(v0) {
+        if v0 < 128 || v0 > 32768 { return false }
+    }
+    if x.ephemeral_storage is .Some(v0) {
+        if !valid_ephemeral_storage(v0) { return false }
+    }
+    if x.capacity_provider_config is .Some(v0) {
+        if !valid_capacity_provider_config(v0) { return false }
+    }
+    if x.durable_config is .Some(v0) {
+        if !valid_durable_config(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_update_function_event_invoke_config_request(x: UpdateFunctionEventInvokeConfigRequest) -> bool {
+    if x.maximum_retry_attempts is .Some(v0) {
+        if v0 < 0 || v0 > 2 { return false }
+    }
+    if x.maximum_event_age_in_seconds is .Some(v0) {
+        if v0 < 60 || v0 > 21600 { return false }
+    }
+    true
+}
+
+priv fn valid_update_function_url_config_request(x: UpdateFunctionUrlConfigRequest) -> bool {
+    if x.cors is .Some(v0) {
+        if !valid_cors(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_update_function_url_config_response(x: UpdateFunctionUrlConfigResponse) -> bool {
+    if x.cors is .Some(v0) {
+        if !valid_cors(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_wait_options(x: WaitOptions) -> bool {
+    if x.wait_seconds is .Some(v0) {
+        if v0 < 1 || v0 > 31622400 { return false }
+    }
+    true
+}
+
+priv fn valid_wait_started_details(x: WaitStartedDetails) -> bool {
+    if x.duration < 0 { return false }
+    true
+}
+
+priv fn valid_wait_succeeded_details(x: WaitSucceededDetails) -> bool {
+    if x.duration is .Some(v0) {
+        if v0 < 0 { return false }
+    }
+    true
 }

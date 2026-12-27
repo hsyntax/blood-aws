@@ -656,19 +656,23 @@ test "awsQuery reads the output from the result element of the answer" {
     }
 }
 
-test "awsQuery reads an answer without a result element, or without a body, as no member at all" {
+test "awsQuery requires the matching response and one result except for empty shapes" {
     let bare = xml_answer("<NoInputAndOutputResponse><ResponseMetadata><RequestId>abc-123</RequestId></ResponseMetadata></NoInputAndOutputResponse>")
     provide { Answering(bare), QueryProtocol.Live } {
         let _ = QueryProtocol.no_input_and_output()?
         QueryProtocol.no_input_and_no_output()?
-        // The members are those of the result element only: one beside it is not one.
-        let out = QueryProtocol.simple_scalar_xml_properties()?
-        assert out.string_value == .None
+        assert (try QueryProtocol.simple_scalar_xml_properties()) is .Err(Error { code: "MalformedResponse", .. })
     }
-    provide { Answering(ok()), QueryProtocol.Live } {
-        let out = QueryProtocol.simple_scalar_xml_properties()?
-        assert out.string_value == .None
-        assert out.long_value == .None
+    for body in ["", "<WrongRoot/>", "<SimpleScalarXmlPropertiesResponse/>",
+        "<SimpleScalarXmlPropertiesResponse><SimpleScalarXmlPropertiesResult/><SimpleScalarXmlPropertiesResult/></SimpleScalarXmlPropertiesResponse>"] {
+        provide { Answering(xml_answer(body)), QueryProtocol.Live } {
+            assert (try QueryProtocol.simple_scalar_xml_properties()) is .Err(Error { code: "MalformedResponse", .. })
+        }
+    }
+    for body in ["", "<WrongRoot/>"] {
+        provide { Answering(xml_answer(body)), Ec2Protocol.Live } {
+            assert (try Ec2Protocol.simple_scalar_xml_properties()) is .Err(Error { code: "MalformedResponse", .. })
+        }
     }
     let beside = xml_answer("<SimpleScalarXmlPropertiesResponse><stringValue>outside</stringValue><SimpleScalarXmlPropertiesResult/></SimpleScalarXmlPropertiesResponse>")
     provide { Answering(beside), QueryProtocol.Live } {
@@ -969,4 +973,52 @@ test "a value of a form is read back and a pair is taken out, wherever it lies" 
     assert only.value("A") == .Some("")
     only.remove("A")
     assert only.finish() == ""
+}
+
+priv struct EnvelopeModel {}
+
+@derive(Eq, Hash)
+priv struct EnvelopeCase { parts: Vec<str> = [] }
+
+impl verify.Named<str> for EnvelopeModel {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+impl verify.Model<EnvelopeCase, str> for EnvelopeModel {
+    fn init(_m: Self, mut out: Vec<EnvelopeCase>) { out.push(EnvelopeCase {}) }
+    fn actions(_m: Self, s: EnvelopeCase, mut out: Vec<str>) {
+        if s.parts.len() == 0 {
+            for tag in ["SimpleScalarXmlPropertiesResponse", "OtherResponse"] { out.push(tag.clone()) }
+        } else if s.parts.len() < 3 {
+            for tag in ["SimpleScalarXmlPropertiesResult", "ResponseMetadata", "Other"] { out.push(tag.clone()) }
+        }
+    }
+    fn step(_m: Self, s: EnvelopeCase, action: str) -> Option<EnvelopeCase> {
+        let next = s.clone()
+        next.parts.push(action.clone())
+        .Some(move next)
+    }
+}
+
+test "model: only a matching Query envelope with exactly one result decodes" {
+    let graph = verify.spec<EnvelopeModel, EnvelopeCase, str>(EnvelopeModel {}).explore(.{ name: "query-envelope" })
+    let checked = 0u64
+    for i in 0..graph.states_len() {
+        let state = graph.get_cloned(i) ?? continue
+        if state.parts.is_empty() { continue }
+        let root = state.parts[0]
+        let xml = "<$root>"
+        let results = 0u64
+        for j in 1..state.parts.len() {
+            xml.push("<${state.parts[j]}/>")
+            if state.parts[j] == "SimpleScalarXmlPropertiesResult" { results += 1 }
+        }
+        xml.push("</$root>")
+        provide { Answering(xml_answer(xml)), QueryProtocol.Live } {
+            let reply = try QueryProtocol.simple_scalar_xml_properties()
+            assert reply.is_ok() == (root == "SimpleScalarXmlPropertiesResponse" && results == 1)
+        }
+        checked += 1
+    }
+    assert checked == 26
 }

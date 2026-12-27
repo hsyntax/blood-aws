@@ -128,11 +128,11 @@ test "an enum member carries its value" {
     assert kind.kind == .Enum
     assert kind.members.len() == 5
     assert kind.members[0].name == "STANDARD"
-    assert kind.members[0].enum_value == "standard"
+    assert kind.members[0].enum_value == .Some("standard")
     assert kind.members[0].doc == "<p>The usual kind.</p>"
-    assert kind.members[3].enum_value == "FIFO $$x \"quoted\""
+    assert kind.members[3].enum_value == .Some("FIFO $$x \"quoted\"")
     assert kind.members[4].name == "Bare"
-    assert kind.members[4].enum_value == ""
+    assert kind.members[4].enum_value is .None
     // An intEnum's values are numbers: not read.
     let level = sample_shape(model, "com.example#Level")
     assert level.kind == .IntEnum

@@ -488,6 +488,7 @@ pub fn list_bucket_metrics_configurations(input: aws.s3.ListBucketMetricsConfigu
 /// nothing is sent. A body that `input` holds is not used, and no checksum is computed from it. See
 /// `aws.Call.presign`.
 pub fn list_buckets(input: aws.s3.ListBucketsRequest, expires_s: u64) -> aws.Presigned needs { aws.Call } fails { aws.Error } {
+    aws.internal.require_valid_input(aws.s3.valid_list_buckets_request(input), "ListBuckets")?
     aws.internal.presign_rest<aws.s3.ListBucketsRequest>(aws.s3.S3.api(), aws.RestOp { name: "ListBuckets", method: "GET", uri: "/?x-id=ListBuckets", host_prefix: "", bucket: "", checksum: false }, input, expires_s)?
 }
 
@@ -495,6 +496,7 @@ pub fn list_buckets(input: aws.s3.ListBucketsRequest, expires_s: u64) -> aws.Pre
 /// seconds: nothing is sent. A body that `input` holds is not used, and no checksum is computed
 /// from it. See `aws.Call.presign`.
 pub fn list_directory_buckets(input: aws.s3.ListDirectoryBucketsRequest, expires_s: u64) -> aws.Presigned needs { aws.Call } fails { aws.Error } {
+    aws.internal.require_valid_input(aws.s3.valid_list_directory_buckets_request(input), "ListDirectoryBuckets")?
     aws.internal.presign_rest<aws.s3.ListDirectoryBucketsRequest>(aws.s3.S3.api(), aws.RestOp { name: "ListDirectoryBuckets", method: "GET", uri: "/?x-id=ListDirectoryBuckets", host_prefix: "", bucket: "", checksum: false }, input, expires_s)?
 }
 
@@ -509,6 +511,7 @@ pub fn list_multipart_uploads(input: aws.s3.ListMultipartUploadsRequest, expires
 /// seconds: nothing is sent. A body that `input` holds is not used, and no checksum is computed
 /// from it. See `aws.Call.presign`.
 pub fn list_object_annotations(input: aws.s3.ListObjectAnnotationsRequest, expires_s: u64) -> aws.Presigned needs { aws.Call } fails { aws.Error } {
+    aws.internal.require_valid_input(aws.s3.valid_list_object_annotations_request(input), "ListObjectAnnotations")?
     aws.internal.presign_rest<aws.s3.ListObjectAnnotationsRequest>(aws.s3.S3.api(), aws.RestOp { name: "ListObjectAnnotations", method: "GET", uri: "/{Bucket}/{Key+}?annotation&x-id=ListObjectAnnotations", host_prefix: "", bucket: "Bucket", checksum: false }, input, expires_s)?
 }
 

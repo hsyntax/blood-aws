@@ -116,18 +116,10 @@ priv fn failing(code: str) -> aws.Error {
     refused(status, code)
 }
 
-/// The first and the last byte a `Range` header asks for: `bytes=4-7`.
-priv fn range_of(header: str) -> (u64, u64) fails { aws.Error } {
-    let bad = aws.Error { kind: .Config, code: "BadTest", message: "the fake reads `bytes=a-b` and was asked for `${header}`" }
-    if !header.starts_with("bytes=") { fail bad }
-    let rest: str = header[6..].clone()
-    let ends = rest.split("-")
-    if ends.len() != 2 { fail bad }
-    let first = (try std.num.parse_u64(ends[0])).ok()
-    let last = (try std.num.parse_u64(ends[1])).ok()
-    let .Some(a) = first else { fail bad }
-    let .Some(b) = last else { fail bad }
-    (a, b)
+priv fn range_of(range: Option<aws.ByteRange>) -> (u64, u64) fails { aws.Error } {
+    let bad = aws.Error { kind: .Config, code: "BadTest", message: "the fake expected a closed byte range" }
+    let span = (range ?? fail bad).bounds() ?? fail bad
+    (span.first(), span.last())
 }
 
 priv layer FakeWorld(spec: Spec): Fake {
@@ -187,8 +179,8 @@ priv layer FakeWorld(spec: Spec): Fake {
         // S3 answers a part with the checksum the part was sent with. Here it is the name of
         // the algorithm and the number of the part, which is enough to follow it.
         if input.checksum_algorithm is .Some(named) {
-            if named.value == "CRC32" { stored.checksum_crc32 = .Some("crc32-of-${number}") }
-            if named.value == "SHA256" { stored.checksum_sha256 = .Some("sha256-of-${number}") }
+            if named is .CRC32 { stored.checksum_crc32 = .Some("crc32-of-${number}") }
+            if named is .SHA256 { stored.checksum_sha256 = .Some("sha256-of-${number}") }
         }
         stored
     }
@@ -230,7 +222,7 @@ priv layer FakeWorld(spec: Spec): Fake {
         // As S3, the fake states a checksum only where it is asked for one.
         if input.checksum_mode is .Some(_) {
             if !spec.checksum_crc32.is_empty() { head.checksum_crc32 = .Some(spec.checksum_crc32.clone()) }
-            if !spec.checksum_type.is_empty() { head.checksum_type = .Some(aws.s3.ChecksumType { value: spec.checksum_type.clone() }) }
+            if !spec.checksum_type.is_empty() { head.checksum_type = .Some(aws.s3.ChecksumType.from_str(spec.checksum_type)) }
         }
         head
     }
@@ -238,9 +230,9 @@ priv layer FakeWorld(spec: Spec): Fake {
     fn get_object(input: aws.s3.GetObjectRequest) -> aws.s3.GetObjectOutput fails { aws.Error } {
         let size = spec.object.len()
         let whole: (u64, u64) = (0, size - 1)
-        let (first, last) = if input.range is .Some(header) && !spec.ignores_range { range_of(header)? } else { whole }
+        let (first, last) = if input.range.is_some() && !spec.ignores_range { range_of(input.range)? } else { whole }
         let nth = world.with { mut s =>
-            s.events.push("get ${input.range ?? "all"}")
+            s.events.push(if input.range is .Some(range) { "get ${range.header()}" } else { "get all" })
             s.gets.push(input.clone())
             s.under_way += 1
             if s.under_way > s.most_under_way { s.most_under_way = s.under_way }
@@ -265,7 +257,7 @@ priv layer FakeWorld(spec: Spec): Fake {
         aws.s3.GetObjectOutput {
             body: .Some(aws.Blob { bytes }),
             etag: .Some(current),
-            content_range: if input.range.is_some() { .Some("bytes ${first}-${last}/${size}") } else { .None },
+            content_range: if input.range.is_some() { .Some(aws.ContentRange.new(first, last, size)?) } else { .None },
         }
     }
 

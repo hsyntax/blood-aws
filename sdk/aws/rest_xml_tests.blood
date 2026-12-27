@@ -58,7 +58,7 @@ priv struct ListObjectsInput {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "ListBucketResult")
 priv struct ListObjectsOutput {
     @aws.Http(body: "Name")
     priv name: Option<str> = .None
@@ -86,7 +86,7 @@ priv struct GetLocationOutput {
 @derive(aws.RestOutput, Default)
 @aws.Http(format: "xml")
 priv struct GetTaggingOutput {
-    @aws.Http(payload: "data")
+    @aws.Http(payload: "data", body: "Tagging")
     priv tagging: Option<XmlTagging> = .None
     @aws.Http(header: "x-amz-version-id")
     priv version_id: Option<str> = .None
@@ -95,7 +95,7 @@ priv struct GetTaggingOutput {
 @derive(aws.RestOutput, Default)
 @aws.Http(format: "xml")
 priv struct CopyOutput {
-    @aws.Http(payload: "data")
+    @aws.Http(payload: "data", body: "CopyObjectResult")
     priv result: XmlObject
 }
 
@@ -267,15 +267,22 @@ test "an output is read from the children of the root element and from the heade
     }
 }
 
-test "an output with no body is all absent" {
+test "modeled XML documents require their root while optional payloads can be absent" {
+    for body in ["", "  ", "<WrongRoot><KeyCount>1</KeyCount></WrongRoot>"] {
+        provide { Answering(xml_answer(body)), Buckets.Live } {
+            let result = try Buckets.list_objects(ListObjectsInput { bucket: "photos" })
+            assert result is .Err(Error { code: "MalformedResponse", status: 200, .. })
+        }
+    }
     provide { Answering(HttpResponse { status: 200 }), Buckets.Live } {
-        let out = Buckets.list_objects(ListObjectsInput { bucket: "photos" })?
-        assert out.name is .None && out.key_count is .None && out.contents is .None
-        assert out.owners.is_empty()
         let tagging = Buckets.get_tagging(ListObjectsInput { bucket: "photos" })?
         assert tagging.tagging is .None
-        let copy = Buckets.copy(ListObjectsInput { bucket: "photos" })?
-        assert copy.result == XmlObject { key: "" }
+        let copy = try Buckets.copy(ListObjectsInput { bucket: "photos" })
+        assert copy is .Err(Error { code: "MalformedResponse", status: 200, .. })
+    }
+    provide { Answering(xml_answer("<Other/>")), Buckets.Live } {
+        let tagging = try Buckets.get_tagging(ListObjectsInput { bucket: "photos" })
+        assert tagging is .Err(Error { code: "MalformedResponse", status: 200, .. })
     }
 }
 
@@ -292,7 +299,7 @@ test "an unwrapped output is read from the root element itself" {
     }
 }
 
-test "a structure payload is read from the document, whatever its root is called" {
+test "a structure payload is read from the named document" {
     let answer = HttpResponse {
         status: 200,
         headers: [Header { name: "x-amz-version-id", value: "v7" }],

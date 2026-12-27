@@ -665,3 +665,21 @@ test "a signer says the account of its credentials, and one that knows none says
         assert Signer.account_id()? == ""
     }
 }
+
+test "property: reusing an endpoint agrees with fresh resolution as each routing input changes" (seed: u64) {
+    let cache = aws.rules.Cache.new()
+    let set = aws.rules.RuleSet.parse(LEDGER_RULES)?
+    let tape = std.tape.fresh(seed)
+    for i in 0..12 {
+        let op = ["Balance", "Append", "Replicate"][tape.pick(3)]
+        let params: Vec<aws.rules.Param> = []
+        if tape.pick(2) == 1 { params = one("Plane", "data") }
+        let built = one("AWS::Region", ["us-west-2", "eu-west-1"][tape.pick(2)])
+        built.push(aws.rules.Param { name: "AWS::UseFIPS", value: .Flag { value: tape.pick(2) == 1 } })
+        let expected = set.resolve(op, params, built)?
+        for repeat in 0..2 {
+            let actual = cache.resolve("Ledger", LEDGER_RULES, op, params, built)?
+            assert actual.url == expected.url && actual.headers.len() == expected.headers.len()
+        }
+    }
+}

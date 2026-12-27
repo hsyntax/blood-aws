@@ -337,7 +337,7 @@ test "fuzz xml.answer: an answer and an error of the XML protocols are read, or 
                     .Err(e) => run.check(fuzz_malformed_answer(e, status) || (e.kind == .Service && !e.code.is_empty() && e.status == status), "${api.protocol}: an answer failed as ${e.code}"),
                 }
             }
-            let payload = try get_payload_xml<FuzzXmlAnswer>(resp)
+            let payload = try get_payload_xml<FuzzXmlAnswer>(resp, "")
             match payload {
                 .Ok(_) => {},
                 .Err(e) => run.check((e.kind == .Serialization && e.code == aws.error.MALFORMED_RESPONSE) || (e.kind == .Service && !e.code.is_empty()), "restXml: an answer failed as ${e.code}"),

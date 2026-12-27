@@ -246,3 +246,245 @@ pub fn of(e: aws.Error) -> Modeled {
         _ => .Unknown,
     }
 }
+
+pub enum AssumeRoleError {
+    ExpiredTokenException(aws.sts.ExpiredTokenException),
+    InvalidContextAssertionException(aws.sts.InvalidContextAssertionException),
+    MalformedPolicyDocumentException(aws.sts.MalformedPolicyDocumentException),
+    PackedPolicyTooLargeException(aws.sts.PackedPolicyTooLargeException),
+    RegionDisabledException(aws.sts.RegionDisabledException),
+    Other(str),
+}
+
+pub fn AssumeRoleError.classify(e: aws.Error) -> Option<AssumeRoleError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ExpiredTokenException(detail) => .Some(.ExpiredTokenException(move detail)),
+        .InvalidContextAssertionException(detail) => .Some(.InvalidContextAssertionException(move detail)),
+        .MalformedPolicyDocumentException(detail) => .Some(.MalformedPolicyDocumentException(move detail)),
+        .PackedPolicyTooLargeException(detail) => .Some(.PackedPolicyTooLargeException(move detail)),
+        .RegionDisabledException(detail) => .Some(.RegionDisabledException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum AssumeRoleWithSAMLError {
+    ExpiredTokenException(aws.sts.ExpiredTokenException),
+    IDPRejectedClaimException(aws.sts.IDPRejectedClaimException),
+    InvalidIdentityTokenException(aws.sts.InvalidIdentityTokenException),
+    MalformedPolicyDocumentException(aws.sts.MalformedPolicyDocumentException),
+    PackedPolicyTooLargeException(aws.sts.PackedPolicyTooLargeException),
+    RegionDisabledException(aws.sts.RegionDisabledException),
+    Other(str),
+}
+
+pub fn AssumeRoleWithSAMLError.classify(e: aws.Error) -> Option<AssumeRoleWithSAMLError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ExpiredTokenException(detail) => .Some(.ExpiredTokenException(move detail)),
+        .IDPRejectedClaimException(detail) => .Some(.IDPRejectedClaimException(move detail)),
+        .InvalidIdentityTokenException(detail) => .Some(.InvalidIdentityTokenException(move detail)),
+        .MalformedPolicyDocumentException(detail) => .Some(.MalformedPolicyDocumentException(move detail)),
+        .PackedPolicyTooLargeException(detail) => .Some(.PackedPolicyTooLargeException(move detail)),
+        .RegionDisabledException(detail) => .Some(.RegionDisabledException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum AssumeRoleWithWebIdentityError {
+    ExpiredTokenException(aws.sts.ExpiredTokenException),
+    IDPCommunicationErrorException(aws.sts.IDPCommunicationErrorException),
+    IDPRejectedClaimException(aws.sts.IDPRejectedClaimException),
+    InvalidIdentityTokenException(aws.sts.InvalidIdentityTokenException),
+    MalformedPolicyDocumentException(aws.sts.MalformedPolicyDocumentException),
+    PackedPolicyTooLargeException(aws.sts.PackedPolicyTooLargeException),
+    RegionDisabledException(aws.sts.RegionDisabledException),
+    Other(str),
+}
+
+pub fn AssumeRoleWithWebIdentityError.classify(e: aws.Error) -> Option<AssumeRoleWithWebIdentityError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ExpiredTokenException(detail) => .Some(.ExpiredTokenException(move detail)),
+        .IDPCommunicationErrorException(detail) => .Some(.IDPCommunicationErrorException(move detail)),
+        .IDPRejectedClaimException(detail) => .Some(.IDPRejectedClaimException(move detail)),
+        .InvalidIdentityTokenException(detail) => .Some(.InvalidIdentityTokenException(move detail)),
+        .MalformedPolicyDocumentException(detail) => .Some(.MalformedPolicyDocumentException(move detail)),
+        .PackedPolicyTooLargeException(detail) => .Some(.PackedPolicyTooLargeException(move detail)),
+        .RegionDisabledException(detail) => .Some(.RegionDisabledException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum AssumeRootError {
+    ExpiredTokenException(aws.sts.ExpiredTokenException),
+    RegionDisabledException(aws.sts.RegionDisabledException),
+    Other(str),
+}
+
+pub fn AssumeRootError.classify(e: aws.Error) -> Option<AssumeRootError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ExpiredTokenException(detail) => .Some(.ExpiredTokenException(move detail)),
+        .RegionDisabledException(detail) => .Some(.RegionDisabledException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DecodeAuthorizationMessageError {
+    InvalidAuthorizationMessageException(aws.sts.InvalidAuthorizationMessageException),
+    Other(str),
+}
+
+pub fn DecodeAuthorizationMessageError.classify(e: aws.Error) -> Option<DecodeAuthorizationMessageError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidAuthorizationMessageException(detail) => .Some(.InvalidAuthorizationMessageException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetCertificateError {
+    MalformedCertificateSigningRequestException(aws.sts.MalformedCertificateSigningRequestException),
+    RegionalSignerUnavailableException(aws.sts.RegionalSignerUnavailableException),
+    SignerNotConfiguredException(aws.sts.SignerNotConfiguredException),
+    Other(str),
+}
+
+pub fn GetCertificateError.classify(e: aws.Error) -> Option<GetCertificateError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .MalformedCertificateSigningRequestException(detail) => .Some(.MalformedCertificateSigningRequestException(move detail)),
+        .RegionalSignerUnavailableException(detail) => .Some(.RegionalSignerUnavailableException(move detail)),
+        .SignerNotConfiguredException(detail) => .Some(.SignerNotConfiguredException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetDelegatedAccessTokenError {
+    ExpiredTradeInTokenException(aws.sts.ExpiredTradeInTokenException),
+    PackedPolicyTooLargeException(aws.sts.PackedPolicyTooLargeException),
+    RegionDisabledException(aws.sts.RegionDisabledException),
+    Other(str),
+}
+
+pub fn GetDelegatedAccessTokenError.classify(e: aws.Error) -> Option<GetDelegatedAccessTokenError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ExpiredTradeInTokenException(detail) => .Some(.ExpiredTradeInTokenException(move detail)),
+        .PackedPolicyTooLargeException(detail) => .Some(.PackedPolicyTooLargeException(move detail)),
+        .RegionDisabledException(detail) => .Some(.RegionDisabledException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetFederationTokenError {
+    MalformedPolicyDocumentException(aws.sts.MalformedPolicyDocumentException),
+    PackedPolicyTooLargeException(aws.sts.PackedPolicyTooLargeException),
+    RegionDisabledException(aws.sts.RegionDisabledException),
+    Other(str),
+}
+
+pub fn GetFederationTokenError.classify(e: aws.Error) -> Option<GetFederationTokenError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .MalformedPolicyDocumentException(detail) => .Some(.MalformedPolicyDocumentException(move detail)),
+        .PackedPolicyTooLargeException(detail) => .Some(.PackedPolicyTooLargeException(move detail)),
+        .RegionDisabledException(detail) => .Some(.RegionDisabledException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetScopedCredentialsError {
+    InsufficientSessionLifetimeException(aws.sts.InsufficientSessionLifetimeException),
+    InvalidSubjectCredentialsException(aws.sts.InvalidSubjectCredentialsException),
+    MalformedPolicyDocumentException(aws.sts.MalformedPolicyDocumentException),
+    PackedPolicyTooLargeException(aws.sts.PackedPolicyTooLargeException),
+    Other(str),
+}
+
+pub fn GetScopedCredentialsError.classify(e: aws.Error) -> Option<GetScopedCredentialsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InsufficientSessionLifetimeException(detail) => .Some(.InsufficientSessionLifetimeException(move detail)),
+        .InvalidSubjectCredentialsException(detail) => .Some(.InvalidSubjectCredentialsException(move detail)),
+        .MalformedPolicyDocumentException(detail) => .Some(.MalformedPolicyDocumentException(move detail)),
+        .PackedPolicyTooLargeException(detail) => .Some(.PackedPolicyTooLargeException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetSessionTokenError {
+    RegionDisabledException(aws.sts.RegionDisabledException),
+    Other(str),
+}
+
+pub fn GetSessionTokenError.classify(e: aws.Error) -> Option<GetSessionTokenError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .RegionDisabledException(detail) => .Some(.RegionDisabledException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetTrustBundlesError {
+    ResourceNotFoundException(aws.sts.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn GetTrustBundlesError.classify(e: aws.Error) -> Option<GetTrustBundlesError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetWebIdentityTokenError {
+    JWTPayloadSizeExceededException(aws.sts.JWTPayloadSizeExceededException),
+    OutboundWebIdentityFederationDisabledException(aws.sts.OutboundWebIdentityFederationDisabledException),
+    RegionalSignerUnavailableException(aws.sts.RegionalSignerUnavailableException),
+    SessionDurationEscalationException(aws.sts.SessionDurationEscalationException),
+    SignerNotConfiguredException(aws.sts.SignerNotConfiguredException),
+    Other(str),
+}
+
+pub fn GetWebIdentityTokenError.classify(e: aws.Error) -> Option<GetWebIdentityTokenError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .JWTPayloadSizeExceededException(detail) => .Some(.JWTPayloadSizeExceededException(move detail)),
+        .OutboundWebIdentityFederationDisabledException(detail) => .Some(.OutboundWebIdentityFederationDisabledException(move detail)),
+        .RegionalSignerUnavailableException(detail) => .Some(.RegionalSignerUnavailableException(move detail)),
+        .SessionDurationEscalationException(detail) => .Some(.SessionDurationEscalationException(move detail)),
+        .SignerNotConfiguredException(detail) => .Some(.SignerNotConfiguredException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum IssueWorkloadIdentityContextError {
+    InvalidAttestationDocumentException(aws.sts.InvalidAttestationDocumentException),
+    InvalidWorkloadIdentityConfigurationException(aws.sts.InvalidWorkloadIdentityConfigurationException),
+    Other(str),
+}
+
+pub fn IssueWorkloadIdentityContextError.classify(e: aws.Error) -> Option<IssueWorkloadIdentityContextError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidAttestationDocumentException(detail) => .Some(.InvalidAttestationDocumentException(move detail)),
+        .InvalidWorkloadIdentityConfigurationException(detail) => .Some(.InvalidWorkloadIdentityConfigurationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}

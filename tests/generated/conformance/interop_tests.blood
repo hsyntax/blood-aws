@@ -28,6 +28,7 @@ priv struct GoResponse {
 
 @derive(std.Json)
 priv struct GoCase {
+    operation: str
     access_key: str
     secret_key: str
     session_token: str
@@ -140,6 +141,13 @@ priv fn go_pairs(s: str, query: bool) -> Vec<str> {
     pairs
 }
 
+priv fn go_url_equal(actual: str, expected: str) -> bool {
+    let got = actual.split("?")
+    let want = expected.split("?")
+    got.len() == want.len() && got[0] == want[0] &&
+        (want.len() == 1 || (want.len() == 2 && go_pairs(want[1], true) == go_pairs(got[1], true)))
+}
+
 /// The SDKs can emit different query and form parameter order. Only form bodies
 /// allow either '+' or '%20' for a space. Preserve escaped slashes and literal plus.
 priv fn go_diff(c: GoCase) -> str needs { GoSeen } fails { std.json.Bad, std.Malformed } {
@@ -149,9 +157,7 @@ priv fn go_diff(c: GoCase) -> str needs { GoSeen } fails { std.json.Bad, std.Mal
     let expected = c.request
     if req.method != expected.method { return "${c.name} method ${req.method}" }
     let scheme = if expected.host.starts_with("127.0.0.1:") { "http" } else { "https" }
-    let want = "${scheme}://${expected.host}${expected.target}".split("?")
-    let got = req.url.split("?")
-    if want[0] != got[0] || want.len() != got.len() || (want.len() == 2 && go_pairs(want[1], true) != go_pairs(got[1], true)) {
+    if !go_url_equal(req.url, "${scheme}://${expected.host}${expected.target}") {
         return "${c.name} url ${req.url}"
     }
     if c.name.starts_with("s3_") {
@@ -159,7 +165,7 @@ priv fn go_diff(c: GoCase) -> str needs { GoSeen } fails { std.json.Bad, std.Mal
         return s3_header_diff(c, req)
     }
     let headers = go_headers(expected.headers)
-    for key in ["content-type", "x-amz-target", "if-none-match", "range"] {
+    for key in ["content-type", "x-amz-target", "if-none-match", "range", "x-amz-invocation-type", "x-amz-log-type"] {
         if req.header(key) != aws.find_header(headers, key) { return "${c.name} header $key" }
     }
     if std.enc.hex_str(req.body) == expected.body_hex { return "" }
@@ -173,6 +179,22 @@ priv fn go_diff(c: GoCase) -> str needs { GoSeen } fails { std.json.Bad, std.Mal
         if go_pairs(actual.replace("+", "%20"), false) == go_pairs(reference.replace("+", "%20"), false) { return "" }
     }
     "${c.name} body $actual"
+}
+
+// Each test exercises the generated client, the endpoint rules, and the
+// protocol codecs. S3 also compares the full signed request with Go.
+priv fn check_go_request(c: GoCase) needs { GoSeen, std.test.Asserts, std.sys.Fs } fails { std.json.Bad, std.Malformed, std.sys.IoError } {
+    let diff = go_diff(c)?
+    if !diff.is_empty() { std.test.fail_msg(diff); return }
+    // The outer inventory audit checks these receipts in a fresh workspace.
+    // Write one per recording, only after the generated client sent the right request.
+    let id = std.enc.hex_str(std.bytes.of_str("${c.operation}/${c.name}"))
+    std.sys.Fs.make_dir_all(".blood/replayed")?
+    std.sys.Fs.write_atomic(".blood/replayed/$id", "")?
+}
+
+priv fn must_have<T: std.Clone>(value: Option<T>) -> T fails { std.NotFound } {
+    value.clone() ?? fail std.NotFound {}
 }
 
 priv fn go_string(c: GoCase, key: str) -> str fails { std.NotFound } {
@@ -189,9 +211,9 @@ test "Go interop DynamoDB GetItem decodes all attribute kinds including nested m
         key.insert("SK", .S("DETAILS"))
         let out = aws.dynamodb.DynamoDb.get_item(aws.dynamodb.GetItemInput {
             table_name: "example-items", key, consistent_read: .Some(true),
-            return_consumed_capacity: .Some(aws.dynamodb.ReturnConsumedCapacity.TOTAL),
+            return_consumed_capacity: .Some(.TOTAL),
         })?
-        assert go_diff(c)? == ""
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         let item = out.item ?? []
         let .Some(expected) = c.decoded.get_view("item") else { fail std.NotFound {} }
         assert go_json_equal(std.json.Value.parse(std.json.encode(item))?, expected)
@@ -209,7 +231,7 @@ test "Go interop DynamoDB conditional PutItem sends expressions and parses servi
         let result = try aws.dynamodb.DynamoDb.put_item(aws.dynamodb.PutItemInput {
             table_name: "example-items", item, condition_expression: .Some("attribute_not_exists(PK)"),
         })
-        assert go_diff(c)? == ""
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         let .Err(e) = result else { fail std.NotFound {} }
         assert e.code == go_string(c, "code")?
         assert e.message == go_string(c, "message")?
@@ -225,7 +247,7 @@ test "Go interop EC2 DescribeInstances numbers filters and reads nested XML" {
             filters: .Some([aws.ec2.Filter { name: .Some("tag:Name"), values: .Some(["a & b", "c+d"]) }]),
             max_results: .Some(5), next_token: .Some("a+/="),
         })?
-        assert go_diff(c)? == ""
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         assert out.next_token == .Some(go_string(c, "next")?)
         let reservations = out.reservations ?? []
         assert reservations.len() == 1
@@ -245,7 +267,7 @@ test "Go interop Lambda GetFunctionConcurrency escapes ARN labels and distinguis
         let out = aws.lambda.Lambda.get_function_concurrency(aws.lambda.GetFunctionConcurrencyRequest {
             function_name: "arn:aws:lambda:us-east-2:123456789012:function:sample",
         })?
-        assert go_diff(c)? == ""
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         assert out.reserved_concurrent_executions == .Some(0)
     }
 }
@@ -257,7 +279,7 @@ test "Go interop Lambda ListFunctions preserves the marker and parses JSON" {
         let out = aws.lambda.Lambda.list_functions(aws.lambda.ListFunctionsRequest {
             marker: .Some("a+/="), max_items: .Some(2),
         })?
-        assert go_diff(c)? == ""
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         assert out.next_marker == .Some(go_string(c, "next")?)
         let functions = out.functions ?? []
         assert functions.len() == 1
@@ -273,7 +295,7 @@ test "Go interop S3 GetObject preserves UTF-8 and binary data" {
         let out = aws.s3.S3.get_object(aws.s3.GetObjectRequest {
             bucket: "example-bucket", key: "dir with spaces/plus+key/café.bin",
         })?
-        check_s3_request(c)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         assert out.content_length == c.decoded.get("content_length")?.as_i64()
         assert out.etag == .Some(go_string(c, "etag")?)
         assert out.body is .Some(blob) && std.enc.hex_str(blob.bytes) == go_string(c, "body_hex")?
@@ -285,10 +307,10 @@ test "Go interop S3 GetObject requests a range and decodes 206 metadata" {
     let response = go_response(c)?
     provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.s3.S3.Live } {
         let out = aws.s3.S3.get_object(aws.s3.GetObjectRequest {
-            bucket: "example-bucket", key: "projects/sample-1/reports/up-1/0", range: .Some("bytes=4-11"),
+            bucket: "example-bucket", key: "projects/sample-1/reports/up-1/0", range: .Some(aws.ByteRange.closed(4, 11)?),
         })?
-        check_s3_request(c)?
-        assert out.content_range == .Some(go_string(c, "content_range")?)
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.content_range == .Some(aws.ContentRange.parse(go_string(c, "content_range")?)?)
         assert out.content_length == c.decoded.get("content_length")?.as_i64()
         assert out.etag == .Some(go_string(c, "etag")?)
         assert out.body is .Some(blob) && std.enc.hex_str(blob.bytes) == go_string(c, "body_hex")?
@@ -303,7 +325,7 @@ test "Go interop S3 ListObjectsV2 handles XML entities, repeated elements and es
             bucket: "example-bucket", prefix: .Some("projects/sample-1/"),
             max_keys: .Some(2), continuation_token: .Some("tok+prev/0=="),
         })?
-        check_s3_request(c)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         assert out.next_continuation_token == .Some(go_string(c, "next_continuation_token")?)
         assert out.is_truncated == c.decoded.get("is_truncated")?.as_bool()
         assert out.key_count is .Some(count) && c.decoded.get("key_count")?.as_i64() == .Some(count.to_i64())
@@ -328,7 +350,7 @@ test "Go interop S3 NoSuchKey parses XML errors" {
         let result = try aws.s3.S3.get_object(aws.s3.GetObjectRequest {
             bucket: "example-bucket", key: "missing/obj",
         })
-        check_s3_request(c)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         let .Err(e) = result else { fail std.NotFound {} }
         check_s3_error(c, e)?
     }
@@ -343,7 +365,7 @@ test "Go interop S3 PutObject sends the create-only condition and raw bytes" {
             body: .Some(aws.Blob { bytes: [69, 84, 72, 67, 1, 0, 255, 254] }),
             content_type: .Some("application/octet-stream"), if_none_match: .Some("*"),
         })?
-        check_s3_request(c)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         assert out.etag == .Some(go_string(c, "etag")?)
     }
 }
@@ -358,7 +380,7 @@ test "Go interop STS AssumeRole preserves escaped form values and XML credential
             duration_seconds: .Some(1800),
             external_id: .Some("test+id/=42"),
         })?
-        assert go_diff(c)? == ""
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         let .Some(creds) = out.credentials else { fail std.NotFound {} }
         assert creds.access_key_id == go_string(c, "access_key_id")?
         assert creds.session_token == go_string(c, "session_token")?
@@ -372,13 +394,13 @@ test "Go interop SSM GetParameter sends a boolean and decodes a selected version
         let out = aws.ssm.Ssm.get_parameter(aws.ssm.GetParameterRequest {
             name: "/demo/config:7", with_decryption: .Some(true),
         })?
-        assert go_diff(c)? == ""
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         let .Some(param) = out.parameter else { fail std.NotFound {} }
         assert param.name == .Some(go_string(c, "name")?)
         assert param.selector == .Some(go_string(c, "selector")?)
         assert param.value == .Some(go_string(c, "value")?)
         assert param.version is .Some(version) && "$version" == go_string(c, "version")?
-        assert param.r#type is .Some(kind) && kind.value == go_string(c, "type")?
+        assert param.r#type is .Some(kind) && kind.as_str() == go_string(c, "type")?
     }
 }
 
@@ -389,12 +411,12 @@ test "Go interop SSM GetParameters distinguishes invalid names and explicit fals
         let out = aws.ssm.Ssm.get_parameters(aws.ssm.GetParametersRequest {
             names: ["/demo/missing", "/demo/plain"], with_decryption: .Some(false),
         })?
-        assert go_diff(c)? == ""
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         assert out.invalid_parameters == .Some([go_string(c, "invalid")?])
         let .Some(params) = out.parameters else { fail std.NotFound {} }
         assert params.len() == 1
         assert params[0].value == .Some(go_string(c, "value")?)
-        assert params[0].r#type == .Some(aws.ssm.ParameterType.STRING_LIST)
+        assert params[0].r#type == .Some(.STRING_LIST)
     }
 }
 
@@ -403,12 +425,12 @@ test "Go interop SSM PutParameter sends encrypted type and reads version and tie
     let response = go_response(c)?
     provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ssm.Ssm.Live } {
         let out = aws.ssm.Ssm.put_parameter(aws.ssm.PutParameterRequest {
-            name: "/demo/config", value: "fake\nvalue", r#type: .Some(aws.ssm.ParameterType.SECURE_STRING),
+            name: "/demo/config", value: "fake\nvalue", r#type: .Some(.SECURE_STRING),
             key_id: .Some("alias/demo"), overwrite: .Some(true),
         })?
-        assert go_diff(c)? == ""
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         assert out.version is .Some(version) && "$version" == go_string(c, "version")?
-        assert out.tier is .Some(tier) && tier.value == go_string(c, "tier")?
+        assert out.tier is .Some(tier) && tier.as_str() == go_string(c, "tier")?
     }
 }
 
@@ -422,7 +444,7 @@ test "Go interop Secrets Manager CreateSecret preserves the caller token and esc
         let out = aws.secretsmanager.SecretsManager.create_secret(aws.secretsmanager.CreateSecretRequest {
             name: "boiler", client_request_token: .Some(FIRST_VERSION), secret_string: .Some("fake\nvalue"),
         })?
-        assert go_diff(c)? == ""
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         assert out.arn == .Some(go_string(c, "arn")?)
         assert out.name == .Some(go_string(c, "name")?)
         assert out.version_id == .Some(go_string(c, "version")?)
@@ -436,7 +458,7 @@ test "Go interop Secrets Manager GetSecretValue requests the current version" {
         let out = aws.secretsmanager.SecretsManager.get_secret_value(aws.secretsmanager.GetSecretValueRequest {
             secret_id: "boiler",
         })?
-        assert go_diff(c)? == ""
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         assert out.arn == .Some(go_string(c, "arn")?)
         assert out.secret_string == .Some(go_string(c, "value")?)
         assert out.version_id == .Some(go_string(c, "version")?)
@@ -451,7 +473,7 @@ test "Go interop Secrets Manager PutSecretValue preserves version stage order" {
             secret_id: "boiler", client_request_token: .Some(NEXT_VERSION), secret_string: .Some("next\nvalue"),
             version_stages: .Some(["AWSCURRENT", "blue"]),
         })?
-        assert go_diff(c)? == ""
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         assert out.arn == .Some(go_string(c, "arn")?)
         assert out.name == .Some(go_string(c, "name")?)
         assert out.version_id == .Some(go_string(c, "version")?)
@@ -466,7 +488,7 @@ test "Go interop Secrets Manager DescribeSecret decodes stage maps, deletion tim
         let out = aws.secretsmanager.SecretsManager.describe_secret(aws.secretsmanager.DescribeSecretRequest {
             secret_id: "boiler",
         })?
-        assert go_diff(c)? == ""
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         assert out.arn == .Some(go_string(c, "arn")?)
         assert out.name == .Some(go_string(c, "name")?)
         assert out.description == .Some(go_string(c, "description")?)
@@ -485,7 +507,7 @@ test "Go interop Secrets Manager GetSecretValue selects version and stage and re
         let out = aws.secretsmanager.SecretsManager.get_secret_value(aws.secretsmanager.GetSecretValueRequest {
             secret_id: "boiler", version_id: .Some(NEXT_VERSION), version_stage: .Some("blue"),
         })?
-        assert go_diff(c)? == ""
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         assert out.arn == .Some(go_string(c, "arn")?)
         assert out.name == .Some(go_string(c, "name")?)
         assert out.version_id == .Some(go_string(c, "version")?)
@@ -502,7 +524,7 @@ test "Go interop Secrets Manager DeleteSecret sends force flag and handles empty
         let out = aws.secretsmanager.SecretsManager.delete_secret(aws.secretsmanager.DeleteSecretRequest {
             secret_id: "boiler", force_delete_without_recovery: .Some(true),
         })?
-        assert go_diff(c)? == ""
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         assert out.arn == .None && out.name == .None && out.deletion_date == .None
     }
 }
@@ -512,11 +534,11 @@ test "Go interop KMS GenerateMac encodes binary input and decodes all MAC bytes"
     let response = go_response(c)?
     provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.kms.Kms.Live } {
         let out = aws.kms.Kms.generate_mac(aws.kms.GenerateMacRequest {
-            key_id: "alias/otp", message: aws.Blob { bytes: [0, 255, 1] }, mac_algorithm: aws.kms.MacAlgorithmSpec.HMAC_SHA_256,
+            key_id: "alias/otp", message: aws.Blob { bytes: [0, 255, 1] }, mac_algorithm: .HMAC_SHA_256,
         })?
-        assert go_diff(c)? == ""
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         assert out.key_id == .Some(go_string(c, "key")?)
-        assert out.mac_algorithm is .Some(spec) && spec.value == go_string(c, "algorithm")?
+        assert out.mac_algorithm is .Some(spec) && spec.as_str() == go_string(c, "algorithm")?
         assert out.mac is .Some(mac) && std.enc.hex_str(mac.bytes) == go_string(c, "hex")?
     }
 }
@@ -533,7 +555,7 @@ test "Go interop SES SendEmail numbers recipients and escapes plus and ampersand
                 body: aws.ses.Body { text: .Some(aws.ses.Content { data: "Your code: 123 + 456", charset: .Some("UTF-8") }) },
             },
         })?
-        assert go_diff(c)? == ""
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         assert out.message_id == go_string(c, "id")?
     }
 }

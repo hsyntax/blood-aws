@@ -1286,3 +1286,3011 @@ pub fn of(e: aws.Error) -> Modeled {
         _ => .Unknown,
     }
 }
+
+pub enum AddTagsToResourceError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidResourceId(aws.ssm.InvalidResourceId),
+    InvalidResourceType(aws.ssm.InvalidResourceType),
+    TooManyTagsError(aws.ssm.TooManyTagsError),
+    TooManyUpdates(aws.ssm.TooManyUpdates),
+    Other(str),
+}
+
+pub fn AddTagsToResourceError.classify(e: aws.Error) -> Option<AddTagsToResourceError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidResourceId(detail) => .Some(.InvalidResourceId(move detail)),
+        .InvalidResourceType(detail) => .Some(.InvalidResourceType(move detail)),
+        .TooManyTagsError(detail) => .Some(.TooManyTagsError(move detail)),
+        .TooManyUpdates(detail) => .Some(.TooManyUpdates(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum AssociateOpsItemRelatedItemError {
+    InternalServerError(aws.ssm.InternalServerError),
+    OpsItemConflictException(aws.ssm.OpsItemConflictException),
+    OpsItemInvalidParameterException(aws.ssm.OpsItemInvalidParameterException),
+    OpsItemLimitExceededException(aws.ssm.OpsItemLimitExceededException),
+    OpsItemNotFoundException(aws.ssm.OpsItemNotFoundException),
+    OpsItemRelatedItemAlreadyExistsException(aws.ssm.OpsItemRelatedItemAlreadyExistsException),
+    Other(str),
+}
+
+pub fn AssociateOpsItemRelatedItemError.classify(e: aws.Error) -> Option<AssociateOpsItemRelatedItemError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .OpsItemConflictException(detail) => .Some(.OpsItemConflictException(move detail)),
+        .OpsItemInvalidParameterException(detail) => .Some(.OpsItemInvalidParameterException(move detail)),
+        .OpsItemLimitExceededException(detail) => .Some(.OpsItemLimitExceededException(move detail)),
+        .OpsItemNotFoundException(detail) => .Some(.OpsItemNotFoundException(move detail)),
+        .OpsItemRelatedItemAlreadyExistsException(detail) => .Some(.OpsItemRelatedItemAlreadyExistsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CancelCommandError {
+    DuplicateInstanceId(aws.ssm.DuplicateInstanceId),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidCommandId(aws.ssm.InvalidCommandId),
+    InvalidInstanceId(aws.ssm.InvalidInstanceId),
+    Other(str),
+}
+
+pub fn CancelCommandError.classify(e: aws.Error) -> Option<CancelCommandError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DuplicateInstanceId(detail) => .Some(.DuplicateInstanceId(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidCommandId(detail) => .Some(.InvalidCommandId(move detail)),
+        .InvalidInstanceId(detail) => .Some(.InvalidInstanceId(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CancelMaintenanceWindowExecutionError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn CancelMaintenanceWindowExecutionError.classify(e: aws.Error) -> Option<CancelMaintenanceWindowExecutionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateActivationError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidParameters(aws.ssm.InvalidParameters),
+    Other(str),
+}
+
+pub fn CreateActivationError.classify(e: aws.Error) -> Option<CreateActivationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidParameters(detail) => .Some(.InvalidParameters(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateAssociationError {
+    AssociationAlreadyExists(aws.ssm.AssociationAlreadyExists),
+    AssociationLimitExceeded(aws.ssm.AssociationLimitExceeded),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidDocument(aws.ssm.InvalidDocument),
+    InvalidDocumentVersion(aws.ssm.InvalidDocumentVersion),
+    InvalidInstanceId(aws.ssm.InvalidInstanceId),
+    InvalidOutputLocation(aws.ssm.InvalidOutputLocation),
+    InvalidParameters(aws.ssm.InvalidParameters),
+    InvalidSchedule(aws.ssm.InvalidSchedule),
+    InvalidTag(aws.ssm.InvalidTag),
+    InvalidTarget(aws.ssm.InvalidTarget),
+    InvalidTargetMaps(aws.ssm.InvalidTargetMaps),
+    UnsupportedPlatformType(aws.ssm.UnsupportedPlatformType),
+    Other(str),
+}
+
+pub fn CreateAssociationError.classify(e: aws.Error) -> Option<CreateAssociationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AssociationAlreadyExists(detail) => .Some(.AssociationAlreadyExists(move detail)),
+        .AssociationLimitExceeded(detail) => .Some(.AssociationLimitExceeded(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidDocument(detail) => .Some(.InvalidDocument(move detail)),
+        .InvalidDocumentVersion(detail) => .Some(.InvalidDocumentVersion(move detail)),
+        .InvalidInstanceId(detail) => .Some(.InvalidInstanceId(move detail)),
+        .InvalidOutputLocation(detail) => .Some(.InvalidOutputLocation(move detail)),
+        .InvalidParameters(detail) => .Some(.InvalidParameters(move detail)),
+        .InvalidSchedule(detail) => .Some(.InvalidSchedule(move detail)),
+        .InvalidTag(detail) => .Some(.InvalidTag(move detail)),
+        .InvalidTarget(detail) => .Some(.InvalidTarget(move detail)),
+        .InvalidTargetMaps(detail) => .Some(.InvalidTargetMaps(move detail)),
+        .UnsupportedPlatformType(detail) => .Some(.UnsupportedPlatformType(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateAssociationBatchError {
+    AssociationLimitExceeded(aws.ssm.AssociationLimitExceeded),
+    DuplicateInstanceId(aws.ssm.DuplicateInstanceId),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidDocument(aws.ssm.InvalidDocument),
+    InvalidDocumentVersion(aws.ssm.InvalidDocumentVersion),
+    InvalidInstanceId(aws.ssm.InvalidInstanceId),
+    InvalidOutputLocation(aws.ssm.InvalidOutputLocation),
+    InvalidParameters(aws.ssm.InvalidParameters),
+    InvalidSchedule(aws.ssm.InvalidSchedule),
+    InvalidTarget(aws.ssm.InvalidTarget),
+    InvalidTargetMaps(aws.ssm.InvalidTargetMaps),
+    UnsupportedPlatformType(aws.ssm.UnsupportedPlatformType),
+    Other(str),
+}
+
+pub fn CreateAssociationBatchError.classify(e: aws.Error) -> Option<CreateAssociationBatchError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AssociationLimitExceeded(detail) => .Some(.AssociationLimitExceeded(move detail)),
+        .DuplicateInstanceId(detail) => .Some(.DuplicateInstanceId(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidDocument(detail) => .Some(.InvalidDocument(move detail)),
+        .InvalidDocumentVersion(detail) => .Some(.InvalidDocumentVersion(move detail)),
+        .InvalidInstanceId(detail) => .Some(.InvalidInstanceId(move detail)),
+        .InvalidOutputLocation(detail) => .Some(.InvalidOutputLocation(move detail)),
+        .InvalidParameters(detail) => .Some(.InvalidParameters(move detail)),
+        .InvalidSchedule(detail) => .Some(.InvalidSchedule(move detail)),
+        .InvalidTarget(detail) => .Some(.InvalidTarget(move detail)),
+        .InvalidTargetMaps(detail) => .Some(.InvalidTargetMaps(move detail)),
+        .UnsupportedPlatformType(detail) => .Some(.UnsupportedPlatformType(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateCloudConnectorError {
+    ConflictException(aws.ssm.ConflictException),
+    InternalServerError(aws.ssm.InternalServerError),
+    ServiceQuotaExceededException(aws.ssm.ServiceQuotaExceededException),
+    Other(str),
+}
+
+pub fn CreateCloudConnectorError.classify(e: aws.Error) -> Option<CreateCloudConnectorError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ConflictException(detail) => .Some(.ConflictException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ServiceQuotaExceededException(detail) => .Some(.ServiceQuotaExceededException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateDocumentError {
+    DocumentAlreadyExists(aws.ssm.DocumentAlreadyExists),
+    DocumentLimitExceeded(aws.ssm.DocumentLimitExceeded),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidDocumentContent(aws.ssm.InvalidDocumentContent),
+    InvalidDocumentSchemaVersion(aws.ssm.InvalidDocumentSchemaVersion),
+    MaxDocumentSizeExceeded(aws.ssm.MaxDocumentSizeExceeded),
+    NoLongerSupportedException(aws.ssm.NoLongerSupportedException),
+    TooManyUpdates(aws.ssm.TooManyUpdates),
+    Other(str),
+}
+
+pub fn CreateDocumentError.classify(e: aws.Error) -> Option<CreateDocumentError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DocumentAlreadyExists(detail) => .Some(.DocumentAlreadyExists(move detail)),
+        .DocumentLimitExceeded(detail) => .Some(.DocumentLimitExceeded(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidDocumentContent(detail) => .Some(.InvalidDocumentContent(move detail)),
+        .InvalidDocumentSchemaVersion(detail) => .Some(.InvalidDocumentSchemaVersion(move detail)),
+        .MaxDocumentSizeExceeded(detail) => .Some(.MaxDocumentSizeExceeded(move detail)),
+        .NoLongerSupportedException(detail) => .Some(.NoLongerSupportedException(move detail)),
+        .TooManyUpdates(detail) => .Some(.TooManyUpdates(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateMaintenanceWindowError {
+    IdempotentParameterMismatch(aws.ssm.IdempotentParameterMismatch),
+    InternalServerError(aws.ssm.InternalServerError),
+    ResourceLimitExceededException(aws.ssm.ResourceLimitExceededException),
+    Other(str),
+}
+
+pub fn CreateMaintenanceWindowError.classify(e: aws.Error) -> Option<CreateMaintenanceWindowError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .IdempotentParameterMismatch(detail) => .Some(.IdempotentParameterMismatch(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ResourceLimitExceededException(detail) => .Some(.ResourceLimitExceededException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateOpsItemError {
+    InternalServerError(aws.ssm.InternalServerError),
+    OpsItemAccessDeniedException(aws.ssm.OpsItemAccessDeniedException),
+    OpsItemAlreadyExistsException(aws.ssm.OpsItemAlreadyExistsException),
+    OpsItemInvalidParameterException(aws.ssm.OpsItemInvalidParameterException),
+    OpsItemLimitExceededException(aws.ssm.OpsItemLimitExceededException),
+    Other(str),
+}
+
+pub fn CreateOpsItemError.classify(e: aws.Error) -> Option<CreateOpsItemError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .OpsItemAccessDeniedException(detail) => .Some(.OpsItemAccessDeniedException(move detail)),
+        .OpsItemAlreadyExistsException(detail) => .Some(.OpsItemAlreadyExistsException(move detail)),
+        .OpsItemInvalidParameterException(detail) => .Some(.OpsItemInvalidParameterException(move detail)),
+        .OpsItemLimitExceededException(detail) => .Some(.OpsItemLimitExceededException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateOpsMetadataError {
+    InternalServerError(aws.ssm.InternalServerError),
+    OpsMetadataAlreadyExistsException(aws.ssm.OpsMetadataAlreadyExistsException),
+    OpsMetadataInvalidArgumentException(aws.ssm.OpsMetadataInvalidArgumentException),
+    OpsMetadataLimitExceededException(aws.ssm.OpsMetadataLimitExceededException),
+    OpsMetadataTooManyUpdatesException(aws.ssm.OpsMetadataTooManyUpdatesException),
+    Other(str),
+}
+
+pub fn CreateOpsMetadataError.classify(e: aws.Error) -> Option<CreateOpsMetadataError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .OpsMetadataAlreadyExistsException(detail) => .Some(.OpsMetadataAlreadyExistsException(move detail)),
+        .OpsMetadataInvalidArgumentException(detail) => .Some(.OpsMetadataInvalidArgumentException(move detail)),
+        .OpsMetadataLimitExceededException(detail) => .Some(.OpsMetadataLimitExceededException(move detail)),
+        .OpsMetadataTooManyUpdatesException(detail) => .Some(.OpsMetadataTooManyUpdatesException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreatePatchBaselineError {
+    IdempotentParameterMismatch(aws.ssm.IdempotentParameterMismatch),
+    InternalServerError(aws.ssm.InternalServerError),
+    ResourceLimitExceededException(aws.ssm.ResourceLimitExceededException),
+    Other(str),
+}
+
+pub fn CreatePatchBaselineError.classify(e: aws.Error) -> Option<CreatePatchBaselineError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .IdempotentParameterMismatch(detail) => .Some(.IdempotentParameterMismatch(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ResourceLimitExceededException(detail) => .Some(.ResourceLimitExceededException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateResourceDataSyncError {
+    InternalServerError(aws.ssm.InternalServerError),
+    ResourceDataSyncAlreadyExistsException(aws.ssm.ResourceDataSyncAlreadyExistsException),
+    ResourceDataSyncCountExceededException(aws.ssm.ResourceDataSyncCountExceededException),
+    ResourceDataSyncInvalidConfigurationException(aws.ssm.ResourceDataSyncInvalidConfigurationException),
+    Other(str),
+}
+
+pub fn CreateResourceDataSyncError.classify(e: aws.Error) -> Option<CreateResourceDataSyncError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ResourceDataSyncAlreadyExistsException(detail) => .Some(.ResourceDataSyncAlreadyExistsException(move detail)),
+        .ResourceDataSyncCountExceededException(detail) => .Some(.ResourceDataSyncCountExceededException(move detail)),
+        .ResourceDataSyncInvalidConfigurationException(detail) => .Some(.ResourceDataSyncInvalidConfigurationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteActivationError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidActivation(aws.ssm.InvalidActivation),
+    InvalidActivationId(aws.ssm.InvalidActivationId),
+    TooManyUpdates(aws.ssm.TooManyUpdates),
+    Other(str),
+}
+
+pub fn DeleteActivationError.classify(e: aws.Error) -> Option<DeleteActivationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidActivation(detail) => .Some(.InvalidActivation(move detail)),
+        .InvalidActivationId(detail) => .Some(.InvalidActivationId(move detail)),
+        .TooManyUpdates(detail) => .Some(.TooManyUpdates(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteAssociationError {
+    AssociationDoesNotExist(aws.ssm.AssociationDoesNotExist),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidDocument(aws.ssm.InvalidDocument),
+    InvalidInstanceId(aws.ssm.InvalidInstanceId),
+    TooManyUpdates(aws.ssm.TooManyUpdates),
+    Other(str),
+}
+
+pub fn DeleteAssociationError.classify(e: aws.Error) -> Option<DeleteAssociationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AssociationDoesNotExist(detail) => .Some(.AssociationDoesNotExist(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidDocument(detail) => .Some(.InvalidDocument(move detail)),
+        .InvalidInstanceId(detail) => .Some(.InvalidInstanceId(move detail)),
+        .TooManyUpdates(detail) => .Some(.TooManyUpdates(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteCloudConnectorError {
+    ConflictException(aws.ssm.ConflictException),
+    InternalServerError(aws.ssm.InternalServerError),
+    ResourceNotFoundException(aws.ssm.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn DeleteCloudConnectorError.classify(e: aws.Error) -> Option<DeleteCloudConnectorError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ConflictException(detail) => .Some(.ConflictException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteDocumentError {
+    AssociatedInstances(aws.ssm.AssociatedInstances),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidDocument(aws.ssm.InvalidDocument),
+    InvalidDocumentOperation(aws.ssm.InvalidDocumentOperation),
+    TooManyUpdates(aws.ssm.TooManyUpdates),
+    Other(str),
+}
+
+pub fn DeleteDocumentError.classify(e: aws.Error) -> Option<DeleteDocumentError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AssociatedInstances(detail) => .Some(.AssociatedInstances(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidDocument(detail) => .Some(.InvalidDocument(move detail)),
+        .InvalidDocumentOperation(detail) => .Some(.InvalidDocumentOperation(move detail)),
+        .TooManyUpdates(detail) => .Some(.TooManyUpdates(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteInventoryError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidDeleteInventoryParametersException(aws.ssm.InvalidDeleteInventoryParametersException),
+    InvalidInventoryRequestException(aws.ssm.InvalidInventoryRequestException),
+    InvalidOptionException(aws.ssm.InvalidOptionException),
+    InvalidTypeNameException(aws.ssm.InvalidTypeNameException),
+    Other(str),
+}
+
+pub fn DeleteInventoryError.classify(e: aws.Error) -> Option<DeleteInventoryError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidDeleteInventoryParametersException(detail) => .Some(.InvalidDeleteInventoryParametersException(move detail)),
+        .InvalidInventoryRequestException(detail) => .Some(.InvalidInventoryRequestException(move detail)),
+        .InvalidOptionException(detail) => .Some(.InvalidOptionException(move detail)),
+        .InvalidTypeNameException(detail) => .Some(.InvalidTypeNameException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteMaintenanceWindowError {
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn DeleteMaintenanceWindowError.classify(e: aws.Error) -> Option<DeleteMaintenanceWindowError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteOpsItemError {
+    InternalServerError(aws.ssm.InternalServerError),
+    OpsItemInvalidParameterException(aws.ssm.OpsItemInvalidParameterException),
+    Other(str),
+}
+
+pub fn DeleteOpsItemError.classify(e: aws.Error) -> Option<DeleteOpsItemError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .OpsItemInvalidParameterException(detail) => .Some(.OpsItemInvalidParameterException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteOpsMetadataError {
+    InternalServerError(aws.ssm.InternalServerError),
+    OpsMetadataInvalidArgumentException(aws.ssm.OpsMetadataInvalidArgumentException),
+    OpsMetadataNotFoundException(aws.ssm.OpsMetadataNotFoundException),
+    Other(str),
+}
+
+pub fn DeleteOpsMetadataError.classify(e: aws.Error) -> Option<DeleteOpsMetadataError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .OpsMetadataInvalidArgumentException(detail) => .Some(.OpsMetadataInvalidArgumentException(move detail)),
+        .OpsMetadataNotFoundException(detail) => .Some(.OpsMetadataNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteParameterError {
+    InternalServerError(aws.ssm.InternalServerError),
+    ParameterNotFound(aws.ssm.ParameterNotFound),
+    Other(str),
+}
+
+pub fn DeleteParameterError.classify(e: aws.Error) -> Option<DeleteParameterError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ParameterNotFound(detail) => .Some(.ParameterNotFound(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteParametersError {
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn DeleteParametersError.classify(e: aws.Error) -> Option<DeleteParametersError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeletePatchBaselineError {
+    InternalServerError(aws.ssm.InternalServerError),
+    ResourceInUseException(aws.ssm.ResourceInUseException),
+    Other(str),
+}
+
+pub fn DeletePatchBaselineError.classify(e: aws.Error) -> Option<DeletePatchBaselineError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ResourceInUseException(detail) => .Some(.ResourceInUseException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteResourceDataSyncError {
+    InternalServerError(aws.ssm.InternalServerError),
+    ResourceDataSyncInvalidConfigurationException(aws.ssm.ResourceDataSyncInvalidConfigurationException),
+    ResourceDataSyncNotFoundException(aws.ssm.ResourceDataSyncNotFoundException),
+    Other(str),
+}
+
+pub fn DeleteResourceDataSyncError.classify(e: aws.Error) -> Option<DeleteResourceDataSyncError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ResourceDataSyncInvalidConfigurationException(detail) => .Some(.ResourceDataSyncInvalidConfigurationException(move detail)),
+        .ResourceDataSyncNotFoundException(detail) => .Some(.ResourceDataSyncNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteResourcePolicyError {
+    InternalServerError(aws.ssm.InternalServerError),
+    MalformedResourcePolicyDocumentException(aws.ssm.MalformedResourcePolicyDocumentException),
+    ResourceNotFoundException(aws.ssm.ResourceNotFoundException),
+    ResourcePolicyConflictException(aws.ssm.ResourcePolicyConflictException),
+    ResourcePolicyInvalidParameterException(aws.ssm.ResourcePolicyInvalidParameterException),
+    ResourcePolicyNotFoundException(aws.ssm.ResourcePolicyNotFoundException),
+    Other(str),
+}
+
+pub fn DeleteResourcePolicyError.classify(e: aws.Error) -> Option<DeleteResourcePolicyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .MalformedResourcePolicyDocumentException(detail) => .Some(.MalformedResourcePolicyDocumentException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ResourcePolicyConflictException(detail) => .Some(.ResourcePolicyConflictException(move detail)),
+        .ResourcePolicyInvalidParameterException(detail) => .Some(.ResourcePolicyInvalidParameterException(move detail)),
+        .ResourcePolicyNotFoundException(detail) => .Some(.ResourcePolicyNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeregisterDefaultHostManagementConfigurationError {
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn DeregisterDefaultHostManagementConfigurationError.classify(e: aws.Error) -> Option<DeregisterDefaultHostManagementConfigurationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeregisterManagedInstanceError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidInstanceId(aws.ssm.InvalidInstanceId),
+    Other(str),
+}
+
+pub fn DeregisterManagedInstanceError.classify(e: aws.Error) -> Option<DeregisterManagedInstanceError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidInstanceId(detail) => .Some(.InvalidInstanceId(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeregisterPatchBaselineForPatchGroupError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidResourceId(aws.ssm.InvalidResourceId),
+    Other(str),
+}
+
+pub fn DeregisterPatchBaselineForPatchGroupError.classify(e: aws.Error) -> Option<DeregisterPatchBaselineForPatchGroupError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidResourceId(detail) => .Some(.InvalidResourceId(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeregisterTargetFromMaintenanceWindowError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    TargetInUseException(aws.ssm.TargetInUseException),
+    Other(str),
+}
+
+pub fn DeregisterTargetFromMaintenanceWindowError.classify(e: aws.Error) -> Option<DeregisterTargetFromMaintenanceWindowError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .TargetInUseException(detail) => .Some(.TargetInUseException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeregisterTaskFromMaintenanceWindowError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn DeregisterTaskFromMaintenanceWindowError.classify(e: aws.Error) -> Option<DeregisterTaskFromMaintenanceWindowError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeActivationsError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidFilter(aws.ssm.InvalidFilter),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn DescribeActivationsError.classify(e: aws.Error) -> Option<DescribeActivationsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidFilter(detail) => .Some(.InvalidFilter(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeAssociationError {
+    AssociationDoesNotExist(aws.ssm.AssociationDoesNotExist),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidAssociationVersion(aws.ssm.InvalidAssociationVersion),
+    InvalidDocument(aws.ssm.InvalidDocument),
+    InvalidInstanceId(aws.ssm.InvalidInstanceId),
+    Other(str),
+}
+
+pub fn DescribeAssociationError.classify(e: aws.Error) -> Option<DescribeAssociationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AssociationDoesNotExist(detail) => .Some(.AssociationDoesNotExist(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidAssociationVersion(detail) => .Some(.InvalidAssociationVersion(move detail)),
+        .InvalidDocument(detail) => .Some(.InvalidDocument(move detail)),
+        .InvalidInstanceId(detail) => .Some(.InvalidInstanceId(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeAssociationExecutionTargetsError {
+    AssociationDoesNotExist(aws.ssm.AssociationDoesNotExist),
+    AssociationExecutionDoesNotExist(aws.ssm.AssociationExecutionDoesNotExist),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn DescribeAssociationExecutionTargetsError.classify(e: aws.Error) -> Option<DescribeAssociationExecutionTargetsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AssociationDoesNotExist(detail) => .Some(.AssociationDoesNotExist(move detail)),
+        .AssociationExecutionDoesNotExist(detail) => .Some(.AssociationExecutionDoesNotExist(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeAssociationExecutionsError {
+    AssociationDoesNotExist(aws.ssm.AssociationDoesNotExist),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn DescribeAssociationExecutionsError.classify(e: aws.Error) -> Option<DescribeAssociationExecutionsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AssociationDoesNotExist(detail) => .Some(.AssociationDoesNotExist(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeAutomationExecutionsError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidFilterKey(aws.ssm.InvalidFilterKey),
+    InvalidFilterValue(aws.ssm.InvalidFilterValue),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn DescribeAutomationExecutionsError.classify(e: aws.Error) -> Option<DescribeAutomationExecutionsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidFilterKey(detail) => .Some(.InvalidFilterKey(move detail)),
+        .InvalidFilterValue(detail) => .Some(.InvalidFilterValue(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeAutomationStepExecutionsError {
+    AutomationExecutionNotFoundException(aws.ssm.AutomationExecutionNotFoundException),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidFilterKey(aws.ssm.InvalidFilterKey),
+    InvalidFilterValue(aws.ssm.InvalidFilterValue),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn DescribeAutomationStepExecutionsError.classify(e: aws.Error) -> Option<DescribeAutomationStepExecutionsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AutomationExecutionNotFoundException(detail) => .Some(.AutomationExecutionNotFoundException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidFilterKey(detail) => .Some(.InvalidFilterKey(move detail)),
+        .InvalidFilterValue(detail) => .Some(.InvalidFilterValue(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeAvailablePatchesError {
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn DescribeAvailablePatchesError.classify(e: aws.Error) -> Option<DescribeAvailablePatchesError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeDocumentError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidDocument(aws.ssm.InvalidDocument),
+    InvalidDocumentVersion(aws.ssm.InvalidDocumentVersion),
+    Other(str),
+}
+
+pub fn DescribeDocumentError.classify(e: aws.Error) -> Option<DescribeDocumentError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidDocument(detail) => .Some(.InvalidDocument(move detail)),
+        .InvalidDocumentVersion(detail) => .Some(.InvalidDocumentVersion(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeDocumentPermissionError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidDocument(aws.ssm.InvalidDocument),
+    InvalidDocumentOperation(aws.ssm.InvalidDocumentOperation),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    InvalidPermissionType(aws.ssm.InvalidPermissionType),
+    Other(str),
+}
+
+pub fn DescribeDocumentPermissionError.classify(e: aws.Error) -> Option<DescribeDocumentPermissionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidDocument(detail) => .Some(.InvalidDocument(move detail)),
+        .InvalidDocumentOperation(detail) => .Some(.InvalidDocumentOperation(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        .InvalidPermissionType(detail) => .Some(.InvalidPermissionType(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeEffectiveInstanceAssociationsError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidInstanceId(aws.ssm.InvalidInstanceId),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn DescribeEffectiveInstanceAssociationsError.classify(e: aws.Error) -> Option<DescribeEffectiveInstanceAssociationsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidInstanceId(detail) => .Some(.InvalidInstanceId(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeEffectivePatchesForPatchBaselineError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidResourceId(aws.ssm.InvalidResourceId),
+    UnsupportedOperatingSystem(aws.ssm.UnsupportedOperatingSystem),
+    Other(str),
+}
+
+pub fn DescribeEffectivePatchesForPatchBaselineError.classify(e: aws.Error) -> Option<DescribeEffectivePatchesForPatchBaselineError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidResourceId(detail) => .Some(.InvalidResourceId(move detail)),
+        .UnsupportedOperatingSystem(detail) => .Some(.UnsupportedOperatingSystem(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeInstanceAssociationsStatusError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidInstanceId(aws.ssm.InvalidInstanceId),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn DescribeInstanceAssociationsStatusError.classify(e: aws.Error) -> Option<DescribeInstanceAssociationsStatusError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidInstanceId(detail) => .Some(.InvalidInstanceId(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeInstanceInformationError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidFilterKey(aws.ssm.InvalidFilterKey),
+    InvalidInstanceId(aws.ssm.InvalidInstanceId),
+    InvalidInstanceInformationFilterValue(aws.ssm.InvalidInstanceInformationFilterValue),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn DescribeInstanceInformationError.classify(e: aws.Error) -> Option<DescribeInstanceInformationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidFilterKey(detail) => .Some(.InvalidFilterKey(move detail)),
+        .InvalidInstanceId(detail) => .Some(.InvalidInstanceId(move detail)),
+        .InvalidInstanceInformationFilterValue(detail) => .Some(.InvalidInstanceInformationFilterValue(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeInstancePatchStatesError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn DescribeInstancePatchStatesError.classify(e: aws.Error) -> Option<DescribeInstancePatchStatesError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeInstancePatchStatesForPatchGroupError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidFilter(aws.ssm.InvalidFilter),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn DescribeInstancePatchStatesForPatchGroupError.classify(e: aws.Error) -> Option<DescribeInstancePatchStatesForPatchGroupError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidFilter(detail) => .Some(.InvalidFilter(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeInstancePatchesError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidFilter(aws.ssm.InvalidFilter),
+    InvalidInstanceId(aws.ssm.InvalidInstanceId),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn DescribeInstancePatchesError.classify(e: aws.Error) -> Option<DescribeInstancePatchesError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidFilter(detail) => .Some(.InvalidFilter(move detail)),
+        .InvalidInstanceId(detail) => .Some(.InvalidInstanceId(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeInstancePropertiesError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidActivationId(aws.ssm.InvalidActivationId),
+    InvalidDocument(aws.ssm.InvalidDocument),
+    InvalidFilterKey(aws.ssm.InvalidFilterKey),
+    InvalidInstanceId(aws.ssm.InvalidInstanceId),
+    InvalidInstancePropertyFilterValue(aws.ssm.InvalidInstancePropertyFilterValue),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn DescribeInstancePropertiesError.classify(e: aws.Error) -> Option<DescribeInstancePropertiesError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidActivationId(detail) => .Some(.InvalidActivationId(move detail)),
+        .InvalidDocument(detail) => .Some(.InvalidDocument(move detail)),
+        .InvalidFilterKey(detail) => .Some(.InvalidFilterKey(move detail)),
+        .InvalidInstanceId(detail) => .Some(.InvalidInstanceId(move detail)),
+        .InvalidInstancePropertyFilterValue(detail) => .Some(.InvalidInstancePropertyFilterValue(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeInventoryDeletionsError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidDeletionIdException(aws.ssm.InvalidDeletionIdException),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn DescribeInventoryDeletionsError.classify(e: aws.Error) -> Option<DescribeInventoryDeletionsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidDeletionIdException(detail) => .Some(.InvalidDeletionIdException(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeMaintenanceWindowExecutionTaskInvocationsError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn DescribeMaintenanceWindowExecutionTaskInvocationsError.classify(e: aws.Error) -> Option<DescribeMaintenanceWindowExecutionTaskInvocationsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeMaintenanceWindowExecutionTasksError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn DescribeMaintenanceWindowExecutionTasksError.classify(e: aws.Error) -> Option<DescribeMaintenanceWindowExecutionTasksError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeMaintenanceWindowExecutionsError {
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn DescribeMaintenanceWindowExecutionsError.classify(e: aws.Error) -> Option<DescribeMaintenanceWindowExecutionsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeMaintenanceWindowScheduleError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn DescribeMaintenanceWindowScheduleError.classify(e: aws.Error) -> Option<DescribeMaintenanceWindowScheduleError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeMaintenanceWindowTargetsError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn DescribeMaintenanceWindowTargetsError.classify(e: aws.Error) -> Option<DescribeMaintenanceWindowTargetsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeMaintenanceWindowTasksError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn DescribeMaintenanceWindowTasksError.classify(e: aws.Error) -> Option<DescribeMaintenanceWindowTasksError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeMaintenanceWindowsError {
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn DescribeMaintenanceWindowsError.classify(e: aws.Error) -> Option<DescribeMaintenanceWindowsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeMaintenanceWindowsForTargetError {
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn DescribeMaintenanceWindowsForTargetError.classify(e: aws.Error) -> Option<DescribeMaintenanceWindowsForTargetError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeOpsItemsError {
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn DescribeOpsItemsError.classify(e: aws.Error) -> Option<DescribeOpsItemsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeParametersError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidFilterKey(aws.ssm.InvalidFilterKey),
+    InvalidFilterOption(aws.ssm.InvalidFilterOption),
+    InvalidFilterValue(aws.ssm.InvalidFilterValue),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn DescribeParametersError.classify(e: aws.Error) -> Option<DescribeParametersError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidFilterKey(detail) => .Some(.InvalidFilterKey(move detail)),
+        .InvalidFilterOption(detail) => .Some(.InvalidFilterOption(move detail)),
+        .InvalidFilterValue(detail) => .Some(.InvalidFilterValue(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribePatchBaselinesError {
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn DescribePatchBaselinesError.classify(e: aws.Error) -> Option<DescribePatchBaselinesError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribePatchGroupStateError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn DescribePatchGroupStateError.classify(e: aws.Error) -> Option<DescribePatchGroupStateError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribePatchGroupsError {
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn DescribePatchGroupsError.classify(e: aws.Error) -> Option<DescribePatchGroupsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribePatchPropertiesError {
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn DescribePatchPropertiesError.classify(e: aws.Error) -> Option<DescribePatchPropertiesError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeSessionsError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidFilterKey(aws.ssm.InvalidFilterKey),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn DescribeSessionsError.classify(e: aws.Error) -> Option<DescribeSessionsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidFilterKey(detail) => .Some(.InvalidFilterKey(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DisassociateOpsItemRelatedItemError {
+    InternalServerError(aws.ssm.InternalServerError),
+    OpsItemConflictException(aws.ssm.OpsItemConflictException),
+    OpsItemInvalidParameterException(aws.ssm.OpsItemInvalidParameterException),
+    OpsItemNotFoundException(aws.ssm.OpsItemNotFoundException),
+    OpsItemRelatedItemAssociationNotFoundException(aws.ssm.OpsItemRelatedItemAssociationNotFoundException),
+    Other(str),
+}
+
+pub fn DisassociateOpsItemRelatedItemError.classify(e: aws.Error) -> Option<DisassociateOpsItemRelatedItemError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .OpsItemConflictException(detail) => .Some(.OpsItemConflictException(move detail)),
+        .OpsItemInvalidParameterException(detail) => .Some(.OpsItemInvalidParameterException(move detail)),
+        .OpsItemNotFoundException(detail) => .Some(.OpsItemNotFoundException(move detail)),
+        .OpsItemRelatedItemAssociationNotFoundException(detail) => .Some(.OpsItemRelatedItemAssociationNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetAccessTokenError {
+    AccessDeniedException(aws.ssm.AccessDeniedException),
+    InternalServerError(aws.ssm.InternalServerError),
+    ResourceNotFoundException(aws.ssm.ResourceNotFoundException),
+    ThrottlingException(aws.ssm.ThrottlingException),
+    ValidationException(aws.ssm.ValidationException),
+    Other(str),
+}
+
+pub fn GetAccessTokenError.classify(e: aws.Error) -> Option<GetAccessTokenError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AccessDeniedException(detail) => .Some(.AccessDeniedException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ThrottlingException(detail) => .Some(.ThrottlingException(move detail)),
+        .ValidationException(detail) => .Some(.ValidationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetAutomationExecutionError {
+    AutomationExecutionNotFoundException(aws.ssm.AutomationExecutionNotFoundException),
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn GetAutomationExecutionError.classify(e: aws.Error) -> Option<GetAutomationExecutionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AutomationExecutionNotFoundException(detail) => .Some(.AutomationExecutionNotFoundException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetCalendarStateError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidDocument(aws.ssm.InvalidDocument),
+    InvalidDocumentType(aws.ssm.InvalidDocumentType),
+    UnsupportedCalendarException(aws.ssm.UnsupportedCalendarException),
+    Other(str),
+}
+
+pub fn GetCalendarStateError.classify(e: aws.Error) -> Option<GetCalendarStateError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidDocument(detail) => .Some(.InvalidDocument(move detail)),
+        .InvalidDocumentType(detail) => .Some(.InvalidDocumentType(move detail)),
+        .UnsupportedCalendarException(detail) => .Some(.UnsupportedCalendarException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetCloudConnectorError {
+    InternalServerError(aws.ssm.InternalServerError),
+    ResourceNotFoundException(aws.ssm.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn GetCloudConnectorError.classify(e: aws.Error) -> Option<GetCloudConnectorError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetCommandInvocationError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidCommandId(aws.ssm.InvalidCommandId),
+    InvalidInstanceId(aws.ssm.InvalidInstanceId),
+    InvalidPluginName(aws.ssm.InvalidPluginName),
+    InvocationDoesNotExist(aws.ssm.InvocationDoesNotExist),
+    Other(str),
+}
+
+pub fn GetCommandInvocationError.classify(e: aws.Error) -> Option<GetCommandInvocationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidCommandId(detail) => .Some(.InvalidCommandId(move detail)),
+        .InvalidInstanceId(detail) => .Some(.InvalidInstanceId(move detail)),
+        .InvalidPluginName(detail) => .Some(.InvalidPluginName(move detail)),
+        .InvocationDoesNotExist(detail) => .Some(.InvocationDoesNotExist(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetConnectionStatusError {
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn GetConnectionStatusError.classify(e: aws.Error) -> Option<GetConnectionStatusError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetDefaultPatchBaselineError {
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn GetDefaultPatchBaselineError.classify(e: aws.Error) -> Option<GetDefaultPatchBaselineError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetDeployablePatchSnapshotForInstanceError {
+    InternalServerError(aws.ssm.InternalServerError),
+    UnsupportedFeatureRequiredException(aws.ssm.UnsupportedFeatureRequiredException),
+    UnsupportedOperatingSystem(aws.ssm.UnsupportedOperatingSystem),
+    Other(str),
+}
+
+pub fn GetDeployablePatchSnapshotForInstanceError.classify(e: aws.Error) -> Option<GetDeployablePatchSnapshotForInstanceError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .UnsupportedFeatureRequiredException(detail) => .Some(.UnsupportedFeatureRequiredException(move detail)),
+        .UnsupportedOperatingSystem(detail) => .Some(.UnsupportedOperatingSystem(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetDocumentError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidDocument(aws.ssm.InvalidDocument),
+    InvalidDocumentVersion(aws.ssm.InvalidDocumentVersion),
+    Other(str),
+}
+
+pub fn GetDocumentError.classify(e: aws.Error) -> Option<GetDocumentError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidDocument(detail) => .Some(.InvalidDocument(move detail)),
+        .InvalidDocumentVersion(detail) => .Some(.InvalidDocumentVersion(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetExecutionPreviewError {
+    InternalServerError(aws.ssm.InternalServerError),
+    ResourceNotFoundException(aws.ssm.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn GetExecutionPreviewError.classify(e: aws.Error) -> Option<GetExecutionPreviewError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetInventoryError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidAggregatorException(aws.ssm.InvalidAggregatorException),
+    InvalidFilter(aws.ssm.InvalidFilter),
+    InvalidInventoryGroupException(aws.ssm.InvalidInventoryGroupException),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    InvalidResultAttributeException(aws.ssm.InvalidResultAttributeException),
+    InvalidTypeNameException(aws.ssm.InvalidTypeNameException),
+    Other(str),
+}
+
+pub fn GetInventoryError.classify(e: aws.Error) -> Option<GetInventoryError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidAggregatorException(detail) => .Some(.InvalidAggregatorException(move detail)),
+        .InvalidFilter(detail) => .Some(.InvalidFilter(move detail)),
+        .InvalidInventoryGroupException(detail) => .Some(.InvalidInventoryGroupException(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        .InvalidResultAttributeException(detail) => .Some(.InvalidResultAttributeException(move detail)),
+        .InvalidTypeNameException(detail) => .Some(.InvalidTypeNameException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetInventorySchemaError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    InvalidTypeNameException(aws.ssm.InvalidTypeNameException),
+    Other(str),
+}
+
+pub fn GetInventorySchemaError.classify(e: aws.Error) -> Option<GetInventorySchemaError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        .InvalidTypeNameException(detail) => .Some(.InvalidTypeNameException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetMaintenanceWindowError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn GetMaintenanceWindowError.classify(e: aws.Error) -> Option<GetMaintenanceWindowError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetMaintenanceWindowExecutionError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn GetMaintenanceWindowExecutionError.classify(e: aws.Error) -> Option<GetMaintenanceWindowExecutionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetMaintenanceWindowExecutionTaskError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn GetMaintenanceWindowExecutionTaskError.classify(e: aws.Error) -> Option<GetMaintenanceWindowExecutionTaskError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetMaintenanceWindowExecutionTaskInvocationError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn GetMaintenanceWindowExecutionTaskInvocationError.classify(e: aws.Error) -> Option<GetMaintenanceWindowExecutionTaskInvocationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetMaintenanceWindowTaskError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn GetMaintenanceWindowTaskError.classify(e: aws.Error) -> Option<GetMaintenanceWindowTaskError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetOpsItemError {
+    InternalServerError(aws.ssm.InternalServerError),
+    OpsItemAccessDeniedException(aws.ssm.OpsItemAccessDeniedException),
+    OpsItemNotFoundException(aws.ssm.OpsItemNotFoundException),
+    Other(str),
+}
+
+pub fn GetOpsItemError.classify(e: aws.Error) -> Option<GetOpsItemError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .OpsItemAccessDeniedException(detail) => .Some(.OpsItemAccessDeniedException(move detail)),
+        .OpsItemNotFoundException(detail) => .Some(.OpsItemNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetOpsMetadataError {
+    InternalServerError(aws.ssm.InternalServerError),
+    OpsMetadataInvalidArgumentException(aws.ssm.OpsMetadataInvalidArgumentException),
+    OpsMetadataNotFoundException(aws.ssm.OpsMetadataNotFoundException),
+    Other(str),
+}
+
+pub fn GetOpsMetadataError.classify(e: aws.Error) -> Option<GetOpsMetadataError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .OpsMetadataInvalidArgumentException(detail) => .Some(.OpsMetadataInvalidArgumentException(move detail)),
+        .OpsMetadataNotFoundException(detail) => .Some(.OpsMetadataNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetOpsSummaryError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidAggregatorException(aws.ssm.InvalidAggregatorException),
+    InvalidFilter(aws.ssm.InvalidFilter),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    InvalidTypeNameException(aws.ssm.InvalidTypeNameException),
+    ResourceDataSyncNotFoundException(aws.ssm.ResourceDataSyncNotFoundException),
+    Other(str),
+}
+
+pub fn GetOpsSummaryError.classify(e: aws.Error) -> Option<GetOpsSummaryError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidAggregatorException(detail) => .Some(.InvalidAggregatorException(move detail)),
+        .InvalidFilter(detail) => .Some(.InvalidFilter(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        .InvalidTypeNameException(detail) => .Some(.InvalidTypeNameException(move detail)),
+        .ResourceDataSyncNotFoundException(detail) => .Some(.ResourceDataSyncNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetParameterError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidKeyId(aws.ssm.InvalidKeyId),
+    ParameterNotFound(aws.ssm.ParameterNotFound),
+    ParameterVersionNotFound(aws.ssm.ParameterVersionNotFound),
+    Other(str),
+}
+
+pub fn GetParameterError.classify(e: aws.Error) -> Option<GetParameterError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidKeyId(detail) => .Some(.InvalidKeyId(move detail)),
+        .ParameterNotFound(detail) => .Some(.ParameterNotFound(move detail)),
+        .ParameterVersionNotFound(detail) => .Some(.ParameterVersionNotFound(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetParameterHistoryError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidKeyId(aws.ssm.InvalidKeyId),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    ParameterNotFound(aws.ssm.ParameterNotFound),
+    Other(str),
+}
+
+pub fn GetParameterHistoryError.classify(e: aws.Error) -> Option<GetParameterHistoryError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidKeyId(detail) => .Some(.InvalidKeyId(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        .ParameterNotFound(detail) => .Some(.ParameterNotFound(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetParametersError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidKeyId(aws.ssm.InvalidKeyId),
+    Other(str),
+}
+
+pub fn GetParametersError.classify(e: aws.Error) -> Option<GetParametersError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidKeyId(detail) => .Some(.InvalidKeyId(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetParametersByPathError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidFilterKey(aws.ssm.InvalidFilterKey),
+    InvalidFilterOption(aws.ssm.InvalidFilterOption),
+    InvalidFilterValue(aws.ssm.InvalidFilterValue),
+    InvalidKeyId(aws.ssm.InvalidKeyId),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn GetParametersByPathError.classify(e: aws.Error) -> Option<GetParametersByPathError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidFilterKey(detail) => .Some(.InvalidFilterKey(move detail)),
+        .InvalidFilterOption(detail) => .Some(.InvalidFilterOption(move detail)),
+        .InvalidFilterValue(detail) => .Some(.InvalidFilterValue(move detail)),
+        .InvalidKeyId(detail) => .Some(.InvalidKeyId(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetPatchBaselineError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidResourceId(aws.ssm.InvalidResourceId),
+    Other(str),
+}
+
+pub fn GetPatchBaselineError.classify(e: aws.Error) -> Option<GetPatchBaselineError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidResourceId(detail) => .Some(.InvalidResourceId(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetPatchBaselineForPatchGroupError {
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn GetPatchBaselineForPatchGroupError.classify(e: aws.Error) -> Option<GetPatchBaselineForPatchGroupError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetResourcePoliciesError {
+    InternalServerError(aws.ssm.InternalServerError),
+    ResourceNotFoundException(aws.ssm.ResourceNotFoundException),
+    ResourcePolicyInvalidParameterException(aws.ssm.ResourcePolicyInvalidParameterException),
+    Other(str),
+}
+
+pub fn GetResourcePoliciesError.classify(e: aws.Error) -> Option<GetResourcePoliciesError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ResourcePolicyInvalidParameterException(detail) => .Some(.ResourcePolicyInvalidParameterException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetServiceSettingError {
+    InternalServerError(aws.ssm.InternalServerError),
+    ServiceSettingNotFound(aws.ssm.ServiceSettingNotFound),
+    Other(str),
+}
+
+pub fn GetServiceSettingError.classify(e: aws.Error) -> Option<GetServiceSettingError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ServiceSettingNotFound(detail) => .Some(.ServiceSettingNotFound(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum LabelParameterVersionError {
+    InternalServerError(aws.ssm.InternalServerError),
+    ParameterNotFound(aws.ssm.ParameterNotFound),
+    ParameterVersionLabelLimitExceeded(aws.ssm.ParameterVersionLabelLimitExceeded),
+    ParameterVersionNotFound(aws.ssm.ParameterVersionNotFound),
+    TooManyUpdates(aws.ssm.TooManyUpdates),
+    Other(str),
+}
+
+pub fn LabelParameterVersionError.classify(e: aws.Error) -> Option<LabelParameterVersionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ParameterNotFound(detail) => .Some(.ParameterNotFound(move detail)),
+        .ParameterVersionLabelLimitExceeded(detail) => .Some(.ParameterVersionLabelLimitExceeded(move detail)),
+        .ParameterVersionNotFound(detail) => .Some(.ParameterVersionNotFound(move detail)),
+        .TooManyUpdates(detail) => .Some(.TooManyUpdates(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListAssociationVersionsError {
+    AssociationDoesNotExist(aws.ssm.AssociationDoesNotExist),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn ListAssociationVersionsError.classify(e: aws.Error) -> Option<ListAssociationVersionsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AssociationDoesNotExist(detail) => .Some(.AssociationDoesNotExist(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListAssociationsError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn ListAssociationsError.classify(e: aws.Error) -> Option<ListAssociationsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListCloudConnectorsError {
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn ListCloudConnectorsError.classify(e: aws.Error) -> Option<ListCloudConnectorsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListCommandInvocationsError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidCommandId(aws.ssm.InvalidCommandId),
+    InvalidFilterKey(aws.ssm.InvalidFilterKey),
+    InvalidInstanceId(aws.ssm.InvalidInstanceId),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn ListCommandInvocationsError.classify(e: aws.Error) -> Option<ListCommandInvocationsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidCommandId(detail) => .Some(.InvalidCommandId(move detail)),
+        .InvalidFilterKey(detail) => .Some(.InvalidFilterKey(move detail)),
+        .InvalidInstanceId(detail) => .Some(.InvalidInstanceId(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListCommandsError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidCommandId(aws.ssm.InvalidCommandId),
+    InvalidFilterKey(aws.ssm.InvalidFilterKey),
+    InvalidInstanceId(aws.ssm.InvalidInstanceId),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn ListCommandsError.classify(e: aws.Error) -> Option<ListCommandsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidCommandId(detail) => .Some(.InvalidCommandId(move detail)),
+        .InvalidFilterKey(detail) => .Some(.InvalidFilterKey(move detail)),
+        .InvalidInstanceId(detail) => .Some(.InvalidInstanceId(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListComplianceItemsError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidFilter(aws.ssm.InvalidFilter),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    InvalidResourceId(aws.ssm.InvalidResourceId),
+    InvalidResourceType(aws.ssm.InvalidResourceType),
+    Other(str),
+}
+
+pub fn ListComplianceItemsError.classify(e: aws.Error) -> Option<ListComplianceItemsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidFilter(detail) => .Some(.InvalidFilter(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        .InvalidResourceId(detail) => .Some(.InvalidResourceId(move detail)),
+        .InvalidResourceType(detail) => .Some(.InvalidResourceType(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListComplianceSummariesError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidFilter(aws.ssm.InvalidFilter),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn ListComplianceSummariesError.classify(e: aws.Error) -> Option<ListComplianceSummariesError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidFilter(detail) => .Some(.InvalidFilter(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListDocumentMetadataHistoryError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidDocument(aws.ssm.InvalidDocument),
+    InvalidDocumentVersion(aws.ssm.InvalidDocumentVersion),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn ListDocumentMetadataHistoryError.classify(e: aws.Error) -> Option<ListDocumentMetadataHistoryError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidDocument(detail) => .Some(.InvalidDocument(move detail)),
+        .InvalidDocumentVersion(detail) => .Some(.InvalidDocumentVersion(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListDocumentVersionsError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidDocument(aws.ssm.InvalidDocument),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn ListDocumentVersionsError.classify(e: aws.Error) -> Option<ListDocumentVersionsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidDocument(detail) => .Some(.InvalidDocument(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListDocumentsError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidFilterKey(aws.ssm.InvalidFilterKey),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn ListDocumentsError.classify(e: aws.Error) -> Option<ListDocumentsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidFilterKey(detail) => .Some(.InvalidFilterKey(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListInventoryEntriesError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidFilter(aws.ssm.InvalidFilter),
+    InvalidInstanceId(aws.ssm.InvalidInstanceId),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    InvalidTypeNameException(aws.ssm.InvalidTypeNameException),
+    Other(str),
+}
+
+pub fn ListInventoryEntriesError.classify(e: aws.Error) -> Option<ListInventoryEntriesError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidFilter(detail) => .Some(.InvalidFilter(move detail)),
+        .InvalidInstanceId(detail) => .Some(.InvalidInstanceId(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        .InvalidTypeNameException(detail) => .Some(.InvalidTypeNameException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListNodesError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidFilter(aws.ssm.InvalidFilter),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    ResourceDataSyncNotFoundException(aws.ssm.ResourceDataSyncNotFoundException),
+    UnsupportedOperationException(aws.ssm.UnsupportedOperationException),
+    Other(str),
+}
+
+pub fn ListNodesError.classify(e: aws.Error) -> Option<ListNodesError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidFilter(detail) => .Some(.InvalidFilter(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        .ResourceDataSyncNotFoundException(detail) => .Some(.ResourceDataSyncNotFoundException(move detail)),
+        .UnsupportedOperationException(detail) => .Some(.UnsupportedOperationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListNodesSummaryError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidAggregatorException(aws.ssm.InvalidAggregatorException),
+    InvalidFilter(aws.ssm.InvalidFilter),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    ResourceDataSyncNotFoundException(aws.ssm.ResourceDataSyncNotFoundException),
+    UnsupportedOperationException(aws.ssm.UnsupportedOperationException),
+    Other(str),
+}
+
+pub fn ListNodesSummaryError.classify(e: aws.Error) -> Option<ListNodesSummaryError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidAggregatorException(detail) => .Some(.InvalidAggregatorException(move detail)),
+        .InvalidFilter(detail) => .Some(.InvalidFilter(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        .ResourceDataSyncNotFoundException(detail) => .Some(.ResourceDataSyncNotFoundException(move detail)),
+        .UnsupportedOperationException(detail) => .Some(.UnsupportedOperationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListOpsItemEventsError {
+    InternalServerError(aws.ssm.InternalServerError),
+    OpsItemInvalidParameterException(aws.ssm.OpsItemInvalidParameterException),
+    OpsItemLimitExceededException(aws.ssm.OpsItemLimitExceededException),
+    OpsItemNotFoundException(aws.ssm.OpsItemNotFoundException),
+    Other(str),
+}
+
+pub fn ListOpsItemEventsError.classify(e: aws.Error) -> Option<ListOpsItemEventsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .OpsItemInvalidParameterException(detail) => .Some(.OpsItemInvalidParameterException(move detail)),
+        .OpsItemLimitExceededException(detail) => .Some(.OpsItemLimitExceededException(move detail)),
+        .OpsItemNotFoundException(detail) => .Some(.OpsItemNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListOpsItemRelatedItemsError {
+    InternalServerError(aws.ssm.InternalServerError),
+    OpsItemInvalidParameterException(aws.ssm.OpsItemInvalidParameterException),
+    Other(str),
+}
+
+pub fn ListOpsItemRelatedItemsError.classify(e: aws.Error) -> Option<ListOpsItemRelatedItemsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .OpsItemInvalidParameterException(detail) => .Some(.OpsItemInvalidParameterException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListOpsMetadataError {
+    InternalServerError(aws.ssm.InternalServerError),
+    OpsMetadataInvalidArgumentException(aws.ssm.OpsMetadataInvalidArgumentException),
+    Other(str),
+}
+
+pub fn ListOpsMetadataError.classify(e: aws.Error) -> Option<ListOpsMetadataError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .OpsMetadataInvalidArgumentException(detail) => .Some(.OpsMetadataInvalidArgumentException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListResourceComplianceSummariesError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidFilter(aws.ssm.InvalidFilter),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    Other(str),
+}
+
+pub fn ListResourceComplianceSummariesError.classify(e: aws.Error) -> Option<ListResourceComplianceSummariesError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidFilter(detail) => .Some(.InvalidFilter(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListResourceDataSyncError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidNextToken(aws.ssm.InvalidNextToken),
+    ResourceDataSyncInvalidConfigurationException(aws.ssm.ResourceDataSyncInvalidConfigurationException),
+    Other(str),
+}
+
+pub fn ListResourceDataSyncError.classify(e: aws.Error) -> Option<ListResourceDataSyncError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidNextToken(detail) => .Some(.InvalidNextToken(move detail)),
+        .ResourceDataSyncInvalidConfigurationException(detail) => .Some(.ResourceDataSyncInvalidConfigurationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListTagsForResourceError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidResourceId(aws.ssm.InvalidResourceId),
+    InvalidResourceType(aws.ssm.InvalidResourceType),
+    Other(str),
+}
+
+pub fn ListTagsForResourceError.classify(e: aws.Error) -> Option<ListTagsForResourceError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidResourceId(detail) => .Some(.InvalidResourceId(move detail)),
+        .InvalidResourceType(detail) => .Some(.InvalidResourceType(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ModifyDocumentPermissionError {
+    DocumentLimitExceeded(aws.ssm.DocumentLimitExceeded),
+    DocumentPermissionLimit(aws.ssm.DocumentPermissionLimit),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidDocument(aws.ssm.InvalidDocument),
+    InvalidPermissionType(aws.ssm.InvalidPermissionType),
+    Other(str),
+}
+
+pub fn ModifyDocumentPermissionError.classify(e: aws.Error) -> Option<ModifyDocumentPermissionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DocumentLimitExceeded(detail) => .Some(.DocumentLimitExceeded(move detail)),
+        .DocumentPermissionLimit(detail) => .Some(.DocumentPermissionLimit(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidDocument(detail) => .Some(.InvalidDocument(move detail)),
+        .InvalidPermissionType(detail) => .Some(.InvalidPermissionType(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PutComplianceItemsError {
+    ComplianceTypeCountLimitExceededException(aws.ssm.ComplianceTypeCountLimitExceededException),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidItemContentException(aws.ssm.InvalidItemContentException),
+    InvalidResourceId(aws.ssm.InvalidResourceId),
+    InvalidResourceType(aws.ssm.InvalidResourceType),
+    ItemSizeLimitExceededException(aws.ssm.ItemSizeLimitExceededException),
+    TotalSizeLimitExceededException(aws.ssm.TotalSizeLimitExceededException),
+    Other(str),
+}
+
+pub fn PutComplianceItemsError.classify(e: aws.Error) -> Option<PutComplianceItemsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ComplianceTypeCountLimitExceededException(detail) => .Some(.ComplianceTypeCountLimitExceededException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidItemContentException(detail) => .Some(.InvalidItemContentException(move detail)),
+        .InvalidResourceId(detail) => .Some(.InvalidResourceId(move detail)),
+        .InvalidResourceType(detail) => .Some(.InvalidResourceType(move detail)),
+        .ItemSizeLimitExceededException(detail) => .Some(.ItemSizeLimitExceededException(move detail)),
+        .TotalSizeLimitExceededException(detail) => .Some(.TotalSizeLimitExceededException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PutInventoryError {
+    CustomSchemaCountLimitExceededException(aws.ssm.CustomSchemaCountLimitExceededException),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidInstanceId(aws.ssm.InvalidInstanceId),
+    InvalidInventoryItemContextException(aws.ssm.InvalidInventoryItemContextException),
+    InvalidItemContentException(aws.ssm.InvalidItemContentException),
+    InvalidTypeNameException(aws.ssm.InvalidTypeNameException),
+    ItemContentMismatchException(aws.ssm.ItemContentMismatchException),
+    ItemSizeLimitExceededException(aws.ssm.ItemSizeLimitExceededException),
+    SubTypeCountLimitExceededException(aws.ssm.SubTypeCountLimitExceededException),
+    TotalSizeLimitExceededException(aws.ssm.TotalSizeLimitExceededException),
+    UnsupportedInventoryItemContextException(aws.ssm.UnsupportedInventoryItemContextException),
+    UnsupportedInventorySchemaVersionException(aws.ssm.UnsupportedInventorySchemaVersionException),
+    Other(str),
+}
+
+pub fn PutInventoryError.classify(e: aws.Error) -> Option<PutInventoryError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CustomSchemaCountLimitExceededException(detail) => .Some(.CustomSchemaCountLimitExceededException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidInstanceId(detail) => .Some(.InvalidInstanceId(move detail)),
+        .InvalidInventoryItemContextException(detail) => .Some(.InvalidInventoryItemContextException(move detail)),
+        .InvalidItemContentException(detail) => .Some(.InvalidItemContentException(move detail)),
+        .InvalidTypeNameException(detail) => .Some(.InvalidTypeNameException(move detail)),
+        .ItemContentMismatchException(detail) => .Some(.ItemContentMismatchException(move detail)),
+        .ItemSizeLimitExceededException(detail) => .Some(.ItemSizeLimitExceededException(move detail)),
+        .SubTypeCountLimitExceededException(detail) => .Some(.SubTypeCountLimitExceededException(move detail)),
+        .TotalSizeLimitExceededException(detail) => .Some(.TotalSizeLimitExceededException(move detail)),
+        .UnsupportedInventoryItemContextException(detail) => .Some(.UnsupportedInventoryItemContextException(move detail)),
+        .UnsupportedInventorySchemaVersionException(detail) => .Some(.UnsupportedInventorySchemaVersionException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PutParameterError {
+    HierarchyLevelLimitExceededException(aws.ssm.HierarchyLevelLimitExceededException),
+    HierarchyTypeMismatchException(aws.ssm.HierarchyTypeMismatchException),
+    IncompatiblePolicyException(aws.ssm.IncompatiblePolicyException),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidAllowedPatternException(aws.ssm.InvalidAllowedPatternException),
+    InvalidKeyId(aws.ssm.InvalidKeyId),
+    InvalidPolicyAttributeException(aws.ssm.InvalidPolicyAttributeException),
+    InvalidPolicyTypeException(aws.ssm.InvalidPolicyTypeException),
+    ParameterAlreadyExists(aws.ssm.ParameterAlreadyExists),
+    ParameterLimitExceeded(aws.ssm.ParameterLimitExceeded),
+    ParameterMaxVersionLimitExceeded(aws.ssm.ParameterMaxVersionLimitExceeded),
+    ParameterPatternMismatchException(aws.ssm.ParameterPatternMismatchException),
+    PoliciesLimitExceededException(aws.ssm.PoliciesLimitExceededException),
+    TooManyUpdates(aws.ssm.TooManyUpdates),
+    UnsupportedParameterType(aws.ssm.UnsupportedParameterType),
+    Other(str),
+}
+
+pub fn PutParameterError.classify(e: aws.Error) -> Option<PutParameterError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .HierarchyLevelLimitExceededException(detail) => .Some(.HierarchyLevelLimitExceededException(move detail)),
+        .HierarchyTypeMismatchException(detail) => .Some(.HierarchyTypeMismatchException(move detail)),
+        .IncompatiblePolicyException(detail) => .Some(.IncompatiblePolicyException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidAllowedPatternException(detail) => .Some(.InvalidAllowedPatternException(move detail)),
+        .InvalidKeyId(detail) => .Some(.InvalidKeyId(move detail)),
+        .InvalidPolicyAttributeException(detail) => .Some(.InvalidPolicyAttributeException(move detail)),
+        .InvalidPolicyTypeException(detail) => .Some(.InvalidPolicyTypeException(move detail)),
+        .ParameterAlreadyExists(detail) => .Some(.ParameterAlreadyExists(move detail)),
+        .ParameterLimitExceeded(detail) => .Some(.ParameterLimitExceeded(move detail)),
+        .ParameterMaxVersionLimitExceeded(detail) => .Some(.ParameterMaxVersionLimitExceeded(move detail)),
+        .ParameterPatternMismatchException(detail) => .Some(.ParameterPatternMismatchException(move detail)),
+        .PoliciesLimitExceededException(detail) => .Some(.PoliciesLimitExceededException(move detail)),
+        .TooManyUpdates(detail) => .Some(.TooManyUpdates(move detail)),
+        .UnsupportedParameterType(detail) => .Some(.UnsupportedParameterType(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PutResourcePolicyError {
+    InternalServerError(aws.ssm.InternalServerError),
+    MalformedResourcePolicyDocumentException(aws.ssm.MalformedResourcePolicyDocumentException),
+    ResourceNotFoundException(aws.ssm.ResourceNotFoundException),
+    ResourcePolicyConflictException(aws.ssm.ResourcePolicyConflictException),
+    ResourcePolicyInvalidParameterException(aws.ssm.ResourcePolicyInvalidParameterException),
+    ResourcePolicyLimitExceededException(aws.ssm.ResourcePolicyLimitExceededException),
+    ResourcePolicyNotFoundException(aws.ssm.ResourcePolicyNotFoundException),
+    Other(str),
+}
+
+pub fn PutResourcePolicyError.classify(e: aws.Error) -> Option<PutResourcePolicyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .MalformedResourcePolicyDocumentException(detail) => .Some(.MalformedResourcePolicyDocumentException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ResourcePolicyConflictException(detail) => .Some(.ResourcePolicyConflictException(move detail)),
+        .ResourcePolicyInvalidParameterException(detail) => .Some(.ResourcePolicyInvalidParameterException(move detail)),
+        .ResourcePolicyLimitExceededException(detail) => .Some(.ResourcePolicyLimitExceededException(move detail)),
+        .ResourcePolicyNotFoundException(detail) => .Some(.ResourcePolicyNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum RegisterDefaultHostManagementConfigurationError {
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn RegisterDefaultHostManagementConfigurationError.classify(e: aws.Error) -> Option<RegisterDefaultHostManagementConfigurationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum RegisterDefaultPatchBaselineError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidResourceId(aws.ssm.InvalidResourceId),
+    Other(str),
+}
+
+pub fn RegisterDefaultPatchBaselineError.classify(e: aws.Error) -> Option<RegisterDefaultPatchBaselineError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidResourceId(detail) => .Some(.InvalidResourceId(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum RegisterPatchBaselineForPatchGroupError {
+    AlreadyExistsException(aws.ssm.AlreadyExistsException),
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidResourceId(aws.ssm.InvalidResourceId),
+    ResourceLimitExceededException(aws.ssm.ResourceLimitExceededException),
+    Other(str),
+}
+
+pub fn RegisterPatchBaselineForPatchGroupError.classify(e: aws.Error) -> Option<RegisterPatchBaselineForPatchGroupError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AlreadyExistsException(detail) => .Some(.AlreadyExistsException(move detail)),
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidResourceId(detail) => .Some(.InvalidResourceId(move detail)),
+        .ResourceLimitExceededException(detail) => .Some(.ResourceLimitExceededException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum RegisterTargetWithMaintenanceWindowError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    IdempotentParameterMismatch(aws.ssm.IdempotentParameterMismatch),
+    InternalServerError(aws.ssm.InternalServerError),
+    ResourceLimitExceededException(aws.ssm.ResourceLimitExceededException),
+    Other(str),
+}
+
+pub fn RegisterTargetWithMaintenanceWindowError.classify(e: aws.Error) -> Option<RegisterTargetWithMaintenanceWindowError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .IdempotentParameterMismatch(detail) => .Some(.IdempotentParameterMismatch(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ResourceLimitExceededException(detail) => .Some(.ResourceLimitExceededException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum RegisterTaskWithMaintenanceWindowError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    FeatureNotAvailableException(aws.ssm.FeatureNotAvailableException),
+    IdempotentParameterMismatch(aws.ssm.IdempotentParameterMismatch),
+    InternalServerError(aws.ssm.InternalServerError),
+    ResourceLimitExceededException(aws.ssm.ResourceLimitExceededException),
+    Other(str),
+}
+
+pub fn RegisterTaskWithMaintenanceWindowError.classify(e: aws.Error) -> Option<RegisterTaskWithMaintenanceWindowError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .FeatureNotAvailableException(detail) => .Some(.FeatureNotAvailableException(move detail)),
+        .IdempotentParameterMismatch(detail) => .Some(.IdempotentParameterMismatch(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ResourceLimitExceededException(detail) => .Some(.ResourceLimitExceededException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum RemoveTagsFromResourceError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidResourceId(aws.ssm.InvalidResourceId),
+    InvalidResourceType(aws.ssm.InvalidResourceType),
+    TooManyUpdates(aws.ssm.TooManyUpdates),
+    Other(str),
+}
+
+pub fn RemoveTagsFromResourceError.classify(e: aws.Error) -> Option<RemoveTagsFromResourceError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidResourceId(detail) => .Some(.InvalidResourceId(move detail)),
+        .InvalidResourceType(detail) => .Some(.InvalidResourceType(move detail)),
+        .TooManyUpdates(detail) => .Some(.TooManyUpdates(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ResetServiceSettingError {
+    InternalServerError(aws.ssm.InternalServerError),
+    ServiceSettingNotFound(aws.ssm.ServiceSettingNotFound),
+    TooManyUpdates(aws.ssm.TooManyUpdates),
+    Other(str),
+}
+
+pub fn ResetServiceSettingError.classify(e: aws.Error) -> Option<ResetServiceSettingError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ServiceSettingNotFound(detail) => .Some(.ServiceSettingNotFound(move detail)),
+        .TooManyUpdates(detail) => .Some(.TooManyUpdates(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ResumeSessionError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn ResumeSessionError.classify(e: aws.Error) -> Option<ResumeSessionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum SendAutomationSignalError {
+    AutomationExecutionNotFoundException(aws.ssm.AutomationExecutionNotFoundException),
+    AutomationStepNotFoundException(aws.ssm.AutomationStepNotFoundException),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidAutomationSignalException(aws.ssm.InvalidAutomationSignalException),
+    Other(str),
+}
+
+pub fn SendAutomationSignalError.classify(e: aws.Error) -> Option<SendAutomationSignalError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AutomationExecutionNotFoundException(detail) => .Some(.AutomationExecutionNotFoundException(move detail)),
+        .AutomationStepNotFoundException(detail) => .Some(.AutomationStepNotFoundException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidAutomationSignalException(detail) => .Some(.InvalidAutomationSignalException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum SendCommandError {
+    DuplicateInstanceId(aws.ssm.DuplicateInstanceId),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidDocument(aws.ssm.InvalidDocument),
+    InvalidDocumentVersion(aws.ssm.InvalidDocumentVersion),
+    InvalidInstanceId(aws.ssm.InvalidInstanceId),
+    InvalidNotificationConfig(aws.ssm.InvalidNotificationConfig),
+    InvalidOutputFolder(aws.ssm.InvalidOutputFolder),
+    InvalidParameters(aws.ssm.InvalidParameters),
+    InvalidRole(aws.ssm.InvalidRole),
+    MaxDocumentSizeExceeded(aws.ssm.MaxDocumentSizeExceeded),
+    UnsupportedPlatformType(aws.ssm.UnsupportedPlatformType),
+    Other(str),
+}
+
+pub fn SendCommandError.classify(e: aws.Error) -> Option<SendCommandError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DuplicateInstanceId(detail) => .Some(.DuplicateInstanceId(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidDocument(detail) => .Some(.InvalidDocument(move detail)),
+        .InvalidDocumentVersion(detail) => .Some(.InvalidDocumentVersion(move detail)),
+        .InvalidInstanceId(detail) => .Some(.InvalidInstanceId(move detail)),
+        .InvalidNotificationConfig(detail) => .Some(.InvalidNotificationConfig(move detail)),
+        .InvalidOutputFolder(detail) => .Some(.InvalidOutputFolder(move detail)),
+        .InvalidParameters(detail) => .Some(.InvalidParameters(move detail)),
+        .InvalidRole(detail) => .Some(.InvalidRole(move detail)),
+        .MaxDocumentSizeExceeded(detail) => .Some(.MaxDocumentSizeExceeded(move detail)),
+        .UnsupportedPlatformType(detail) => .Some(.UnsupportedPlatformType(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum StartAccessRequestError {
+    AccessDeniedException(aws.ssm.AccessDeniedException),
+    InternalServerError(aws.ssm.InternalServerError),
+    ResourceNotFoundException(aws.ssm.ResourceNotFoundException),
+    ServiceQuotaExceededException(aws.ssm.ServiceQuotaExceededException),
+    ThrottlingException(aws.ssm.ThrottlingException),
+    ValidationException(aws.ssm.ValidationException),
+    Other(str),
+}
+
+pub fn StartAccessRequestError.classify(e: aws.Error) -> Option<StartAccessRequestError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AccessDeniedException(detail) => .Some(.AccessDeniedException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceQuotaExceededException(detail) => .Some(.ServiceQuotaExceededException(move detail)),
+        .ThrottlingException(detail) => .Some(.ThrottlingException(move detail)),
+        .ValidationException(detail) => .Some(.ValidationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum StartAssociationsOnceError {
+    AssociationDoesNotExist(aws.ssm.AssociationDoesNotExist),
+    InvalidAssociation(aws.ssm.InvalidAssociation),
+    Other(str),
+}
+
+pub fn StartAssociationsOnceError.classify(e: aws.Error) -> Option<StartAssociationsOnceError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AssociationDoesNotExist(detail) => .Some(.AssociationDoesNotExist(move detail)),
+        .InvalidAssociation(detail) => .Some(.InvalidAssociation(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum StartAutomationExecutionError {
+    AutomationDefinitionNotFoundException(aws.ssm.AutomationDefinitionNotFoundException),
+    AutomationDefinitionVersionNotFoundException(aws.ssm.AutomationDefinitionVersionNotFoundException),
+    AutomationExecutionLimitExceededException(aws.ssm.AutomationExecutionLimitExceededException),
+    IdempotentParameterMismatch(aws.ssm.IdempotentParameterMismatch),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidAutomationExecutionParametersException(aws.ssm.InvalidAutomationExecutionParametersException),
+    InvalidTarget(aws.ssm.InvalidTarget),
+    Other(str),
+}
+
+pub fn StartAutomationExecutionError.classify(e: aws.Error) -> Option<StartAutomationExecutionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AutomationDefinitionNotFoundException(detail) => .Some(.AutomationDefinitionNotFoundException(move detail)),
+        .AutomationDefinitionVersionNotFoundException(detail) => .Some(.AutomationDefinitionVersionNotFoundException(move detail)),
+        .AutomationExecutionLimitExceededException(detail) => .Some(.AutomationExecutionLimitExceededException(move detail)),
+        .IdempotentParameterMismatch(detail) => .Some(.IdempotentParameterMismatch(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidAutomationExecutionParametersException(detail) => .Some(.InvalidAutomationExecutionParametersException(move detail)),
+        .InvalidTarget(detail) => .Some(.InvalidTarget(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum StartChangeRequestExecutionError {
+    AutomationDefinitionNotApprovedException(aws.ssm.AutomationDefinitionNotApprovedException),
+    AutomationDefinitionNotFoundException(aws.ssm.AutomationDefinitionNotFoundException),
+    AutomationDefinitionVersionNotFoundException(aws.ssm.AutomationDefinitionVersionNotFoundException),
+    AutomationExecutionLimitExceededException(aws.ssm.AutomationExecutionLimitExceededException),
+    IdempotentParameterMismatch(aws.ssm.IdempotentParameterMismatch),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidAutomationExecutionParametersException(aws.ssm.InvalidAutomationExecutionParametersException),
+    NoLongerSupportedException(aws.ssm.NoLongerSupportedException),
+    Other(str),
+}
+
+pub fn StartChangeRequestExecutionError.classify(e: aws.Error) -> Option<StartChangeRequestExecutionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AutomationDefinitionNotApprovedException(detail) => .Some(.AutomationDefinitionNotApprovedException(move detail)),
+        .AutomationDefinitionNotFoundException(detail) => .Some(.AutomationDefinitionNotFoundException(move detail)),
+        .AutomationDefinitionVersionNotFoundException(detail) => .Some(.AutomationDefinitionVersionNotFoundException(move detail)),
+        .AutomationExecutionLimitExceededException(detail) => .Some(.AutomationExecutionLimitExceededException(move detail)),
+        .IdempotentParameterMismatch(detail) => .Some(.IdempotentParameterMismatch(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidAutomationExecutionParametersException(detail) => .Some(.InvalidAutomationExecutionParametersException(move detail)),
+        .NoLongerSupportedException(detail) => .Some(.NoLongerSupportedException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum StartExecutionPreviewError {
+    InternalServerError(aws.ssm.InternalServerError),
+    ValidationException(aws.ssm.ValidationException),
+    Other(str),
+}
+
+pub fn StartExecutionPreviewError.classify(e: aws.Error) -> Option<StartExecutionPreviewError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ValidationException(detail) => .Some(.ValidationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum StartSessionError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidDocument(aws.ssm.InvalidDocument),
+    TargetNotConnected(aws.ssm.TargetNotConnected),
+    Other(str),
+}
+
+pub fn StartSessionError.classify(e: aws.Error) -> Option<StartSessionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidDocument(detail) => .Some(.InvalidDocument(move detail)),
+        .TargetNotConnected(detail) => .Some(.TargetNotConnected(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum StopAutomationExecutionError {
+    AutomationExecutionNotFoundException(aws.ssm.AutomationExecutionNotFoundException),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidAutomationStatusUpdateException(aws.ssm.InvalidAutomationStatusUpdateException),
+    Other(str),
+}
+
+pub fn StopAutomationExecutionError.classify(e: aws.Error) -> Option<StopAutomationExecutionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AutomationExecutionNotFoundException(detail) => .Some(.AutomationExecutionNotFoundException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidAutomationStatusUpdateException(detail) => .Some(.InvalidAutomationStatusUpdateException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum TerminateSessionError {
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn TerminateSessionError.classify(e: aws.Error) -> Option<TerminateSessionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UnlabelParameterVersionError {
+    InternalServerError(aws.ssm.InternalServerError),
+    ParameterNotFound(aws.ssm.ParameterNotFound),
+    ParameterVersionNotFound(aws.ssm.ParameterVersionNotFound),
+    TooManyUpdates(aws.ssm.TooManyUpdates),
+    Other(str),
+}
+
+pub fn UnlabelParameterVersionError.classify(e: aws.Error) -> Option<UnlabelParameterVersionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ParameterNotFound(detail) => .Some(.ParameterNotFound(move detail)),
+        .ParameterVersionNotFound(detail) => .Some(.ParameterVersionNotFound(move detail)),
+        .TooManyUpdates(detail) => .Some(.TooManyUpdates(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateAssociationError {
+    AssociationDoesNotExist(aws.ssm.AssociationDoesNotExist),
+    AssociationVersionLimitExceeded(aws.ssm.AssociationVersionLimitExceeded),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidAssociationVersion(aws.ssm.InvalidAssociationVersion),
+    InvalidDocument(aws.ssm.InvalidDocument),
+    InvalidDocumentVersion(aws.ssm.InvalidDocumentVersion),
+    InvalidOutputLocation(aws.ssm.InvalidOutputLocation),
+    InvalidParameters(aws.ssm.InvalidParameters),
+    InvalidSchedule(aws.ssm.InvalidSchedule),
+    InvalidTarget(aws.ssm.InvalidTarget),
+    InvalidTargetMaps(aws.ssm.InvalidTargetMaps),
+    InvalidUpdate(aws.ssm.InvalidUpdate),
+    TooManyUpdates(aws.ssm.TooManyUpdates),
+    Other(str),
+}
+
+pub fn UpdateAssociationError.classify(e: aws.Error) -> Option<UpdateAssociationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AssociationDoesNotExist(detail) => .Some(.AssociationDoesNotExist(move detail)),
+        .AssociationVersionLimitExceeded(detail) => .Some(.AssociationVersionLimitExceeded(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidAssociationVersion(detail) => .Some(.InvalidAssociationVersion(move detail)),
+        .InvalidDocument(detail) => .Some(.InvalidDocument(move detail)),
+        .InvalidDocumentVersion(detail) => .Some(.InvalidDocumentVersion(move detail)),
+        .InvalidOutputLocation(detail) => .Some(.InvalidOutputLocation(move detail)),
+        .InvalidParameters(detail) => .Some(.InvalidParameters(move detail)),
+        .InvalidSchedule(detail) => .Some(.InvalidSchedule(move detail)),
+        .InvalidTarget(detail) => .Some(.InvalidTarget(move detail)),
+        .InvalidTargetMaps(detail) => .Some(.InvalidTargetMaps(move detail)),
+        .InvalidUpdate(detail) => .Some(.InvalidUpdate(move detail)),
+        .TooManyUpdates(detail) => .Some(.TooManyUpdates(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateAssociationStatusError {
+    AssociationDoesNotExist(aws.ssm.AssociationDoesNotExist),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidDocument(aws.ssm.InvalidDocument),
+    InvalidInstanceId(aws.ssm.InvalidInstanceId),
+    StatusUnchanged(aws.ssm.StatusUnchanged),
+    TooManyUpdates(aws.ssm.TooManyUpdates),
+    Other(str),
+}
+
+pub fn UpdateAssociationStatusError.classify(e: aws.Error) -> Option<UpdateAssociationStatusError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AssociationDoesNotExist(detail) => .Some(.AssociationDoesNotExist(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidDocument(detail) => .Some(.InvalidDocument(move detail)),
+        .InvalidInstanceId(detail) => .Some(.InvalidInstanceId(move detail)),
+        .StatusUnchanged(detail) => .Some(.StatusUnchanged(move detail)),
+        .TooManyUpdates(detail) => .Some(.TooManyUpdates(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateCloudConnectorError {
+    ConflictException(aws.ssm.ConflictException),
+    InternalServerError(aws.ssm.InternalServerError),
+    ResourceNotFoundException(aws.ssm.ResourceNotFoundException),
+    ServiceQuotaExceededException(aws.ssm.ServiceQuotaExceededException),
+    Other(str),
+}
+
+pub fn UpdateCloudConnectorError.classify(e: aws.Error) -> Option<UpdateCloudConnectorError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ConflictException(detail) => .Some(.ConflictException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceQuotaExceededException(detail) => .Some(.ServiceQuotaExceededException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateDocumentError {
+    DocumentVersionLimitExceeded(aws.ssm.DocumentVersionLimitExceeded),
+    DuplicateDocumentContent(aws.ssm.DuplicateDocumentContent),
+    DuplicateDocumentVersionName(aws.ssm.DuplicateDocumentVersionName),
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidDocument(aws.ssm.InvalidDocument),
+    InvalidDocumentContent(aws.ssm.InvalidDocumentContent),
+    InvalidDocumentOperation(aws.ssm.InvalidDocumentOperation),
+    InvalidDocumentSchemaVersion(aws.ssm.InvalidDocumentSchemaVersion),
+    InvalidDocumentVersion(aws.ssm.InvalidDocumentVersion),
+    MaxDocumentSizeExceeded(aws.ssm.MaxDocumentSizeExceeded),
+    Other(str),
+}
+
+pub fn UpdateDocumentError.classify(e: aws.Error) -> Option<UpdateDocumentError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DocumentVersionLimitExceeded(detail) => .Some(.DocumentVersionLimitExceeded(move detail)),
+        .DuplicateDocumentContent(detail) => .Some(.DuplicateDocumentContent(move detail)),
+        .DuplicateDocumentVersionName(detail) => .Some(.DuplicateDocumentVersionName(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidDocument(detail) => .Some(.InvalidDocument(move detail)),
+        .InvalidDocumentContent(detail) => .Some(.InvalidDocumentContent(move detail)),
+        .InvalidDocumentOperation(detail) => .Some(.InvalidDocumentOperation(move detail)),
+        .InvalidDocumentSchemaVersion(detail) => .Some(.InvalidDocumentSchemaVersion(move detail)),
+        .InvalidDocumentVersion(detail) => .Some(.InvalidDocumentVersion(move detail)),
+        .MaxDocumentSizeExceeded(detail) => .Some(.MaxDocumentSizeExceeded(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateDocumentDefaultVersionError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidDocument(aws.ssm.InvalidDocument),
+    InvalidDocumentSchemaVersion(aws.ssm.InvalidDocumentSchemaVersion),
+    InvalidDocumentVersion(aws.ssm.InvalidDocumentVersion),
+    Other(str),
+}
+
+pub fn UpdateDocumentDefaultVersionError.classify(e: aws.Error) -> Option<UpdateDocumentDefaultVersionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidDocument(detail) => .Some(.InvalidDocument(move detail)),
+        .InvalidDocumentSchemaVersion(detail) => .Some(.InvalidDocumentSchemaVersion(move detail)),
+        .InvalidDocumentVersion(detail) => .Some(.InvalidDocumentVersion(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateDocumentMetadataError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidDocument(aws.ssm.InvalidDocument),
+    InvalidDocumentOperation(aws.ssm.InvalidDocumentOperation),
+    InvalidDocumentVersion(aws.ssm.InvalidDocumentVersion),
+    TooManyUpdates(aws.ssm.TooManyUpdates),
+    Other(str),
+}
+
+pub fn UpdateDocumentMetadataError.classify(e: aws.Error) -> Option<UpdateDocumentMetadataError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidDocument(detail) => .Some(.InvalidDocument(move detail)),
+        .InvalidDocumentOperation(detail) => .Some(.InvalidDocumentOperation(move detail)),
+        .InvalidDocumentVersion(detail) => .Some(.InvalidDocumentVersion(move detail)),
+        .TooManyUpdates(detail) => .Some(.TooManyUpdates(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateMaintenanceWindowError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn UpdateMaintenanceWindowError.classify(e: aws.Error) -> Option<UpdateMaintenanceWindowError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateMaintenanceWindowTargetError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn UpdateMaintenanceWindowTargetError.classify(e: aws.Error) -> Option<UpdateMaintenanceWindowTargetError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateMaintenanceWindowTaskError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn UpdateMaintenanceWindowTaskError.classify(e: aws.Error) -> Option<UpdateMaintenanceWindowTaskError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateManagedInstanceRoleError {
+    InternalServerError(aws.ssm.InternalServerError),
+    InvalidInstanceId(aws.ssm.InvalidInstanceId),
+    Other(str),
+}
+
+pub fn UpdateManagedInstanceRoleError.classify(e: aws.Error) -> Option<UpdateManagedInstanceRoleError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidInstanceId(detail) => .Some(.InvalidInstanceId(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateOpsItemError {
+    InternalServerError(aws.ssm.InternalServerError),
+    OpsItemAccessDeniedException(aws.ssm.OpsItemAccessDeniedException),
+    OpsItemAlreadyExistsException(aws.ssm.OpsItemAlreadyExistsException),
+    OpsItemConflictException(aws.ssm.OpsItemConflictException),
+    OpsItemInvalidParameterException(aws.ssm.OpsItemInvalidParameterException),
+    OpsItemLimitExceededException(aws.ssm.OpsItemLimitExceededException),
+    OpsItemNotFoundException(aws.ssm.OpsItemNotFoundException),
+    Other(str),
+}
+
+pub fn UpdateOpsItemError.classify(e: aws.Error) -> Option<UpdateOpsItemError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .OpsItemAccessDeniedException(detail) => .Some(.OpsItemAccessDeniedException(move detail)),
+        .OpsItemAlreadyExistsException(detail) => .Some(.OpsItemAlreadyExistsException(move detail)),
+        .OpsItemConflictException(detail) => .Some(.OpsItemConflictException(move detail)),
+        .OpsItemInvalidParameterException(detail) => .Some(.OpsItemInvalidParameterException(move detail)),
+        .OpsItemLimitExceededException(detail) => .Some(.OpsItemLimitExceededException(move detail)),
+        .OpsItemNotFoundException(detail) => .Some(.OpsItemNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateOpsMetadataError {
+    InternalServerError(aws.ssm.InternalServerError),
+    OpsMetadataInvalidArgumentException(aws.ssm.OpsMetadataInvalidArgumentException),
+    OpsMetadataKeyLimitExceededException(aws.ssm.OpsMetadataKeyLimitExceededException),
+    OpsMetadataNotFoundException(aws.ssm.OpsMetadataNotFoundException),
+    OpsMetadataTooManyUpdatesException(aws.ssm.OpsMetadataTooManyUpdatesException),
+    Other(str),
+}
+
+pub fn UpdateOpsMetadataError.classify(e: aws.Error) -> Option<UpdateOpsMetadataError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .OpsMetadataInvalidArgumentException(detail) => .Some(.OpsMetadataInvalidArgumentException(move detail)),
+        .OpsMetadataKeyLimitExceededException(detail) => .Some(.OpsMetadataKeyLimitExceededException(move detail)),
+        .OpsMetadataNotFoundException(detail) => .Some(.OpsMetadataNotFoundException(move detail)),
+        .OpsMetadataTooManyUpdatesException(detail) => .Some(.OpsMetadataTooManyUpdatesException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdatePatchBaselineError {
+    DoesNotExistException(aws.ssm.DoesNotExistException),
+    InternalServerError(aws.ssm.InternalServerError),
+    Other(str),
+}
+
+pub fn UpdatePatchBaselineError.classify(e: aws.Error) -> Option<UpdatePatchBaselineError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DoesNotExistException(detail) => .Some(.DoesNotExistException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateResourceDataSyncError {
+    InternalServerError(aws.ssm.InternalServerError),
+    ResourceDataSyncConflictException(aws.ssm.ResourceDataSyncConflictException),
+    ResourceDataSyncInvalidConfigurationException(aws.ssm.ResourceDataSyncInvalidConfigurationException),
+    ResourceDataSyncNotFoundException(aws.ssm.ResourceDataSyncNotFoundException),
+    Other(str),
+}
+
+pub fn UpdateResourceDataSyncError.classify(e: aws.Error) -> Option<UpdateResourceDataSyncError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ResourceDataSyncConflictException(detail) => .Some(.ResourceDataSyncConflictException(move detail)),
+        .ResourceDataSyncInvalidConfigurationException(detail) => .Some(.ResourceDataSyncInvalidConfigurationException(move detail)),
+        .ResourceDataSyncNotFoundException(detail) => .Some(.ResourceDataSyncNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateServiceSettingError {
+    InternalServerError(aws.ssm.InternalServerError),
+    ServiceSettingNotFound(aws.ssm.ServiceSettingNotFound),
+    TooManyUpdates(aws.ssm.TooManyUpdates),
+    Other(str),
+}
+
+pub fn UpdateServiceSettingError.classify(e: aws.Error) -> Option<UpdateServiceSettingError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ServiceSettingNotFound(detail) => .Some(.ServiceSettingNotFound(move detail)),
+        .TooManyUpdates(detail) => .Some(.TooManyUpdates(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ValidateCloudConnectorError {
+    InternalServerError(aws.ssm.InternalServerError),
+    ResourceNotFoundException(aws.ssm.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn ValidateCloudConnectorError.classify(e: aws.Error) -> Option<ValidateCloudConnectorError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}

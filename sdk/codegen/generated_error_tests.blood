@@ -197,7 +197,7 @@ test "restXml: an error S3 sends after answering 200 has its members too" {
     let w = rest_wire(200, [], "<Error><Code>InvalidObjectState</Code><Message>The operation is not valid for the object's storage class</Message><StorageClass>DEEP_ARCHIVE</StorageClass></Error>")
     defer rest_hang_up(move w)
     provide { RestFake(w), aws.s3.S3.Live } {
-        let copied = try aws.s3.S3.copy_object(aws.s3.CopyObjectRequest { bucket: "my-bucket", key: "copy.tar", copy_source: "my-bucket/archive/2019.tar" })
+        let copied = try aws.s3.S3.copy_object(aws.s3.CopyObjectRequest { bucket: "my-bucket", key: "copy.tar", copy_source: aws.CopySource.new("my-bucket", "archive/2019.tar", .None)? })
         let .Err(e) = copied else { fail went_through() }
         assert e.status == 200
         match aws.s3.error.of(e) {

@@ -1,35 +1,5 @@
 namespace aws.internal
 
-// A suffix has no first byte. An open-ended range has no last byte.
-// Explicit start and end positions are exact, including at EOF.
-priv struct S3Range {
-    first: Option<u64>
-    last: Option<u64>
-}
-
-priv fn decimal_offset(value: str) -> Option<u64> {
-    let n = std.num.parse_u64(value) ?? return .None
-    if "${n}" != value { return .None }
-    .Some(n)
-}
-
-priv fn split_range(bounds: str) -> Option<S3Range> {
-    let pair = bounds.split("-")
-    if pair.len() != 2 { return .None }
-    let first = decimal_offset(pair[0])
-    let last = decimal_offset(pair[1])
-    if first.is_none() && (!pair[0].is_empty() || (last ?? 0) == 0) { return .None }
-    if last.is_none() && !pair[1].is_empty() { return .None }
-    if (first ?? 0) > (last ?? std.u64.MAX) { return .None }
-    .Some(S3Range { first, last })
-}
-
-priv fn s3_range(raw: str) -> S3Range fails { aws.Error } {
-    let bad = unsendable("S3 GetObject requires a single byte range")
-    if !std.text.ascii_lower_str(raw).starts_with("bytes=") { fail bad }
-    split_range(raw[6..]) ?? fail bad
-}
-
 priv fn invalid_reply(resp: aws.HttpResponse, operation: str) -> aws.Error {
     aws.Error {
         kind: .Serialization, code: aws.error.MALFORMED_RESPONSE,
@@ -65,26 +35,23 @@ priv fn check_get_object(req: aws.Request, resp: aws.HttpResponse) fails { aws.E
             (resp.status != 200 || range.is_some()) { fail bad }
         return
     }
-    let wanted = s3_range(header)?
-    let content = range ?? fail bad
-    if resp.status != 206 || !content.starts_with("bytes ") { fail bad }
-    let parts = content[6..].clone().split("/")
-    if parts.len() != 2 { fail bad }
-    let total = decimal_offset(parts[1]) ?? fail bad
-    let got = split_range(parts[0]) ?? fail bad
-    let first = got.first ?? fail bad
-    let last = got.last ?? fail bad
-    if last >= total || length != .Some(last - first + 1) { fail bad }
-    if wanted.first is .Some(start) {
+    let wanted = aws.ByteRange.parse(header)?
+    if resp.status != 206 { fail bad }
+    let got = aws.ContentRange.parse(range ?? fail bad) ?? fail bad
+    let first = got.start()
+    let last = got.end()
+    let total = got.total()
+    if length != .Some(got.length()) { fail bad }
+    if wanted.first() is .Some(start) {
         if first != start { fail bad }
-        let end = wanted.last ?? (total - 1)
+        let end = wanted.last() ?? (total - 1)
         if end > last && last == total - 1 {
             fail aws.Error { kind: .Service, status: 416, code: "InvalidRange",
                 message: "requested range exceeds the object size", request_id: request_id(resp) }
         }
         if last != end { fail bad }
     } else {
-        let suffix = wanted.last ?? fail bad
+        let suffix = wanted.last() ?? fail bad
         if first != total - std.num.min(suffix, total) || last != total - 1 { fail bad }
     }
 }
@@ -102,7 +69,7 @@ priv fn checked_rest_response(req: aws.Request) -> aws.HttpResponse needs { aws.
 
 priv fn check_rest_input(api: aws.Api, op: aws.RestOp, parts: aws.HttpParts) fails { aws.Error } {
     if api.sdk_id == "S3" && op.name == "GetObject" {
-        if aws.find_header(parts.headers, "range") is .Some(raw) { let _ = s3_range(raw)? }
+        if aws.find_header(parts.headers, "range") is .Some(raw) { let _ = aws.ByteRange.parse(raw)? }
     }
     if api.sdk_id != "Lambda" { return }
     let name = find_pair(parts.labels, "FunctionName") ?? return

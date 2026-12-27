@@ -3,6 +3,8 @@
 namespace aws.codegen
 
 priv struct Field {
+    /// The inclusive bounds of a number, possibly inside lists or maps.
+    priv bounds: Bounds = Bounds {}
     /// The field as written: `queue_url`, `r#type`.
     priv name: str
     /// The member's name in the model: `QueueUrl`. A waiter's paths name members so.
@@ -21,11 +23,13 @@ priv struct Field {
     /// (`timestamp_type`). The generated code turns the member into it to send it, and back
     /// after reading it. Empty for every other member.
     priv wire_ty: str = ""
+    /// A checked HTTP scalar has no default. Required ones must be supplied by the caller.
+    priv checked_header: bool = false
     priv required: bool
     /// A document: `std.json.Value` has no `std.Default`, so `default: true` cannot be asked.
     priv document: bool
     /// What a required member starts at where the model's default (`smithy.api#default`) is
-    /// not the zero value of its type, as written: `3128`, `true`, `Mode { value: "PUBLIC" }`.
+    /// not the zero value of its type, as written: `3128`, `true`, `Mode.from_str("PUBLIC")`.
     /// Empty otherwise: the member then starts at that zero value.
     priv init: str = ""
     /// Why the model's default is not written, for a required member whose default is not
@@ -143,6 +147,8 @@ priv struct StructDef {
     priv ec2: bool = false
     /// The root element of the XML body the members of an input share.
     priv xml_root: str = ""
+    /// Explicit Smithy XML name. A shape identifier is not a response envelope.
+    priv response_root: str = ""
     /// The output of an operation whose XML body is the member itself, with no root around it.
     priv unwrapped: bool = false
     /// It travels in JSON and is wider than `MAX_JSON_MEMBERS`: its JSON is written out
@@ -190,7 +196,7 @@ priv struct ModeledDef {
     priv ty: str
 }
 
-/// A string constant: an enum value or an error code.
+/// A wire string and its Blood name for an enum variant or error code.
 priv struct ConstDef {
     priv name: str
     priv value: str
@@ -258,7 +264,7 @@ priv struct ViewDef {
     /// The field of the structure, and whether it is there without an `Option`.
     priv field: str
     priv required: bool
-    /// `text`, `enum` (the `value` of a generated enum), `bool`, `number` (anything with
+    /// `text`, `enum` (the wire text of a generated enum), `bool`, `number` (anything with
     /// `to_f64`), `double`, `object`, `list` or `map`.
     priv kind: str
     /// The members of an object that a path names; the item of a list; the value of a map.
@@ -266,6 +272,9 @@ priv struct ViewDef {
 }
 
 priv struct OpDef {
+    priv check_input: str = ""
+    priv check_output: str = ""
+    priv last_key: str = ""
     /// The function as written: `send_message`.
     priv name: str
     /// The operation's name in the model: `SendMessage`.
@@ -278,6 +287,7 @@ priv struct OpDef {
     priv output: str
     /// The codes of its errors, as `aws.Error.code` holds them, the service-wide ones last.
     priv errors: Vec<str>
+    priv supplemental: Vec<str> = []
     /// Why the operation is not generated; empty when it is.
     priv skipped: str
     /// A REST operation's method and path pattern: `PUT`, `/{Bucket}/{Key+}?x-id=PutObject`.
@@ -393,6 +403,8 @@ priv struct OpDef {
 }
 
 priv struct Plan {
+    /// Predicates by structure name, for the types that reach a constrained number.
+    priv validators: Map<str, str> = []
     /// The model's file name, for the header line.
     priv source: str
     /// `aws.sqs`.
@@ -448,6 +460,7 @@ priv struct Plan {
     /// The errors whose structure is written, in the same order: the variants of
     /// `error.Modeled`.
     priv modeled: Vec<ModeledDef> = []
+    priv classifiers: Vec<OperationError> = []
     /// How much of `structs` and `enums` only an error leads to: the types and the members
     /// no operation of the service names, so `@derive(aws.Client)` does not look at them.
     priv error_size: u64 = 0
@@ -675,6 +688,18 @@ priv fn missing(id: str, by: str) -> Error {
     refuse("`${by}` refers to `${id}`, which the model does not define")
 }
 
+/// Smithy describes these HTTP values as strings. Match the full shape ID so a
+/// similarly named member of another service keeps its own type and protocol.
+priv fn checked_header_type(target: str) -> Option<str> {
+    match target {
+        "com.amazonaws.s3#Range" => .Some("aws.ByteRange"),
+        "com.amazonaws.s3#CopySourceRange" => .Some("aws.ClosedByteRange"),
+        "com.amazonaws.s3#ContentRange" => .Some("aws.ContentRange"),
+        "com.amazonaws.s3#CopySource" => .Some("aws.CopySource"),
+        _ => .None,
+    }
+}
+
 /// The Blood type for the shape `id`, which `by` refers to. `names` holds the type name of
 /// each generated structure, union and enum, by its place in `model.shapes`; `times` says
 /// how the service's protocol types a timestamp.
@@ -790,7 +815,7 @@ priv fn default_init(kind: Kind, ty: str, default: str) -> str {
         .String | .Enum => {
             let value = (try std.json.decode<str>(default)).ok() ?? ""
             if value.is_empty() { return "" }
-            if kind == .Enum { "${ty} { value: ${string_literal(value)} }" } else { string_literal(value) }
+            if kind == .Enum { "${ty}.from_str(${string_literal(value)})" } else { string_literal(value) }
         },
         _ => "",
     }
@@ -1393,6 +1418,8 @@ priv fn struct_def(model: Model, names: Vec<str>, breaks: Breaks, dropped: Set<u
         let variant = if shape.kind == .Union { unique_variant(variant_name(m.name), variants) } else { "" }
         let _ = variants.insert(variant.clone())
         let ty = type_ref(model, names, role.times, m.target, shape.id, 0)?
+        let checked: Option<str> = if top && m.http_place == "header" && ty == "str" { checked_header_type(m.target) } else { .None }
+        if checked is .Some(header) { ty = header.clone() }
         // Only what travels in the XML body has to fit XML: a header may be a map. What a
         // form can carry is what XML can.
         let in_xml = role.xml && (role.in_body || role.query || m.http_place.is_empty() || m.http_place == "payload")
@@ -1456,11 +1483,13 @@ priv fn struct_def(model: Model, names: Vec<str>, breaks: Breaks, dropped: Set<u
         fields.push(Field {
             name,
             member: m.name.clone(),
+            bounds: field_bounds(model, shape.id, m)?,
             variant,
             wire,
             float: is_float_type(ty),
             ty,
             wire_ty,
+            checked_header: checked.is_some(),
             required,
             document,
             init,
@@ -1496,6 +1525,7 @@ priv fn struct_def(model: Model, names: Vec<str>, breaks: Breaks, dropped: Set<u
         query: role.query,
         ec2: role.ec2,
         xml_root: if !role.xml { "" } else if shape.xml_name.is_empty() { shape.name.clone() } else { shape.xml_name.clone() },
+        response_root: if role.xml { shape.xml_name.clone() } else { "" },
         unwrapped: role.unwrapped,
         cbor: role.cbor,
     }
@@ -1679,15 +1709,20 @@ priv fn header_of_member(model: Model, input: str, member: str) -> str {
     ""
 }
 
-priv fn enum_def(model: Model, names: Vec<str>, at: u64, query: bool, xml: bool) -> EnumDef {
+priv fn enum_def(model: Model, names: Vec<str>, at: u64, query: bool, xml: bool) -> EnumDef fails { Error } {
     let shape = model.shapes[at]
     let members: Vec<ConstDef> = []
     let taken: Set<str> = []
+    let values: Set<str> = []
     for m in shape.members {
-        let name = unique_snake(upper_snake(m.name), taken)
+        let label = upper_snake(m.name)
+        let name = unique_snake(if label == "_" { "VALUE" } else { label }, taken)
         let _ = taken.insert(name.clone())
         // A member without `smithy.api#enumValue` stands for its own name.
-        let value = if m.enum_value.is_empty() { m.name.clone() } else { m.enum_value.clone() }
+        let value = m.enum_value.clone() ?? m.name.clone()
+        if !values.insert(value.clone()) {
+            fail refuse("`${shape.id}` has multiple enum members with the wire value ${string_literal(value)}")
+        }
         members.push(ConstDef { name, value, doc: m.doc.clone() })
     }
     EnumDef { name: names[at].clone(), doc: shape.doc.clone(), members, query, xml }
@@ -2491,7 +2526,7 @@ priv fn plan_as(model: Model, source: str, name_space: str) -> Plan fails { Erro
     for at in typed {
         if !reached_ops[at] { error_size += 1 }
         if model.shapes[at].kind == .Enum {
-            enums.push(enum_def(model, names, at, sent[at], query && in_body[at]))
+            enums.push(enum_def(model, names, at, sent[at], query && in_body[at])?)
         } else {
             if !reached_ops[at] { error_size += model.shapes[at].members.len() }
             let role = Role {
@@ -2593,6 +2628,7 @@ priv fn plan_as(model: Model, source: str, name_space: str) -> Plan fails { Erro
             input,
             output,
             errors: error_names,
+            supplemental: supplemental_codes(service_shape.id, op.id),
             skipped: reasons[k].clone(),
             method: if rest { op.http_method.clone() } else { "" },
             uri: if rest { op.http_uri.clone() } else { "" },
@@ -2621,6 +2657,8 @@ priv fn plan_as(model: Model, source: str, name_space: str) -> Plan fails { Erro
         }
         if op.paging.present {
             plan_pages(model, structs, names, protocol, op, paging, mut planned)
+        } else if reasons[k].is_empty() {
+            plan_s3_cursor(model, structs, names, op, mut planned)
         }
         if reasons[k].is_empty() && query && is_presigned_copy(traits.sdk_id, op.name) {
             let (url, regions) = presigned_copy(model, op, protocol == "ec2Query")?
@@ -2791,7 +2829,9 @@ priv fn plan_as(model: Model, source: str, name_space: str) -> Plan fails { Erro
         endpoint_rules = "${endpoint_rules[0..endpoint_rules.len() - 1]},\n\"operationParams\":{\n${fixed}}}"
     }
 
+    let validators = plan_validation(structs, mut ops)
     Plan {
+        validators,
         source: source.clone(),
         package,
         endpoint_rules,
@@ -2813,6 +2853,7 @@ priv fn plan_as(model: Model, source: str, name_space: str) -> Plan fails { Erro
         protocol,
         target_prefix: if rest || query { "" } else { service_shape.name.clone() },
         version: traits.version.clone(),
+        classifiers: operation_errors(ops, modeled),
         ops,
         structs,
         enums,

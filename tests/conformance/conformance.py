@@ -82,7 +82,8 @@ def registry():
     # Every generated service call made by the live binary needs a reviewed
     # scenario. The model lock itself never restricts the generator.
     calls = {(service, method.removesuffix("_stream")) for source in sources.values()
-             for service, method in re.findall(r"aws\.(\w+)\.\w+\.(\w+)\(", source)}
+             for service, owner, method in re.findall(r"aws\.(\w+)\.(\w+)\.(\w+)\(", source)
+             if service not in SERVICES or owner == SERVICES[service]}
     registered = set()
     groups = {"storage": ["disposable", "conformance"], "storage-extended": ["storage_probes"],
               "ec2-inventory": ["conformance"], "inventory": ["conformance"], "tables": ["conformance"],

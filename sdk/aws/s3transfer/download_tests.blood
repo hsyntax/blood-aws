@@ -263,7 +263,7 @@ test "an answer no download can go on from fails it" {
 
 test "a download is of the whole object, with what the request says of how to read it" {
     provide { std.tasks.Tasks = std.tasks.PoolTasks, FakeWorld(Spec { version_id: .Some("ver-7"), ..object(10) }), FakeS3() } {
-        let part = aws.s3.GetObjectRequest { bucket: "bucket", key: "k", range: .Some("bytes=0-3") }
+        let part = aws.s3.GetObjectRequest { bucket: "bucket", key: "k", range: .Some(aws.ByteRange.closed(0, 3)?) }
         assert failure_of(try download_bytes(part, ranged(4, 1))).message.contains("the request names a `range`")
         let numbered = aws.s3.GetObjectRequest { bucket: "bucket", key: "k", part_number: .Some(1) }
         assert failure_of(try download_bytes(numbered, ranged(4, 1))).message.contains("the request names a `part_number`")
@@ -342,7 +342,7 @@ test "a range whose turn comes after another failed is not asked for" {
         let results: std.sync.Channel<RangeResult> = std.sync.Channel.unbounded()
         defer std.sync.Channel.release(move results)
         for index in 0..3 {
-            let _ = ranges.send(Range { index, first: index * 4, last: index * 4 + 3 })
+            let _ = ranges.send(Range { index, span: aws.ClosedByteRange.new(index * 4, index * 4 + 3)? })
         }
         std.sync.Channel.close(ranges)
         let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)

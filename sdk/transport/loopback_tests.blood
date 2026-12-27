@@ -55,7 +55,7 @@ priv fn peer_calls(cfg: aws.Config, endpoint: str, host: str)
         })?
         assert concurrency.reserved_concurrent_executions == .Some(4)
         let source = aws.s3.CopyObjectRequest {
-            bucket: "bucket", key: "copy", copy_source: "/bucket/a",
+            bucket: "bucket", key: "copy", copy_source: aws.CopySource.new("bucket", "a", .None)?,
             server_side_encryption: .Some(aws.s3.ServerSideEncryption.AWS_KMS),
             ssekms_key_id: .Some("alias/demo"),
             copy_source_if_match: .Some("\"v1\""), if_none_match: .Some("*"),
@@ -70,7 +70,7 @@ priv fn peer_calls(cfg: aws.Config, endpoint: str, host: str)
         let signed = aws.Signer.sign(req, "us-east-1", "s3")?
         assert aws.Transport.send(signed)?.status == 307
         let location = aws.s3.S3.get_bucket_location(aws.s3.GetBucketLocationRequest { bucket: "bucket" })?
-        assert location.location_constraint is .Some(location_name) && location_name.value == "eu-west-1"
+        assert location.location_constraint is .Some(location_name) && location_name.as_str() == "eu-west-1"
     }
 }
 

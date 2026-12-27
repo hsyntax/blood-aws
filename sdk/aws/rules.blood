@@ -886,6 +886,7 @@ pub struct Cache {
     priv names: Vec<str> = []
     priv texts: Vec<str> = []
     priv sets: Vec<RuleSet> = []
+    priv last: Option<Resolution> = .None
     /// What the place a rule set takes in a full cache is drawn from.
     priv drawn: u64 = 0x9E3779B97F4A7C15
     /// How often a rule set was parsed.
@@ -926,15 +927,70 @@ priv fn Cache.at(mut cache: Cache, name: str, rules: str) -> u64 fails { aws.Err
     let at = x % CACHE_MOST
     cache.names[at] = name.clone()
     cache.texts[at] = rules.clone()
+    cache.last = .None
     cache.sets[at] = set
     at
+}
+
+// One successful resolution per client. Keep the entire ordered input, since rules
+// can use operation constants, built-ins (including account), and request values.
+// An index identifies both name and rules text until Cache.at replaces a set.
+priv struct Resolution {
+    at: u64
+    operation: str
+    params: Vec<Param>
+    built_ins: Vec<Param>
+    endpoint: Endpoint
+}
+
+priv fn small_params(params: Vec<Param>) -> bool {
+    if params.len() > 32 { return false }
+    for p in params {
+        if p.name.len() > 128 { return false }
+        match p.value {
+            .Text { value } => if value.len() > 1024 { return false },
+            .Flag { .. } => {},
+            _ => return false,
+        }
+    }
+    true
+}
+
+priv fn same_params(saved: Vec<Param>, given: Vec<Param>) -> bool {
+    if saved.len() != given.len() { return false }
+    for i in 0..given.len() {
+        if saved[i].name != given[i].name { return false }
+        match saved[i].value {
+            .Text { value } => {
+                let .Text { value: current } = given[i].value else { return false }
+                if value != current { return false }
+            },
+            .Flag { value } => if given[i].value.as_flag() != .Some(value) { return false },
+            _ => return false,
+        }
+    }
+    true
+}
+
+priv fn Cache.endpoint(mut cache: Cache, at: u64, operation: str, params: Vec<Param>, built_ins: Vec<Param>) -> Endpoint fails { aws.Error } {
+    if cache.last is .Some(prev) {
+        if prev.at == at && prev.operation == operation && same_params(prev.params, params) && same_params(prev.built_ins, built_ins) {
+            return prev.endpoint.clone()
+        }
+    }
+    let endpoint = cache.sets[at].resolve(operation, params, built_ins)?
+    if operation.len() <= 256 && small_params(params) && small_params(built_ins) {
+        cache.last = .Some(Resolution { at, operation: operation.clone(), params: params.clone(),
+            built_ins: built_ins.clone(), endpoint: endpoint.clone() })
+    }
+    endpoint
 }
 
 /// `resolve` for the rule set `rules` of the service `name`, parsed at most once while the
 /// cache has room for it.
 pub fn Cache.resolve(mut cache: Cache, name: str, rules: str, operation: str, params: Vec<Param>, built_ins: Vec<Param>) -> Endpoint fails { aws.Error } {
     let at = cache.at(name, rules)?
-    cache.sets[at].resolve(operation, params, built_ins)?
+    cache.endpoint(at, operation, params, built_ins)?
 }
 
 /// `RuleSet.binds` for the rule set `rules` of the service `name`.
@@ -949,5 +1005,5 @@ pub fn Cache.binds(mut cache: Cache, name: str, rules: str, built_in: str) -> bo
 pub fn Cache.resolve_unless(mut cache: Cache, name: str, rules: str, operation: str, params: Vec<Param>, built_ins: Vec<Param>, built_in: str) -> Option<Endpoint> fails { aws.Error } {
     let at = cache.at(name, rules)?
     if cache.sets[at].binds(built_in) { return .None }
-    .Some(cache.sets[at].resolve(operation, params, built_ins)?)
+    .Some(cache.endpoint(at, operation, params, built_ins)?)
 }

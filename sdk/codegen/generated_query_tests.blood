@@ -549,8 +549,8 @@ test "EC2 describe_instances numbers its filters without `member` and reads nest
         assert second.public_ip_address == .Some("54.245.16.142")
         // An enum keeps the text the service gave, known to the model or not: today's model
         // spells this one `Windows`.
-        assert second.platform == .Some(aws.ec2.PlatformValues { value: "windows" })
-        assert aws.ec2.PlatformValues.WINDOWS.value == "Windows"
+        assert second.platform == .Some(aws.ec2.PlatformValues.Unknown("windows"))
+        assert aws.ec2.PlatformValues.WINDOWS.as_str() == "Windows"
         assert second.client_token == .Some("aOJaC1362847444140")
         assert second.tags is .None
     }

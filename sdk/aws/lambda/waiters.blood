@@ -8,10 +8,10 @@ priv fn answer_of_get_function(out: aws.lambda.GetFunctionResponse) -> aws.jmesp
     if out.configuration is .Some(m1) {
         let o2 = aws.jmespath.Members {}
         if m1.state is .Some(m3) {
-            o2.put("State", .Text(m3.value.clone()))
+            o2.put("State", .Text(m3.as_str()))
         }
         if m1.last_update_status is .Some(m4) {
-            o2.put("LastUpdateStatus", .Text(m4.value.clone()))
+            o2.put("LastUpdateStatus", .Text(m4.as_str()))
         }
         o0.put("Configuration", o2.done())
     }
@@ -76,10 +76,10 @@ pub fn function_updated_v2(input: aws.lambda.GetFunctionRequest, options: aws.Wa
 priv fn answer_of_get_function_configuration(out: aws.lambda.FunctionConfiguration) -> aws.jmespath.Value {
     let o0 = aws.jmespath.Members {}
     if out.state is .Some(m1) {
-        o0.put("State", .Text(m1.value.clone()))
+        o0.put("State", .Text(m1.as_str()))
     }
     if out.last_update_status is .Some(m2) {
-        o0.put("LastUpdateStatus", .Text(m2.value.clone()))
+        o0.put("LastUpdateStatus", .Text(m2.as_str()))
     }
     o0.done()
 }
@@ -146,10 +146,10 @@ pub fn published_version_active(input: aws.lambda.GetFunctionConfigurationReques
 priv fn answer_of_get_layer(out: aws.lambda.GetLayerResponse) -> aws.jmespath.Value {
     let o0 = aws.jmespath.Members {}
     if out.state is .Some(m1) {
-        o0.put("State", .Text(m1.value.clone()))
+        o0.put("State", .Text(m1.as_str()))
     }
     if out.last_update_status is .Some(m2) {
-        o0.put("LastUpdateStatus", .Text(m2.value.clone()))
+        o0.put("LastUpdateStatus", .Text(m2.as_str()))
     }
     o0.done()
 }

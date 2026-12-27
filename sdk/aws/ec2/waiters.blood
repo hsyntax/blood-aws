@@ -10,7 +10,7 @@ priv fn answer_of_describe_bundle_tasks(out: aws.ec2.DescribeBundleTasksResult) 
         for v2 in m1 {
             let o3 = aws.jmespath.Members {}
             if v2.state is .Some(m4) {
-                o3.put("State", .Text(m4.value.clone()))
+                o3.put("State", .Text(m4.as_str()))
             }
             l2.push(o3.done())
         }
@@ -43,7 +43,7 @@ priv fn answer_of_describe_conversion_tasks(out: aws.ec2.DescribeConversionTasks
         for v2 in m1 {
             let o3 = aws.jmespath.Members {}
             if v2.state is .Some(m4) {
-                o3.put("State", .Text(m4.value.clone()))
+                o3.put("State", .Text(m4.as_str()))
             }
             l2.push(o3.done())
         }
@@ -139,7 +139,7 @@ priv fn answer_of_describe_export_tasks(out: aws.ec2.DescribeExportTasksResult) 
         for v2 in m1 {
             let o3 = aws.jmespath.Members {}
             if v2.state is .Some(m4) {
-                o3.put("State", .Text(m4.value.clone()))
+                o3.put("State", .Text(m4.as_str()))
             }
             l2.push(o3.done())
         }
@@ -218,7 +218,7 @@ priv fn answer_of_describe_images(out: aws.ec2.DescribeImagesResult) -> aws.jmes
         for v2 in m1 {
             let o3 = aws.jmespath.Members {}
             if v2.state is .Some(m4) {
-                o3.put("State", .Text(m4.value.clone()))
+                o3.put("State", .Text(m4.as_str()))
             }
             l2.push(o3.done())
         }
@@ -305,14 +305,14 @@ priv fn answer_of_describe_instance_status(out: aws.ec2.DescribeInstanceStatusRe
             if v2.instance_status is .Some(m4) {
                 let o5 = aws.jmespath.Members {}
                 if m4.status is .Some(m6) {
-                    o5.put("Status", .Text(m6.value.clone()))
+                    o5.put("Status", .Text(m6.as_str()))
                 }
                 o3.put("InstanceStatus", o5.done())
             }
             if v2.system_status is .Some(m7) {
                 let o8 = aws.jmespath.Members {}
                 if m7.status is .Some(m9) {
-                    o8.put("Status", .Text(m9.value.clone()))
+                    o8.put("Status", .Text(m9.as_str()))
                 }
                 o3.put("SystemStatus", o8.done())
             }
@@ -367,7 +367,7 @@ priv fn answer_of_describe_instances(out: aws.ec2.DescribeInstancesResult) -> aw
                     if v5.state is .Some(m7) {
                         let o8 = aws.jmespath.Members {}
                         if m7.name is .Some(m9) {
-                            o8.put("Name", .Text(m9.value.clone()))
+                            o8.put("Name", .Text(m9.as_str()))
                         }
                         o6.put("State", o8.done())
                     }
@@ -522,7 +522,7 @@ priv fn answer_of_describe_nat_gateways(out: aws.ec2.DescribeNatGatewaysResult) 
         for v2 in m1 {
             let o3 = aws.jmespath.Members {}
             if v2.state is .Some(m4) {
-                o3.put("State", .Text(m4.value.clone()))
+                o3.put("State", .Text(m4.as_str()))
             }
             l2.push(o3.done())
         }
@@ -573,7 +573,7 @@ priv fn answer_of_describe_network_interfaces(out: aws.ec2.DescribeNetworkInterf
         for v2 in m1 {
             let o3 = aws.jmespath.Members {}
             if v2.status is .Some(m4) {
-                o3.put("Status", .Text(m4.value.clone()))
+                o3.put("Status", .Text(m4.as_str()))
             }
             l2.push(o3.done())
         }
@@ -606,7 +606,7 @@ priv fn answer_of_describe_secondary_network_acl_associations(out: aws.ec2.Descr
         for v2 in m1 {
             let o3 = aws.jmespath.Members {}
             if v2.state is .Some(m4) {
-                o3.put("State", .Text(m4.value.clone()))
+                o3.put("State", .Text(m4.as_str()))
             }
             l2.push(o3.done())
         }
@@ -657,7 +657,7 @@ priv fn answer_of_describe_secondary_network_acls(out: aws.ec2.DescribeSecondary
         for v2 in m1 {
             let o3 = aws.jmespath.Members {}
             if v2.state is .Some(m4) {
-                o3.put("State", .Text(m4.value.clone()))
+                o3.put("State", .Text(m4.as_str()))
             }
             l2.push(o3.done())
         }
@@ -706,7 +706,7 @@ priv fn answer_of_describe_secondary_networks(out: aws.ec2.DescribeSecondaryNetw
         for v2 in m1 {
             let o3 = aws.jmespath.Members {}
             if v2.state is .Some(m4) {
-                o3.put("State", .Text(m4.value.clone()))
+                o3.put("State", .Text(m4.as_str()))
             }
             l2.push(o3.done())
         }
@@ -755,7 +755,7 @@ priv fn answer_of_describe_secondary_subnets(out: aws.ec2.DescribeSecondarySubne
         for v2 in m1 {
             let o3 = aws.jmespath.Members {}
             if v2.state is .Some(m4) {
-                o3.put("State", .Text(m4.value.clone()))
+                o3.put("State", .Text(m4.as_str()))
             }
             l2.push(o3.done())
         }
@@ -805,7 +805,7 @@ priv fn answer_of_describe_security_group_vpc_associations(out: aws.ec2.Describe
         for v2 in m1 {
             let o3 = aws.jmespath.Members {}
             if v2.state is .Some(m4) {
-                o3.put("State", .Text(m4.value.clone()))
+                o3.put("State", .Text(m4.as_str()))
             }
             l2.push(o3.done())
         }
@@ -890,7 +890,7 @@ priv fn answer_of_describe_snapshots(out: aws.ec2.DescribeSnapshotsResult) -> aw
         for v2 in m1 {
             let o3 = aws.jmespath.Members {}
             if v2.state is .Some(m4) {
-                o3.put("State", .Text(m4.value.clone()))
+                o3.put("State", .Text(m4.as_str()))
             }
             l2.push(o3.done())
         }
@@ -999,7 +999,7 @@ priv fn answer_of_describe_subnets(out: aws.ec2.DescribeSubnetsResult) -> aws.jm
         for v2 in m1 {
             let o3 = aws.jmespath.Members {}
             if v2.state is .Some(m4) {
-                o3.put("State", .Text(m4.value.clone()))
+                o3.put("State", .Text(m4.as_str()))
             }
             l2.push(o3.done())
         }
@@ -1031,7 +1031,7 @@ priv fn answer_of_describe_virtual_edge_network_gateway_route_table_associations
         for v2 in m1 {
             let o3 = aws.jmespath.Members {}
             if v2.state is .Some(m4) {
-                o3.put("State", .Text(m4.value.clone()))
+                o3.put("State", .Text(m4.as_str()))
             }
             l2.push(o3.done())
         }
@@ -1082,7 +1082,7 @@ priv fn answer_of_describe_virtual_edge_network_gateway_route_tables(out: aws.ec
         for v2 in m1 {
             let o3 = aws.jmespath.Members {}
             if v2.state is .Some(m4) {
-                o3.put("State", .Text(m4.value.clone()))
+                o3.put("State", .Text(m4.as_str()))
             }
             l2.push(o3.done())
         }
@@ -1133,7 +1133,7 @@ priv fn answer_of_describe_virtual_edge_network_gateways(out: aws.ec2.DescribeVi
         for v2 in m1 {
             let o3 = aws.jmespath.Members {}
             if v2.state is .Some(m4) {
-                o3.put("State", .Text(m4.value.clone()))
+                o3.put("State", .Text(m4.as_str()))
             }
             l2.push(o3.done())
         }
@@ -1182,7 +1182,7 @@ priv fn answer_of_describe_virtual_edge_network_route_server_peers(out: aws.ec2.
         for v2 in m1 {
             let o3 = aws.jmespath.Members {}
             if v2.state is .Some(m4) {
-                o3.put("State", .Text(m4.value.clone()))
+                o3.put("State", .Text(m4.as_str()))
             }
             l2.push(o3.done())
         }
@@ -1233,7 +1233,7 @@ priv fn answer_of_describe_volumes(out: aws.ec2.DescribeVolumesResult) -> aws.jm
         for v2 in m1 {
             let o3 = aws.jmespath.Members {}
             if v2.state is .Some(m4) {
-                o3.put("State", .Text(m4.value.clone()))
+                o3.put("State", .Text(m4.as_str()))
             }
             l2.push(o3.done())
         }
@@ -1298,7 +1298,7 @@ priv fn answer_of_describe_vpc_peering_connections(out: aws.ec2.DescribeVpcPeeri
             if v2.status is .Some(m4) {
                 let o5 = aws.jmespath.Members {}
                 if m4.code is .Some(m6) {
-                    o5.put("Code", .Text(m6.value.clone()))
+                    o5.put("Code", .Text(m6.as_str()))
                 }
                 o3.put("Status", o5.done())
             }
@@ -1348,7 +1348,7 @@ priv fn answer_of_describe_vpcs(out: aws.ec2.DescribeVpcsResult) -> aws.jmespath
         for v2 in m1 {
             let o3 = aws.jmespath.Members {}
             if v2.state is .Some(m4) {
-                o3.put("State", .Text(m4.value.clone()))
+                o3.put("State", .Text(m4.as_str()))
             }
             l2.push(o3.done())
         }
@@ -1395,7 +1395,7 @@ priv fn answer_of_describe_vpn_connections(out: aws.ec2.DescribeVpnConnectionsRe
         for v2 in m1 {
             let o3 = aws.jmespath.Members {}
             if v2.state is .Some(m4) {
-                o3.put("State", .Text(m4.value.clone()))
+                o3.put("State", .Text(m4.as_str()))
             }
             l2.push(o3.done())
         }

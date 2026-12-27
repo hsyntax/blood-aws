@@ -214,11 +214,11 @@ pub fn list_things(mut pages: aws.Pages<aws.pager.ListThingsInput>) -> Option<aw
     if pages.done { return .None }
     let page = aws.pager.Pager.list_things(pages.input)?
     let more: Option<bool> = page.is_truncated
-    pages.done = more == .Some(false) || aws.internal.last_page(mut pages.seen, mut pages.input.next_token, page.next_token)
+    pages.done = more == .Some(false) || aws.internal.checked_last_page(more, aws.internal.last_page(mut pages.seen, mut pages.input.next_token, page.next_token))?
     .Some(page)
 }
 "#)
-    assert pages.contains("    let more: Option<bool> = if page.result is .Some(inner0) { .Some(inner0.is_truncated) } else { .None }\n    pages.done = more == .Some(false) || aws.internal.last_page(mut pages.seen, mut pages.input.marker, if page.result is .Some(inner0) { inner0.next_marker.clone() } else { .None })\n")
+    assert pages.contains("    let more: Option<bool> = if page.result is .Some(inner0) { .Some(inner0.is_truncated) } else { .None }\n    pages.done = more == .Some(false) || aws.internal.checked_last_page(more, aws.internal.last_page(mut pages.seen, mut pages.input.marker, if page.result is .Some(inner0) { inner0.next_marker.clone() } else { .None }))?\n")
     assert pages.contains("    pages.done = aws.internal.last_page(mut pages.seen, mut pages.input.next_token, .Some(page.next_token.clone()))\n")
 }
 
@@ -336,7 +336,7 @@ priv fn answer_of_get_thing(out: aws.pager.GetThingOutput) -> aws.jmespath.Value
     if out.thing is .Some(m1) {
         let o2 = aws.jmespath.Members {}
         if m1.status is .Some(m3) {
-            o2.put("Status", .Text(m3.value.clone()))
+            o2.put("Status", .Text(m3.as_str()))
         }
         if m1.parts is .Some(m4) {
             let l5: Vec<aws.jmespath.Value> = []

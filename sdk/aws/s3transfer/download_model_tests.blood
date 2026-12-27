@@ -18,13 +18,13 @@ priv layer DownloadFault(size: u64, at: u64, fault: str): aws.s3.S3 needs { Fake
             "truncated" => reply.body = .None,
             "missing" => reply.content_range = .None,
             "shifted" => {
-                let (first, last) = range_of(input.range ?? "")?
+                let (first, last) = range_of(input.range)?
                 let start = if first == 0 { 1 } else { first - 1 }
-                reply.content_range = .Some("bytes ${start}-${start + (last - first)}/${size}")
+                reply.content_range = .Some(aws.ContentRange.new(start, start + (last - first), size)?)
             },
             "resized" => {
-                let (first, last) = range_of(input.range ?? "")?
-                reply.content_range = .Some("bytes ${first}-${last}/${size + 1}")
+                let (first, last) = range_of(input.range)?
+                reply.content_range = .Some(aws.ContentRange.new(first, last, size + 1)?)
             },
             _ => (),
         }
@@ -67,7 +67,7 @@ priv fn check_prefix(size: u64, chunk: u64, pin: str, at: u64, fault: str) needs
             } else {
                 let first = i * chunk
                 let last = std.num.min(size, first + chunk) - 1
-                assert get.range == .Some("bytes=${first}-${last}")
+                assert get.range == (try aws.ByteRange.closed(first, last)).ok()
             }
         }
         if fault == "ok" {

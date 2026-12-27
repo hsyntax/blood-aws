@@ -143,11 +143,11 @@
           },
           {
             "name": "authorization",
-            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/ec2/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date, Signature=87669b12a2e3a6a3c4e6ce1078267ff7f4d56498bbcdeaf50b116b58b476e7b4"
+            "value": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/ec2/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date, Signature=1956a6bb2e874250696a79eb4711d994b34fa9d5b53ecf733c0bb62b8aabb3d0"
           },
           {
             "name": "content-length",
-            "value": "336"
+            "value": "385"
           },
           {
             "name": "content-type",
@@ -158,10 +158,10 @@
             "value": "20231114T221320Z"
           }
         ],
-        "body_hex": "416374696f6e3d52756e496e7374616e636573264c61756e636854656d706c6174652e4c61756e636854656d706c61746549643d6c742d616263264c61756e636854656d706c6174652e56657273696f6e3d2532344c6174657374264d6178436f756e743d31264d696e436f756e743d31264e6574776f726b496e746572666163652e312e4173736f63696174655075626c69634970416464726573733d66616c7365264e6574776f726b496e746572666163652e312e446576696365496e6465783d30264e6574776f726b496e746572666163652e312e536563757269747947726f757049642e313d73672d31264e6574776f726b496e746572666163652e312e536563757269747947726f757049642e323d73672d32264e6574776f726b496e746572666163652e312e5375626e657449643d7375626e65742d312656657273696f6e3d323031362d31312d3135",
-        "body_text": "Action=RunInstances&LaunchTemplate.LaunchTemplateId=lt-abc&LaunchTemplate.Version=%24Latest&MaxCount=1&MinCount=1&NetworkInterface.1.AssociatePublicIpAddress=false&NetworkInterface.1.DeviceIndex=0&NetworkInterface.1.SecurityGroupId.1=sg-1&NetworkInterface.1.SecurityGroupId.2=sg-2&NetworkInterface.1.SubnetId=subnet-1&Version=2016-11-15",
+        "body_hex": "416374696f6e3d52756e496e7374616e63657326436c69656e74546f6b656e3d65323230613833392d376231642d346461662d616537382d396536616131623936356634264c61756e636854656d706c6174652e4c61756e636854656d706c61746549643d6c742d616263264c61756e636854656d706c6174652e56657273696f6e3d2532344c6174657374264d6178436f756e743d31264d696e436f756e743d31264e6574776f726b496e746572666163652e312e4173736f63696174655075626c69634970416464726573733d66616c7365264e6574776f726b496e746572666163652e312e446576696365496e6465783d30264e6574776f726b496e746572666163652e312e536563757269747947726f757049642e313d73672d31264e6574776f726b496e746572666163652e312e536563757269747947726f757049642e323d73672d32264e6574776f726b496e746572666163652e312e5375626e657449643d7375626e65742d312656657273696f6e3d323031362d31312d3135",
+        "body_text": "Action=RunInstances&ClientToken=e220a839-7b1d-4daf-ae78-9e6aa1b965f4&LaunchTemplate.LaunchTemplateId=lt-abc&LaunchTemplate.Version=%24Latest&MaxCount=1&MinCount=1&NetworkInterface.1.AssociatePublicIpAddress=false&NetworkInterface.1.DeviceIndex=0&NetworkInterface.1.SecurityGroupId.1=sg-1&NetworkInterface.1.SecurityGroupId.2=sg-2&NetworkInterface.1.SubnetId=subnet-1&Version=2016-11-15",
         "unix_seconds": 1700000000,
-        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/ec2/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date, Signature=87669b12a2e3a6a3c4e6ce1078267ff7f4d56498bbcdeaf50b116b58b476e7b4",
+        "authorization": "AWS4-HMAC-SHA256 Credential=TESTACCESSKEY0000001/20231114/us-east-2/ec2/aws4_request, SignedHeaders=amz-sdk-invocation-id;amz-sdk-request;content-length;content-type;host;x-amz-date, Signature=1956a6bb2e874250696a79eb4711d994b34fa9d5b53ecf733c0bb62b8aabb3d0",
         "amz_date": "20231114T221320Z"
       },
       "response": {

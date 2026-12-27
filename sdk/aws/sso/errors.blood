@@ -58,3 +58,81 @@ pub fn of(e: aws.Error) -> Modeled {
         _ => .Unknown,
     }
 }
+
+pub enum GetRoleCredentialsError {
+    InvalidRequestException(aws.sso.InvalidRequestException),
+    ResourceNotFoundException(aws.sso.ResourceNotFoundException),
+    TooManyRequestsException(aws.sso.TooManyRequestsException),
+    UnauthorizedException(aws.sso.UnauthorizedException),
+    Other(str),
+}
+
+pub fn GetRoleCredentialsError.classify(e: aws.Error) -> Option<GetRoleCredentialsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        .UnauthorizedException(detail) => .Some(.UnauthorizedException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListAccountRolesError {
+    InvalidRequestException(aws.sso.InvalidRequestException),
+    ResourceNotFoundException(aws.sso.ResourceNotFoundException),
+    TooManyRequestsException(aws.sso.TooManyRequestsException),
+    UnauthorizedException(aws.sso.UnauthorizedException),
+    Other(str),
+}
+
+pub fn ListAccountRolesError.classify(e: aws.Error) -> Option<ListAccountRolesError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        .UnauthorizedException(detail) => .Some(.UnauthorizedException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListAccountsError {
+    InvalidRequestException(aws.sso.InvalidRequestException),
+    ResourceNotFoundException(aws.sso.ResourceNotFoundException),
+    TooManyRequestsException(aws.sso.TooManyRequestsException),
+    UnauthorizedException(aws.sso.UnauthorizedException),
+    Other(str),
+}
+
+pub fn ListAccountsError.classify(e: aws.Error) -> Option<ListAccountsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        .UnauthorizedException(detail) => .Some(.UnauthorizedException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum LogoutError {
+    InvalidRequestException(aws.sso.InvalidRequestException),
+    TooManyRequestsException(aws.sso.TooManyRequestsException),
+    UnauthorizedException(aws.sso.UnauthorizedException),
+    Other(str),
+}
+
+pub fn LogoutError.classify(e: aws.Error) -> Option<LogoutError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        .UnauthorizedException(detail) => .Some(.UnauthorizedException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}

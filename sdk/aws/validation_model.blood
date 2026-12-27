@@ -1,0 +1,17 @@
+namespace aws.internal
+
+/// The generated predicate sees the typed input before binding, tokens or transport.
+pub fn require_valid_input(valid: bool, operation: str) fails { aws.Error } {
+    if !valid { fail unsendable("numeric value outside the modeled range for ${operation}") }
+}
+
+/// Wrap a generated predicate for a protocol call from the client derive.
+pub fn output_check<O>(valid: fn(O) -> bool) -> Option<fn(O) -> bool> {
+    .Some(valid)
+}
+
+/// Validate only decoded fields and keep the same diagnostics as other malformed replies.
+pub fn checked_output<O>(move output: O, resp: aws.HttpResponse, operation: str, validate: Option<fn(O) -> bool>) -> O fails { aws.Error } {
+    if validate is .Some(valid) && !valid(output) { fail invalid_reply(resp, operation) }
+    output
+}

@@ -19,7 +19,7 @@ pub shareable service Sso {
     ///
     /// Errors: `InvalidRequestException`, `ResourceNotFoundException`, `TooManyRequestsException`,
     /// `UnauthorizedException`.
-    @aws.op(name: "ListAccountRoles", method: "GET", uri: "/assignment/roles", auth: "none")
+    @aws.op(name: "ListAccountRoles", method: "GET", uri: "/assignment/roles", auth: "none", check_input: valid_list_account_roles_request)
     fn list_account_roles(input: ListAccountRolesRequest) -> ListAccountRolesResponse fails { aws.Error } { fail aws.internal.not_provided("aws.sso.Sso.list_account_roles") }
 
     /// Lists all AWS accounts assigned to the user. These AWS accounts are assigned by the
@@ -28,7 +28,7 @@ pub shareable service Sso {
     ///
     /// Errors: `InvalidRequestException`, `ResourceNotFoundException`, `TooManyRequestsException`,
     /// `UnauthorizedException`.
-    @aws.op(name: "ListAccounts", method: "GET", uri: "/assignment/accounts", auth: "none")
+    @aws.op(name: "ListAccounts", method: "GET", uri: "/assignment/accounts", auth: "none", check_input: valid_list_accounts_request)
     fn list_accounts(input: ListAccountsRequest) -> ListAccountsResponse fails { aws.Error } { fail aws.internal.not_provided("aws.sso.Sso.list_accounts") }
 
     /// Removes the locally stored SSO tokens from the client-side cache and sends an API call to
@@ -38,4 +38,18 @@ pub shareable service Sso {
     /// Errors: `InvalidRequestException`, `TooManyRequestsException`, `UnauthorizedException`.
     @aws.op(name: "Logout", method: "POST", uri: "/logout", auth: "none")
     fn logout(input: LogoutRequest) fails { aws.Error } { fail aws.internal.not_provided("aws.sso.Sso.logout") }
+}
+
+priv fn valid_list_account_roles_request(x: ListAccountRolesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_list_accounts_request(x: ListAccountsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 100 { return false }
+    }
+    true
 }

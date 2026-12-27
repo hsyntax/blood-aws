@@ -68,6 +68,7 @@ priv fn kind_of(type_name: str) -> Kind {
 
 /// A member of a structure, a union or an enum.
 priv struct Member {
+    priv bounds: Bounds = Bounds {}
     priv name: str
     /// The id of the member's shape; `smithy.api#Unit` for an enum member.
     priv target: str = ""
@@ -76,7 +77,7 @@ priv struct Member {
     /// `smithy.api#documentation`, HTML.
     priv doc: str = ""
     /// `smithy.api#enumValue` when it is a string.
-    priv enum_value: str = ""
+    priv enum_value: Option<str> = .None
     /// `smithy.api#timestampFormat` on the member: `date-time`, `epoch-seconds`, `http-date`.
     priv timestamp_format: str = ""
     /// `smithy.api#jsonName`: the member's key in a restJson1 body.
@@ -163,6 +164,8 @@ priv struct WaiterModel {
 }
 
 priv struct Shape {
+    priv bounds: Bounds = Bounds {}
+    priv element_bounds: Bounds = Bounds {}
     priv id: str
     /// The part of `id` after `#`.
     priv name: str
@@ -570,10 +573,11 @@ priv fn read_members(node: std.json.DocNode, mut into: Vec<Member>) {
         let traits = field.value.get("traits")
         let m = Member {
             name: field.key_str(),
+            bounds: bounds_of(traits),
             target: text_at(field.value, "target"),
             required: has_trait(traits, "smithy.api#required") && !has_trait(traits, "smithy.api#clientOptional"),
             doc: trait_text(traits, "smithy.api#documentation"),
-            enum_value: trait_text(traits, "smithy.api#enumValue"),
+            enum_value: if traits is .Some(t) && t.get("smithy.api#enumValue") is .Some(v) { v.as_str() } else { .None },
             timestamp_format: trait_text(traits, "smithy.api#timestampFormat"),
             json_name: trait_text(traits, "smithy.api#jsonName"),
             idempotency_token: has_trait(traits, "smithy.api#idempotencyToken"),
@@ -620,6 +624,7 @@ priv fn read_shape(id: str, node: std.json.DocNode) -> Shape {
         id: id.clone(),
         name: shape_name(id),
         kind,
+        bounds: bounds_of(traits),
         doc: trait_text(traits, "smithy.api#documentation"),
         sparse: has_trait(traits, "smithy.api#sparse"),
         streaming: has_trait(traits, "smithy.api#streaming"),
@@ -644,7 +649,7 @@ priv fn read_shape(id: str, node: std.json.DocNode) -> Shape {
                 name: if name.is_empty() { value.clone() } else { name },
                 target: UNIT,
                 doc: text_at(entry, "documentation"),
-                enum_value: value,
+                enum_value: .Some(value),
             })
         }
         return shape
@@ -653,11 +658,13 @@ priv fn read_shape(id: str, node: std.json.DocNode) -> Shape {
         read_members(node, mut shape.members)
     } else if kind == .List {
         shape.element = target_at(node, "member")
+        if node.get("member") is .Some(item) { shape.element_bounds = bounds_of(item.get("traits")) }
         shape.element_xml_name = member_xml_name(node, "member")
         shape.element_timestamp_format = member_trait(node, "member", "smithy.api#timestampFormat")
     } else if kind == .Map {
         shape.key = target_at(node, "key")
         shape.element = target_at(node, "value")
+        if node.get("value") is .Some(item) { shape.element_bounds = bounds_of(item.get("traits")) }
         shape.key_xml_name = member_xml_name(node, "key")
         shape.element_xml_name = member_xml_name(node, "value")
         shape.element_timestamp_format = member_trait(node, "value", "smithy.api#timestampFormat")

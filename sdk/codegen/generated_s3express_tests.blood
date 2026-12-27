@@ -359,7 +359,7 @@ test "the operations on a directory bucket itself and the copies are signed with
     provide { std.sys.Random.Fixed, std.sys.Clock.Test, ExpressFake([]), aws.Signer.SigV4, aws.Call.Live(express_config()), aws.Call.S3Express(express_config()), aws.s3.S3.Live } {
         let _ = try aws.s3.S3.create_bucket(aws.s3.CreateBucketRequest { bucket: EXPRESS_BUCKET })
         let _ = try aws.s3.S3.get_bucket_policy(aws.s3.GetBucketPolicyRequest { bucket: EXPRESS_BUCKET })
-        let _ = try aws.s3.S3.copy_object(aws.s3.CopyObjectRequest { bucket: EXPRESS_BUCKET, key: "to", copy_source: "${EXPRESS_BUCKET}/from" })
+        let _ = try aws.s3.S3.copy_object(aws.s3.CopyObjectRequest { bucket: EXPRESS_BUCKET, key: "to", copy_source: aws.CopySource.new(EXPRESS_BUCKET, "from", .None)? })
         let _ = try aws.s3.S3.create_session(aws.s3.CreateSessionRequest { bucket: EXPRESS_BUCKET })
         assert express_lines() == [
             "PUT https://s3express-control.us-east-1.amazonaws.com/${EXPRESS_BUCKET} AKIDEXAMPLE/19700101/us-east-1/s3express/aws4_request",
@@ -694,7 +694,13 @@ test "a hundred sessions are kept, and the oldest makes room for the next" {
 
 test "a part that is copied is signed with the caller's own credentials, and a listing and a look at the bucket with a session" {
     provide { std.sys.Random.Fixed, std.sys.Clock.Test, ExpressFake([]), aws.Signer.SigV4, aws.Call.Live(express_config()), aws.Call.S3Express(express_config()), aws.s3.S3.Live } {
-        let _ = try aws.s3.S3.upload_part_copy(aws.s3.UploadPartCopyRequest { bucket: EXPRESS_BUCKET, key: "to", copy_source: "${EXPRESS_BUCKET}/from", part_number: 1, upload_id: "u" })
+        let _ = try aws.s3.S3.upload_part_copy(aws.s3.UploadPartCopyRequest {
+            bucket: EXPRESS_BUCKET, key: "to", part_number: 1, upload_id: "u",
+            copy_source: aws.CopySource.new(EXPRESS_BUCKET, "from/one two", .None)?,
+            copy_source_range: .Some(aws.ClosedByteRange.new(1, 20)?),
+        })
+        assert ExpressCtl.sent()[0].header("x-amz-copy-source") == .Some("/${EXPRESS_BUCKET}/from/one%20two")
+        assert ExpressCtl.sent()[0].header("x-amz-copy-source-range") == .Some("bytes=1-20")
         assert express_lines() == ["PUT https://${EXPRESS_HOST}/to?x-id=UploadPartCopy&partNumber=1&uploadId=u AKIDEXAMPLE/19700101/us-east-1/s3express/aws4_request"]
         assert ExpressCtl.sent()[0].header("x-amz-s3session-token") is .None
         let _ = try aws.s3.S3.list_objects_v2(aws.s3.ListObjectsV2Request { bucket: EXPRESS_BUCKET })

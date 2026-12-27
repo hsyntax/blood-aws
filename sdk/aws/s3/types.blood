@@ -545,7 +545,7 @@ pub struct CommonPrefix {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "CompleteMultipartUploadResult")
 pub struct CompleteMultipartUploadOutput {
     /// The URI that identifies the newly created object.
     @aws.Http(body: "Location")
@@ -912,7 +912,7 @@ pub struct CopyObjectOutput {
     pub request_charged: Option<RequestCharged> = .None
 }
 
-@derive(aws.RestInput, Default)
+@derive(aws.RestInput)
 @aws.Http(format: "xml")
 pub struct CopyObjectRequest {
     /// The canned access control list (ACL) to apply to the object.
@@ -949,7 +949,7 @@ pub struct CopyObjectRequest {
     /// copy will be a single part object after the source object is copied to the destination
     /// bucket.
     @aws.Http(header: "x-amz-copy-source")
-    pub copy_source: str
+    pub copy_source: aws.CopySource
     /// Copies the object if its entity tag (ETag) matches the specified tag.
     @aws.Http(header: "x-amz-copy-source-if-match")
     pub copy_source_if_match: Option<str> = .None
@@ -1369,7 +1369,7 @@ pub struct CreateBucketRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "InitiateMultipartUploadResult")
 pub struct CreateMultipartUploadOutput {
     /// If the bucket has a lifecycle rule configured with an action to abort incomplete multipart
     /// uploads and the prefix in the lifecycle rule matches the object name in the request, the
@@ -1574,7 +1574,7 @@ pub struct CreateMultipartUploadRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "CreateSessionResult")
 pub struct CreateSessionOutput {
     /// The server-side encryption algorithm used when you store objects in the directory bucket.
     @aws.Http(header: "x-amz-server-side-encryption")
@@ -2052,7 +2052,7 @@ pub struct DeleteObjectTaggingRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "DeleteResult")
 pub struct DeleteObjectsOutput {
     /// Container element for a successful delete. It identifies the object that was successfully
     /// deleted.
@@ -2354,7 +2354,7 @@ pub struct GetBucketAbacRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "AccelerateConfiguration")
 pub struct GetBucketAccelerateConfigurationOutput {
     /// The accelerate configuration of the bucket.
     @aws.Http(body: "Status")
@@ -2379,7 +2379,7 @@ pub struct GetBucketAccelerateConfigurationRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "AccessControlPolicy")
 pub struct GetBucketAclOutput {
     /// Container for the bucket owner's ID.
     @aws.Http(body: "Owner")
@@ -2427,7 +2427,7 @@ pub struct GetBucketAnalyticsConfigurationRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "CORSConfiguration")
 pub struct GetBucketCorsOutput {
     /// A set of origins and methods (cross-origin access that you want to allow). You can add up to
     /// 100 rules to the configuration.
@@ -2536,7 +2536,7 @@ pub struct GetBucketInventoryConfigurationRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "LifecycleConfiguration")
 pub struct GetBucketLifecycleConfigurationOutput {
     /// Container for a lifecycle rule.
     @aws.Http(body: "Rule", flattened: true)
@@ -2561,7 +2561,7 @@ pub struct GetBucketLifecycleConfigurationRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml", unwrapped: true)
+@aws.Http(format: "xml", response_root: "LocationConstraint", unwrapped: true)
 pub struct GetBucketLocationOutput {
     /// Specifies the Region where the bucket resides. For a list of all the Amazon S3 supported
     /// location constraints by Region, see Regions and Endpoints.
@@ -2583,7 +2583,7 @@ pub struct GetBucketLocationRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "BucketLoggingStatus")
 pub struct GetBucketLoggingOutput {
     @aws.Http(body: "LoggingEnabled")
     pub logging_enabled: Option<LoggingEnabled> = .None
@@ -2790,7 +2790,7 @@ pub struct GetBucketReplicationRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "RequestPaymentConfiguration")
 pub struct GetBucketRequestPaymentOutput {
     /// Specifies who pays for the download and request fees.
     @aws.Http(body: "Payer")
@@ -2811,7 +2811,7 @@ pub struct GetBucketRequestPaymentRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "Tagging")
 pub struct GetBucketTaggingOutput {
     /// Contains the tag set.
     @aws.Http(body: "TagSet", list: "Tag")
@@ -2832,7 +2832,7 @@ pub struct GetBucketTaggingRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "VersioningConfiguration")
 pub struct GetBucketVersioningOutput {
     /// The versioning state of the bucket.
     @aws.Http(body: "Status")
@@ -2858,7 +2858,7 @@ pub struct GetBucketVersioningRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "WebsiteConfiguration")
 pub struct GetBucketWebsiteOutput {
     /// Specifies the redirect behavior of all requests to a website endpoint of an Amazon S3
     /// bucket.
@@ -2889,7 +2889,7 @@ pub struct GetBucketWebsiteRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "AccessControlPolicy")
 pub struct GetObjectAclOutput {
     /// Container for the bucket owner's ID.
     @aws.Http(body: "Owner")
@@ -3011,7 +3011,7 @@ pub struct GetObjectAnnotationRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "GetObjectAttributesResponse")
 pub struct GetObjectAttributesOutput {
     /// Specifies whether the object retrieved was (true) or was not (false) a delete marker. If
     /// false, this response header does not appear in the response. To learn more about delete
@@ -3278,7 +3278,7 @@ pub struct GetObjectOutput {
     pub content_language: Option<str> = .None
     /// The portion of the object returned in the response.
     @aws.Http(header: "Content-Range")
-    pub content_range: Option<str> = .None
+    pub content_range: Option<aws.ContentRange> = .None
     /// A standard MIME type describing the format of the object data.
     @aws.Http(header: "Content-Type")
     pub content_type: Option<str> = .None
@@ -3383,7 +3383,7 @@ pub struct GetObjectRequest {
     /// Downloads the specified byte range of an object. For more information about the HTTP Range
     /// header, see https://www.rfc-editor.org/rfc/rfc9110.html#name-range.
     @aws.Http(header: "Range")
-    pub range: Option<str> = .None
+    pub range: Option<aws.ByteRange> = .None
     /// Sets the Cache-Control header of the response.
     @aws.Http(query: "response-cache-control")
     pub response_cache_control: Option<str> = .None
@@ -3466,7 +3466,7 @@ pub struct GetObjectRetentionRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "Tagging")
 pub struct GetObjectTaggingOutput {
     /// The versionId of the object for which you got the tagging information.
     @aws.Http(header: "x-amz-version-id")
@@ -3592,7 +3592,7 @@ pub struct GetPartOutput {
     pub version_id: Option<str> = .None
     /// The portion of the part that was returned in the response.
     @aws.Http(header: "Content-Range")
-    pub content_range: Option<str> = .None
+    pub content_range: Option<aws.ContentRange> = .None
     /// The server-side encryption algorithm used when storing this multipart upload in Amazon S3.
     @aws.Http(header: "x-amz-server-side-encryption")
     pub server_side_encryption: Option<ServerSideEncryption> = .None
@@ -3622,7 +3622,7 @@ pub struct GetPartRequest {
     /// Downloads the specified byte range of a part. For more information about the HTTP Range
     /// header, see https://www.rfc-editor.org/rfc/rfc9110.html#name-range.
     @aws.Http(header: "Range")
-    pub range: Option<str> = .None
+    pub range: Option<aws.ByteRange> = .None
     @aws.Http(header: "x-amz-request-payer")
     pub request_payer: Option<RequestPayer> = .None
     /// Upload ID identifying the multipart upload to retrieve the specified part from.
@@ -3857,7 +3857,7 @@ pub struct HeadObjectOutput {
     pub content_type: Option<str> = .None
     /// The portion of the object returned in the response for a GET request.
     @aws.Http(header: "Content-Range")
-    pub content_range: Option<str> = .None
+    pub content_range: Option<aws.ContentRange> = .None
     /// The date and time at which the object is no longer cacheable.
     @aws.Http(header: "Expires")
     pub expires: Option<str> = .None
@@ -3965,7 +3965,7 @@ pub struct HeadObjectRequest {
     /// ContentLength is affected in the response. If the Range is not satisfiable, S3 returns a 416
     /// - Requested Range Not Satisfiable error.
     @aws.Http(header: "Range")
-    pub range: Option<str> = .None
+    pub range: Option<aws.ByteRange> = .None
     /// Sets the Cache-Control header of the response.
     @aws.Http(query: "response-cache-control")
     pub response_cache_control: Option<str> = .None
@@ -4440,7 +4440,7 @@ pub struct LifecycleRuleFilter {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "ListBucketAnalyticsConfigurationResult")
 pub struct ListBucketAnalyticsConfigurationsOutput {
     /// Indicates whether the returned list of analytics configurations is complete. A value of true
     /// indicates that the list is not complete and the NextContinuationToken will be provided for a
@@ -4515,7 +4515,7 @@ pub struct ListBucketIntelligentTieringConfigurationsRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "ListInventoryConfigurationsResult")
 pub struct ListBucketInventoryConfigurationsOutput {
     /// If sent in the request, the marker that is used as a starting point for this inventory
     /// configuration list response.
@@ -4555,7 +4555,7 @@ pub struct ListBucketInventoryConfigurationsRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "ListMetricsConfigurationsResult")
 pub struct ListBucketMetricsConfigurationsOutput {
     /// Indicates whether the returned list of metrics configurations is complete. A value of true
     /// indicates that the list is not complete and the NextContinuationToken will be provided for a
@@ -4595,7 +4595,7 @@ pub struct ListBucketMetricsConfigurationsRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "ListAllMyBucketsResult")
 pub struct ListBucketsOutput {
     /// The list of buckets owned by the requester.
     @aws.Http(body: "Buckets", list: "Bucket")
@@ -4638,7 +4638,7 @@ pub struct ListBucketsRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "ListAllMyDirectoryBucketsResult")
 pub struct ListDirectoryBucketsOutput {
     /// The list of buckets owned by the requester.
     @aws.Http(body: "Buckets", list: "Bucket")
@@ -4665,7 +4665,7 @@ pub struct ListDirectoryBucketsRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "ListMultipartUploadsResult")
 pub struct ListMultipartUploadsOutput {
     /// The name of the bucket to which the multipart upload was initiated. Does not return the
     /// access point ARN or access point alias if used.
@@ -4821,7 +4821,7 @@ pub struct ListObjectAnnotationsRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "ListVersionsResult")
 pub struct ListObjectVersionsOutput {
     /// A flag that indicates whether Amazon S3 returned all of the results that satisfied the
     /// search criteria. If your results were truncated, you can make a follow-up paginated request
@@ -4926,7 +4926,7 @@ pub struct ListObjectVersionsRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "ListBucketResult")
 pub struct ListObjectsOutput {
     /// A flag that indicates whether Amazon S3 returned all of the results that satisfied the
     /// search criteria.
@@ -5013,7 +5013,7 @@ pub struct ListObjectsRequest {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "ListBucketResult")
 pub struct ListObjectsV2Output {
     /// Set to false if all of the results were returned. Set to true if more keys are available to
     /// return. If the number of results exceeds that specified by MaxKeys, all of the results might
@@ -5127,7 +5127,7 @@ pub struct ListObjectsV2Request {
 }
 
 @derive(aws.RestOutput, Default)
-@aws.Http(format: "xml")
+@aws.Http(format: "xml", response_root: "ListPartsResult")
 pub struct ListPartsOutput {
     /// If the bucket has a lifecycle rule configured with an action to abort incomplete multipart
     /// uploads and the prefix in the lifecycle rule matches the object name in the request, then
@@ -8381,7 +8381,7 @@ pub struct UploadPartCopyOutput {
     pub version_id: Option<str> = .None
 }
 
-@derive(aws.RestInput, Default)
+@derive(aws.RestInput)
 @aws.Http(format: "xml")
 pub struct UploadPartCopyRequest {
     /// The bucket name.
@@ -8389,7 +8389,7 @@ pub struct UploadPartCopyRequest {
     pub bucket: str
     /// Specifies the source object for the copy operation.
     @aws.Http(header: "x-amz-copy-source")
-    pub copy_source: str
+    pub copy_source: aws.CopySource
     /// Copies the object if its entity tag (ETag) matches the specified tag.
     @aws.Http(header: "x-amz-copy-source-if-match")
     pub copy_source_if_match: Option<str> = .None
@@ -8407,7 +8407,7 @@ pub struct UploadPartCopyRequest {
     /// example, bytes=0-9 indicates that you want to copy the first 10 bytes of the source. You can
     /// copy a range only if the source object is greater than 5 MB.
     @aws.Http(header: "x-amz-copy-source-range")
-    pub copy_source_range: Option<str> = .None
+    pub copy_source_range: Option<aws.ClosedByteRange> = .None
     /// Object key for which the multipart upload was initiated.
     @aws.Http(label: "Key")
     pub key: str
@@ -8751,7 +8751,7 @@ pub struct WriteGetObjectResponseRequest {
     pub content_length: Option<i64> = .None
     /// The portion of the object returned in the response.
     @aws.Http(header: "x-amz-fwd-header-Content-Range")
-    pub content_range: Option<str> = .None
+    pub content_range: Option<aws.ContentRange> = .None
     /// A standard MIME type describing the format of the object data.
     @aws.Http(header: "x-amz-fwd-header-Content-Type")
     pub content_type: Option<str> = .None

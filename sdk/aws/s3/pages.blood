@@ -35,7 +35,7 @@ pub fn list_objects_v2(mut pages: aws.Pages<aws.s3.ListObjectsV2Request>) -> Opt
     if pages.done { return .None }
     let page = aws.s3.S3.list_objects_v2(pages.input)?
     let more: Option<bool> = page.is_truncated
-    pages.done = more == .Some(false) || aws.internal.last_page(mut pages.seen, mut pages.input.continuation_token, page.next_continuation_token)
+    pages.done = more == .Some(false) || aws.internal.checked_last_page(more, aws.internal.last_page(mut pages.seen, mut pages.input.continuation_token, page.next_continuation_token))?
     .Some(page)
 }
 
@@ -46,6 +46,6 @@ pub fn list_parts(mut pages: aws.Pages<aws.s3.ListPartsRequest>) -> Option<aws.s
     if pages.done { return .None }
     let page = aws.s3.S3.list_parts(pages.input)?
     let more: Option<bool> = page.is_truncated
-    pages.done = more == .Some(false) || aws.internal.last_page(mut pages.seen, mut pages.input.part_number_marker, page.next_part_number_marker)
+    pages.done = more == .Some(false) || aws.internal.checked_last_page(more, aws.internal.last_page(mut pages.seen, mut pages.input.part_number_marker, page.next_part_number_marker))?
     .Some(page)
 }

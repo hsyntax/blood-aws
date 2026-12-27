@@ -1,12 +1,5 @@
 namespace aws.conformance
 
-// Each test exercises the generated client, the endpoint rules, and the
-// protocol codecs. Compare both the signed request and the decoded result with Go.
-priv fn check_s3_request(c: GoCase) needs { GoSeen, std.test.Asserts } fails { std.json.Bad, std.Malformed } {
-    let diff = go_diff(c)?
-    if !diff.is_empty() { std.test.fail_msg(diff) }
-}
-
 priv fn check_s3_error(c: GoCase, e: aws.Error) needs { std.test.Asserts } fails { std.NotFound } {
     assert c.decoded.get("ok")?.as_bool() == .Some(false)
     assert e.status == c.response.status && c.decoded.get("status")?.as_i64() == .Some(e.status.to_i64())
@@ -22,7 +15,7 @@ test "Go interop S3 failed write preserves the precondition and reports 412" {
             bucket: "example-bucket", key: "projects/sample-1/reports/up-1/0", if_none_match: .Some("*"),
             content_type: .Some("application/octet-stream"), body: .Some(aws.Blob.from_text("dup")),
         })
-        check_s3_request(c)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         let .Err(e) = result else { fail std.NotFound {} }
         check_s3_error(c, e)?
     }
@@ -33,9 +26,9 @@ test "Go interop S3 invalid range preserves the request and reports 416" {
     let response = go_response(c)?
     provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.s3.S3.Live } {
         let result = try aws.s3.S3.get_object(aws.s3.GetObjectRequest {
-            bucket: "example-bucket", key: "projects/sample-1/reports/up-1/0", range: .Some("bytes=100-199"),
+            bucket: "example-bucket", key: "projects/sample-1/reports/up-1/0", range: .Some(aws.ByteRange.closed(100, 199)?),
         })
-        check_s3_request(c)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         let .Err(e) = result else { fail std.NotFound {} }
         check_s3_error(c, e)?
     }
@@ -48,7 +41,7 @@ test "Go interop S3 HeadObject decodes the requested version without a body" {
         let out = aws.s3.S3.head_object(aws.s3.HeadObjectRequest {
             bucket: "example-bucket", key: "projects/sample 1.txt", version_id: .Some("v+3"),
         })?
-        check_s3_request(c)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         assert out.content_length == c.decoded.get("content_length")?.as_i64()
         assert out.content_type == .Some(go_string(c, "content_type")?)
         assert out.etag == .Some(go_string(c, "etag")?)
@@ -63,7 +56,7 @@ test "Go interop S3 DeleteObject reads headers on an empty 204 response" {
         let out = aws.s3.S3.delete_object(aws.s3.DeleteObjectRequest {
             bucket: "example-bucket", key: "projects/sample-1/reports/up-1/0",
         })?
-        check_s3_request(c)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         assert out.delete_marker == c.decoded.get("delete_marker")?.as_bool()
         assert out.version_id == .Some(go_string(c, "version_id")?)
     }
@@ -82,7 +75,7 @@ test "Go interop S3 DeleteObjects checks the XML checksum and partial errors" {
                 quiet: .Some(false),
             },
         })?
-        check_s3_request(c)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         let deleted = out.deleted ?? []
         let errors = out.errors ?? []
         assert deleted.len() == 1 && errors.len() == 1
@@ -101,7 +94,7 @@ priv fn check_stored_headers(c: GoCase, etag: Option<str>, version_id: Option<st
     assert etag == .Some(go_string(c, "etag")?)
     assert version_id == .Some(go_string(c, "version_id")?)
     assert checksum == .Some(go_string(c, "checksum_sha256")?)
-    assert encryption is .Some(algorithm) && algorithm.value == go_string(c, "server_side_encryption")?
+    assert encryption is .Some(algorithm) && algorithm.as_str() == go_string(c, "server_side_encryption")?
     assert key == .Some(go_string(c, "ssekms_key_id")?)
     assert enabled == c.decoded.get("bucket_key_enabled")?.as_bool()
 }
@@ -129,11 +122,11 @@ test "Go interop S3 PutObject sends metadata, caching, disposition, KMS and a SH
             body: .Some(aws.Blob.from_text("hello")), if_none_match: .Some("*"), metadata: .Some(metadata),
             content_type: .Some("text/plain; charset=utf-8"), content_language: .Some("en-US"),
             content_disposition: .Some("attachment; filename=\"sample.txt\""), cache_control: .Some("public, max-age=60"),
-            server_side_encryption: .Some(aws.s3.ServerSideEncryption.AWS_KMS),
+            server_side_encryption: .Some(.AWS_KMS),
             ssekms_key_id: .Some("alias/demo"), bucket_key_enabled: .Some(true),
             checksum_sha256: .Some("LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ="),
         })?
-        check_s3_request(c)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         check_stored_headers(c, out.etag, out.version_id, out.checksum_sha256,
             out.server_side_encryption, out.ssekms_key_id, out.bucket_key_enabled)?
     }
@@ -145,9 +138,9 @@ test "Go interop S3 HeadObject reads checksum, encryption and mixed-case metadat
     provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.s3.S3.Live } {
         let out = aws.s3.S3.head_object(aws.s3.HeadObjectRequest {
             bucket: "example-bucket", key: "headers/sample.txt", expected_bucket_owner: .Some("123456789012"),
-            if_match: .Some("\"v1\""), version_id: .Some("version-1"), checksum_mode: .Some(aws.s3.ChecksumMode.ENABLED),
+            if_match: .Some("\"v1\""), version_id: .Some("version-1"), checksum_mode: .Some(.ENABLED),
         })?
-        check_s3_request(c)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         check_stored_headers(c, out.etag, out.version_id, out.checksum_sha256,
             out.server_side_encryption, out.ssekms_key_id, out.bucket_key_enabled)?
         check_read_headers(c, out.content_length, out.content_type, out.content_language,
@@ -158,7 +151,7 @@ test "Go interop S3 HeadObject reads checksum, encryption and mixed-case metadat
 priv fn checked_get() -> aws.s3.GetObjectRequest {
     aws.s3.GetObjectRequest {
         bucket: "example-bucket", key: "headers/sample.txt", expected_bucket_owner: .Some("123456789012"),
-        if_match: .Some("\"v1\""), version_id: .Some("version-1"), checksum_mode: .Some(aws.s3.ChecksumMode.ENABLED),
+        if_match: .Some("\"v1\""), version_id: .Some("version-1"), checksum_mode: .Some(.ENABLED),
     }
 }
 
@@ -167,7 +160,7 @@ test "Go interop S3 GetObject reads all modeled fixture headers and verifies the
     let response = go_response(c)?
     provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.s3.S3.Live } {
         let out = aws.s3.S3.get_object(checked_get())?
-        check_s3_request(c)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         check_stored_headers(c, out.etag, out.version_id, out.checksum_sha256,
             out.server_side_encryption, out.ssekms_key_id, out.bucket_key_enabled)?
         check_read_headers(c, out.content_length, out.content_type, out.content_language,
@@ -182,7 +175,7 @@ test "S3 GetObject rejects a same-length body corrupted after the checksum was s
     response.body = std.bytes.of_str("hell0")
     provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.s3.S3.Live } {
         let result = try aws.s3.S3.get_object(checked_get())
-        check_s3_request(c)?
+        assert go_diff(c)? == ""
         assert result is .Err(e) && e.code == aws.error.CHECKSUM_MISMATCH
     }
 }
@@ -195,7 +188,7 @@ test "Go interop S3 DeleteObject checks owner, version, ETag condition and delet
             bucket: "example-bucket", key: "headers/sample.txt", expected_bucket_owner: .Some("123456789012"),
             if_match: .Some("\"v1\""), version_id: .Some("version-1"),
         })?
-        check_s3_request(c)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
         assert out.version_id == .Some(go_string(c, "version_id")?)
         assert out.delete_marker == c.decoded.get("delete_marker")?.as_bool()
     }

@@ -9,7 +9,7 @@ priv fn answer_of_get_identity_verification_attributes(out: aws.ses.GetIdentityV
     for k1 in out.verification_attributes.keys_view() {
         if out.verification_attributes.get_view(k1) is .Some(v1) {
             let o2 = aws.jmespath.Members {}
-            o2.put("VerificationStatus", .Text(v1.verification_status.value.clone()))
+            o2.put("VerificationStatus", .Text(v1.verification_status.as_str()))
             o1.put(k1, o2.done())
         }
     }

@@ -67,6 +67,9 @@ pub struct XmlAttrs {
 )
 /// Support.
 pub trait Xml {
+    /// Query operations with an empty output structure may omit the result.
+    fn empty_shape() -> bool { false }
+
     /// Writes `x` into the element `w` has open: its text, or its attributes and children.
     fn to_xml(x: Self, mut w: aws.xml.Writer)
     /// Reads a value from the element that carries it.

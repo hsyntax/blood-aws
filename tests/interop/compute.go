@@ -14,8 +14,15 @@ import (
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	lambdatypes "github.com/aws/aws-sdk-go-v2/service/lambda/types"
-	"github.com/aws/smithy-go/middleware"
 )
+
+// Match the UUID produced by std.sys.Random.Fixed in the generated-client
+// replay. Both SDKs still fill ClientToken when the caller omits it.
+type fixedLaunchToken struct{}
+
+func (fixedLaunchToken) GetIdempotencyToken() (string, error) {
+	return "e220a839-7b1d-4daf-ae78-9e6aa1b965f4", nil
+}
 
 func buildComputeCases() (map[string]*ProtocolFixtureFile, error) {
 	ctx := context.Background()
@@ -83,14 +90,9 @@ func buildComputeCases() (map[string]*ProtocolFixtureFile, error) {
 		if token != "" {
 			input.ClientToken = &token
 		} else {
-			// Blood delegates the decision to supply a token to the caller. Disable
-			// just Go's UUID injection so its serializer also sees a missing token.
 			name = "launch_without_token"
 			options = append(options, func(o *ec2.Options) {
-				o.APIOptions = append(o.APIOptions, func(s *middleware.Stack) error {
-					_, err := s.Initialize.Remove("OperationIdempotencyTokenAutoFill")
-					return err
-				})
+				o.IdempotencyTokenProvider = fixedLaunchToken{}
 			})
 		}
 		mock.resp = makeMockResp(200, nil, []byte(`<RunInstancesResponse><instancesSet><item><instanceId>i-456</instanceId></item></instancesSet></RunInstancesResponse>`))

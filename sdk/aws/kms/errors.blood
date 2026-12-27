@@ -513,3 +513,1495 @@ pub fn of(e: aws.Error) -> Modeled {
         _ => .Unknown,
     }
 }
+
+pub enum CancelKeyDeletionError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn CancelKeyDeletionError.classify(e: aws.Error) -> Option<CancelKeyDeletionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ConnectCustomKeyStoreError {
+    CloudHsmClusterInvalidConfigurationException(aws.kms.CloudHsmClusterInvalidConfigurationException),
+    CloudHsmClusterNotActiveException(aws.kms.CloudHsmClusterNotActiveException),
+    CustomKeyStoreInvalidStateException(aws.kms.CustomKeyStoreInvalidStateException),
+    CustomKeyStoreNotFoundException(aws.kms.CustomKeyStoreNotFoundException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    Other(str),
+}
+
+pub fn ConnectCustomKeyStoreError.classify(e: aws.Error) -> Option<ConnectCustomKeyStoreError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CloudHsmClusterInvalidConfigurationException(detail) => .Some(.CloudHsmClusterInvalidConfigurationException(move detail)),
+        .CloudHsmClusterNotActiveException(detail) => .Some(.CloudHsmClusterNotActiveException(move detail)),
+        .CustomKeyStoreInvalidStateException(detail) => .Some(.CustomKeyStoreInvalidStateException(move detail)),
+        .CustomKeyStoreNotFoundException(detail) => .Some(.CustomKeyStoreNotFoundException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateAliasError {
+    AlreadyExistsException(aws.kms.AlreadyExistsException),
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    InvalidAliasNameException(aws.kms.InvalidAliasNameException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    LimitExceededException(aws.kms.LimitExceededException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn CreateAliasError.classify(e: aws.Error) -> Option<CreateAliasError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AlreadyExistsException(detail) => .Some(.AlreadyExistsException(move detail)),
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .InvalidAliasNameException(detail) => .Some(.InvalidAliasNameException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateCustomKeyStoreError {
+    CloudHsmClusterInUseException(aws.kms.CloudHsmClusterInUseException),
+    CloudHsmClusterInvalidConfigurationException(aws.kms.CloudHsmClusterInvalidConfigurationException),
+    CloudHsmClusterNotActiveException(aws.kms.CloudHsmClusterNotActiveException),
+    CloudHsmClusterNotFoundException(aws.kms.CloudHsmClusterNotFoundException),
+    CustomKeyStoreNameInUseException(aws.kms.CustomKeyStoreNameInUseException),
+    IncorrectTrustAnchorException(aws.kms.IncorrectTrustAnchorException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    LimitExceededException(aws.kms.LimitExceededException),
+    XksProxyIncorrectAuthenticationCredentialException(aws.kms.XksProxyIncorrectAuthenticationCredentialException),
+    XksProxyInvalidConfigurationException(aws.kms.XksProxyInvalidConfigurationException),
+    XksProxyInvalidResponseException(aws.kms.XksProxyInvalidResponseException),
+    XksProxyUriEndpointInUseException(aws.kms.XksProxyUriEndpointInUseException),
+    XksProxyUriInUseException(aws.kms.XksProxyUriInUseException),
+    XksProxyUriUnreachableException(aws.kms.XksProxyUriUnreachableException),
+    XksProxyVpcEndpointServiceInUseException(aws.kms.XksProxyVpcEndpointServiceInUseException),
+    XksProxyVpcEndpointServiceInvalidConfigurationException(aws.kms.XksProxyVpcEndpointServiceInvalidConfigurationException),
+    XksProxyVpcEndpointServiceNotFoundException(aws.kms.XksProxyVpcEndpointServiceNotFoundException),
+    Other(str),
+}
+
+pub fn CreateCustomKeyStoreError.classify(e: aws.Error) -> Option<CreateCustomKeyStoreError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CloudHsmClusterInUseException(detail) => .Some(.CloudHsmClusterInUseException(move detail)),
+        .CloudHsmClusterInvalidConfigurationException(detail) => .Some(.CloudHsmClusterInvalidConfigurationException(move detail)),
+        .CloudHsmClusterNotActiveException(detail) => .Some(.CloudHsmClusterNotActiveException(move detail)),
+        .CloudHsmClusterNotFoundException(detail) => .Some(.CloudHsmClusterNotFoundException(move detail)),
+        .CustomKeyStoreNameInUseException(detail) => .Some(.CustomKeyStoreNameInUseException(move detail)),
+        .IncorrectTrustAnchorException(detail) => .Some(.IncorrectTrustAnchorException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .XksProxyIncorrectAuthenticationCredentialException(detail) => .Some(.XksProxyIncorrectAuthenticationCredentialException(move detail)),
+        .XksProxyInvalidConfigurationException(detail) => .Some(.XksProxyInvalidConfigurationException(move detail)),
+        .XksProxyInvalidResponseException(detail) => .Some(.XksProxyInvalidResponseException(move detail)),
+        .XksProxyUriEndpointInUseException(detail) => .Some(.XksProxyUriEndpointInUseException(move detail)),
+        .XksProxyUriInUseException(detail) => .Some(.XksProxyUriInUseException(move detail)),
+        .XksProxyUriUnreachableException(detail) => .Some(.XksProxyUriUnreachableException(move detail)),
+        .XksProxyVpcEndpointServiceInUseException(detail) => .Some(.XksProxyVpcEndpointServiceInUseException(move detail)),
+        .XksProxyVpcEndpointServiceInvalidConfigurationException(detail) => .Some(.XksProxyVpcEndpointServiceInvalidConfigurationException(move detail)),
+        .XksProxyVpcEndpointServiceNotFoundException(detail) => .Some(.XksProxyVpcEndpointServiceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateGrantError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    DisabledException(aws.kms.DisabledException),
+    DryRunOperationException(aws.kms.DryRunOperationException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    InvalidGrantTokenException(aws.kms.InvalidGrantTokenException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    LimitExceededException(aws.kms.LimitExceededException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn CreateGrantError.classify(e: aws.Error) -> Option<CreateGrantError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .DisabledException(detail) => .Some(.DisabledException(move detail)),
+        .DryRunOperationException(detail) => .Some(.DryRunOperationException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .InvalidGrantTokenException(detail) => .Some(.InvalidGrantTokenException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateKeyError {
+    CloudHsmClusterInvalidConfigurationException(aws.kms.CloudHsmClusterInvalidConfigurationException),
+    CustomKeyStoreInvalidStateException(aws.kms.CustomKeyStoreInvalidStateException),
+    CustomKeyStoreNotFoundException(aws.kms.CustomKeyStoreNotFoundException),
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    LimitExceededException(aws.kms.LimitExceededException),
+    MalformedPolicyDocumentException(aws.kms.MalformedPolicyDocumentException),
+    TagException(aws.kms.TagException),
+    UnsupportedOperationException(aws.kms.UnsupportedOperationException),
+    XksKeyAlreadyInUseException(aws.kms.XksKeyAlreadyInUseException),
+    XksKeyInvalidConfigurationException(aws.kms.XksKeyInvalidConfigurationException),
+    XksKeyNotFoundException(aws.kms.XksKeyNotFoundException),
+    Other(str),
+}
+
+pub fn CreateKeyError.classify(e: aws.Error) -> Option<CreateKeyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CloudHsmClusterInvalidConfigurationException(detail) => .Some(.CloudHsmClusterInvalidConfigurationException(move detail)),
+        .CustomKeyStoreInvalidStateException(detail) => .Some(.CustomKeyStoreInvalidStateException(move detail)),
+        .CustomKeyStoreNotFoundException(detail) => .Some(.CustomKeyStoreNotFoundException(move detail)),
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .MalformedPolicyDocumentException(detail) => .Some(.MalformedPolicyDocumentException(move detail)),
+        .TagException(detail) => .Some(.TagException(move detail)),
+        .UnsupportedOperationException(detail) => .Some(.UnsupportedOperationException(move detail)),
+        .XksKeyAlreadyInUseException(detail) => .Some(.XksKeyAlreadyInUseException(move detail)),
+        .XksKeyInvalidConfigurationException(detail) => .Some(.XksKeyInvalidConfigurationException(move detail)),
+        .XksKeyNotFoundException(detail) => .Some(.XksKeyNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DecapsulateError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    DisabledException(aws.kms.DisabledException),
+    DryRunOperationException(aws.kms.DryRunOperationException),
+    InvalidCiphertextException(aws.kms.InvalidCiphertextException),
+    InvalidGrantTokenException(aws.kms.InvalidGrantTokenException),
+    InvalidKeyUsageException(aws.kms.InvalidKeyUsageException),
+    KeyUnavailableException(aws.kms.KeyUnavailableException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn DecapsulateError.classify(e: aws.Error) -> Option<DecapsulateError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .DisabledException(detail) => .Some(.DisabledException(move detail)),
+        .DryRunOperationException(detail) => .Some(.DryRunOperationException(move detail)),
+        .InvalidCiphertextException(detail) => .Some(.InvalidCiphertextException(move detail)),
+        .InvalidGrantTokenException(detail) => .Some(.InvalidGrantTokenException(move detail)),
+        .InvalidKeyUsageException(detail) => .Some(.InvalidKeyUsageException(move detail)),
+        .KeyUnavailableException(detail) => .Some(.KeyUnavailableException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DecryptError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    DisabledException(aws.kms.DisabledException),
+    DryRunOperationException(aws.kms.DryRunOperationException),
+    IncorrectKeyException(aws.kms.IncorrectKeyException),
+    InvalidCiphertextException(aws.kms.InvalidCiphertextException),
+    InvalidGrantTokenException(aws.kms.InvalidGrantTokenException),
+    InvalidKeyUsageException(aws.kms.InvalidKeyUsageException),
+    KeyUnavailableException(aws.kms.KeyUnavailableException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn DecryptError.classify(e: aws.Error) -> Option<DecryptError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .DisabledException(detail) => .Some(.DisabledException(move detail)),
+        .DryRunOperationException(detail) => .Some(.DryRunOperationException(move detail)),
+        .IncorrectKeyException(detail) => .Some(.IncorrectKeyException(move detail)),
+        .InvalidCiphertextException(detail) => .Some(.InvalidCiphertextException(move detail)),
+        .InvalidGrantTokenException(detail) => .Some(.InvalidGrantTokenException(move detail)),
+        .InvalidKeyUsageException(detail) => .Some(.InvalidKeyUsageException(move detail)),
+        .KeyUnavailableException(detail) => .Some(.KeyUnavailableException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteAliasError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn DeleteAliasError.classify(e: aws.Error) -> Option<DeleteAliasError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteCustomKeyStoreError {
+    CustomKeyStoreHasCMKsException(aws.kms.CustomKeyStoreHasCMKsException),
+    CustomKeyStoreInvalidStateException(aws.kms.CustomKeyStoreInvalidStateException),
+    CustomKeyStoreNotFoundException(aws.kms.CustomKeyStoreNotFoundException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    Other(str),
+}
+
+pub fn DeleteCustomKeyStoreError.classify(e: aws.Error) -> Option<DeleteCustomKeyStoreError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CustomKeyStoreHasCMKsException(detail) => .Some(.CustomKeyStoreHasCMKsException(move detail)),
+        .CustomKeyStoreInvalidStateException(detail) => .Some(.CustomKeyStoreInvalidStateException(move detail)),
+        .CustomKeyStoreNotFoundException(detail) => .Some(.CustomKeyStoreNotFoundException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteImportedKeyMaterialError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    UnsupportedOperationException(aws.kms.UnsupportedOperationException),
+    Other(str),
+}
+
+pub fn DeleteImportedKeyMaterialError.classify(e: aws.Error) -> Option<DeleteImportedKeyMaterialError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        .UnsupportedOperationException(detail) => .Some(.UnsupportedOperationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeriveSharedSecretError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    DisabledException(aws.kms.DisabledException),
+    DryRunOperationException(aws.kms.DryRunOperationException),
+    InvalidGrantTokenException(aws.kms.InvalidGrantTokenException),
+    InvalidKeyUsageException(aws.kms.InvalidKeyUsageException),
+    KeyUnavailableException(aws.kms.KeyUnavailableException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn DeriveSharedSecretError.classify(e: aws.Error) -> Option<DeriveSharedSecretError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .DisabledException(detail) => .Some(.DisabledException(move detail)),
+        .DryRunOperationException(detail) => .Some(.DryRunOperationException(move detail)),
+        .InvalidGrantTokenException(detail) => .Some(.InvalidGrantTokenException(move detail)),
+        .InvalidKeyUsageException(detail) => .Some(.InvalidKeyUsageException(move detail)),
+        .KeyUnavailableException(detail) => .Some(.KeyUnavailableException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeCustomKeyStoresError {
+    CustomKeyStoreNotFoundException(aws.kms.CustomKeyStoreNotFoundException),
+    InvalidMarkerException(aws.kms.InvalidMarkerException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    Other(str),
+}
+
+pub fn DescribeCustomKeyStoresError.classify(e: aws.Error) -> Option<DescribeCustomKeyStoresError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CustomKeyStoreNotFoundException(detail) => .Some(.CustomKeyStoreNotFoundException(move detail)),
+        .InvalidMarkerException(detail) => .Some(.InvalidMarkerException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeKeyError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn DescribeKeyError.classify(e: aws.Error) -> Option<DescribeKeyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DisableKeyError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn DisableKeyError.classify(e: aws.Error) -> Option<DisableKeyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DisableKeyRotationError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    DisabledException(aws.kms.DisabledException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    UnsupportedOperationException(aws.kms.UnsupportedOperationException),
+    Other(str),
+}
+
+pub fn DisableKeyRotationError.classify(e: aws.Error) -> Option<DisableKeyRotationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .DisabledException(detail) => .Some(.DisabledException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        .UnsupportedOperationException(detail) => .Some(.UnsupportedOperationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DisconnectCustomKeyStoreError {
+    CustomKeyStoreInvalidStateException(aws.kms.CustomKeyStoreInvalidStateException),
+    CustomKeyStoreNotFoundException(aws.kms.CustomKeyStoreNotFoundException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    Other(str),
+}
+
+pub fn DisconnectCustomKeyStoreError.classify(e: aws.Error) -> Option<DisconnectCustomKeyStoreError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CustomKeyStoreInvalidStateException(detail) => .Some(.CustomKeyStoreInvalidStateException(move detail)),
+        .CustomKeyStoreNotFoundException(detail) => .Some(.CustomKeyStoreNotFoundException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum EnableKeyError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    LimitExceededException(aws.kms.LimitExceededException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn EnableKeyError.classify(e: aws.Error) -> Option<EnableKeyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum EnableKeyRotationError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    DisabledException(aws.kms.DisabledException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    UnsupportedOperationException(aws.kms.UnsupportedOperationException),
+    Other(str),
+}
+
+pub fn EnableKeyRotationError.classify(e: aws.Error) -> Option<EnableKeyRotationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .DisabledException(detail) => .Some(.DisabledException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        .UnsupportedOperationException(detail) => .Some(.UnsupportedOperationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum EncapsulateError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    DisabledException(aws.kms.DisabledException),
+    DryRunOperationException(aws.kms.DryRunOperationException),
+    InvalidGrantTokenException(aws.kms.InvalidGrantTokenException),
+    InvalidKeyUsageException(aws.kms.InvalidKeyUsageException),
+    KeyUnavailableException(aws.kms.KeyUnavailableException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn EncapsulateError.classify(e: aws.Error) -> Option<EncapsulateError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .DisabledException(detail) => .Some(.DisabledException(move detail)),
+        .DryRunOperationException(detail) => .Some(.DryRunOperationException(move detail)),
+        .InvalidGrantTokenException(detail) => .Some(.InvalidGrantTokenException(move detail)),
+        .InvalidKeyUsageException(detail) => .Some(.InvalidKeyUsageException(move detail)),
+        .KeyUnavailableException(detail) => .Some(.KeyUnavailableException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum EncryptError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    DisabledException(aws.kms.DisabledException),
+    DryRunOperationException(aws.kms.DryRunOperationException),
+    InvalidGrantTokenException(aws.kms.InvalidGrantTokenException),
+    InvalidKeyUsageException(aws.kms.InvalidKeyUsageException),
+    KeyUnavailableException(aws.kms.KeyUnavailableException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn EncryptError.classify(e: aws.Error) -> Option<EncryptError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .DisabledException(detail) => .Some(.DisabledException(move detail)),
+        .DryRunOperationException(detail) => .Some(.DryRunOperationException(move detail)),
+        .InvalidGrantTokenException(detail) => .Some(.InvalidGrantTokenException(move detail)),
+        .InvalidKeyUsageException(detail) => .Some(.InvalidKeyUsageException(move detail)),
+        .KeyUnavailableException(detail) => .Some(.KeyUnavailableException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GenerateDataKeyError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    DisabledException(aws.kms.DisabledException),
+    DryRunOperationException(aws.kms.DryRunOperationException),
+    InvalidGrantTokenException(aws.kms.InvalidGrantTokenException),
+    InvalidKeyUsageException(aws.kms.InvalidKeyUsageException),
+    KeyUnavailableException(aws.kms.KeyUnavailableException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn GenerateDataKeyError.classify(e: aws.Error) -> Option<GenerateDataKeyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .DisabledException(detail) => .Some(.DisabledException(move detail)),
+        .DryRunOperationException(detail) => .Some(.DryRunOperationException(move detail)),
+        .InvalidGrantTokenException(detail) => .Some(.InvalidGrantTokenException(move detail)),
+        .InvalidKeyUsageException(detail) => .Some(.InvalidKeyUsageException(move detail)),
+        .KeyUnavailableException(detail) => .Some(.KeyUnavailableException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GenerateDataKeyPairError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    DisabledException(aws.kms.DisabledException),
+    DryRunOperationException(aws.kms.DryRunOperationException),
+    InvalidGrantTokenException(aws.kms.InvalidGrantTokenException),
+    InvalidKeyUsageException(aws.kms.InvalidKeyUsageException),
+    KeyUnavailableException(aws.kms.KeyUnavailableException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    UnsupportedOperationException(aws.kms.UnsupportedOperationException),
+    Other(str),
+}
+
+pub fn GenerateDataKeyPairError.classify(e: aws.Error) -> Option<GenerateDataKeyPairError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .DisabledException(detail) => .Some(.DisabledException(move detail)),
+        .DryRunOperationException(detail) => .Some(.DryRunOperationException(move detail)),
+        .InvalidGrantTokenException(detail) => .Some(.InvalidGrantTokenException(move detail)),
+        .InvalidKeyUsageException(detail) => .Some(.InvalidKeyUsageException(move detail)),
+        .KeyUnavailableException(detail) => .Some(.KeyUnavailableException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        .UnsupportedOperationException(detail) => .Some(.UnsupportedOperationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GenerateDataKeyPairWithoutPlaintextError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    DisabledException(aws.kms.DisabledException),
+    DryRunOperationException(aws.kms.DryRunOperationException),
+    InvalidGrantTokenException(aws.kms.InvalidGrantTokenException),
+    InvalidKeyUsageException(aws.kms.InvalidKeyUsageException),
+    KeyUnavailableException(aws.kms.KeyUnavailableException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    UnsupportedOperationException(aws.kms.UnsupportedOperationException),
+    Other(str),
+}
+
+pub fn GenerateDataKeyPairWithoutPlaintextError.classify(e: aws.Error) -> Option<GenerateDataKeyPairWithoutPlaintextError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .DisabledException(detail) => .Some(.DisabledException(move detail)),
+        .DryRunOperationException(detail) => .Some(.DryRunOperationException(move detail)),
+        .InvalidGrantTokenException(detail) => .Some(.InvalidGrantTokenException(move detail)),
+        .InvalidKeyUsageException(detail) => .Some(.InvalidKeyUsageException(move detail)),
+        .KeyUnavailableException(detail) => .Some(.KeyUnavailableException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        .UnsupportedOperationException(detail) => .Some(.UnsupportedOperationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GenerateDataKeyWithoutPlaintextError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    DisabledException(aws.kms.DisabledException),
+    DryRunOperationException(aws.kms.DryRunOperationException),
+    InvalidGrantTokenException(aws.kms.InvalidGrantTokenException),
+    InvalidKeyUsageException(aws.kms.InvalidKeyUsageException),
+    KeyUnavailableException(aws.kms.KeyUnavailableException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn GenerateDataKeyWithoutPlaintextError.classify(e: aws.Error) -> Option<GenerateDataKeyWithoutPlaintextError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .DisabledException(detail) => .Some(.DisabledException(move detail)),
+        .DryRunOperationException(detail) => .Some(.DryRunOperationException(move detail)),
+        .InvalidGrantTokenException(detail) => .Some(.InvalidGrantTokenException(move detail)),
+        .InvalidKeyUsageException(detail) => .Some(.InvalidKeyUsageException(move detail)),
+        .KeyUnavailableException(detail) => .Some(.KeyUnavailableException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GenerateMacError {
+    DisabledException(aws.kms.DisabledException),
+    DryRunOperationException(aws.kms.DryRunOperationException),
+    InvalidGrantTokenException(aws.kms.InvalidGrantTokenException),
+    InvalidKeyUsageException(aws.kms.InvalidKeyUsageException),
+    KeyUnavailableException(aws.kms.KeyUnavailableException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn GenerateMacError.classify(e: aws.Error) -> Option<GenerateMacError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DisabledException(detail) => .Some(.DisabledException(move detail)),
+        .DryRunOperationException(detail) => .Some(.DryRunOperationException(move detail)),
+        .InvalidGrantTokenException(detail) => .Some(.InvalidGrantTokenException(move detail)),
+        .InvalidKeyUsageException(detail) => .Some(.InvalidKeyUsageException(move detail)),
+        .KeyUnavailableException(detail) => .Some(.KeyUnavailableException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GenerateRandomError {
+    CustomKeyStoreInvalidStateException(aws.kms.CustomKeyStoreInvalidStateException),
+    CustomKeyStoreNotFoundException(aws.kms.CustomKeyStoreNotFoundException),
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    UnsupportedOperationException(aws.kms.UnsupportedOperationException),
+    Other(str),
+}
+
+pub fn GenerateRandomError.classify(e: aws.Error) -> Option<GenerateRandomError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CustomKeyStoreInvalidStateException(detail) => .Some(.CustomKeyStoreInvalidStateException(move detail)),
+        .CustomKeyStoreNotFoundException(detail) => .Some(.CustomKeyStoreNotFoundException(move detail)),
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .UnsupportedOperationException(detail) => .Some(.UnsupportedOperationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetKeyLastUsageError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn GetKeyLastUsageError.classify(e: aws.Error) -> Option<GetKeyLastUsageError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetKeyPolicyError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn GetKeyPolicyError.classify(e: aws.Error) -> Option<GetKeyPolicyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetKeyRotationStatusError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    UnsupportedOperationException(aws.kms.UnsupportedOperationException),
+    Other(str),
+}
+
+pub fn GetKeyRotationStatusError.classify(e: aws.Error) -> Option<GetKeyRotationStatusError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        .UnsupportedOperationException(detail) => .Some(.UnsupportedOperationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetParametersForImportError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    UnsupportedOperationException(aws.kms.UnsupportedOperationException),
+    Other(str),
+}
+
+pub fn GetParametersForImportError.classify(e: aws.Error) -> Option<GetParametersForImportError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        .UnsupportedOperationException(detail) => .Some(.UnsupportedOperationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetPublicKeyError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    DisabledException(aws.kms.DisabledException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    InvalidGrantTokenException(aws.kms.InvalidGrantTokenException),
+    InvalidKeyUsageException(aws.kms.InvalidKeyUsageException),
+    KeyUnavailableException(aws.kms.KeyUnavailableException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    UnsupportedOperationException(aws.kms.UnsupportedOperationException),
+    Other(str),
+}
+
+pub fn GetPublicKeyError.classify(e: aws.Error) -> Option<GetPublicKeyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .DisabledException(detail) => .Some(.DisabledException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .InvalidGrantTokenException(detail) => .Some(.InvalidGrantTokenException(move detail)),
+        .InvalidKeyUsageException(detail) => .Some(.InvalidKeyUsageException(move detail)),
+        .KeyUnavailableException(detail) => .Some(.KeyUnavailableException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        .UnsupportedOperationException(detail) => .Some(.UnsupportedOperationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ImportKeyMaterialError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    ExpiredImportTokenException(aws.kms.ExpiredImportTokenException),
+    IncorrectKeyMaterialException(aws.kms.IncorrectKeyMaterialException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    InvalidCiphertextException(aws.kms.InvalidCiphertextException),
+    InvalidImportTokenException(aws.kms.InvalidImportTokenException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    UnsupportedOperationException(aws.kms.UnsupportedOperationException),
+    Other(str),
+}
+
+pub fn ImportKeyMaterialError.classify(e: aws.Error) -> Option<ImportKeyMaterialError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .ExpiredImportTokenException(detail) => .Some(.ExpiredImportTokenException(move detail)),
+        .IncorrectKeyMaterialException(detail) => .Some(.IncorrectKeyMaterialException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .InvalidCiphertextException(detail) => .Some(.InvalidCiphertextException(move detail)),
+        .InvalidImportTokenException(detail) => .Some(.InvalidImportTokenException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        .UnsupportedOperationException(detail) => .Some(.UnsupportedOperationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListAliasesError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    InvalidMarkerException(aws.kms.InvalidMarkerException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn ListAliasesError.classify(e: aws.Error) -> Option<ListAliasesError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .InvalidMarkerException(detail) => .Some(.InvalidMarkerException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListGrantsError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    InvalidGrantIdException(aws.kms.InvalidGrantIdException),
+    InvalidMarkerException(aws.kms.InvalidMarkerException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn ListGrantsError.classify(e: aws.Error) -> Option<ListGrantsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .InvalidGrantIdException(detail) => .Some(.InvalidGrantIdException(move detail)),
+        .InvalidMarkerException(detail) => .Some(.InvalidMarkerException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListKeyPoliciesError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn ListKeyPoliciesError.classify(e: aws.Error) -> Option<ListKeyPoliciesError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListKeyRotationsError {
+    InvalidArnException(aws.kms.InvalidArnException),
+    InvalidMarkerException(aws.kms.InvalidMarkerException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    UnsupportedOperationException(aws.kms.UnsupportedOperationException),
+    Other(str),
+}
+
+pub fn ListKeyRotationsError.classify(e: aws.Error) -> Option<ListKeyRotationsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .InvalidMarkerException(detail) => .Some(.InvalidMarkerException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        .UnsupportedOperationException(detail) => .Some(.UnsupportedOperationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListKeysError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    InvalidMarkerException(aws.kms.InvalidMarkerException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    Other(str),
+}
+
+pub fn ListKeysError.classify(e: aws.Error) -> Option<ListKeysError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .InvalidMarkerException(detail) => .Some(.InvalidMarkerException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListResourceTagsError {
+    InvalidArnException(aws.kms.InvalidArnException),
+    InvalidMarkerException(aws.kms.InvalidMarkerException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn ListResourceTagsError.classify(e: aws.Error) -> Option<ListResourceTagsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .InvalidMarkerException(detail) => .Some(.InvalidMarkerException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListRetirableGrantsError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    InvalidMarkerException(aws.kms.InvalidMarkerException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn ListRetirableGrantsError.classify(e: aws.Error) -> Option<ListRetirableGrantsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .InvalidMarkerException(detail) => .Some(.InvalidMarkerException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PutKeyPolicyError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    LimitExceededException(aws.kms.LimitExceededException),
+    MalformedPolicyDocumentException(aws.kms.MalformedPolicyDocumentException),
+    NotFoundException(aws.kms.NotFoundException),
+    UnsupportedOperationException(aws.kms.UnsupportedOperationException),
+    Other(str),
+}
+
+pub fn PutKeyPolicyError.classify(e: aws.Error) -> Option<PutKeyPolicyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .MalformedPolicyDocumentException(detail) => .Some(.MalformedPolicyDocumentException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        .UnsupportedOperationException(detail) => .Some(.UnsupportedOperationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ReEncryptError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    DisabledException(aws.kms.DisabledException),
+    DryRunOperationException(aws.kms.DryRunOperationException),
+    IncorrectKeyException(aws.kms.IncorrectKeyException),
+    InvalidCiphertextException(aws.kms.InvalidCiphertextException),
+    InvalidGrantTokenException(aws.kms.InvalidGrantTokenException),
+    InvalidKeyUsageException(aws.kms.InvalidKeyUsageException),
+    KeyUnavailableException(aws.kms.KeyUnavailableException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn ReEncryptError.classify(e: aws.Error) -> Option<ReEncryptError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .DisabledException(detail) => .Some(.DisabledException(move detail)),
+        .DryRunOperationException(detail) => .Some(.DryRunOperationException(move detail)),
+        .IncorrectKeyException(detail) => .Some(.IncorrectKeyException(move detail)),
+        .InvalidCiphertextException(detail) => .Some(.InvalidCiphertextException(move detail)),
+        .InvalidGrantTokenException(detail) => .Some(.InvalidGrantTokenException(move detail)),
+        .InvalidKeyUsageException(detail) => .Some(.InvalidKeyUsageException(move detail)),
+        .KeyUnavailableException(detail) => .Some(.KeyUnavailableException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ReplicateKeyError {
+    AlreadyExistsException(aws.kms.AlreadyExistsException),
+    DisabledException(aws.kms.DisabledException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    LimitExceededException(aws.kms.LimitExceededException),
+    MalformedPolicyDocumentException(aws.kms.MalformedPolicyDocumentException),
+    NotFoundException(aws.kms.NotFoundException),
+    TagException(aws.kms.TagException),
+    UnsupportedOperationException(aws.kms.UnsupportedOperationException),
+    Other(str),
+}
+
+pub fn ReplicateKeyError.classify(e: aws.Error) -> Option<ReplicateKeyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AlreadyExistsException(detail) => .Some(.AlreadyExistsException(move detail)),
+        .DisabledException(detail) => .Some(.DisabledException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .MalformedPolicyDocumentException(detail) => .Some(.MalformedPolicyDocumentException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        .TagException(detail) => .Some(.TagException(move detail)),
+        .UnsupportedOperationException(detail) => .Some(.UnsupportedOperationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum RetireGrantError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    DryRunOperationException(aws.kms.DryRunOperationException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    InvalidGrantIdException(aws.kms.InvalidGrantIdException),
+    InvalidGrantTokenException(aws.kms.InvalidGrantTokenException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn RetireGrantError.classify(e: aws.Error) -> Option<RetireGrantError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .DryRunOperationException(detail) => .Some(.DryRunOperationException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .InvalidGrantIdException(detail) => .Some(.InvalidGrantIdException(move detail)),
+        .InvalidGrantTokenException(detail) => .Some(.InvalidGrantTokenException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum RevokeGrantError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    DryRunOperationException(aws.kms.DryRunOperationException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    InvalidGrantIdException(aws.kms.InvalidGrantIdException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn RevokeGrantError.classify(e: aws.Error) -> Option<RevokeGrantError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .DryRunOperationException(detail) => .Some(.DryRunOperationException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .InvalidGrantIdException(detail) => .Some(.InvalidGrantIdException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum RotateKeyOnDemandError {
+    ConflictException(aws.kms.ConflictException),
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    DisabledException(aws.kms.DisabledException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    LimitExceededException(aws.kms.LimitExceededException),
+    NotFoundException(aws.kms.NotFoundException),
+    UnsupportedOperationException(aws.kms.UnsupportedOperationException),
+    Other(str),
+}
+
+pub fn RotateKeyOnDemandError.classify(e: aws.Error) -> Option<RotateKeyOnDemandError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ConflictException(detail) => .Some(.ConflictException(move detail)),
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .DisabledException(detail) => .Some(.DisabledException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        .UnsupportedOperationException(detail) => .Some(.UnsupportedOperationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ScheduleKeyDeletionError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn ScheduleKeyDeletionError.classify(e: aws.Error) -> Option<ScheduleKeyDeletionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum SignError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    DisabledException(aws.kms.DisabledException),
+    DryRunOperationException(aws.kms.DryRunOperationException),
+    InvalidGrantTokenException(aws.kms.InvalidGrantTokenException),
+    InvalidKeyUsageException(aws.kms.InvalidKeyUsageException),
+    KeyUnavailableException(aws.kms.KeyUnavailableException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn SignError.classify(e: aws.Error) -> Option<SignError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .DisabledException(detail) => .Some(.DisabledException(move detail)),
+        .DryRunOperationException(detail) => .Some(.DryRunOperationException(move detail)),
+        .InvalidGrantTokenException(detail) => .Some(.InvalidGrantTokenException(move detail)),
+        .InvalidKeyUsageException(detail) => .Some(.InvalidKeyUsageException(move detail)),
+        .KeyUnavailableException(detail) => .Some(.KeyUnavailableException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum TagResourceError {
+    InvalidArnException(aws.kms.InvalidArnException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    LimitExceededException(aws.kms.LimitExceededException),
+    NotFoundException(aws.kms.NotFoundException),
+    TagException(aws.kms.TagException),
+    Other(str),
+}
+
+pub fn TagResourceError.classify(e: aws.Error) -> Option<TagResourceError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        .TagException(detail) => .Some(.TagException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UntagResourceError {
+    InvalidArnException(aws.kms.InvalidArnException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    TagException(aws.kms.TagException),
+    Other(str),
+}
+
+pub fn UntagResourceError.classify(e: aws.Error) -> Option<UntagResourceError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        .TagException(detail) => .Some(.TagException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateAliasError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    LimitExceededException(aws.kms.LimitExceededException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn UpdateAliasError.classify(e: aws.Error) -> Option<UpdateAliasError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateCustomKeyStoreError {
+    CloudHsmClusterInvalidConfigurationException(aws.kms.CloudHsmClusterInvalidConfigurationException),
+    CloudHsmClusterNotActiveException(aws.kms.CloudHsmClusterNotActiveException),
+    CloudHsmClusterNotFoundException(aws.kms.CloudHsmClusterNotFoundException),
+    CloudHsmClusterNotRelatedException(aws.kms.CloudHsmClusterNotRelatedException),
+    CustomKeyStoreInvalidStateException(aws.kms.CustomKeyStoreInvalidStateException),
+    CustomKeyStoreNameInUseException(aws.kms.CustomKeyStoreNameInUseException),
+    CustomKeyStoreNotFoundException(aws.kms.CustomKeyStoreNotFoundException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    XksProxyIncorrectAuthenticationCredentialException(aws.kms.XksProxyIncorrectAuthenticationCredentialException),
+    XksProxyInvalidConfigurationException(aws.kms.XksProxyInvalidConfigurationException),
+    XksProxyInvalidResponseException(aws.kms.XksProxyInvalidResponseException),
+    XksProxyUriEndpointInUseException(aws.kms.XksProxyUriEndpointInUseException),
+    XksProxyUriInUseException(aws.kms.XksProxyUriInUseException),
+    XksProxyUriUnreachableException(aws.kms.XksProxyUriUnreachableException),
+    XksProxyVpcEndpointServiceInUseException(aws.kms.XksProxyVpcEndpointServiceInUseException),
+    XksProxyVpcEndpointServiceInvalidConfigurationException(aws.kms.XksProxyVpcEndpointServiceInvalidConfigurationException),
+    XksProxyVpcEndpointServiceNotFoundException(aws.kms.XksProxyVpcEndpointServiceNotFoundException),
+    Other(str),
+}
+
+pub fn UpdateCustomKeyStoreError.classify(e: aws.Error) -> Option<UpdateCustomKeyStoreError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CloudHsmClusterInvalidConfigurationException(detail) => .Some(.CloudHsmClusterInvalidConfigurationException(move detail)),
+        .CloudHsmClusterNotActiveException(detail) => .Some(.CloudHsmClusterNotActiveException(move detail)),
+        .CloudHsmClusterNotFoundException(detail) => .Some(.CloudHsmClusterNotFoundException(move detail)),
+        .CloudHsmClusterNotRelatedException(detail) => .Some(.CloudHsmClusterNotRelatedException(move detail)),
+        .CustomKeyStoreInvalidStateException(detail) => .Some(.CustomKeyStoreInvalidStateException(move detail)),
+        .CustomKeyStoreNameInUseException(detail) => .Some(.CustomKeyStoreNameInUseException(move detail)),
+        .CustomKeyStoreNotFoundException(detail) => .Some(.CustomKeyStoreNotFoundException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .XksProxyIncorrectAuthenticationCredentialException(detail) => .Some(.XksProxyIncorrectAuthenticationCredentialException(move detail)),
+        .XksProxyInvalidConfigurationException(detail) => .Some(.XksProxyInvalidConfigurationException(move detail)),
+        .XksProxyInvalidResponseException(detail) => .Some(.XksProxyInvalidResponseException(move detail)),
+        .XksProxyUriEndpointInUseException(detail) => .Some(.XksProxyUriEndpointInUseException(move detail)),
+        .XksProxyUriInUseException(detail) => .Some(.XksProxyUriInUseException(move detail)),
+        .XksProxyUriUnreachableException(detail) => .Some(.XksProxyUriUnreachableException(move detail)),
+        .XksProxyVpcEndpointServiceInUseException(detail) => .Some(.XksProxyVpcEndpointServiceInUseException(move detail)),
+        .XksProxyVpcEndpointServiceInvalidConfigurationException(detail) => .Some(.XksProxyVpcEndpointServiceInvalidConfigurationException(move detail)),
+        .XksProxyVpcEndpointServiceNotFoundException(detail) => .Some(.XksProxyVpcEndpointServiceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateKeyDescriptionError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn UpdateKeyDescriptionError.classify(e: aws.Error) -> Option<UpdateKeyDescriptionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdatePrimaryRegionError {
+    DisabledException(aws.kms.DisabledException),
+    InvalidArnException(aws.kms.InvalidArnException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    UnsupportedOperationException(aws.kms.UnsupportedOperationException),
+    Other(str),
+}
+
+pub fn UpdatePrimaryRegionError.classify(e: aws.Error) -> Option<UpdatePrimaryRegionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DisabledException(detail) => .Some(.DisabledException(move detail)),
+        .InvalidArnException(detail) => .Some(.InvalidArnException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        .UnsupportedOperationException(detail) => .Some(.UnsupportedOperationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum VerifyError {
+    DependencyTimeoutException(aws.kms.DependencyTimeoutException),
+    DisabledException(aws.kms.DisabledException),
+    DryRunOperationException(aws.kms.DryRunOperationException),
+    InvalidGrantTokenException(aws.kms.InvalidGrantTokenException),
+    InvalidKeyUsageException(aws.kms.InvalidKeyUsageException),
+    KeyUnavailableException(aws.kms.KeyUnavailableException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidSignatureException(aws.kms.KMSInvalidSignatureException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn VerifyError.classify(e: aws.Error) -> Option<VerifyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DependencyTimeoutException(detail) => .Some(.DependencyTimeoutException(move detail)),
+        .DisabledException(detail) => .Some(.DisabledException(move detail)),
+        .DryRunOperationException(detail) => .Some(.DryRunOperationException(move detail)),
+        .InvalidGrantTokenException(detail) => .Some(.InvalidGrantTokenException(move detail)),
+        .InvalidKeyUsageException(detail) => .Some(.InvalidKeyUsageException(move detail)),
+        .KeyUnavailableException(detail) => .Some(.KeyUnavailableException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidSignatureException(detail) => .Some(.KMSInvalidSignatureException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum VerifyMacError {
+    DisabledException(aws.kms.DisabledException),
+    DryRunOperationException(aws.kms.DryRunOperationException),
+    InvalidGrantTokenException(aws.kms.InvalidGrantTokenException),
+    InvalidKeyUsageException(aws.kms.InvalidKeyUsageException),
+    KeyUnavailableException(aws.kms.KeyUnavailableException),
+    KMSInternalException(aws.kms.KMSInternalException),
+    KMSInvalidMacException(aws.kms.KMSInvalidMacException),
+    KMSInvalidStateException(aws.kms.KMSInvalidStateException),
+    NotFoundException(aws.kms.NotFoundException),
+    Other(str),
+}
+
+pub fn VerifyMacError.classify(e: aws.Error) -> Option<VerifyMacError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DisabledException(detail) => .Some(.DisabledException(move detail)),
+        .DryRunOperationException(detail) => .Some(.DryRunOperationException(move detail)),
+        .InvalidGrantTokenException(detail) => .Some(.InvalidGrantTokenException(move detail)),
+        .InvalidKeyUsageException(detail) => .Some(.InvalidKeyUsageException(move detail)),
+        .KeyUnavailableException(detail) => .Some(.KeyUnavailableException(move detail)),
+        .KMSInternalException(detail) => .Some(.KMSInternalException(move detail)),
+        .KMSInvalidMacException(detail) => .Some(.KMSInvalidMacException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .NotFoundException(detail) => .Some(.NotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}

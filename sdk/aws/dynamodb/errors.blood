@@ -352,3 +352,1297 @@ pub fn of(e: aws.Error) -> Modeled {
         _ => .Unknown,
     }
 }
+
+pub enum BatchExecuteStatementError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    RequestLimitExceeded(aws.dynamodb.RequestLimitExceeded),
+    ThrottlingException(aws.dynamodb.ThrottlingException),
+    Other(str),
+}
+
+pub fn BatchExecuteStatementError.classify(e: aws.Error) -> Option<BatchExecuteStatementError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .RequestLimitExceeded(detail) => .Some(.RequestLimitExceeded(move detail)),
+        .ThrottlingException(detail) => .Some(.ThrottlingException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum BatchGetItemError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    ProvisionedThroughputExceededException(aws.dynamodb.ProvisionedThroughputExceededException),
+    RequestLimitExceeded(aws.dynamodb.RequestLimitExceeded),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    ThrottlingException(aws.dynamodb.ThrottlingException),
+    Other(str),
+}
+
+pub fn BatchGetItemError.classify(e: aws.Error) -> Option<BatchGetItemError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .ProvisionedThroughputExceededException(detail) => .Some(.ProvisionedThroughputExceededException(move detail)),
+        .RequestLimitExceeded(detail) => .Some(.RequestLimitExceeded(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ThrottlingException(detail) => .Some(.ThrottlingException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum BatchWriteItemError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    ItemCollectionSizeLimitExceededException(aws.dynamodb.ItemCollectionSizeLimitExceededException),
+    ProvisionedThroughputExceededException(aws.dynamodb.ProvisionedThroughputExceededException),
+    ReplicatedWriteConflictException(aws.dynamodb.ReplicatedWriteConflictException),
+    RequestLimitExceeded(aws.dynamodb.RequestLimitExceeded),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    ThrottlingException(aws.dynamodb.ThrottlingException),
+    Other(str),
+}
+
+pub fn BatchWriteItemError.classify(e: aws.Error) -> Option<BatchWriteItemError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .ItemCollectionSizeLimitExceededException(detail) => .Some(.ItemCollectionSizeLimitExceededException(move detail)),
+        .ProvisionedThroughputExceededException(detail) => .Some(.ProvisionedThroughputExceededException(move detail)),
+        .ReplicatedWriteConflictException(detail) => .Some(.ReplicatedWriteConflictException(move detail)),
+        .RequestLimitExceeded(detail) => .Some(.RequestLimitExceeded(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ThrottlingException(detail) => .Some(.ThrottlingException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CancelBulkOperationError {
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn CancelBulkOperationError.classify(e: aws.Error) -> Option<CancelBulkOperationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateBackupError {
+    BackupInUseException(aws.dynamodb.BackupInUseException),
+    ContinuousBackupsUnavailableException(aws.dynamodb.ContinuousBackupsUnavailableException),
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    TableInUseException(aws.dynamodb.TableInUseException),
+    TableNotFoundException(aws.dynamodb.TableNotFoundException),
+    Other(str),
+}
+
+pub fn CreateBackupError.classify(e: aws.Error) -> Option<CreateBackupError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .BackupInUseException(detail) => .Some(.BackupInUseException(move detail)),
+        .ContinuousBackupsUnavailableException(detail) => .Some(.ContinuousBackupsUnavailableException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .TableInUseException(detail) => .Some(.TableInUseException(move detail)),
+        .TableNotFoundException(detail) => .Some(.TableNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateGlobalTableError {
+    GlobalTableAlreadyExistsException(aws.dynamodb.GlobalTableAlreadyExistsException),
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    TableNotFoundException(aws.dynamodb.TableNotFoundException),
+    Other(str),
+}
+
+pub fn CreateGlobalTableError.classify(e: aws.Error) -> Option<CreateGlobalTableError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .GlobalTableAlreadyExistsException(detail) => .Some(.GlobalTableAlreadyExistsException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .TableNotFoundException(detail) => .Some(.TableNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateTableError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    ResourceInUseException(aws.dynamodb.ResourceInUseException),
+    Other(str),
+}
+
+pub fn CreateTableError.classify(e: aws.Error) -> Option<CreateTableError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .ResourceInUseException(detail) => .Some(.ResourceInUseException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteBackupError {
+    BackupInUseException(aws.dynamodb.BackupInUseException),
+    BackupNotFoundException(aws.dynamodb.BackupNotFoundException),
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    Other(str),
+}
+
+pub fn DeleteBackupError.classify(e: aws.Error) -> Option<DeleteBackupError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .BackupInUseException(detail) => .Some(.BackupInUseException(move detail)),
+        .BackupNotFoundException(detail) => .Some(.BackupNotFoundException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteItemError {
+    ConditionalCheckFailedException(aws.dynamodb.ConditionalCheckFailedException),
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    ItemCollectionSizeLimitExceededException(aws.dynamodb.ItemCollectionSizeLimitExceededException),
+    ProvisionedThroughputExceededException(aws.dynamodb.ProvisionedThroughputExceededException),
+    ReplicatedWriteConflictException(aws.dynamodb.ReplicatedWriteConflictException),
+    RequestLimitExceeded(aws.dynamodb.RequestLimitExceeded),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    ThrottlingException(aws.dynamodb.ThrottlingException),
+    TransactionConflictException(aws.dynamodb.TransactionConflictException),
+    Other(str),
+}
+
+pub fn DeleteItemError.classify(e: aws.Error) -> Option<DeleteItemError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ConditionalCheckFailedException(detail) => .Some(.ConditionalCheckFailedException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .ItemCollectionSizeLimitExceededException(detail) => .Some(.ItemCollectionSizeLimitExceededException(move detail)),
+        .ProvisionedThroughputExceededException(detail) => .Some(.ProvisionedThroughputExceededException(move detail)),
+        .ReplicatedWriteConflictException(detail) => .Some(.ReplicatedWriteConflictException(move detail)),
+        .RequestLimitExceeded(detail) => .Some(.RequestLimitExceeded(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ThrottlingException(detail) => .Some(.ThrottlingException(move detail)),
+        .TransactionConflictException(detail) => .Some(.TransactionConflictException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteResourcePolicyError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    PolicyNotFoundException(aws.dynamodb.PolicyNotFoundException),
+    ResourceInUseException(aws.dynamodb.ResourceInUseException),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn DeleteResourcePolicyError.classify(e: aws.Error) -> Option<DeleteResourcePolicyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .PolicyNotFoundException(detail) => .Some(.PolicyNotFoundException(move detail)),
+        .ResourceInUseException(detail) => .Some(.ResourceInUseException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteTableError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    ResourceInUseException(aws.dynamodb.ResourceInUseException),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn DeleteTableError.classify(e: aws.Error) -> Option<DeleteTableError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .ResourceInUseException(detail) => .Some(.ResourceInUseException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeBackupError {
+    BackupNotFoundException(aws.dynamodb.BackupNotFoundException),
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    Other(str),
+}
+
+pub fn DescribeBackupError.classify(e: aws.Error) -> Option<DescribeBackupError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .BackupNotFoundException(detail) => .Some(.BackupNotFoundException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeBulkOperationError {
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn DescribeBulkOperationError.classify(e: aws.Error) -> Option<DescribeBulkOperationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeContinuousBackupsError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    TableNotFoundException(aws.dynamodb.TableNotFoundException),
+    Other(str),
+}
+
+pub fn DescribeContinuousBackupsError.classify(e: aws.Error) -> Option<DescribeContinuousBackupsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .TableNotFoundException(detail) => .Some(.TableNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeContributorInsightsError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn DescribeContributorInsightsError.classify(e: aws.Error) -> Option<DescribeContributorInsightsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeExportError {
+    ExportNotFoundException(aws.dynamodb.ExportNotFoundException),
+    InternalServerError(aws.dynamodb.InternalServerError),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    Other(str),
+}
+
+pub fn DescribeExportError.classify(e: aws.Error) -> Option<DescribeExportError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ExportNotFoundException(detail) => .Some(.ExportNotFoundException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeGlobalTableError {
+    GlobalTableNotFoundException(aws.dynamodb.GlobalTableNotFoundException),
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    Other(str),
+}
+
+pub fn DescribeGlobalTableError.classify(e: aws.Error) -> Option<DescribeGlobalTableError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .GlobalTableNotFoundException(detail) => .Some(.GlobalTableNotFoundException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeGlobalTableSettingsError {
+    GlobalTableNotFoundException(aws.dynamodb.GlobalTableNotFoundException),
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    Other(str),
+}
+
+pub fn DescribeGlobalTableSettingsError.classify(e: aws.Error) -> Option<DescribeGlobalTableSettingsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .GlobalTableNotFoundException(detail) => .Some(.GlobalTableNotFoundException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeImportError {
+    ImportNotFoundException(aws.dynamodb.ImportNotFoundException),
+    Other(str),
+}
+
+pub fn DescribeImportError.classify(e: aws.Error) -> Option<DescribeImportError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ImportNotFoundException(detail) => .Some(.ImportNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeKinesisStreamingDestinationError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn DescribeKinesisStreamingDestinationError.classify(e: aws.Error) -> Option<DescribeKinesisStreamingDestinationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeLimitsError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    Other(str),
+}
+
+pub fn DescribeLimitsError.classify(e: aws.Error) -> Option<DescribeLimitsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeTableError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn DescribeTableError.classify(e: aws.Error) -> Option<DescribeTableError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeTableReplicaAutoScalingError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn DescribeTableReplicaAutoScalingError.classify(e: aws.Error) -> Option<DescribeTableReplicaAutoScalingError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeTimeToLiveError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn DescribeTimeToLiveError.classify(e: aws.Error) -> Option<DescribeTimeToLiveError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DisableKinesisStreamingDestinationError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    ResourceInUseException(aws.dynamodb.ResourceInUseException),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn DisableKinesisStreamingDestinationError.classify(e: aws.Error) -> Option<DisableKinesisStreamingDestinationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .ResourceInUseException(detail) => .Some(.ResourceInUseException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum EnableKinesisStreamingDestinationError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    ResourceInUseException(aws.dynamodb.ResourceInUseException),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn EnableKinesisStreamingDestinationError.classify(e: aws.Error) -> Option<EnableKinesisStreamingDestinationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .ResourceInUseException(detail) => .Some(.ResourceInUseException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ExecuteStatementError {
+    ConditionalCheckFailedException(aws.dynamodb.ConditionalCheckFailedException),
+    DuplicateItemException(aws.dynamodb.DuplicateItemException),
+    InternalServerError(aws.dynamodb.InternalServerError),
+    ItemCollectionSizeLimitExceededException(aws.dynamodb.ItemCollectionSizeLimitExceededException),
+    ProvisionedThroughputExceededException(aws.dynamodb.ProvisionedThroughputExceededException),
+    RequestLimitExceeded(aws.dynamodb.RequestLimitExceeded),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    ThrottlingException(aws.dynamodb.ThrottlingException),
+    TransactionConflictException(aws.dynamodb.TransactionConflictException),
+    Other(str),
+}
+
+pub fn ExecuteStatementError.classify(e: aws.Error) -> Option<ExecuteStatementError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ConditionalCheckFailedException(detail) => .Some(.ConditionalCheckFailedException(move detail)),
+        .DuplicateItemException(detail) => .Some(.DuplicateItemException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ItemCollectionSizeLimitExceededException(detail) => .Some(.ItemCollectionSizeLimitExceededException(move detail)),
+        .ProvisionedThroughputExceededException(detail) => .Some(.ProvisionedThroughputExceededException(move detail)),
+        .RequestLimitExceeded(detail) => .Some(.RequestLimitExceeded(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ThrottlingException(detail) => .Some(.ThrottlingException(move detail)),
+        .TransactionConflictException(detail) => .Some(.TransactionConflictException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ExecuteTransactionError {
+    IdempotentParameterMismatchException(aws.dynamodb.IdempotentParameterMismatchException),
+    InternalServerError(aws.dynamodb.InternalServerError),
+    ProvisionedThroughputExceededException(aws.dynamodb.ProvisionedThroughputExceededException),
+    RequestLimitExceeded(aws.dynamodb.RequestLimitExceeded),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    ThrottlingException(aws.dynamodb.ThrottlingException),
+    TransactionCanceledException(aws.dynamodb.TransactionCanceledException),
+    TransactionInProgressException(aws.dynamodb.TransactionInProgressException),
+    Other(str),
+}
+
+pub fn ExecuteTransactionError.classify(e: aws.Error) -> Option<ExecuteTransactionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .IdempotentParameterMismatchException(detail) => .Some(.IdempotentParameterMismatchException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ProvisionedThroughputExceededException(detail) => .Some(.ProvisionedThroughputExceededException(move detail)),
+        .RequestLimitExceeded(detail) => .Some(.RequestLimitExceeded(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ThrottlingException(detail) => .Some(.ThrottlingException(move detail)),
+        .TransactionCanceledException(detail) => .Some(.TransactionCanceledException(move detail)),
+        .TransactionInProgressException(detail) => .Some(.TransactionInProgressException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ExportTableToPointInTimeError {
+    ExportConflictException(aws.dynamodb.ExportConflictException),
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidExportTimeException(aws.dynamodb.InvalidExportTimeException),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    PointInTimeRecoveryUnavailableException(aws.dynamodb.PointInTimeRecoveryUnavailableException),
+    TableNotFoundException(aws.dynamodb.TableNotFoundException),
+    Other(str),
+}
+
+pub fn ExportTableToPointInTimeError.classify(e: aws.Error) -> Option<ExportTableToPointInTimeError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ExportConflictException(detail) => .Some(.ExportConflictException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidExportTimeException(detail) => .Some(.InvalidExportTimeException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .PointInTimeRecoveryUnavailableException(detail) => .Some(.PointInTimeRecoveryUnavailableException(move detail)),
+        .TableNotFoundException(detail) => .Some(.TableNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetItemError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    ProvisionedThroughputExceededException(aws.dynamodb.ProvisionedThroughputExceededException),
+    RequestLimitExceeded(aws.dynamodb.RequestLimitExceeded),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    ThrottlingException(aws.dynamodb.ThrottlingException),
+    Other(str),
+}
+
+pub fn GetItemError.classify(e: aws.Error) -> Option<GetItemError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .ProvisionedThroughputExceededException(detail) => .Some(.ProvisionedThroughputExceededException(move detail)),
+        .RequestLimitExceeded(detail) => .Some(.RequestLimitExceeded(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ThrottlingException(detail) => .Some(.ThrottlingException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetResourcePolicyError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    PolicyNotFoundException(aws.dynamodb.PolicyNotFoundException),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn GetResourcePolicyError.classify(e: aws.Error) -> Option<GetResourcePolicyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .PolicyNotFoundException(detail) => .Some(.PolicyNotFoundException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ImportTableError {
+    ImportConflictException(aws.dynamodb.ImportConflictException),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    ResourceInUseException(aws.dynamodb.ResourceInUseException),
+    Other(str),
+}
+
+pub fn ImportTableError.classify(e: aws.Error) -> Option<ImportTableError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ImportConflictException(detail) => .Some(.ImportConflictException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .ResourceInUseException(detail) => .Some(.ResourceInUseException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListBackupsError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    Other(str),
+}
+
+pub fn ListBackupsError.classify(e: aws.Error) -> Option<ListBackupsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListBulkOperationsError {
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    Other(str),
+}
+
+pub fn ListBulkOperationsError.classify(e: aws.Error) -> Option<ListBulkOperationsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListContributorInsightsError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn ListContributorInsightsError.classify(e: aws.Error) -> Option<ListContributorInsightsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListExportsError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    Other(str),
+}
+
+pub fn ListExportsError.classify(e: aws.Error) -> Option<ListExportsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListGlobalTablesError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    Other(str),
+}
+
+pub fn ListGlobalTablesError.classify(e: aws.Error) -> Option<ListGlobalTablesError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListImportsError {
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    Other(str),
+}
+
+pub fn ListImportsError.classify(e: aws.Error) -> Option<ListImportsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListTablesError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    Other(str),
+}
+
+pub fn ListTablesError.classify(e: aws.Error) -> Option<ListTablesError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListTagsOfResourceError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn ListTagsOfResourceError.classify(e: aws.Error) -> Option<ListTagsOfResourceError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PutItemError {
+    ConditionalCheckFailedException(aws.dynamodb.ConditionalCheckFailedException),
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    ItemCollectionSizeLimitExceededException(aws.dynamodb.ItemCollectionSizeLimitExceededException),
+    ProvisionedThroughputExceededException(aws.dynamodb.ProvisionedThroughputExceededException),
+    ReplicatedWriteConflictException(aws.dynamodb.ReplicatedWriteConflictException),
+    RequestLimitExceeded(aws.dynamodb.RequestLimitExceeded),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    ThrottlingException(aws.dynamodb.ThrottlingException),
+    TransactionConflictException(aws.dynamodb.TransactionConflictException),
+    Other(str),
+}
+
+pub fn PutItemError.classify(e: aws.Error) -> Option<PutItemError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ConditionalCheckFailedException(detail) => .Some(.ConditionalCheckFailedException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .ItemCollectionSizeLimitExceededException(detail) => .Some(.ItemCollectionSizeLimitExceededException(move detail)),
+        .ProvisionedThroughputExceededException(detail) => .Some(.ProvisionedThroughputExceededException(move detail)),
+        .ReplicatedWriteConflictException(detail) => .Some(.ReplicatedWriteConflictException(move detail)),
+        .RequestLimitExceeded(detail) => .Some(.RequestLimitExceeded(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ThrottlingException(detail) => .Some(.ThrottlingException(move detail)),
+        .TransactionConflictException(detail) => .Some(.TransactionConflictException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PutResourcePolicyError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    PolicyNotFoundException(aws.dynamodb.PolicyNotFoundException),
+    ResourceInUseException(aws.dynamodb.ResourceInUseException),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn PutResourcePolicyError.classify(e: aws.Error) -> Option<PutResourcePolicyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .PolicyNotFoundException(detail) => .Some(.PolicyNotFoundException(move detail)),
+        .ResourceInUseException(detail) => .Some(.ResourceInUseException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum QueryError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    ProvisionedThroughputExceededException(aws.dynamodb.ProvisionedThroughputExceededException),
+    RequestLimitExceeded(aws.dynamodb.RequestLimitExceeded),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    ThrottlingException(aws.dynamodb.ThrottlingException),
+    Other(str),
+}
+
+pub fn QueryError.classify(e: aws.Error) -> Option<QueryError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .ProvisionedThroughputExceededException(detail) => .Some(.ProvisionedThroughputExceededException(move detail)),
+        .RequestLimitExceeded(detail) => .Some(.RequestLimitExceeded(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ThrottlingException(detail) => .Some(.ThrottlingException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum RestoreTableFromBackupError {
+    BackupInUseException(aws.dynamodb.BackupInUseException),
+    BackupNotFoundException(aws.dynamodb.BackupNotFoundException),
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    TableAlreadyExistsException(aws.dynamodb.TableAlreadyExistsException),
+    TableInUseException(aws.dynamodb.TableInUseException),
+    Other(str),
+}
+
+pub fn RestoreTableFromBackupError.classify(e: aws.Error) -> Option<RestoreTableFromBackupError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .BackupInUseException(detail) => .Some(.BackupInUseException(move detail)),
+        .BackupNotFoundException(detail) => .Some(.BackupNotFoundException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .TableAlreadyExistsException(detail) => .Some(.TableAlreadyExistsException(move detail)),
+        .TableInUseException(detail) => .Some(.TableInUseException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum RestoreTableToPointInTimeError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    InvalidRestoreTimeException(aws.dynamodb.InvalidRestoreTimeException),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    PointInTimeRecoveryUnavailableException(aws.dynamodb.PointInTimeRecoveryUnavailableException),
+    TableAlreadyExistsException(aws.dynamodb.TableAlreadyExistsException),
+    TableInUseException(aws.dynamodb.TableInUseException),
+    TableNotFoundException(aws.dynamodb.TableNotFoundException),
+    Other(str),
+}
+
+pub fn RestoreTableToPointInTimeError.classify(e: aws.Error) -> Option<RestoreTableToPointInTimeError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .InvalidRestoreTimeException(detail) => .Some(.InvalidRestoreTimeException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .PointInTimeRecoveryUnavailableException(detail) => .Some(.PointInTimeRecoveryUnavailableException(move detail)),
+        .TableAlreadyExistsException(detail) => .Some(.TableAlreadyExistsException(move detail)),
+        .TableInUseException(detail) => .Some(.TableInUseException(move detail)),
+        .TableNotFoundException(detail) => .Some(.TableNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ScanError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    ProvisionedThroughputExceededException(aws.dynamodb.ProvisionedThroughputExceededException),
+    RequestLimitExceeded(aws.dynamodb.RequestLimitExceeded),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    ThrottlingException(aws.dynamodb.ThrottlingException),
+    Other(str),
+}
+
+pub fn ScanError.classify(e: aws.Error) -> Option<ScanError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .ProvisionedThroughputExceededException(detail) => .Some(.ProvisionedThroughputExceededException(move detail)),
+        .RequestLimitExceeded(detail) => .Some(.RequestLimitExceeded(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ThrottlingException(detail) => .Some(.ThrottlingException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum SearchVectorsError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    RequestLimitExceeded(aws.dynamodb.RequestLimitExceeded),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    ThrottlingException(aws.dynamodb.ThrottlingException),
+    Other(str),
+}
+
+pub fn SearchVectorsError.classify(e: aws.Error) -> Option<SearchVectorsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .RequestLimitExceeded(detail) => .Some(.RequestLimitExceeded(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ThrottlingException(detail) => .Some(.ThrottlingException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum StartBulkPutItemsError {
+    IdempotentParameterMismatchException(aws.dynamodb.IdempotentParameterMismatchException),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    ResourceInUseException(aws.dynamodb.ResourceInUseException),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn StartBulkPutItemsError.classify(e: aws.Error) -> Option<StartBulkPutItemsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .IdempotentParameterMismatchException(detail) => .Some(.IdempotentParameterMismatchException(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .ResourceInUseException(detail) => .Some(.ResourceInUseException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum TagResourceError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    ResourceInUseException(aws.dynamodb.ResourceInUseException),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn TagResourceError.classify(e: aws.Error) -> Option<TagResourceError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .ResourceInUseException(detail) => .Some(.ResourceInUseException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum TransactGetItemsError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    ProvisionedThroughputExceededException(aws.dynamodb.ProvisionedThroughputExceededException),
+    RequestLimitExceeded(aws.dynamodb.RequestLimitExceeded),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    ThrottlingException(aws.dynamodb.ThrottlingException),
+    TransactionCanceledException(aws.dynamodb.TransactionCanceledException),
+    Other(str),
+}
+
+pub fn TransactGetItemsError.classify(e: aws.Error) -> Option<TransactGetItemsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .ProvisionedThroughputExceededException(detail) => .Some(.ProvisionedThroughputExceededException(move detail)),
+        .RequestLimitExceeded(detail) => .Some(.RequestLimitExceeded(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ThrottlingException(detail) => .Some(.ThrottlingException(move detail)),
+        .TransactionCanceledException(detail) => .Some(.TransactionCanceledException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum TransactWriteItemsError {
+    IdempotentParameterMismatchException(aws.dynamodb.IdempotentParameterMismatchException),
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    ProvisionedThroughputExceededException(aws.dynamodb.ProvisionedThroughputExceededException),
+    RequestLimitExceeded(aws.dynamodb.RequestLimitExceeded),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    ThrottlingException(aws.dynamodb.ThrottlingException),
+    TransactionCanceledException(aws.dynamodb.TransactionCanceledException),
+    TransactionInProgressException(aws.dynamodb.TransactionInProgressException),
+    Other(str),
+}
+
+pub fn TransactWriteItemsError.classify(e: aws.Error) -> Option<TransactWriteItemsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .IdempotentParameterMismatchException(detail) => .Some(.IdempotentParameterMismatchException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .ProvisionedThroughputExceededException(detail) => .Some(.ProvisionedThroughputExceededException(move detail)),
+        .RequestLimitExceeded(detail) => .Some(.RequestLimitExceeded(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ThrottlingException(detail) => .Some(.ThrottlingException(move detail)),
+        .TransactionCanceledException(detail) => .Some(.TransactionCanceledException(move detail)),
+        .TransactionInProgressException(detail) => .Some(.TransactionInProgressException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UntagResourceError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    ResourceInUseException(aws.dynamodb.ResourceInUseException),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn UntagResourceError.classify(e: aws.Error) -> Option<UntagResourceError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .ResourceInUseException(detail) => .Some(.ResourceInUseException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateContinuousBackupsError {
+    ContinuousBackupsUnavailableException(aws.dynamodb.ContinuousBackupsUnavailableException),
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    TableNotFoundException(aws.dynamodb.TableNotFoundException),
+    Other(str),
+}
+
+pub fn UpdateContinuousBackupsError.classify(e: aws.Error) -> Option<UpdateContinuousBackupsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ContinuousBackupsUnavailableException(detail) => .Some(.ContinuousBackupsUnavailableException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .TableNotFoundException(detail) => .Some(.TableNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateContributorInsightsError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn UpdateContributorInsightsError.classify(e: aws.Error) -> Option<UpdateContributorInsightsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateGlobalTableError {
+    GlobalTableNotFoundException(aws.dynamodb.GlobalTableNotFoundException),
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    ReplicaAlreadyExistsException(aws.dynamodb.ReplicaAlreadyExistsException),
+    ReplicaNotFoundException(aws.dynamodb.ReplicaNotFoundException),
+    TableNotFoundException(aws.dynamodb.TableNotFoundException),
+    Other(str),
+}
+
+pub fn UpdateGlobalTableError.classify(e: aws.Error) -> Option<UpdateGlobalTableError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .GlobalTableNotFoundException(detail) => .Some(.GlobalTableNotFoundException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .ReplicaAlreadyExistsException(detail) => .Some(.ReplicaAlreadyExistsException(move detail)),
+        .ReplicaNotFoundException(detail) => .Some(.ReplicaNotFoundException(move detail)),
+        .TableNotFoundException(detail) => .Some(.TableNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateGlobalTableSettingsError {
+    GlobalTableNotFoundException(aws.dynamodb.GlobalTableNotFoundException),
+    IndexNotFoundException(aws.dynamodb.IndexNotFoundException),
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    ReplicaNotFoundException(aws.dynamodb.ReplicaNotFoundException),
+    ResourceInUseException(aws.dynamodb.ResourceInUseException),
+    Other(str),
+}
+
+pub fn UpdateGlobalTableSettingsError.classify(e: aws.Error) -> Option<UpdateGlobalTableSettingsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .GlobalTableNotFoundException(detail) => .Some(.GlobalTableNotFoundException(move detail)),
+        .IndexNotFoundException(detail) => .Some(.IndexNotFoundException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .ReplicaNotFoundException(detail) => .Some(.ReplicaNotFoundException(move detail)),
+        .ResourceInUseException(detail) => .Some(.ResourceInUseException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateItemError {
+    ConditionalCheckFailedException(aws.dynamodb.ConditionalCheckFailedException),
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    ItemCollectionSizeLimitExceededException(aws.dynamodb.ItemCollectionSizeLimitExceededException),
+    ProvisionedThroughputExceededException(aws.dynamodb.ProvisionedThroughputExceededException),
+    ReplicatedWriteConflictException(aws.dynamodb.ReplicatedWriteConflictException),
+    RequestLimitExceeded(aws.dynamodb.RequestLimitExceeded),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    ThrottlingException(aws.dynamodb.ThrottlingException),
+    TransactionConflictException(aws.dynamodb.TransactionConflictException),
+    Other(str),
+}
+
+pub fn UpdateItemError.classify(e: aws.Error) -> Option<UpdateItemError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ConditionalCheckFailedException(detail) => .Some(.ConditionalCheckFailedException(move detail)),
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .ItemCollectionSizeLimitExceededException(detail) => .Some(.ItemCollectionSizeLimitExceededException(move detail)),
+        .ProvisionedThroughputExceededException(detail) => .Some(.ProvisionedThroughputExceededException(move detail)),
+        .ReplicatedWriteConflictException(detail) => .Some(.ReplicatedWriteConflictException(move detail)),
+        .RequestLimitExceeded(detail) => .Some(.RequestLimitExceeded(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ThrottlingException(detail) => .Some(.ThrottlingException(move detail)),
+        .TransactionConflictException(detail) => .Some(.TransactionConflictException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateKinesisStreamingDestinationError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    ResourceInUseException(aws.dynamodb.ResourceInUseException),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn UpdateKinesisStreamingDestinationError.classify(e: aws.Error) -> Option<UpdateKinesisStreamingDestinationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .ResourceInUseException(detail) => .Some(.ResourceInUseException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateTableError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    ResourceInUseException(aws.dynamodb.ResourceInUseException),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn UpdateTableError.classify(e: aws.Error) -> Option<UpdateTableError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .ResourceInUseException(detail) => .Some(.ResourceInUseException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateTableReplicaAutoScalingError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    ResourceInUseException(aws.dynamodb.ResourceInUseException),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn UpdateTableReplicaAutoScalingError.classify(e: aws.Error) -> Option<UpdateTableReplicaAutoScalingError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .ResourceInUseException(detail) => .Some(.ResourceInUseException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateTimeToLiveError {
+    InternalServerError(aws.dynamodb.InternalServerError),
+    InvalidEndpointException(aws.dynamodb.InvalidEndpointException),
+    LimitExceededException(aws.dynamodb.LimitExceededException),
+    ResourceInUseException(aws.dynamodb.ResourceInUseException),
+    ResourceNotFoundException(aws.dynamodb.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn UpdateTimeToLiveError.classify(e: aws.Error) -> Option<UpdateTimeToLiveError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerError(detail) => .Some(.InternalServerError(move detail)),
+        .InvalidEndpointException(detail) => .Some(.InvalidEndpointException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .ResourceInUseException(detail) => .Some(.ResourceInUseException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}

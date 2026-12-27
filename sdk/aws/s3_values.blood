@@ -1,0 +1,209 @@
+namespace aws.internal
+
+// A suffix has no first byte. An open-ended range has no last byte.
+// Explicit start and end positions are exact, including at EOF.
+priv struct S3Range {
+    first: Option<u64>
+    last: Option<u64>
+}
+
+priv fn decimal_offset(value: str) -> Option<u64> {
+    let n = std.num.parse_u64(value) ?? return .None
+    if "${n}" != value { return .None }
+    .Some(n)
+}
+
+priv fn split_range(bounds: str) -> Option<S3Range> {
+    let pair = bounds.split("-")
+    if pair.len() != 2 { return .None }
+    let first = decimal_offset(pair[0])
+    let last = decimal_offset(pair[1])
+    if first.is_none() && (!pair[0].is_empty() || (last ?? 0) == 0) { return .None }
+    if last.is_none() && !pair[1].is_empty() { return .None }
+    if (first ?? 0) > (last ?? std.u64.MAX) { return .None }
+    .Some(S3Range { first, last })
+}
+
+namespace aws
+
+/// One HTTP byte range, with inclusive endpoints. Use `new(offset, length)`,
+/// `closed(first, last)`, `starting_at(first)` or `suffix(length)`.
+@derive(Copy, Eq)
+pub struct ByteRange {
+    priv first_byte: Option<u64>
+    priv last_byte: Option<u64>
+}
+
+/// The range of bytes copied by UploadPartCopy must have both endpoints.
+@derive(Copy, Eq)
+pub struct ClosedByteRange {
+    priv first_byte: u64
+    priv last_byte: u64
+}
+
+pub fn ClosedByteRange.new(first: u64, last: u64) -> ClosedByteRange fails { Error } {
+    if last < first { fail aws.internal.unsendable("the end of a byte range precedes its start") }
+    ClosedByteRange { first_byte: first, last_byte: last }
+}
+
+pub fn ClosedByteRange.first(x: ClosedByteRange) -> u64 { x.first_byte }
+pub fn ClosedByteRange.last(x: ClosedByteRange) -> u64 { x.last_byte }
+
+pub fn ClosedByteRange.as_range(x: ClosedByteRange) -> ByteRange {
+    ByteRange { first_byte: .Some(x.first_byte), last_byte: .Some(x.last_byte) }
+}
+
+/// `length` must be positive and the final byte must fit in a u64.
+pub fn ByteRange.new(offset: u64, length: u64) -> ByteRange fails { Error } {
+    if length == 0 || length - 1 > std.u64.MAX - offset {
+        fail aws.internal.unsendable("the byte range has zero length or overflows its last offset")
+    }
+    ByteRange.closed(offset, offset + (length - 1))?
+}
+
+pub fn ByteRange.closed(first: u64, last: u64) -> ByteRange fails { Error } {
+    ClosedByteRange.new(first, last)?.as_range()
+}
+
+pub fn ByteRange.starting_at(first: u64) -> ByteRange {
+    ByteRange { first_byte: .Some(first), last_byte: .None }
+}
+
+pub fn ByteRange.suffix(length: u64) -> ByteRange fails { Error } {
+    if length == 0 { fail aws.internal.unsendable("a byte range suffix must have positive length") }
+    ByteRange { first_byte: .None, last_byte: .Some(length) }
+}
+
+/// The first offset is absent for a suffix.
+pub fn ByteRange.first(x: ByteRange) -> Option<u64> { x.first_byte }
+
+/// The inclusive last offset, or the suffix length when there is no first offset.
+pub fn ByteRange.last(x: ByteRange) -> Option<u64> { x.last_byte }
+
+/// The explicit endpoints, absent for an open-ended range or a suffix.
+pub fn ByteRange.bounds(x: ByteRange) -> Option<ClosedByteRange> {
+    let first = x.first_byte ?? return .None
+    let last = x.last_byte ?? return .None
+    .Some(ClosedByteRange { first_byte: first, last_byte: last })
+}
+
+pub fn ByteRange.parse(raw: str) -> ByteRange fails { Error } {
+    let bad = aws.internal.unsendable("expected a single byte range")
+    if !std.text.ascii_lower_str(raw).starts_with("bytes=") { fail bad }
+    let bounds = aws.internal.split_range(raw[6..]) ?? fail bad
+    ByteRange { first_byte: bounds.first, last_byte: bounds.last }
+}
+
+pub fn ByteRange.header(x: ByteRange) -> str {
+    let first = if x.first_byte is .Some(n) { "$n" } else { "" }
+    let last = if x.last_byte is .Some(n) { "$n" } else { "" }
+    "bytes=$first-$last"
+}
+
+impl HttpValue for ByteRange {
+    fn to_http(x: Self, _at: Place, mut out: Vec<str>) { out.push(x.header()) }
+    fn from_http(texts: Vec<str>, _at: Place) -> ByteRange fails { Error } {
+        let raw = aws.internal.get_inner<str>(texts, .Header)?
+        ByteRange.parse(raw) ?? fail aws.internal.unreadable(raw, "a byte range")
+    }
+}
+
+impl HttpValue for ClosedByteRange {
+    fn to_http(x: Self, _at: Place, mut out: Vec<str>) { out.push(x.as_range().header()) }
+    fn from_http(texts: Vec<str>, at: Place) -> ClosedByteRange fails { Error } {
+        let range = aws.internal.get_inner<ByteRange>(texts, at)?
+        range.bounds() ?? fail aws.internal.unreadable(range.header(), "a closed byte range")
+    }
+}
+
+/// A successful S3 response describes the inclusive interval `start..=end`
+/// and the size of the whole object. The last offset is strictly below total.
+@derive(Copy, Eq)
+pub struct ContentRange {
+    priv interval: ClosedByteRange
+    priv size: u64
+}
+
+pub fn ContentRange.new(start: u64, end: u64, total: u64) -> ContentRange fails { Error } {
+    if end >= total { fail aws.internal.unsendable("the content range exceeds the object size") }
+    ContentRange { interval: ClosedByteRange.new(start, end)?, size: total }
+}
+
+pub fn ContentRange.start(x: ContentRange) -> u64 { x.interval.first() }
+pub fn ContentRange.end(x: ContentRange) -> u64 { x.interval.last() }
+pub fn ContentRange.total(x: ContentRange) -> u64 { x.size }
+pub fn ContentRange.length(x: ContentRange) -> u64 { x.end() - x.start() + 1 }
+
+pub fn ContentRange.parse(raw: str) -> ContentRange fails { Error } {
+    let bad = aws.internal.unreadable(raw, "an S3 Content-Range")
+    if !raw.starts_with("bytes ") { fail bad }
+    let parts = raw[6..].clone().split("/")
+    if parts.len() != 2 { fail bad }
+    let span = aws.internal.split_range(parts[0]) ?? fail bad
+    let total = aws.internal.decimal_offset(parts[1]) ?? fail bad
+    ContentRange.new(span.first ?? fail bad, span.last ?? fail bad, total) ?? fail bad
+}
+
+pub fn ContentRange.header(x: ContentRange) -> str { "bytes ${x.start()}-${x.end()}/${x.total()}" }
+
+impl HttpValue for ContentRange {
+    fn to_http(x: Self, _at: Place, mut out: Vec<str>) { out.push(x.header()) }
+    fn from_http(texts: Vec<str>, _at: Place) -> ContentRange fails { Error } {
+        ContentRange.parse(aws.internal.get_inner<str>(texts, .Header)?)?
+    }
+}
+
+/// The source of a server-side copy. Pass the original key and optional version ID
+/// before URL encoding. An access point ARN can be supplied in place of a bucket.
+@derive(Eq)
+pub struct CopySource {
+    priv encoded: str
+}
+
+pub fn CopySource.new(bucket: str, key: str, version_id: Option<str>) -> CopySource fails { Error } {
+    let bad = aws.internal.unsendable("an S3 copy requires a source bucket, key and nonempty version if supplied")
+    if bucket.is_empty() || key.is_empty() || version_id == .Some("") { fail bad }
+    let arn = bucket.starts_with("arn:")
+    if arn {
+        if aws.rules.parse_arn(bucket) is .Unset || !bucket.contains("/") || bucket.ends_with("/") || bucket.contains("/object/") { fail bad }
+    } else if bucket.contains("/") { fail bad }
+    for c in bucket.chars() {
+        if c <= ' ' || c == 127 || c == '?' || c == '#' { fail bad }
+    }
+    let path = if arn { "$bucket/object/$key" } else { "/$bucket/$key" }
+    // Keep empty and dot segments of object keys. A slash in a version is data.
+    let encoded = aws.rules.uri_encode(path).replace("%2F", "/")
+    if version_id is .Some(version) {
+        encoded.push("?versionId=")
+        std.url.encode_component(mut encoded, version)
+    }
+    CopySource { encoded }
+}
+
+pub fn CopySource.header(x: CopySource) -> str { x.encoded.clone() }
+
+impl HttpValue for CopySource {
+    fn to_http(x: Self, _at: Place, mut out: Vec<str>) { out.push(x.header()) }
+    fn from_http(texts: Vec<str>, _at: Place) -> CopySource fails { Error } {
+        let bad = aws.internal.unreadable("x-amz-copy-source", "an encoded S3 copy source")
+        if texts.len() != 1 { fail bad }
+        let parts = texts[0].split("?versionId=")
+        if parts.len() > 2 { fail bad }
+        let path = ""
+        std.url.decode_segment(parts[0], mut path) ?? fail bad
+        let version: Option<str> = .None
+        if parts.len() == 2 {
+            let id = ""
+            std.url.decode_segment(parts[1], mut id) ?? fail bad
+            version = .Some(id)
+        }
+        let start: u64 = if path.starts_with("/") { 1 } else { 0 }
+        let separator = if path.starts_with("arn:") { "/object/" } else { "/" }
+        let at = std.text.find_from(path, separator, start) ?? fail bad
+        let bucket = path[start..at].clone()
+        let key = path[at + separator.len()..].clone()
+        let source = CopySource.new(bucket, key, version) ?? fail bad
+        if source.encoded != texts[0] && source.encoded != "/${texts[0]}" { fail bad }
+        source
+    }
+}

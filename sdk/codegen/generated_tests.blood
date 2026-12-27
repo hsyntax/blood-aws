@@ -247,7 +247,7 @@ test "DynamoDB describe_table decodes timestamps, numbers and enums" {
         assert schema[0].key_type == aws.dynamodb.KeyType.HASH
         // A value this version of the model does not know is kept as it came.
         let billing = table.billing_mode_summary ?? aws.dynamodb.BillingModeSummary {}
-        assert (billing.billing_mode ?? aws.dynamodb.BillingMode.PROVISIONED).value == "SOMETHING_NEW"
+        assert billing.billing_mode == .Some(aws.dynamodb.BillingMode.Unknown("SOMETHING_NEW"))
     }
     assert sent(w) == ["POST / DynamoDB_20120810.DescribeTable application/x-amz-json-1.0 {\"TableName\":\"users\"}"]
 }

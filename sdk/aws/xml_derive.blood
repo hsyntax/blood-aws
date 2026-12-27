@@ -263,7 +263,9 @@ priv fn build_xml(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Re
     let target = s.target
     let from_body: std.meta.Expr = quote { $target { ..$inits } }
 
+    let empty = std.meta.bool_lit(mut b, fields.is_empty())
     std.meta.emit(b, [
+        std.meta.ImplFn { name: "empty_shape", overflow: .Default, body: empty },
         std.meta.ImplFn { name: "to_xml", overflow: .Default, body: to_body },
         std.meta.ImplFn { name: "from_xml", overflow: .Default, body: from_body },
     ])

@@ -343,3 +343,671 @@ pub fn of(e: aws.Error) -> Modeled {
         _ => .Unknown,
     }
 }
+
+pub enum CloneReceiptRuleSetError {
+    AlreadyExistsException(aws.ses.AlreadyExistsException),
+    LimitExceededException(aws.ses.LimitExceededException),
+    RuleSetDoesNotExistException(aws.ses.RuleSetDoesNotExistException),
+    Other(str),
+}
+
+pub fn CloneReceiptRuleSetError.classify(e: aws.Error) -> Option<CloneReceiptRuleSetError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AlreadyExistsException(detail) => .Some(.AlreadyExistsException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .RuleSetDoesNotExistException(detail) => .Some(.RuleSetDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateConfigurationSetError {
+    ConfigurationSetAlreadyExistsException(aws.ses.ConfigurationSetAlreadyExistsException),
+    InvalidConfigurationSetException(aws.ses.InvalidConfigurationSetException),
+    LimitExceededException(aws.ses.LimitExceededException),
+    Other(str),
+}
+
+pub fn CreateConfigurationSetError.classify(e: aws.Error) -> Option<CreateConfigurationSetError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ConfigurationSetAlreadyExistsException(detail) => .Some(.ConfigurationSetAlreadyExistsException(move detail)),
+        .InvalidConfigurationSetException(detail) => .Some(.InvalidConfigurationSetException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateConfigurationSetEventDestinationError {
+    ConfigurationSetDoesNotExistException(aws.ses.ConfigurationSetDoesNotExistException),
+    EventDestinationAlreadyExistsException(aws.ses.EventDestinationAlreadyExistsException),
+    InvalidCloudWatchDestinationException(aws.ses.InvalidCloudWatchDestinationException),
+    InvalidFirehoseDestinationException(aws.ses.InvalidFirehoseDestinationException),
+    InvalidSNSDestinationException(aws.ses.InvalidSNSDestinationException),
+    LimitExceededException(aws.ses.LimitExceededException),
+    Other(str),
+}
+
+pub fn CreateConfigurationSetEventDestinationError.classify(e: aws.Error) -> Option<CreateConfigurationSetEventDestinationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ConfigurationSetDoesNotExistException(detail) => .Some(.ConfigurationSetDoesNotExistException(move detail)),
+        .EventDestinationAlreadyExistsException(detail) => .Some(.EventDestinationAlreadyExistsException(move detail)),
+        .InvalidCloudWatchDestinationException(detail) => .Some(.InvalidCloudWatchDestinationException(move detail)),
+        .InvalidFirehoseDestinationException(detail) => .Some(.InvalidFirehoseDestinationException(move detail)),
+        .InvalidSNSDestinationException(detail) => .Some(.InvalidSNSDestinationException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateConfigurationSetTrackingOptionsError {
+    ConfigurationSetDoesNotExistException(aws.ses.ConfigurationSetDoesNotExistException),
+    InvalidTrackingOptionsException(aws.ses.InvalidTrackingOptionsException),
+    TrackingOptionsAlreadyExistsException(aws.ses.TrackingOptionsAlreadyExistsException),
+    Other(str),
+}
+
+pub fn CreateConfigurationSetTrackingOptionsError.classify(e: aws.Error) -> Option<CreateConfigurationSetTrackingOptionsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ConfigurationSetDoesNotExistException(detail) => .Some(.ConfigurationSetDoesNotExistException(move detail)),
+        .InvalidTrackingOptionsException(detail) => .Some(.InvalidTrackingOptionsException(move detail)),
+        .TrackingOptionsAlreadyExistsException(detail) => .Some(.TrackingOptionsAlreadyExistsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateCustomVerificationEmailTemplateError {
+    CustomVerificationEmailInvalidContentException(aws.ses.CustomVerificationEmailInvalidContentException),
+    CustomVerificationEmailTemplateAlreadyExistsException(aws.ses.CustomVerificationEmailTemplateAlreadyExistsException),
+    FromEmailAddressNotVerifiedException(aws.ses.FromEmailAddressNotVerifiedException),
+    LimitExceededException(aws.ses.LimitExceededException),
+    Other(str),
+}
+
+pub fn CreateCustomVerificationEmailTemplateError.classify(e: aws.Error) -> Option<CreateCustomVerificationEmailTemplateError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CustomVerificationEmailInvalidContentException(detail) => .Some(.CustomVerificationEmailInvalidContentException(move detail)),
+        .CustomVerificationEmailTemplateAlreadyExistsException(detail) => .Some(.CustomVerificationEmailTemplateAlreadyExistsException(move detail)),
+        .FromEmailAddressNotVerifiedException(detail) => .Some(.FromEmailAddressNotVerifiedException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateReceiptFilterError {
+    AlreadyExistsException(aws.ses.AlreadyExistsException),
+    LimitExceededException(aws.ses.LimitExceededException),
+    Other(str),
+}
+
+pub fn CreateReceiptFilterError.classify(e: aws.Error) -> Option<CreateReceiptFilterError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AlreadyExistsException(detail) => .Some(.AlreadyExistsException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateReceiptRuleError {
+    AlreadyExistsException(aws.ses.AlreadyExistsException),
+    InvalidLambdaFunctionException(aws.ses.InvalidLambdaFunctionException),
+    InvalidS3ConfigurationException(aws.ses.InvalidS3ConfigurationException),
+    InvalidSnsTopicException(aws.ses.InvalidSnsTopicException),
+    LimitExceededException(aws.ses.LimitExceededException),
+    RuleDoesNotExistException(aws.ses.RuleDoesNotExistException),
+    RuleSetDoesNotExistException(aws.ses.RuleSetDoesNotExistException),
+    Other(str),
+}
+
+pub fn CreateReceiptRuleError.classify(e: aws.Error) -> Option<CreateReceiptRuleError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AlreadyExistsException(detail) => .Some(.AlreadyExistsException(move detail)),
+        .InvalidLambdaFunctionException(detail) => .Some(.InvalidLambdaFunctionException(move detail)),
+        .InvalidS3ConfigurationException(detail) => .Some(.InvalidS3ConfigurationException(move detail)),
+        .InvalidSnsTopicException(detail) => .Some(.InvalidSnsTopicException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .RuleDoesNotExistException(detail) => .Some(.RuleDoesNotExistException(move detail)),
+        .RuleSetDoesNotExistException(detail) => .Some(.RuleSetDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateReceiptRuleSetError {
+    AlreadyExistsException(aws.ses.AlreadyExistsException),
+    LimitExceededException(aws.ses.LimitExceededException),
+    Other(str),
+}
+
+pub fn CreateReceiptRuleSetError.classify(e: aws.Error) -> Option<CreateReceiptRuleSetError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AlreadyExistsException(detail) => .Some(.AlreadyExistsException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateTemplateError {
+    AlreadyExistsException(aws.ses.AlreadyExistsException),
+    InvalidTemplateException(aws.ses.InvalidTemplateException),
+    LimitExceededException(aws.ses.LimitExceededException),
+    Other(str),
+}
+
+pub fn CreateTemplateError.classify(e: aws.Error) -> Option<CreateTemplateError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AlreadyExistsException(detail) => .Some(.AlreadyExistsException(move detail)),
+        .InvalidTemplateException(detail) => .Some(.InvalidTemplateException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteConfigurationSetError {
+    ConfigurationSetDoesNotExistException(aws.ses.ConfigurationSetDoesNotExistException),
+    Other(str),
+}
+
+pub fn DeleteConfigurationSetError.classify(e: aws.Error) -> Option<DeleteConfigurationSetError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ConfigurationSetDoesNotExistException(detail) => .Some(.ConfigurationSetDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteConfigurationSetEventDestinationError {
+    ConfigurationSetDoesNotExistException(aws.ses.ConfigurationSetDoesNotExistException),
+    EventDestinationDoesNotExistException(aws.ses.EventDestinationDoesNotExistException),
+    Other(str),
+}
+
+pub fn DeleteConfigurationSetEventDestinationError.classify(e: aws.Error) -> Option<DeleteConfigurationSetEventDestinationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ConfigurationSetDoesNotExistException(detail) => .Some(.ConfigurationSetDoesNotExistException(move detail)),
+        .EventDestinationDoesNotExistException(detail) => .Some(.EventDestinationDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteConfigurationSetTrackingOptionsError {
+    ConfigurationSetDoesNotExistException(aws.ses.ConfigurationSetDoesNotExistException),
+    TrackingOptionsDoesNotExistException(aws.ses.TrackingOptionsDoesNotExistException),
+    Other(str),
+}
+
+pub fn DeleteConfigurationSetTrackingOptionsError.classify(e: aws.Error) -> Option<DeleteConfigurationSetTrackingOptionsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ConfigurationSetDoesNotExistException(detail) => .Some(.ConfigurationSetDoesNotExistException(move detail)),
+        .TrackingOptionsDoesNotExistException(detail) => .Some(.TrackingOptionsDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteReceiptRuleError {
+    RuleSetDoesNotExistException(aws.ses.RuleSetDoesNotExistException),
+    Other(str),
+}
+
+pub fn DeleteReceiptRuleError.classify(e: aws.Error) -> Option<DeleteReceiptRuleError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .RuleSetDoesNotExistException(detail) => .Some(.RuleSetDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteReceiptRuleSetError {
+    CannotDeleteException(aws.ses.CannotDeleteException),
+    Other(str),
+}
+
+pub fn DeleteReceiptRuleSetError.classify(e: aws.Error) -> Option<DeleteReceiptRuleSetError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CannotDeleteException(detail) => .Some(.CannotDeleteException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeConfigurationSetError {
+    ConfigurationSetDoesNotExistException(aws.ses.ConfigurationSetDoesNotExistException),
+    Other(str),
+}
+
+pub fn DescribeConfigurationSetError.classify(e: aws.Error) -> Option<DescribeConfigurationSetError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ConfigurationSetDoesNotExistException(detail) => .Some(.ConfigurationSetDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeReceiptRuleError {
+    RuleDoesNotExistException(aws.ses.RuleDoesNotExistException),
+    RuleSetDoesNotExistException(aws.ses.RuleSetDoesNotExistException),
+    Other(str),
+}
+
+pub fn DescribeReceiptRuleError.classify(e: aws.Error) -> Option<DescribeReceiptRuleError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .RuleDoesNotExistException(detail) => .Some(.RuleDoesNotExistException(move detail)),
+        .RuleSetDoesNotExistException(detail) => .Some(.RuleSetDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeReceiptRuleSetError {
+    RuleSetDoesNotExistException(aws.ses.RuleSetDoesNotExistException),
+    Other(str),
+}
+
+pub fn DescribeReceiptRuleSetError.classify(e: aws.Error) -> Option<DescribeReceiptRuleSetError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .RuleSetDoesNotExistException(detail) => .Some(.RuleSetDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetCustomVerificationEmailTemplateError {
+    CustomVerificationEmailTemplateDoesNotExistException(aws.ses.CustomVerificationEmailTemplateDoesNotExistException),
+    Other(str),
+}
+
+pub fn GetCustomVerificationEmailTemplateError.classify(e: aws.Error) -> Option<GetCustomVerificationEmailTemplateError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CustomVerificationEmailTemplateDoesNotExistException(detail) => .Some(.CustomVerificationEmailTemplateDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetTemplateError {
+    TemplateDoesNotExistException(aws.ses.TemplateDoesNotExistException),
+    Other(str),
+}
+
+pub fn GetTemplateError.classify(e: aws.Error) -> Option<GetTemplateError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .TemplateDoesNotExistException(detail) => .Some(.TemplateDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PutConfigurationSetDeliveryOptionsError {
+    ConfigurationSetDoesNotExistException(aws.ses.ConfigurationSetDoesNotExistException),
+    InvalidDeliveryOptionsException(aws.ses.InvalidDeliveryOptionsException),
+    Other(str),
+}
+
+pub fn PutConfigurationSetDeliveryOptionsError.classify(e: aws.Error) -> Option<PutConfigurationSetDeliveryOptionsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ConfigurationSetDoesNotExistException(detail) => .Some(.ConfigurationSetDoesNotExistException(move detail)),
+        .InvalidDeliveryOptionsException(detail) => .Some(.InvalidDeliveryOptionsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PutIdentityPolicyError {
+    InvalidPolicyException(aws.ses.InvalidPolicyException),
+    Other(str),
+}
+
+pub fn PutIdentityPolicyError.classify(e: aws.Error) -> Option<PutIdentityPolicyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidPolicyException(detail) => .Some(.InvalidPolicyException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ReorderReceiptRuleSetError {
+    RuleDoesNotExistException(aws.ses.RuleDoesNotExistException),
+    RuleSetDoesNotExistException(aws.ses.RuleSetDoesNotExistException),
+    Other(str),
+}
+
+pub fn ReorderReceiptRuleSetError.classify(e: aws.Error) -> Option<ReorderReceiptRuleSetError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .RuleDoesNotExistException(detail) => .Some(.RuleDoesNotExistException(move detail)),
+        .RuleSetDoesNotExistException(detail) => .Some(.RuleSetDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum SendBounceError {
+    MessageRejected(aws.ses.MessageRejected),
+    Other(str),
+}
+
+pub fn SendBounceError.classify(e: aws.Error) -> Option<SendBounceError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .MessageRejected(detail) => .Some(.MessageRejected(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum SendBulkTemplatedEmailError {
+    AccountSendingPausedException(aws.ses.AccountSendingPausedException),
+    ConfigurationSetDoesNotExistException(aws.ses.ConfigurationSetDoesNotExistException),
+    ConfigurationSetSendingPausedException(aws.ses.ConfigurationSetSendingPausedException),
+    MailFromDomainNotVerifiedException(aws.ses.MailFromDomainNotVerifiedException),
+    MessageRejected(aws.ses.MessageRejected),
+    TemplateDoesNotExistException(aws.ses.TemplateDoesNotExistException),
+    Other(str),
+}
+
+pub fn SendBulkTemplatedEmailError.classify(e: aws.Error) -> Option<SendBulkTemplatedEmailError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AccountSendingPausedException(detail) => .Some(.AccountSendingPausedException(move detail)),
+        .ConfigurationSetDoesNotExistException(detail) => .Some(.ConfigurationSetDoesNotExistException(move detail)),
+        .ConfigurationSetSendingPausedException(detail) => .Some(.ConfigurationSetSendingPausedException(move detail)),
+        .MailFromDomainNotVerifiedException(detail) => .Some(.MailFromDomainNotVerifiedException(move detail)),
+        .MessageRejected(detail) => .Some(.MessageRejected(move detail)),
+        .TemplateDoesNotExistException(detail) => .Some(.TemplateDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum SendCustomVerificationEmailError {
+    ConfigurationSetDoesNotExistException(aws.ses.ConfigurationSetDoesNotExistException),
+    CustomVerificationEmailTemplateDoesNotExistException(aws.ses.CustomVerificationEmailTemplateDoesNotExistException),
+    FromEmailAddressNotVerifiedException(aws.ses.FromEmailAddressNotVerifiedException),
+    MessageRejected(aws.ses.MessageRejected),
+    ProductionAccessNotGrantedException(aws.ses.ProductionAccessNotGrantedException),
+    Other(str),
+}
+
+pub fn SendCustomVerificationEmailError.classify(e: aws.Error) -> Option<SendCustomVerificationEmailError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ConfigurationSetDoesNotExistException(detail) => .Some(.ConfigurationSetDoesNotExistException(move detail)),
+        .CustomVerificationEmailTemplateDoesNotExistException(detail) => .Some(.CustomVerificationEmailTemplateDoesNotExistException(move detail)),
+        .FromEmailAddressNotVerifiedException(detail) => .Some(.FromEmailAddressNotVerifiedException(move detail)),
+        .MessageRejected(detail) => .Some(.MessageRejected(move detail)),
+        .ProductionAccessNotGrantedException(detail) => .Some(.ProductionAccessNotGrantedException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum SendEmailError {
+    AccountSendingPausedException(aws.ses.AccountSendingPausedException),
+    ConfigurationSetDoesNotExistException(aws.ses.ConfigurationSetDoesNotExistException),
+    ConfigurationSetSendingPausedException(aws.ses.ConfigurationSetSendingPausedException),
+    MailFromDomainNotVerifiedException(aws.ses.MailFromDomainNotVerifiedException),
+    MessageRejected(aws.ses.MessageRejected),
+    Other(str),
+}
+
+pub fn SendEmailError.classify(e: aws.Error) -> Option<SendEmailError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AccountSendingPausedException(detail) => .Some(.AccountSendingPausedException(move detail)),
+        .ConfigurationSetDoesNotExistException(detail) => .Some(.ConfigurationSetDoesNotExistException(move detail)),
+        .ConfigurationSetSendingPausedException(detail) => .Some(.ConfigurationSetSendingPausedException(move detail)),
+        .MailFromDomainNotVerifiedException(detail) => .Some(.MailFromDomainNotVerifiedException(move detail)),
+        .MessageRejected(detail) => .Some(.MessageRejected(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum SendRawEmailError {
+    AccountSendingPausedException(aws.ses.AccountSendingPausedException),
+    ConfigurationSetDoesNotExistException(aws.ses.ConfigurationSetDoesNotExistException),
+    ConfigurationSetSendingPausedException(aws.ses.ConfigurationSetSendingPausedException),
+    MailFromDomainNotVerifiedException(aws.ses.MailFromDomainNotVerifiedException),
+    MessageRejected(aws.ses.MessageRejected),
+    Other(str),
+}
+
+pub fn SendRawEmailError.classify(e: aws.Error) -> Option<SendRawEmailError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AccountSendingPausedException(detail) => .Some(.AccountSendingPausedException(move detail)),
+        .ConfigurationSetDoesNotExistException(detail) => .Some(.ConfigurationSetDoesNotExistException(move detail)),
+        .ConfigurationSetSendingPausedException(detail) => .Some(.ConfigurationSetSendingPausedException(move detail)),
+        .MailFromDomainNotVerifiedException(detail) => .Some(.MailFromDomainNotVerifiedException(move detail)),
+        .MessageRejected(detail) => .Some(.MessageRejected(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum SendTemplatedEmailError {
+    AccountSendingPausedException(aws.ses.AccountSendingPausedException),
+    ConfigurationSetDoesNotExistException(aws.ses.ConfigurationSetDoesNotExistException),
+    ConfigurationSetSendingPausedException(aws.ses.ConfigurationSetSendingPausedException),
+    MailFromDomainNotVerifiedException(aws.ses.MailFromDomainNotVerifiedException),
+    MessageRejected(aws.ses.MessageRejected),
+    TemplateDoesNotExistException(aws.ses.TemplateDoesNotExistException),
+    Other(str),
+}
+
+pub fn SendTemplatedEmailError.classify(e: aws.Error) -> Option<SendTemplatedEmailError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AccountSendingPausedException(detail) => .Some(.AccountSendingPausedException(move detail)),
+        .ConfigurationSetDoesNotExistException(detail) => .Some(.ConfigurationSetDoesNotExistException(move detail)),
+        .ConfigurationSetSendingPausedException(detail) => .Some(.ConfigurationSetSendingPausedException(move detail)),
+        .MailFromDomainNotVerifiedException(detail) => .Some(.MailFromDomainNotVerifiedException(move detail)),
+        .MessageRejected(detail) => .Some(.MessageRejected(move detail)),
+        .TemplateDoesNotExistException(detail) => .Some(.TemplateDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum SetActiveReceiptRuleSetError {
+    RuleSetDoesNotExistException(aws.ses.RuleSetDoesNotExistException),
+    Other(str),
+}
+
+pub fn SetActiveReceiptRuleSetError.classify(e: aws.Error) -> Option<SetActiveReceiptRuleSetError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .RuleSetDoesNotExistException(detail) => .Some(.RuleSetDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum SetReceiptRulePositionError {
+    RuleDoesNotExistException(aws.ses.RuleDoesNotExistException),
+    RuleSetDoesNotExistException(aws.ses.RuleSetDoesNotExistException),
+    Other(str),
+}
+
+pub fn SetReceiptRulePositionError.classify(e: aws.Error) -> Option<SetReceiptRulePositionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .RuleDoesNotExistException(detail) => .Some(.RuleDoesNotExistException(move detail)),
+        .RuleSetDoesNotExistException(detail) => .Some(.RuleSetDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum TestRenderTemplateError {
+    InvalidRenderingParameterException(aws.ses.InvalidRenderingParameterException),
+    MissingRenderingAttributeException(aws.ses.MissingRenderingAttributeException),
+    TemplateDoesNotExistException(aws.ses.TemplateDoesNotExistException),
+    Other(str),
+}
+
+pub fn TestRenderTemplateError.classify(e: aws.Error) -> Option<TestRenderTemplateError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidRenderingParameterException(detail) => .Some(.InvalidRenderingParameterException(move detail)),
+        .MissingRenderingAttributeException(detail) => .Some(.MissingRenderingAttributeException(move detail)),
+        .TemplateDoesNotExistException(detail) => .Some(.TemplateDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateConfigurationSetEventDestinationError {
+    ConfigurationSetDoesNotExistException(aws.ses.ConfigurationSetDoesNotExistException),
+    EventDestinationDoesNotExistException(aws.ses.EventDestinationDoesNotExistException),
+    InvalidCloudWatchDestinationException(aws.ses.InvalidCloudWatchDestinationException),
+    InvalidFirehoseDestinationException(aws.ses.InvalidFirehoseDestinationException),
+    InvalidSNSDestinationException(aws.ses.InvalidSNSDestinationException),
+    Other(str),
+}
+
+pub fn UpdateConfigurationSetEventDestinationError.classify(e: aws.Error) -> Option<UpdateConfigurationSetEventDestinationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ConfigurationSetDoesNotExistException(detail) => .Some(.ConfigurationSetDoesNotExistException(move detail)),
+        .EventDestinationDoesNotExistException(detail) => .Some(.EventDestinationDoesNotExistException(move detail)),
+        .InvalidCloudWatchDestinationException(detail) => .Some(.InvalidCloudWatchDestinationException(move detail)),
+        .InvalidFirehoseDestinationException(detail) => .Some(.InvalidFirehoseDestinationException(move detail)),
+        .InvalidSNSDestinationException(detail) => .Some(.InvalidSNSDestinationException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateConfigurationSetReputationMetricsEnabledError {
+    ConfigurationSetDoesNotExistException(aws.ses.ConfigurationSetDoesNotExistException),
+    Other(str),
+}
+
+pub fn UpdateConfigurationSetReputationMetricsEnabledError.classify(e: aws.Error) -> Option<UpdateConfigurationSetReputationMetricsEnabledError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ConfigurationSetDoesNotExistException(detail) => .Some(.ConfigurationSetDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateConfigurationSetSendingEnabledError {
+    ConfigurationSetDoesNotExistException(aws.ses.ConfigurationSetDoesNotExistException),
+    Other(str),
+}
+
+pub fn UpdateConfigurationSetSendingEnabledError.classify(e: aws.Error) -> Option<UpdateConfigurationSetSendingEnabledError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ConfigurationSetDoesNotExistException(detail) => .Some(.ConfigurationSetDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateConfigurationSetTrackingOptionsError {
+    ConfigurationSetDoesNotExistException(aws.ses.ConfigurationSetDoesNotExistException),
+    InvalidTrackingOptionsException(aws.ses.InvalidTrackingOptionsException),
+    TrackingOptionsDoesNotExistException(aws.ses.TrackingOptionsDoesNotExistException),
+    Other(str),
+}
+
+pub fn UpdateConfigurationSetTrackingOptionsError.classify(e: aws.Error) -> Option<UpdateConfigurationSetTrackingOptionsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .ConfigurationSetDoesNotExistException(detail) => .Some(.ConfigurationSetDoesNotExistException(move detail)),
+        .InvalidTrackingOptionsException(detail) => .Some(.InvalidTrackingOptionsException(move detail)),
+        .TrackingOptionsDoesNotExistException(detail) => .Some(.TrackingOptionsDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateCustomVerificationEmailTemplateError {
+    CustomVerificationEmailInvalidContentException(aws.ses.CustomVerificationEmailInvalidContentException),
+    CustomVerificationEmailTemplateDoesNotExistException(aws.ses.CustomVerificationEmailTemplateDoesNotExistException),
+    FromEmailAddressNotVerifiedException(aws.ses.FromEmailAddressNotVerifiedException),
+    Other(str),
+}
+
+pub fn UpdateCustomVerificationEmailTemplateError.classify(e: aws.Error) -> Option<UpdateCustomVerificationEmailTemplateError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CustomVerificationEmailInvalidContentException(detail) => .Some(.CustomVerificationEmailInvalidContentException(move detail)),
+        .CustomVerificationEmailTemplateDoesNotExistException(detail) => .Some(.CustomVerificationEmailTemplateDoesNotExistException(move detail)),
+        .FromEmailAddressNotVerifiedException(detail) => .Some(.FromEmailAddressNotVerifiedException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateReceiptRuleError {
+    InvalidLambdaFunctionException(aws.ses.InvalidLambdaFunctionException),
+    InvalidS3ConfigurationException(aws.ses.InvalidS3ConfigurationException),
+    InvalidSnsTopicException(aws.ses.InvalidSnsTopicException),
+    LimitExceededException(aws.ses.LimitExceededException),
+    RuleDoesNotExistException(aws.ses.RuleDoesNotExistException),
+    RuleSetDoesNotExistException(aws.ses.RuleSetDoesNotExistException),
+    Other(str),
+}
+
+pub fn UpdateReceiptRuleError.classify(e: aws.Error) -> Option<UpdateReceiptRuleError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidLambdaFunctionException(detail) => .Some(.InvalidLambdaFunctionException(move detail)),
+        .InvalidS3ConfigurationException(detail) => .Some(.InvalidS3ConfigurationException(move detail)),
+        .InvalidSnsTopicException(detail) => .Some(.InvalidSnsTopicException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .RuleDoesNotExistException(detail) => .Some(.RuleDoesNotExistException(move detail)),
+        .RuleSetDoesNotExistException(detail) => .Some(.RuleSetDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateTemplateError {
+    InvalidTemplateException(aws.ses.InvalidTemplateException),
+    TemplateDoesNotExistException(aws.ses.TemplateDoesNotExistException),
+    Other(str),
+}
+
+pub fn UpdateTemplateError.classify(e: aws.Error) -> Option<UpdateTemplateError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidTemplateException(detail) => .Some(.InvalidTemplateException(move detail)),
+        .TemplateDoesNotExistException(detail) => .Some(.TemplateDoesNotExistException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}

@@ -61,10 +61,10 @@ priv fn write_object(bucket: str, id: str) needs { aws.s3.S3 } fails { aws.Error
     let tag = put.etag ?? fail invalid("missing upload ETag")
     let part = aws.s3.S3.get_object(aws.s3.GetObjectRequest {
         bucket: bucket.clone(), key: id.clone(), if_match: .Some(tag.clone()),
-        range: .Some("bytes=2-9"),
+        range: .Some(aws.ByteRange.closed(2, 9)?),
     })?
     if part.etag != .Some(tag.clone()) || part.body != .Some(aws.Blob.from_text(id[2..10])) ||
-        part.content_range != .Some("bytes 2-9/${id.len()}") {
+        part.content_range != .Some(aws.ContentRange.new(2, 9, id.len())?) {
         fail invalid("S3 range mismatch")
     }
     let listing = aws.s3.S3.list_objects_v2(aws.s3.ListObjectsV2Request {

@@ -34,11 +34,20 @@ with the workspace's pinned toolchain.
   duplicate method name, inconsistent second render or stale client file
   fails the test. Upload and stream helpers must follow their original
   operation. All 1,475 operations across eleven pinned services are
-  generated into a new workspace and checked together.
+  generated into a new workspace and checked together. The audit also
+  generates tests in that workspace for every enum and operation-specific
+  classifier. They round-trip all modeled wire strings, require a native
+  variant for each and check unknown enum values and service codes.
+- [Enum models](../../sdk/codegen/native_enum_tests.blood) explore protocol,
+  direction and wire values. [Classifier models](../../sdk/codegen/error_classifiers_tests.blood)
+  check payloads, unrecognized codes, non-service failures and the scope
+  of the 44 supplemental EC2 mappings. [Generated validation tests](../../sdk/codegen/generated_validation_tests.blood)
+  cover numeric bounds and S3 continuation tokens. Event messages and
+  duplex responses are outside the generated numeric checks.
 - [Endpoint checks](../../tests/generated/conformance/endpoint_tests.blood) execute 1,309 cases
   on model rules and again on the fresh packages. They also exercise 411
   modeled operation inputs and check reachability for all 1,475 operations.
-- [31 Go SDK comparisons](interop.md) exercise all six protocols in
+- [99 Go SDK recordings across 82 operations](interop.md) exercise all six protocols in
   the pinned services. [The REST suite](rest.md) adapts 29 Smithy cases
   and checks two additional generated XML operations. The generator now
   supports attributes on synthesized XML roots and nested string lists.

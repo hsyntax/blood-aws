@@ -46,8 +46,8 @@ pub fn inventory_digest(operation: str, account: str) -> str needs { aws.Call } 
                     let page = aws.ec2.Ec2.describe_instances(input)?
                     for reservation in page.reservations ?? [] {
                         for instance in reservation.instances ?? [] {
-                            let state = if instance.state is .Some(v) && v.name is .Some(n) { n.value.clone() } else { "" }
-                            let kind = if instance.instance_type is .Some(t) { t.value.clone() } else { "" }
+                            let state = if instance.state is .Some(v) && v.name is .Some(n) { n.as_str() } else { "" }
+                            let kind = if instance.instance_type is .Some(t) { t.as_str() } else { "" }
                             rows.push("${instance.instance_id ?? ""} $state $kind")
                         }
                     }
@@ -97,7 +97,7 @@ priv fn ec2_inventory(operation: str, mut rows: Vec<str>) needs { aws.ec2.Ec2 } 
                 let input = aws.ec2.DescribeVolumesRequest { max_results: .Some(5), next_token: token.clone() }
                 let page = aws.ec2.Ec2.describe_volumes(input)?
                 for item in page.volumes ?? [] {
-                    let kind = if item.volume_type is .Some(t) { t.value.clone() } else { "" }
+                    let kind = if item.volume_type is .Some(t) { t.as_str() } else { "" }
                     rows.push("${item.volume_id ?? ""} ${item.availability_zone ?? ""} $kind")
                 }
                 page.next_token
@@ -179,7 +179,7 @@ priv fn lifecycle(phase: str, id: str) needs { aws.Call, std.sys.Env } fails { a
             if group is .Some(value) {
                 let launched = instances[0]
                 let attached = launched.security_groups ?? []
-                if launched.subnet_id != .Some(subnet) || launched.instance_type != .Some(aws.ec2.InstanceType { value: "t3.nano" }) ||
+                if launched.subnet_id != .Some(subnet) || launched.instance_type != .Some(aws.ec2.InstanceType.T3_NANO) ||
                     launched.public_ip_address.is_some() || attached.len() != 1 ||
                     attached[0].group_id != .Some(value.clone()) { fail invalid }
             }
@@ -214,7 +214,7 @@ priv fn bucket_probe(phase: str, id: str, account: str) needs { aws.Call, std.sy
         if phase == "create-bucket" {
             let _ = aws.s3.S3.create_bucket(aws.s3.CreateBucketRequest {
                 bucket: bucket.clone(), create_bucket_configuration: .Some(aws.s3.CreateBucketConfiguration {
-                    location_constraint: .Some(aws.s3.BucketLocationConstraint { value: area.clone() }), tags: .Some(tags),
+                    location_constraint: .Some(aws.s3.BucketLocationConstraint.from_str(area)), tags: .Some(tags),
                 }),
             })?
         }

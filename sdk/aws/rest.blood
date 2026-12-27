@@ -126,6 +126,8 @@ pub struct HttpAttrs {
     pub format: str = ""
     /// On the structure: the root element of an XML body its members share.
     pub root: str = ""
+    /// A modeled response envelope. Input root names do not constrain responses.
+    pub response_root: str = ""
     /// On an output structure: the root element of the XML body is the member itself, with
     /// no element around it. Amazon S3 answers `GetBucketLocation` this way.
     pub unwrapped: bool = false
@@ -198,6 +200,8 @@ pub trait RestOutput {
     /// a successful answer as the failure of the call (`Request.late_errors`). The deriver says
     /// yes for an output with members in an XML body.
     fn xml_document() -> bool { false }
+    /// Only shared JSON documents carry protocol fields. Raw payloads are opaque.
+    fn json_document() -> bool { false }
 }
 
 /// Support. The output of an operation that has none: what `aws.Upload` gives for one.
@@ -214,7 +218,7 @@ impl RestOutput for NoOutput {
 /// it is of every call; so is an end before the length that was said. An upload answers once.
 pub fn Upload.finish<O: RestOutput>(mut u: Upload<O>) -> O needs { Call } fails { Error } {
     let resp = u.finish_response()?
-    aws.internal.rest_output<O>(resp)?
+    aws.internal.checked_output<O>(aws.internal.rest_output<O>(resp)?, resp, u.request.operation, u.validate)?
 }
 
 /// Support. A map whose entries travel as query parameters or as headers.
@@ -654,24 +658,25 @@ pub fn late_error(resp: aws.HttpResponse) -> Option<aws.Error> {
 }
 
 /// The element whose children are the body members of an output: the root of the document,
-/// or for an `unwrapped` output an element around that root. A body with nothing in it is an
-/// element with no children, so every member is then absent.
-pub fn xml_body(resp: aws.HttpResponse, unwrapped: bool) -> aws.xml.Node fails { aws.Error } {
-    if blank(resp.body) { return aws.xml.Node { name: "" } }
+/// or for an `unwrapped` output an element around that root. Check a modeled
+/// XML name after detecting embedded service errors, before decoding fields.
+pub fn xml_body(resp: aws.HttpResponse, unwrapped: bool, expected: str) -> aws.xml.Node fails { aws.Error } {
+    if expected.is_empty() && blank(resp.body) { return aws.xml.Node { name: "" } }
     let root = xml_document(resp)?
+    if !expected.is_empty() && root.name != expected { fail invalid_reply(resp, expected) }
     if unwrapped { return aws.xml.Node { name: "", children: [root] } }
     root
 }
 
-/// A structure that is the whole body, whatever its root element is called.
-pub fn get_payload_xml<T: aws.Xml + std.Default>(resp: aws.HttpResponse) -> T fails { aws.Error } {
-    if blank(resp.body) { return std.Default.default() }
-    get_xml_inner<T>(xml_document(resp)?)?
+/// A structured XML payload has its own root. Only optional payloads can be absent.
+pub fn get_payload_xml<T: aws.Xml>(resp: aws.HttpResponse, expected: str) -> T fails { aws.Error } {
+    if blank(resp.body) { fail invalid_reply(resp, "XML") }
+    get_xml_inner<T>(xml_body(resp, false, expected)?)?
 }
 
-pub fn get_payload_xml_opt<T: aws.Xml>(resp: aws.HttpResponse) -> Option<T> fails { aws.Error } {
+pub fn get_payload_xml_opt<T: aws.Xml>(resp: aws.HttpResponse, expected: str) -> Option<T> fails { aws.Error } {
     if blank(resp.body) { return .None }
-    .Some(get_xml_inner<T>(xml_document(resp)?)?)
+    .Some(get_xml_inner<T>(xml_body(resp, false, expected)?)?)
 }
 
 priv fn invalid(op: aws.RestOp, message: str) -> aws.Error {
@@ -872,6 +877,7 @@ priv fn request_of(api: aws.Api, op: aws.RestOp, parts: aws.HttpParts, body: Bod
 /// The output a response carries. A failure to read it says which response it was; one that
 /// can be retried is an error document S3 sent after answering 200.
 priv fn decoded<O: aws.RestOutput>(resp: aws.HttpResponse) -> O fails { aws.Error } {
+    if O.json_document() { check_json_envelope(resp)? }
     try { O.unbind(resp)? } catch {
         aws.Error { kind, code, message, retryable, headers, body, .. } => fail aws.Error { kind, code, message, status: resp.status, request_id: request_id(resp), retryable, headers, body },
     }
@@ -894,13 +900,14 @@ priv fn bound<I: aws.RestInput>(api: aws.Api, input: I) -> aws.HttpParts needs {
 }
 
 /// An operation with an input and an output structure.
-pub fn call_rest<I: aws.RestInput, O: aws.RestOutput>(api: aws.Api, op: aws.RestOp, input: I) -> O needs { aws.Call } fails { aws.Error } {
+pub fn call_rest<I: aws.RestInput, O: aws.RestOutput>(api: aws.Api, op: aws.RestOp, input: I, validate: Option<fn(O) -> bool> = .None) -> O needs { aws.Call } fails { aws.Error } {
     let req = rest_request(api, op, bound<I>(api, input)?)?
     req.late_errors = O.xml_document()
     // An answer that states a checksum of its body is read only if the body has it:
     // `aws.Call.Live` looks, beneath the layers that send a call again.
     req.checksum_answers = op.checksum_answers.clone()
-    decoded<O>(checked_rest_response(req)?)?
+    let resp = checked_rest_response(req)?
+    checked_output<O>(decoded<O>(resp)?, resp, op.name, validate)?
 }
 
 /// An operation with no output.
@@ -909,10 +916,11 @@ pub fn call_rest_unit<I: aws.RestInput>(api: aws.Api, op: aws.RestOp, input: I) 
 }
 
 /// An operation with no input.
-pub fn call_rest_empty<O: aws.RestOutput>(api: aws.Api, op: aws.RestOp) -> O needs { aws.Call } fails { aws.Error } {
+pub fn call_rest_empty<O: aws.RestOutput>(api: aws.Api, op: aws.RestOp, validate: Option<fn(O) -> bool> = .None) -> O needs { aws.Call } fails { aws.Error } {
     let req = rest_request(api, op, new_parts(api, ""))?
     req.late_errors = O.xml_document()
-    decoded<O>(aws.Call.send(req)?)?
+    let resp = aws.Call.send(req)?
+    checked_output<O>(decoded<O>(resp)?, resp, op.name, validate)?
 }
 
 /// An operation with neither input nor output.
@@ -950,7 +958,7 @@ pub fn rest_output<O: aws.RestOutput>(resp: aws.HttpResponse) -> O fails { aws.E
 /// the body is not at hand: `aws.Call.Live` is told what the operation takes and requires
 /// (`Request.checksum_algorithm`, `Request.checksum_required`) and sends the checksum behind
 /// the body, or in a header where the body goes out whole after all.
-pub fn call_rest_upload<I: aws.RestInput, O: aws.RestOutput>(api: aws.Api, op: aws.RestOp, input: I, options: aws.BodyOptions) -> aws.Upload<O> needs { aws.Call } fails { aws.Error } {
+pub fn call_rest_upload<I: aws.RestInput, O: aws.RestOutput>(api: aws.Api, op: aws.RestOp, input: I, options: aws.BodyOptions, validate: Option<fn(O) -> bool> = .None) -> aws.Upload<O> needs { aws.Call } fails { aws.Error } {
     // What the operation says of the checksum of an answer is not asked of an upload.
     let written = aws.RestOp { name: op.name.clone(), method: op.method.clone(), uri: op.uri.clone(), host_prefix: op.host_prefix.clone(), bucket: op.bucket.clone(), checksum: op.checksum, checksum_algorithm: op.checksum_algorithm.clone(), unsigned_payload: op.unsigned_payload }
     let parts = bound<I>(api, input)?
@@ -958,7 +966,7 @@ pub fn call_rest_upload<I: aws.RestInput, O: aws.RestOutput>(api: aws.Api, op: a
     let length = aws.find_header(parts.headers, "content-length")
     let req = request_of(api, written, parts, .Later)?
     if length is .Some(n) { req.headers.push(aws.Header { name: "content-length", value: n }) }
-    aws.Upload.begin<O>(req, options, op.unsigned_payload)?
+    aws.Upload.begin<O>(req, options, op.unsigned_payload, validate)?
 }
 
 /// What `HttpResponse.stream` says in the head `streamed` reads an output from: the body is
@@ -968,10 +976,10 @@ priv const HEAD_ONLY: u64 = 0xFFFF_FFFF_FFFF_FFFF
 /// The answer of a call that asked for its response as it arrives: the output the status and
 /// the headers give, and the body. The member of the output that is the body stays unset. A
 /// response whose head cannot be read is closed before the call fails.
-priv fn streamed<O: aws.RestOutput>(move resp: aws.HttpResponse, answers: str, path: str) -> aws.Streamed<O> needs { aws.Call } fails { aws.Error } {
+priv fn streamed<O: aws.RestOutput>(move resp: aws.HttpResponse, answers: str, path: str, operation: str, validate: Option<fn(O) -> bool>) -> aws.Streamed<O> needs { aws.Call } fails { aws.Error } {
     let head = aws.HttpResponse { status: resp.status, headers: resp.headers.clone(), stream: HEAD_ONLY }
     let stated = aws.checksum.to_check(answers, path, resp.status, resp.headers)
-    match try decoded<O>(head) {
+    match try { checked_output<O>(decoded<O>(head)?, head, operation, validate)? } {
         .Ok(output) => aws.Streamed.new<O>(move output, aws.Body.checked(move resp, stated)),
         .Err(e) => {
             aws.Body.new(move resp).close()
@@ -982,8 +990,8 @@ priv fn streamed<O: aws.RestOutput>(move resp: aws.HttpResponse, answers: str, p
 
 /// An operation whose answer is read as it arrives: the output without its payload, and the
 /// payload as an `aws.Body`.
-pub fn call_rest_stream<I: aws.RestInput, O: aws.RestOutput>(api: aws.Api, op: aws.RestOp, input: I) -> aws.Streamed<O> needs { aws.Call } fails { aws.Error } {
+pub fn call_rest_stream<I: aws.RestInput, O: aws.RestOutput>(api: aws.Api, op: aws.RestOp, input: I, validate: Option<fn(O) -> bool> = .None) -> aws.Streamed<O> needs { aws.Call } fails { aws.Error } {
     let req = rest_request(api, op, bound<I>(api, input)?)?
     req.streamed = aws.Call.streams()
-    streamed<O>(checked_rest_response(req)?, op.checksum_answers, req.path)?
+    streamed<O>(checked_rest_response(req)?, op.checksum_answers, req.path, op.name, validate)?
 }

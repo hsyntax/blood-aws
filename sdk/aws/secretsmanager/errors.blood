@@ -130,3 +130,569 @@ pub fn of(e: aws.Error) -> Modeled {
         _ => .Unknown,
     }
 }
+
+pub enum AssociateCrossAccountReplicaError {
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    LimitExceededException(aws.secretsmanager.LimitExceededException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn AssociateCrossAccountReplicaError.classify(e: aws.Error) -> Option<AssociateCrossAccountReplicaError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum BatchGetSecretValueError {
+    DecryptionFailure(aws.secretsmanager.DecryptionFailure),
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidNextTokenException(aws.secretsmanager.InvalidNextTokenException),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn BatchGetSecretValueError.classify(e: aws.Error) -> Option<BatchGetSecretValueError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DecryptionFailure(detail) => .Some(.DecryptionFailure(move detail)),
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidNextTokenException(detail) => .Some(.InvalidNextTokenException(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CancelRotateSecretError {
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn CancelRotateSecretError.classify(e: aws.Error) -> Option<CancelRotateSecretError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateSecretError {
+    DecryptionFailure(aws.secretsmanager.DecryptionFailure),
+    EncryptionFailure(aws.secretsmanager.EncryptionFailure),
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    LimitExceededException(aws.secretsmanager.LimitExceededException),
+    MalformedPolicyDocumentException(aws.secretsmanager.MalformedPolicyDocumentException),
+    PreconditionNotMetException(aws.secretsmanager.PreconditionNotMetException),
+    ResourceExistsException(aws.secretsmanager.ResourceExistsException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn CreateSecretError.classify(e: aws.Error) -> Option<CreateSecretError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DecryptionFailure(detail) => .Some(.DecryptionFailure(move detail)),
+        .EncryptionFailure(detail) => .Some(.EncryptionFailure(move detail)),
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .MalformedPolicyDocumentException(detail) => .Some(.MalformedPolicyDocumentException(move detail)),
+        .PreconditionNotMetException(detail) => .Some(.PreconditionNotMetException(move detail)),
+        .ResourceExistsException(detail) => .Some(.ResourceExistsException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteResourcePolicyError {
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn DeleteResourcePolicyError.classify(e: aws.Error) -> Option<DeleteResourcePolicyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteSecretError {
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn DeleteSecretError.classify(e: aws.Error) -> Option<DeleteSecretError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DescribeSecretError {
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn DescribeSecretError.classify(e: aws.Error) -> Option<DescribeSecretError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DisassociateCrossAccountReplicaError {
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn DisassociateCrossAccountReplicaError.classify(e: aws.Error) -> Option<DisassociateCrossAccountReplicaError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetRandomPasswordError {
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    Other(str),
+}
+
+pub fn GetRandomPasswordError.classify(e: aws.Error) -> Option<GetRandomPasswordError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetResourcePolicyError {
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn GetResourcePolicyError.classify(e: aws.Error) -> Option<GetResourcePolicyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetSecretValueError {
+    DecryptionFailure(aws.secretsmanager.DecryptionFailure),
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn GetSecretValueError.classify(e: aws.Error) -> Option<GetSecretValueError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DecryptionFailure(detail) => .Some(.DecryptionFailure(move detail)),
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListResourcePoliciesError {
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidNextTokenException(aws.secretsmanager.InvalidNextTokenException),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn ListResourcePoliciesError.classify(e: aws.Error) -> Option<ListResourcePoliciesError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidNextTokenException(detail) => .Some(.InvalidNextTokenException(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListSecretVersionIdsError {
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidNextTokenException(aws.secretsmanager.InvalidNextTokenException),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn ListSecretVersionIdsError.classify(e: aws.Error) -> Option<ListSecretVersionIdsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidNextTokenException(detail) => .Some(.InvalidNextTokenException(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListSecretsError {
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidNextTokenException(aws.secretsmanager.InvalidNextTokenException),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    Other(str),
+}
+
+pub fn ListSecretsError.classify(e: aws.Error) -> Option<ListSecretsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidNextTokenException(detail) => .Some(.InvalidNextTokenException(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PutResourcePolicyError {
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    MalformedPolicyDocumentException(aws.secretsmanager.MalformedPolicyDocumentException),
+    PublicPolicyException(aws.secretsmanager.PublicPolicyException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn PutResourcePolicyError.classify(e: aws.Error) -> Option<PutResourcePolicyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .MalformedPolicyDocumentException(detail) => .Some(.MalformedPolicyDocumentException(move detail)),
+        .PublicPolicyException(detail) => .Some(.PublicPolicyException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PutSecretValueError {
+    DecryptionFailure(aws.secretsmanager.DecryptionFailure),
+    EncryptionFailure(aws.secretsmanager.EncryptionFailure),
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    LimitExceededException(aws.secretsmanager.LimitExceededException),
+    ResourceExistsException(aws.secretsmanager.ResourceExistsException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn PutSecretValueError.classify(e: aws.Error) -> Option<PutSecretValueError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DecryptionFailure(detail) => .Some(.DecryptionFailure(move detail)),
+        .EncryptionFailure(detail) => .Some(.EncryptionFailure(move detail)),
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .ResourceExistsException(detail) => .Some(.ResourceExistsException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum RemoveRegionsFromReplicationError {
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn RemoveRegionsFromReplicationError.classify(e: aws.Error) -> Option<RemoveRegionsFromReplicationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ReplicateSecretToRegionsError {
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn ReplicateSecretToRegionsError.classify(e: aws.Error) -> Option<ReplicateSecretToRegionsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum RestoreSecretError {
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn RestoreSecretError.classify(e: aws.Error) -> Option<RestoreSecretError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum RotateSecretError {
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn RotateSecretError.classify(e: aws.Error) -> Option<RotateSecretError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum StopReplicationToReplicaError {
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn StopReplicationToReplicaError.classify(e: aws.Error) -> Option<StopReplicationToReplicaError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum TagResourceError {
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn TagResourceError.classify(e: aws.Error) -> Option<TagResourceError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UntagResourceError {
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn UntagResourceError.classify(e: aws.Error) -> Option<UntagResourceError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateSecretError {
+    DecryptionFailure(aws.secretsmanager.DecryptionFailure),
+    EncryptionFailure(aws.secretsmanager.EncryptionFailure),
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    LimitExceededException(aws.secretsmanager.LimitExceededException),
+    MalformedPolicyDocumentException(aws.secretsmanager.MalformedPolicyDocumentException),
+    PreconditionNotMetException(aws.secretsmanager.PreconditionNotMetException),
+    ResourceExistsException(aws.secretsmanager.ResourceExistsException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn UpdateSecretError.classify(e: aws.Error) -> Option<UpdateSecretError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .DecryptionFailure(detail) => .Some(.DecryptionFailure(move detail)),
+        .EncryptionFailure(detail) => .Some(.EncryptionFailure(move detail)),
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .MalformedPolicyDocumentException(detail) => .Some(.MalformedPolicyDocumentException(move detail)),
+        .PreconditionNotMetException(detail) => .Some(.PreconditionNotMetException(move detail)),
+        .ResourceExistsException(detail) => .Some(.ResourceExistsException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateSecretVersionStageError {
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    LimitExceededException(aws.secretsmanager.LimitExceededException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn UpdateSecretVersionStageError.classify(e: aws.Error) -> Option<UpdateSecretVersionStageError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .LimitExceededException(detail) => .Some(.LimitExceededException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ValidateResourcePolicyError {
+    InternalServiceError(aws.secretsmanager.InternalServiceError),
+    InvalidParameterException(aws.secretsmanager.InvalidParameterException),
+    InvalidRequestException(aws.secretsmanager.InvalidRequestException),
+    MalformedPolicyDocumentException(aws.secretsmanager.MalformedPolicyDocumentException),
+    ResourceNotFoundException(aws.secretsmanager.ResourceNotFoundException),
+    Other(str),
+}
+
+pub fn ValidateResourcePolicyError.classify(e: aws.Error) -> Option<ValidateResourcePolicyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServiceError(detail) => .Some(.InternalServiceError(move detail)),
+        .InvalidParameterException(detail) => .Some(.InvalidParameterException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .MalformedPolicyDocumentException(detail) => .Some(.MalformedPolicyDocumentException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}

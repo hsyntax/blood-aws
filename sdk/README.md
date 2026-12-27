@@ -27,6 +27,30 @@ Bedrock Runtime, EventBridgeV2, IAM, S3 Control, Scheduler, SNS and SQS.
 They exercise upstream features including RPC v2 CBOR. They are outside the
 eleven-service regeneration and coverage totals.
 
+## Generated types and validation
+
+Pinned clients use native enums. For example, `aws.s3.ChecksumAlgorithm.CRC64_NVME`
+encodes as `CRC64NVME`. Use `from_str` and `as_str` to convert between a
+wire value and an enum. A newer value round-trips through `Unknown(str)`.
+
+Operations with known service errors have their own classifier. For example,
+`aws.dynamodb.error.PutItemError.classify(err)` returns
+`.Some(.ConditionalCheckFailedException(detail))` for a failed condition.
+The payload can include the previous item. Other service codes give
+`.Some(.Other(code))` and local failures give `.None`. Keep the original
+`aws.Error` for status and retry metadata. Operations without known codes
+use it directly. The [EC2 supplement](codegen/error_classifiers.blood)
+scopes additional codes to their Smithy operation IDs.
+
+The [generator](codegen/validation.blood) applies numeric bounds from
+Smithy members and shapes, including fields in nested structures and
+collections. A violation fails before sending an input or returning a
+decoded response. Additional rules cover nonnegative DynamoDB Scan and
+Query counts. Query decoders check the operation's XML envelopes, and
+REST XML decoders check explicit document names. Shared JSON documents
+reject error discriminators on successful responses. Raw payloads such
+as Lambda Invoke remain opaque.
+
 ## Runtime
 
 [Call.Live](aws/call.blood) resolves endpoints and invokes the signer and
@@ -68,6 +92,12 @@ to request fields. These checks cover specific contracts across the
 [JSON](aws/validation_json.blood), [Query](aws/validation_query.blood) and
 [REST](aws/validation_rest.blood) protocols.
 
+Construct an S3 read with `aws.ByteRange.new(offset, length)` or
+`aws.ByteRange.starting_at(offset)`. The reply exposes `aws.ContentRange`.
+Use `aws.CopySource.new(bucket, key, version_id)` with an unescaped key.
+UploadPartCopy accepts `aws.ClosedByteRange.new(first, last)`, with both
+endpoints inclusive.
+
 For an explicit S3 byte range, GetObject expects the entire requested
 interval. If S3 shortens a valid 206 reply at the end of the object, the
 client returns `InvalidRange` with status 416. Use an open-ended range
@@ -81,7 +111,9 @@ for attributes, batches, transactions and clock probes.
 ### Pagination
 
 Generated paginators remember the starting token and every distinct token.
-They stop before asking for a page a second time. Map tokens are compared
+They stop before asking for a page a second time. If a response claims
+more pages through `IsTruncated`, a missing or repeated required token
+fails as `MalformedResponse`. Map tokens are compared
 independently of key order. Memory grows with the number of distinct
 tokens. Applications should still bound work when draining large inventories.
 

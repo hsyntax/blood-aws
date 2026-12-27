@@ -589,3 +589,2409 @@ pub fn of(e: aws.Error) -> Modeled {
         _ => .Unknown,
     }
 }
+
+pub enum AddLayerVersionPermissionError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    PolicyLengthExceededException(aws.lambda.PolicyLengthExceededException),
+    PreconditionFailedException(aws.lambda.PreconditionFailedException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn AddLayerVersionPermissionError.classify(e: aws.Error) -> Option<AddLayerVersionPermissionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .PolicyLengthExceededException(detail) => .Some(.PolicyLengthExceededException(move detail)),
+        .PreconditionFailedException(detail) => .Some(.PreconditionFailedException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum AddPermissionError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    PolicyLengthExceededException(aws.lambda.PolicyLengthExceededException),
+    PreconditionFailedException(aws.lambda.PreconditionFailedException),
+    PublicPolicyException(aws.lambda.PublicPolicyException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn AddPermissionError.classify(e: aws.Error) -> Option<AddPermissionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .PolicyLengthExceededException(detail) => .Some(.PolicyLengthExceededException(move detail)),
+        .PreconditionFailedException(detail) => .Some(.PreconditionFailedException(move detail)),
+        .PublicPolicyException(detail) => .Some(.PublicPolicyException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CancelDurableExecutionJobError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn CancelDurableExecutionJobError.classify(e: aws.Error) -> Option<CancelDurableExecutionJobError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CheckpointDurableExecutionError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    KMSAccessDeniedException(aws.lambda.KMSAccessDeniedException),
+    KMSDisabledException(aws.lambda.KMSDisabledException),
+    KMSInvalidStateException(aws.lambda.KMSInvalidStateException),
+    KMSNotFoundException(aws.lambda.KMSNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn CheckpointDurableExecutionError.classify(e: aws.Error) -> Option<CheckpointDurableExecutionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .KMSAccessDeniedException(detail) => .Some(.KMSAccessDeniedException(move detail)),
+        .KMSDisabledException(detail) => .Some(.KMSDisabledException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .KMSNotFoundException(detail) => .Some(.KMSNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateAliasError {
+    AliasLimitExceededException(aws.lambda.AliasLimitExceededException),
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn CreateAliasError.classify(e: aws.Error) -> Option<CreateAliasError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AliasLimitExceededException(detail) => .Some(.AliasLimitExceededException(move detail)),
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateCapacityProviderError {
+    CapacityProviderLimitExceededException(aws.lambda.CapacityProviderLimitExceededException),
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn CreateCapacityProviderError.classify(e: aws.Error) -> Option<CreateCapacityProviderError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CapacityProviderLimitExceededException(detail) => .Some(.CapacityProviderLimitExceededException(move detail)),
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateCodeSigningConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ServiceException(aws.lambda.ServiceException),
+    Other(str),
+}
+
+pub fn CreateCodeSigningConfigError.classify(e: aws.Error) -> Option<CreateCodeSigningConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateEventSourceMappingError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn CreateEventSourceMappingError.classify(e: aws.Error) -> Option<CreateEventSourceMappingError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateFunctionError {
+    CodeSigningConfigNotFoundException(aws.lambda.CodeSigningConfigNotFoundException),
+    CodeStorageExceededException(aws.lambda.CodeStorageExceededException),
+    CodeVerificationFailedException(aws.lambda.CodeVerificationFailedException),
+    FunctionVersionsPerCapacityProviderLimitExceededException(aws.lambda.FunctionVersionsPerCapacityProviderLimitExceededException),
+    InvalidCodeSignatureException(aws.lambda.InvalidCodeSignatureException),
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn CreateFunctionError.classify(e: aws.Error) -> Option<CreateFunctionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CodeSigningConfigNotFoundException(detail) => .Some(.CodeSigningConfigNotFoundException(move detail)),
+        .CodeStorageExceededException(detail) => .Some(.CodeStorageExceededException(move detail)),
+        .CodeVerificationFailedException(detail) => .Some(.CodeVerificationFailedException(move detail)),
+        .FunctionVersionsPerCapacityProviderLimitExceededException(detail) => .Some(.FunctionVersionsPerCapacityProviderLimitExceededException(move detail)),
+        .InvalidCodeSignatureException(detail) => .Some(.InvalidCodeSignatureException(move detail)),
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateFunctionUrlConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn CreateFunctionUrlConfigError.classify(e: aws.Error) -> Option<CreateFunctionUrlConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateLayerError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn CreateLayerError.classify(e: aws.Error) -> Option<CreateLayerError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteAliasError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn DeleteAliasError.classify(e: aws.Error) -> Option<DeleteAliasError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteCapacityProviderError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn DeleteCapacityProviderError.classify(e: aws.Error) -> Option<DeleteCapacityProviderError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteCodeSigningConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    Other(str),
+}
+
+pub fn DeleteCodeSigningConfigError.classify(e: aws.Error) -> Option<DeleteCodeSigningConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteDurableExecutionError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn DeleteDurableExecutionError.classify(e: aws.Error) -> Option<DeleteDurableExecutionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteEventSourceMappingError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceInUseException(aws.lambda.ResourceInUseException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn DeleteEventSourceMappingError.classify(e: aws.Error) -> Option<DeleteEventSourceMappingError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceInUseException(detail) => .Some(.ResourceInUseException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteFunctionError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn DeleteFunctionError.classify(e: aws.Error) -> Option<DeleteFunctionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteFunctionCodeSigningConfigError {
+    CodeSigningConfigNotFoundException(aws.lambda.CodeSigningConfigNotFoundException),
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn DeleteFunctionCodeSigningConfigError.classify(e: aws.Error) -> Option<DeleteFunctionCodeSigningConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CodeSigningConfigNotFoundException(detail) => .Some(.CodeSigningConfigNotFoundException(move detail)),
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteFunctionConcurrencyError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn DeleteFunctionConcurrencyError.classify(e: aws.Error) -> Option<DeleteFunctionConcurrencyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteFunctionEventInvokeConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn DeleteFunctionEventInvokeConfigError.classify(e: aws.Error) -> Option<DeleteFunctionEventInvokeConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteFunctionUrlConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn DeleteFunctionUrlConfigError.classify(e: aws.Error) -> Option<DeleteFunctionUrlConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteLayerError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn DeleteLayerError.classify(e: aws.Error) -> Option<DeleteLayerError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteLayerVersionError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn DeleteLayerVersionError.classify(e: aws.Error) -> Option<DeleteLayerVersionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteProvisionedConcurrencyConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn DeleteProvisionedConcurrencyConfigError.classify(e: aws.Error) -> Option<DeleteProvisionedConcurrencyConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum DeleteResourcePolicyError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    PreconditionFailedException(aws.lambda.PreconditionFailedException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn DeleteResourcePolicyError.classify(e: aws.Error) -> Option<DeleteResourcePolicyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .PreconditionFailedException(detail) => .Some(.PreconditionFailedException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetAccountSettingsError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetAccountSettingsError.classify(e: aws.Error) -> Option<GetAccountSettingsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetAliasError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetAliasError.classify(e: aws.Error) -> Option<GetAliasError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetCapacityProviderError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetCapacityProviderError.classify(e: aws.Error) -> Option<GetCapacityProviderError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetCodeSigningConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    Other(str),
+}
+
+pub fn GetCodeSigningConfigError.classify(e: aws.Error) -> Option<GetCodeSigningConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetDurableExecutionError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    KMSAccessDeniedException(aws.lambda.KMSAccessDeniedException),
+    KMSDisabledException(aws.lambda.KMSDisabledException),
+    KMSInvalidStateException(aws.lambda.KMSInvalidStateException),
+    KMSNotFoundException(aws.lambda.KMSNotFoundException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetDurableExecutionError.classify(e: aws.Error) -> Option<GetDurableExecutionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .KMSAccessDeniedException(detail) => .Some(.KMSAccessDeniedException(move detail)),
+        .KMSDisabledException(detail) => .Some(.KMSDisabledException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .KMSNotFoundException(detail) => .Some(.KMSNotFoundException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetDurableExecutionHistoryError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    KMSAccessDeniedException(aws.lambda.KMSAccessDeniedException),
+    KMSDisabledException(aws.lambda.KMSDisabledException),
+    KMSInvalidStateException(aws.lambda.KMSInvalidStateException),
+    KMSNotFoundException(aws.lambda.KMSNotFoundException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetDurableExecutionHistoryError.classify(e: aws.Error) -> Option<GetDurableExecutionHistoryError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .KMSAccessDeniedException(detail) => .Some(.KMSAccessDeniedException(move detail)),
+        .KMSDisabledException(detail) => .Some(.KMSDisabledException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .KMSNotFoundException(detail) => .Some(.KMSNotFoundException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetDurableExecutionJobError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetDurableExecutionJobError.classify(e: aws.Error) -> Option<GetDurableExecutionJobError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetDurableExecutionStateError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    KMSAccessDeniedException(aws.lambda.KMSAccessDeniedException),
+    KMSDisabledException(aws.lambda.KMSDisabledException),
+    KMSInvalidStateException(aws.lambda.KMSInvalidStateException),
+    KMSNotFoundException(aws.lambda.KMSNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetDurableExecutionStateError.classify(e: aws.Error) -> Option<GetDurableExecutionStateError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .KMSAccessDeniedException(detail) => .Some(.KMSAccessDeniedException(move detail)),
+        .KMSDisabledException(detail) => .Some(.KMSDisabledException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .KMSNotFoundException(detail) => .Some(.KMSNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetEventSourceMappingError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetEventSourceMappingError.classify(e: aws.Error) -> Option<GetEventSourceMappingError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetFunctionError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetFunctionError.classify(e: aws.Error) -> Option<GetFunctionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetFunctionCodeSigningConfigError {
+    CodeSigningConfigNotFoundException(aws.lambda.CodeSigningConfigNotFoundException),
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetFunctionCodeSigningConfigError.classify(e: aws.Error) -> Option<GetFunctionCodeSigningConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CodeSigningConfigNotFoundException(detail) => .Some(.CodeSigningConfigNotFoundException(move detail)),
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetFunctionConcurrencyError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetFunctionConcurrencyError.classify(e: aws.Error) -> Option<GetFunctionConcurrencyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetFunctionConfigurationError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetFunctionConfigurationError.classify(e: aws.Error) -> Option<GetFunctionConfigurationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetFunctionEventInvokeConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetFunctionEventInvokeConfigError.classify(e: aws.Error) -> Option<GetFunctionEventInvokeConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetFunctionRecursionConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetFunctionRecursionConfigError.classify(e: aws.Error) -> Option<GetFunctionRecursionConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetFunctionScalingConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetFunctionScalingConfigError.classify(e: aws.Error) -> Option<GetFunctionScalingConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetFunctionUrlConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetFunctionUrlConfigError.classify(e: aws.Error) -> Option<GetFunctionUrlConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetLayerError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetLayerError.classify(e: aws.Error) -> Option<GetLayerError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetLayerVersionError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetLayerVersionError.classify(e: aws.Error) -> Option<GetLayerVersionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetLayerVersionByArnError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetLayerVersionByArnError.classify(e: aws.Error) -> Option<GetLayerVersionByArnError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetLayerVersionPolicyError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetLayerVersionPolicyError.classify(e: aws.Error) -> Option<GetLayerVersionPolicyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetPolicyError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetPolicyError.classify(e: aws.Error) -> Option<GetPolicyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetProvisionedConcurrencyConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ProvisionedConcurrencyConfigNotFoundException(aws.lambda.ProvisionedConcurrencyConfigNotFoundException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetProvisionedConcurrencyConfigError.classify(e: aws.Error) -> Option<GetProvisionedConcurrencyConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ProvisionedConcurrencyConfigNotFoundException(detail) => .Some(.ProvisionedConcurrencyConfigNotFoundException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetResourcePolicyError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetResourcePolicyError.classify(e: aws.Error) -> Option<GetResourcePolicyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum GetRuntimeManagementConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn GetRuntimeManagementConfigError.classify(e: aws.Error) -> Option<GetRuntimeManagementConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum InvokeError {
+    CodeArtifactUserDeletedException(aws.lambda.CodeArtifactUserDeletedException),
+    CodeArtifactUserFailedException(aws.lambda.CodeArtifactUserFailedException),
+    CodeArtifactUserPendingException(aws.lambda.CodeArtifactUserPendingException),
+    DurableExecutionAlreadyStartedException(aws.lambda.DurableExecutionAlreadyStartedException),
+    EC2AccessDeniedException(aws.lambda.EC2AccessDeniedException),
+    EC2ThrottledException(aws.lambda.EC2ThrottledException),
+    EC2UnexpectedException(aws.lambda.EC2UnexpectedException),
+    EFSIOException(aws.lambda.EFSIOException),
+    EFSMountConnectivityException(aws.lambda.EFSMountConnectivityException),
+    EFSMountFailureException(aws.lambda.EFSMountFailureException),
+    EFSMountTimeoutException(aws.lambda.EFSMountTimeoutException),
+    ENILimitReachedException(aws.lambda.ENILimitReachedException),
+    ENINotReadyException(aws.lambda.ENINotReadyException),
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    InvalidRequestContentException(aws.lambda.InvalidRequestContentException),
+    InvalidRuntimeException(aws.lambda.InvalidRuntimeException),
+    InvalidSecurityGroupIDException(aws.lambda.InvalidSecurityGroupIDException),
+    InvalidSubnetIDException(aws.lambda.InvalidSubnetIDException),
+    InvalidZipFileException(aws.lambda.InvalidZipFileException),
+    KMSAccessDeniedException(aws.lambda.KMSAccessDeniedException),
+    KMSDisabledException(aws.lambda.KMSDisabledException),
+    KMSInvalidStateException(aws.lambda.KMSInvalidStateException),
+    KMSNotFoundException(aws.lambda.KMSNotFoundException),
+    ModeNotSupportedException(aws.lambda.ModeNotSupportedException),
+    NoPublishedVersionException(aws.lambda.NoPublishedVersionException),
+    RecursiveInvocationException(aws.lambda.RecursiveInvocationException),
+    RequestTooLargeException(aws.lambda.RequestTooLargeException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ResourceNotReadyException(aws.lambda.ResourceNotReadyException),
+    RuntimeAliasDeletedException(aws.lambda.RuntimeAliasDeletedException),
+    RuntimeVersionDeletedException(aws.lambda.RuntimeVersionDeletedException),
+    S3FilesMountConnectivityException(aws.lambda.S3FilesMountConnectivityException),
+    S3FilesMountFailureException(aws.lambda.S3FilesMountFailureException),
+    S3FilesMountTimeoutException(aws.lambda.S3FilesMountTimeoutException),
+    SerializedRequestEntityTooLargeException(aws.lambda.SerializedRequestEntityTooLargeException),
+    ServiceException(aws.lambda.ServiceException),
+    ServiceQuotaExceededException(aws.lambda.ServiceQuotaExceededException),
+    SnapStartException(aws.lambda.SnapStartException),
+    SnapStartNotReadyException(aws.lambda.SnapStartNotReadyException),
+    SnapStartRegenerationFailureException(aws.lambda.SnapStartRegenerationFailureException),
+    SnapStartTimeoutException(aws.lambda.SnapStartTimeoutException),
+    SubnetIPAddressLimitReachedException(aws.lambda.SubnetIPAddressLimitReachedException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    UnsupportedMediaTypeException(aws.lambda.UnsupportedMediaTypeException),
+    Other(str),
+}
+
+pub fn InvokeError.classify(e: aws.Error) -> Option<InvokeError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CodeArtifactUserDeletedException(detail) => .Some(.CodeArtifactUserDeletedException(move detail)),
+        .CodeArtifactUserFailedException(detail) => .Some(.CodeArtifactUserFailedException(move detail)),
+        .CodeArtifactUserPendingException(detail) => .Some(.CodeArtifactUserPendingException(move detail)),
+        .DurableExecutionAlreadyStartedException(detail) => .Some(.DurableExecutionAlreadyStartedException(move detail)),
+        .EC2AccessDeniedException(detail) => .Some(.EC2AccessDeniedException(move detail)),
+        .EC2ThrottledException(detail) => .Some(.EC2ThrottledException(move detail)),
+        .EC2UnexpectedException(detail) => .Some(.EC2UnexpectedException(move detail)),
+        .EFSIOException(detail) => .Some(.EFSIOException(move detail)),
+        .EFSMountConnectivityException(detail) => .Some(.EFSMountConnectivityException(move detail)),
+        .EFSMountFailureException(detail) => .Some(.EFSMountFailureException(move detail)),
+        .EFSMountTimeoutException(detail) => .Some(.EFSMountTimeoutException(move detail)),
+        .ENILimitReachedException(detail) => .Some(.ENILimitReachedException(move detail)),
+        .ENINotReadyException(detail) => .Some(.ENINotReadyException(move detail)),
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .InvalidRequestContentException(detail) => .Some(.InvalidRequestContentException(move detail)),
+        .InvalidRuntimeException(detail) => .Some(.InvalidRuntimeException(move detail)),
+        .InvalidSecurityGroupIDException(detail) => .Some(.InvalidSecurityGroupIDException(move detail)),
+        .InvalidSubnetIDException(detail) => .Some(.InvalidSubnetIDException(move detail)),
+        .InvalidZipFileException(detail) => .Some(.InvalidZipFileException(move detail)),
+        .KMSAccessDeniedException(detail) => .Some(.KMSAccessDeniedException(move detail)),
+        .KMSDisabledException(detail) => .Some(.KMSDisabledException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .KMSNotFoundException(detail) => .Some(.KMSNotFoundException(move detail)),
+        .ModeNotSupportedException(detail) => .Some(.ModeNotSupportedException(move detail)),
+        .NoPublishedVersionException(detail) => .Some(.NoPublishedVersionException(move detail)),
+        .RecursiveInvocationException(detail) => .Some(.RecursiveInvocationException(move detail)),
+        .RequestTooLargeException(detail) => .Some(.RequestTooLargeException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ResourceNotReadyException(detail) => .Some(.ResourceNotReadyException(move detail)),
+        .RuntimeAliasDeletedException(detail) => .Some(.RuntimeAliasDeletedException(move detail)),
+        .RuntimeVersionDeletedException(detail) => .Some(.RuntimeVersionDeletedException(move detail)),
+        .S3FilesMountConnectivityException(detail) => .Some(.S3FilesMountConnectivityException(move detail)),
+        .S3FilesMountFailureException(detail) => .Some(.S3FilesMountFailureException(move detail)),
+        .S3FilesMountTimeoutException(detail) => .Some(.S3FilesMountTimeoutException(move detail)),
+        .SerializedRequestEntityTooLargeException(detail) => .Some(.SerializedRequestEntityTooLargeException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .ServiceQuotaExceededException(detail) => .Some(.ServiceQuotaExceededException(move detail)),
+        .SnapStartException(detail) => .Some(.SnapStartException(move detail)),
+        .SnapStartNotReadyException(detail) => .Some(.SnapStartNotReadyException(move detail)),
+        .SnapStartRegenerationFailureException(detail) => .Some(.SnapStartRegenerationFailureException(move detail)),
+        .SnapStartTimeoutException(detail) => .Some(.SnapStartTimeoutException(move detail)),
+        .SubnetIPAddressLimitReachedException(detail) => .Some(.SubnetIPAddressLimitReachedException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        .UnsupportedMediaTypeException(detail) => .Some(.UnsupportedMediaTypeException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum InvokeAsyncError {
+    EC2AccessDeniedException(aws.lambda.EC2AccessDeniedException),
+    EC2ThrottledException(aws.lambda.EC2ThrottledException),
+    EC2UnexpectedException(aws.lambda.EC2UnexpectedException),
+    EFSIOException(aws.lambda.EFSIOException),
+    EFSMountConnectivityException(aws.lambda.EFSMountConnectivityException),
+    EFSMountFailureException(aws.lambda.EFSMountFailureException),
+    EFSMountTimeoutException(aws.lambda.EFSMountTimeoutException),
+    ENILimitReachedException(aws.lambda.ENILimitReachedException),
+    InvalidRequestContentException(aws.lambda.InvalidRequestContentException),
+    InvalidRuntimeException(aws.lambda.InvalidRuntimeException),
+    InvalidSecurityGroupIDException(aws.lambda.InvalidSecurityGroupIDException),
+    InvalidSubnetIDException(aws.lambda.InvalidSubnetIDException),
+    KMSAccessDeniedException(aws.lambda.KMSAccessDeniedException),
+    KMSDisabledException(aws.lambda.KMSDisabledException),
+    KMSInvalidStateException(aws.lambda.KMSInvalidStateException),
+    KMSNotFoundException(aws.lambda.KMSNotFoundException),
+    ModeNotSupportedException(aws.lambda.ModeNotSupportedException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    S3FilesMountConnectivityException(aws.lambda.S3FilesMountConnectivityException),
+    S3FilesMountFailureException(aws.lambda.S3FilesMountFailureException),
+    S3FilesMountTimeoutException(aws.lambda.S3FilesMountTimeoutException),
+    ServiceException(aws.lambda.ServiceException),
+    ServiceQuotaExceededException(aws.lambda.ServiceQuotaExceededException),
+    SnapStartException(aws.lambda.SnapStartException),
+    SnapStartNotReadyException(aws.lambda.SnapStartNotReadyException),
+    SnapStartRegenerationFailureException(aws.lambda.SnapStartRegenerationFailureException),
+    SnapStartTimeoutException(aws.lambda.SnapStartTimeoutException),
+    SubnetIPAddressLimitReachedException(aws.lambda.SubnetIPAddressLimitReachedException),
+    Other(str),
+}
+
+pub fn InvokeAsyncError.classify(e: aws.Error) -> Option<InvokeAsyncError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .EC2AccessDeniedException(detail) => .Some(.EC2AccessDeniedException(move detail)),
+        .EC2ThrottledException(detail) => .Some(.EC2ThrottledException(move detail)),
+        .EC2UnexpectedException(detail) => .Some(.EC2UnexpectedException(move detail)),
+        .EFSIOException(detail) => .Some(.EFSIOException(move detail)),
+        .EFSMountConnectivityException(detail) => .Some(.EFSMountConnectivityException(move detail)),
+        .EFSMountFailureException(detail) => .Some(.EFSMountFailureException(move detail)),
+        .EFSMountTimeoutException(detail) => .Some(.EFSMountTimeoutException(move detail)),
+        .ENILimitReachedException(detail) => .Some(.ENILimitReachedException(move detail)),
+        .InvalidRequestContentException(detail) => .Some(.InvalidRequestContentException(move detail)),
+        .InvalidRuntimeException(detail) => .Some(.InvalidRuntimeException(move detail)),
+        .InvalidSecurityGroupIDException(detail) => .Some(.InvalidSecurityGroupIDException(move detail)),
+        .InvalidSubnetIDException(detail) => .Some(.InvalidSubnetIDException(move detail)),
+        .KMSAccessDeniedException(detail) => .Some(.KMSAccessDeniedException(move detail)),
+        .KMSDisabledException(detail) => .Some(.KMSDisabledException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .KMSNotFoundException(detail) => .Some(.KMSNotFoundException(move detail)),
+        .ModeNotSupportedException(detail) => .Some(.ModeNotSupportedException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .S3FilesMountConnectivityException(detail) => .Some(.S3FilesMountConnectivityException(move detail)),
+        .S3FilesMountFailureException(detail) => .Some(.S3FilesMountFailureException(move detail)),
+        .S3FilesMountTimeoutException(detail) => .Some(.S3FilesMountTimeoutException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .ServiceQuotaExceededException(detail) => .Some(.ServiceQuotaExceededException(move detail)),
+        .SnapStartException(detail) => .Some(.SnapStartException(move detail)),
+        .SnapStartNotReadyException(detail) => .Some(.SnapStartNotReadyException(move detail)),
+        .SnapStartRegenerationFailureException(detail) => .Some(.SnapStartRegenerationFailureException(move detail)),
+        .SnapStartTimeoutException(detail) => .Some(.SnapStartTimeoutException(move detail)),
+        .SubnetIPAddressLimitReachedException(detail) => .Some(.SubnetIPAddressLimitReachedException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum InvokeWithResponseStreamError {
+    CodeArtifactUserDeletedException(aws.lambda.CodeArtifactUserDeletedException),
+    CodeArtifactUserFailedException(aws.lambda.CodeArtifactUserFailedException),
+    CodeArtifactUserPendingException(aws.lambda.CodeArtifactUserPendingException),
+    EC2AccessDeniedException(aws.lambda.EC2AccessDeniedException),
+    EC2ThrottledException(aws.lambda.EC2ThrottledException),
+    EC2UnexpectedException(aws.lambda.EC2UnexpectedException),
+    EFSIOException(aws.lambda.EFSIOException),
+    EFSMountConnectivityException(aws.lambda.EFSMountConnectivityException),
+    EFSMountFailureException(aws.lambda.EFSMountFailureException),
+    EFSMountTimeoutException(aws.lambda.EFSMountTimeoutException),
+    ENILimitReachedException(aws.lambda.ENILimitReachedException),
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    InvalidRequestContentException(aws.lambda.InvalidRequestContentException),
+    InvalidRuntimeException(aws.lambda.InvalidRuntimeException),
+    InvalidSecurityGroupIDException(aws.lambda.InvalidSecurityGroupIDException),
+    InvalidSubnetIDException(aws.lambda.InvalidSubnetIDException),
+    InvalidZipFileException(aws.lambda.InvalidZipFileException),
+    KMSAccessDeniedException(aws.lambda.KMSAccessDeniedException),
+    KMSDisabledException(aws.lambda.KMSDisabledException),
+    KMSInvalidStateException(aws.lambda.KMSInvalidStateException),
+    KMSNotFoundException(aws.lambda.KMSNotFoundException),
+    NoPublishedVersionException(aws.lambda.NoPublishedVersionException),
+    RecursiveInvocationException(aws.lambda.RecursiveInvocationException),
+    RequestTooLargeException(aws.lambda.RequestTooLargeException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ResourceNotReadyException(aws.lambda.ResourceNotReadyException),
+    RuntimeAliasDeletedException(aws.lambda.RuntimeAliasDeletedException),
+    RuntimeVersionDeletedException(aws.lambda.RuntimeVersionDeletedException),
+    S3FilesMountConnectivityException(aws.lambda.S3FilesMountConnectivityException),
+    S3FilesMountFailureException(aws.lambda.S3FilesMountFailureException),
+    S3FilesMountTimeoutException(aws.lambda.S3FilesMountTimeoutException),
+    SerializedRequestEntityTooLargeException(aws.lambda.SerializedRequestEntityTooLargeException),
+    ServiceException(aws.lambda.ServiceException),
+    ServiceQuotaExceededException(aws.lambda.ServiceQuotaExceededException),
+    SnapStartException(aws.lambda.SnapStartException),
+    SnapStartNotReadyException(aws.lambda.SnapStartNotReadyException),
+    SnapStartRegenerationFailureException(aws.lambda.SnapStartRegenerationFailureException),
+    SnapStartTimeoutException(aws.lambda.SnapStartTimeoutException),
+    SubnetIPAddressLimitReachedException(aws.lambda.SubnetIPAddressLimitReachedException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    UnsupportedMediaTypeException(aws.lambda.UnsupportedMediaTypeException),
+    Other(str),
+}
+
+pub fn InvokeWithResponseStreamError.classify(e: aws.Error) -> Option<InvokeWithResponseStreamError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CodeArtifactUserDeletedException(detail) => .Some(.CodeArtifactUserDeletedException(move detail)),
+        .CodeArtifactUserFailedException(detail) => .Some(.CodeArtifactUserFailedException(move detail)),
+        .CodeArtifactUserPendingException(detail) => .Some(.CodeArtifactUserPendingException(move detail)),
+        .EC2AccessDeniedException(detail) => .Some(.EC2AccessDeniedException(move detail)),
+        .EC2ThrottledException(detail) => .Some(.EC2ThrottledException(move detail)),
+        .EC2UnexpectedException(detail) => .Some(.EC2UnexpectedException(move detail)),
+        .EFSIOException(detail) => .Some(.EFSIOException(move detail)),
+        .EFSMountConnectivityException(detail) => .Some(.EFSMountConnectivityException(move detail)),
+        .EFSMountFailureException(detail) => .Some(.EFSMountFailureException(move detail)),
+        .EFSMountTimeoutException(detail) => .Some(.EFSMountTimeoutException(move detail)),
+        .ENILimitReachedException(detail) => .Some(.ENILimitReachedException(move detail)),
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .InvalidRequestContentException(detail) => .Some(.InvalidRequestContentException(move detail)),
+        .InvalidRuntimeException(detail) => .Some(.InvalidRuntimeException(move detail)),
+        .InvalidSecurityGroupIDException(detail) => .Some(.InvalidSecurityGroupIDException(move detail)),
+        .InvalidSubnetIDException(detail) => .Some(.InvalidSubnetIDException(move detail)),
+        .InvalidZipFileException(detail) => .Some(.InvalidZipFileException(move detail)),
+        .KMSAccessDeniedException(detail) => .Some(.KMSAccessDeniedException(move detail)),
+        .KMSDisabledException(detail) => .Some(.KMSDisabledException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .KMSNotFoundException(detail) => .Some(.KMSNotFoundException(move detail)),
+        .NoPublishedVersionException(detail) => .Some(.NoPublishedVersionException(move detail)),
+        .RecursiveInvocationException(detail) => .Some(.RecursiveInvocationException(move detail)),
+        .RequestTooLargeException(detail) => .Some(.RequestTooLargeException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ResourceNotReadyException(detail) => .Some(.ResourceNotReadyException(move detail)),
+        .RuntimeAliasDeletedException(detail) => .Some(.RuntimeAliasDeletedException(move detail)),
+        .RuntimeVersionDeletedException(detail) => .Some(.RuntimeVersionDeletedException(move detail)),
+        .S3FilesMountConnectivityException(detail) => .Some(.S3FilesMountConnectivityException(move detail)),
+        .S3FilesMountFailureException(detail) => .Some(.S3FilesMountFailureException(move detail)),
+        .S3FilesMountTimeoutException(detail) => .Some(.S3FilesMountTimeoutException(move detail)),
+        .SerializedRequestEntityTooLargeException(detail) => .Some(.SerializedRequestEntityTooLargeException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .ServiceQuotaExceededException(detail) => .Some(.ServiceQuotaExceededException(move detail)),
+        .SnapStartException(detail) => .Some(.SnapStartException(move detail)),
+        .SnapStartNotReadyException(detail) => .Some(.SnapStartNotReadyException(move detail)),
+        .SnapStartRegenerationFailureException(detail) => .Some(.SnapStartRegenerationFailureException(move detail)),
+        .SnapStartTimeoutException(detail) => .Some(.SnapStartTimeoutException(move detail)),
+        .SubnetIPAddressLimitReachedException(detail) => .Some(.SubnetIPAddressLimitReachedException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        .UnsupportedMediaTypeException(detail) => .Some(.UnsupportedMediaTypeException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListAliasesError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn ListAliasesError.classify(e: aws.Error) -> Option<ListAliasesError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListCapacityProvidersError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn ListCapacityProvidersError.classify(e: aws.Error) -> Option<ListCapacityProvidersError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListCodeSigningConfigsError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ServiceException(aws.lambda.ServiceException),
+    Other(str),
+}
+
+pub fn ListCodeSigningConfigsError.classify(e: aws.Error) -> Option<ListCodeSigningConfigsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListDurableExecutionJobsError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn ListDurableExecutionJobsError.classify(e: aws.Error) -> Option<ListDurableExecutionJobsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListDurableExecutionsByFunctionError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn ListDurableExecutionsByFunctionError.classify(e: aws.Error) -> Option<ListDurableExecutionsByFunctionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListEventSourceMappingsError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn ListEventSourceMappingsError.classify(e: aws.Error) -> Option<ListEventSourceMappingsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListFunctionEventInvokeConfigsError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn ListFunctionEventInvokeConfigsError.classify(e: aws.Error) -> Option<ListFunctionEventInvokeConfigsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListFunctionUrlConfigsError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn ListFunctionUrlConfigsError.classify(e: aws.Error) -> Option<ListFunctionUrlConfigsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListFunctionVersionsByCapacityProviderError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn ListFunctionVersionsByCapacityProviderError.classify(e: aws.Error) -> Option<ListFunctionVersionsByCapacityProviderError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListFunctionsError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn ListFunctionsError.classify(e: aws.Error) -> Option<ListFunctionsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListFunctionsByCodeSigningConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    Other(str),
+}
+
+pub fn ListFunctionsByCodeSigningConfigError.classify(e: aws.Error) -> Option<ListFunctionsByCodeSigningConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListLayerVersionsError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn ListLayerVersionsError.classify(e: aws.Error) -> Option<ListLayerVersionsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListLayersError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn ListLayersError.classify(e: aws.Error) -> Option<ListLayersError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListProvisionedConcurrencyConfigsError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn ListProvisionedConcurrencyConfigsError.classify(e: aws.Error) -> Option<ListProvisionedConcurrencyConfigsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListTagsError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn ListTagsError.classify(e: aws.Error) -> Option<ListTagsError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ListVersionsByFunctionError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn ListVersionsByFunctionError.classify(e: aws.Error) -> Option<ListVersionsByFunctionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PauseDurableExecutionError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    KMSAccessDeniedException(aws.lambda.KMSAccessDeniedException),
+    KMSDisabledException(aws.lambda.KMSDisabledException),
+    KMSInvalidStateException(aws.lambda.KMSInvalidStateException),
+    KMSNotFoundException(aws.lambda.KMSNotFoundException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    ServiceQuotaExceededException(aws.lambda.ServiceQuotaExceededException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn PauseDurableExecutionError.classify(e: aws.Error) -> Option<PauseDurableExecutionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .KMSAccessDeniedException(detail) => .Some(.KMSAccessDeniedException(move detail)),
+        .KMSDisabledException(detail) => .Some(.KMSDisabledException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .KMSNotFoundException(detail) => .Some(.KMSNotFoundException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .ServiceQuotaExceededException(detail) => .Some(.ServiceQuotaExceededException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PublishLayerVersionError {
+    CodeStorageExceededException(aws.lambda.CodeStorageExceededException),
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn PublishLayerVersionError.classify(e: aws.Error) -> Option<PublishLayerVersionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CodeStorageExceededException(detail) => .Some(.CodeStorageExceededException(move detail)),
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PublishVersionError {
+    CodeStorageExceededException(aws.lambda.CodeStorageExceededException),
+    FunctionVersionsPerCapacityProviderLimitExceededException(aws.lambda.FunctionVersionsPerCapacityProviderLimitExceededException),
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    PreconditionFailedException(aws.lambda.PreconditionFailedException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn PublishVersionError.classify(e: aws.Error) -> Option<PublishVersionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CodeStorageExceededException(detail) => .Some(.CodeStorageExceededException(move detail)),
+        .FunctionVersionsPerCapacityProviderLimitExceededException(detail) => .Some(.FunctionVersionsPerCapacityProviderLimitExceededException(move detail)),
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .PreconditionFailedException(detail) => .Some(.PreconditionFailedException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PutFunctionCodeSigningConfigError {
+    CodeSigningConfigNotFoundException(aws.lambda.CodeSigningConfigNotFoundException),
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn PutFunctionCodeSigningConfigError.classify(e: aws.Error) -> Option<PutFunctionCodeSigningConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CodeSigningConfigNotFoundException(detail) => .Some(.CodeSigningConfigNotFoundException(move detail)),
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PutFunctionConcurrencyError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn PutFunctionConcurrencyError.classify(e: aws.Error) -> Option<PutFunctionConcurrencyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PutFunctionEventInvokeConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn PutFunctionEventInvokeConfigError.classify(e: aws.Error) -> Option<PutFunctionEventInvokeConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PutFunctionRecursionConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn PutFunctionRecursionConfigError.classify(e: aws.Error) -> Option<PutFunctionRecursionConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PutFunctionScalingConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn PutFunctionScalingConfigError.classify(e: aws.Error) -> Option<PutFunctionScalingConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PutProvisionedConcurrencyConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn PutProvisionedConcurrencyConfigError.classify(e: aws.Error) -> Option<PutProvisionedConcurrencyConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PutResourcePolicyError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    PolicyLengthExceededException(aws.lambda.PolicyLengthExceededException),
+    PreconditionFailedException(aws.lambda.PreconditionFailedException),
+    PublicPolicyException(aws.lambda.PublicPolicyException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn PutResourcePolicyError.classify(e: aws.Error) -> Option<PutResourcePolicyError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .PolicyLengthExceededException(detail) => .Some(.PolicyLengthExceededException(move detail)),
+        .PreconditionFailedException(detail) => .Some(.PreconditionFailedException(move detail)),
+        .PublicPolicyException(detail) => .Some(.PublicPolicyException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum PutRuntimeManagementConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn PutRuntimeManagementConfigError.classify(e: aws.Error) -> Option<PutRuntimeManagementConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum RemoveLayerVersionPermissionError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    PreconditionFailedException(aws.lambda.PreconditionFailedException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn RemoveLayerVersionPermissionError.classify(e: aws.Error) -> Option<RemoveLayerVersionPermissionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .PreconditionFailedException(detail) => .Some(.PreconditionFailedException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum RemovePermissionError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    PreconditionFailedException(aws.lambda.PreconditionFailedException),
+    PublicPolicyException(aws.lambda.PublicPolicyException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn RemovePermissionError.classify(e: aws.Error) -> Option<RemovePermissionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .PreconditionFailedException(detail) => .Some(.PreconditionFailedException(move detail)),
+        .PublicPolicyException(detail) => .Some(.PublicPolicyException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum ResumeDurableExecutionError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    KMSAccessDeniedException(aws.lambda.KMSAccessDeniedException),
+    KMSDisabledException(aws.lambda.KMSDisabledException),
+    KMSInvalidStateException(aws.lambda.KMSInvalidStateException),
+    KMSNotFoundException(aws.lambda.KMSNotFoundException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn ResumeDurableExecutionError.classify(e: aws.Error) -> Option<ResumeDurableExecutionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .KMSAccessDeniedException(detail) => .Some(.KMSAccessDeniedException(move detail)),
+        .KMSDisabledException(detail) => .Some(.KMSDisabledException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .KMSNotFoundException(detail) => .Some(.KMSNotFoundException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum SendDurableExecutionCallbackFailureError {
+    CallbackTimeoutException(aws.lambda.CallbackTimeoutException),
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    KMSAccessDeniedException(aws.lambda.KMSAccessDeniedException),
+    KMSDisabledException(aws.lambda.KMSDisabledException),
+    KMSInvalidStateException(aws.lambda.KMSInvalidStateException),
+    KMSNotFoundException(aws.lambda.KMSNotFoundException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn SendDurableExecutionCallbackFailureError.classify(e: aws.Error) -> Option<SendDurableExecutionCallbackFailureError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CallbackTimeoutException(detail) => .Some(.CallbackTimeoutException(move detail)),
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .KMSAccessDeniedException(detail) => .Some(.KMSAccessDeniedException(move detail)),
+        .KMSDisabledException(detail) => .Some(.KMSDisabledException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .KMSNotFoundException(detail) => .Some(.KMSNotFoundException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum SendDurableExecutionCallbackHeartbeatError {
+    CallbackTimeoutException(aws.lambda.CallbackTimeoutException),
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn SendDurableExecutionCallbackHeartbeatError.classify(e: aws.Error) -> Option<SendDurableExecutionCallbackHeartbeatError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CallbackTimeoutException(detail) => .Some(.CallbackTimeoutException(move detail)),
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum SendDurableExecutionCallbackSuccessError {
+    CallbackTimeoutException(aws.lambda.CallbackTimeoutException),
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    KMSAccessDeniedException(aws.lambda.KMSAccessDeniedException),
+    KMSDisabledException(aws.lambda.KMSDisabledException),
+    KMSInvalidStateException(aws.lambda.KMSInvalidStateException),
+    KMSNotFoundException(aws.lambda.KMSNotFoundException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn SendDurableExecutionCallbackSuccessError.classify(e: aws.Error) -> Option<SendDurableExecutionCallbackSuccessError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CallbackTimeoutException(detail) => .Some(.CallbackTimeoutException(move detail)),
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .KMSAccessDeniedException(detail) => .Some(.KMSAccessDeniedException(move detail)),
+        .KMSDisabledException(detail) => .Some(.KMSDisabledException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .KMSNotFoundException(detail) => .Some(.KMSNotFoundException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum StopDurableExecutionError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    KMSAccessDeniedException(aws.lambda.KMSAccessDeniedException),
+    KMSDisabledException(aws.lambda.KMSDisabledException),
+    KMSInvalidStateException(aws.lambda.KMSInvalidStateException),
+    KMSNotFoundException(aws.lambda.KMSNotFoundException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn StopDurableExecutionError.classify(e: aws.Error) -> Option<StopDurableExecutionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .KMSAccessDeniedException(detail) => .Some(.KMSAccessDeniedException(move detail)),
+        .KMSDisabledException(detail) => .Some(.KMSDisabledException(move detail)),
+        .KMSInvalidStateException(detail) => .Some(.KMSInvalidStateException(move detail)),
+        .KMSNotFoundException(detail) => .Some(.KMSNotFoundException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum StopDurableExecutionsByFunctionError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn StopDurableExecutionsByFunctionError.classify(e: aws.Error) -> Option<StopDurableExecutionsByFunctionError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum TagResourceError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn TagResourceError.classify(e: aws.Error) -> Option<TagResourceError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UntagResourceError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn UntagResourceError.classify(e: aws.Error) -> Option<UntagResourceError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateAliasError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    PreconditionFailedException(aws.lambda.PreconditionFailedException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn UpdateAliasError.classify(e: aws.Error) -> Option<UpdateAliasError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .PreconditionFailedException(detail) => .Some(.PreconditionFailedException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateCapacityProviderError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn UpdateCapacityProviderError.classify(e: aws.Error) -> Option<UpdateCapacityProviderError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateCodeSigningConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    Other(str),
+}
+
+pub fn UpdateCodeSigningConfigError.classify(e: aws.Error) -> Option<UpdateCodeSigningConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateEventSourceMappingError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceInUseException(aws.lambda.ResourceInUseException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn UpdateEventSourceMappingError.classify(e: aws.Error) -> Option<UpdateEventSourceMappingError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceInUseException(detail) => .Some(.ResourceInUseException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateFunctionCodeError {
+    CodeSigningConfigNotFoundException(aws.lambda.CodeSigningConfigNotFoundException),
+    CodeStorageExceededException(aws.lambda.CodeStorageExceededException),
+    CodeVerificationFailedException(aws.lambda.CodeVerificationFailedException),
+    InvalidCodeSignatureException(aws.lambda.InvalidCodeSignatureException),
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    PreconditionFailedException(aws.lambda.PreconditionFailedException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn UpdateFunctionCodeError.classify(e: aws.Error) -> Option<UpdateFunctionCodeError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CodeSigningConfigNotFoundException(detail) => .Some(.CodeSigningConfigNotFoundException(move detail)),
+        .CodeStorageExceededException(detail) => .Some(.CodeStorageExceededException(move detail)),
+        .CodeVerificationFailedException(detail) => .Some(.CodeVerificationFailedException(move detail)),
+        .InvalidCodeSignatureException(detail) => .Some(.InvalidCodeSignatureException(move detail)),
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .PreconditionFailedException(detail) => .Some(.PreconditionFailedException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateFunctionConfigurationError {
+    CodeSigningConfigNotFoundException(aws.lambda.CodeSigningConfigNotFoundException),
+    CodeVerificationFailedException(aws.lambda.CodeVerificationFailedException),
+    InvalidCodeSignatureException(aws.lambda.InvalidCodeSignatureException),
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    PreconditionFailedException(aws.lambda.PreconditionFailedException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn UpdateFunctionConfigurationError.classify(e: aws.Error) -> Option<UpdateFunctionConfigurationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .CodeSigningConfigNotFoundException(detail) => .Some(.CodeSigningConfigNotFoundException(move detail)),
+        .CodeVerificationFailedException(detail) => .Some(.CodeVerificationFailedException(move detail)),
+        .InvalidCodeSignatureException(detail) => .Some(.InvalidCodeSignatureException(move detail)),
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .PreconditionFailedException(detail) => .Some(.PreconditionFailedException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateFunctionEventInvokeConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn UpdateFunctionEventInvokeConfigError.classify(e: aws.Error) -> Option<UpdateFunctionEventInvokeConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateFunctionUrlConfigError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn UpdateFunctionUrlConfigError.classify(e: aws.Error) -> Option<UpdateFunctionUrlConfigError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum UpdateLayerError {
+    InvalidParameterValueException(aws.lambda.InvalidParameterValueException),
+    ResourceConflictException(aws.lambda.ResourceConflictException),
+    ResourceNotFoundException(aws.lambda.ResourceNotFoundException),
+    ServiceException(aws.lambda.ServiceException),
+    TooManyRequestsException(aws.lambda.TooManyRequestsException),
+    Other(str),
+}
+
+pub fn UpdateLayerError.classify(e: aws.Error) -> Option<UpdateLayerError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InvalidParameterValueException(detail) => .Some(.InvalidParameterValueException(move detail)),
+        .ResourceConflictException(detail) => .Some(.ResourceConflictException(move detail)),
+        .ResourceNotFoundException(detail) => .Some(.ResourceNotFoundException(move detail)),
+        .ServiceException(detail) => .Some(.ServiceException(move detail)),
+        .TooManyRequestsException(detail) => .Some(.TooManyRequestsException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}

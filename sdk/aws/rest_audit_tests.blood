@@ -90,10 +90,17 @@ priv struct AuditMiddle {
     priv baz: Option<str> = .None
 }
 
-@derive(aws.RestInput, aws.RestOutput, Default)
+@derive(aws.RestInput, Default)
 @aws.Http(format: "xml")
 priv struct AuditPayload {
     @aws.Http(payload: "data", body: "XmlAttributesInMiddlePayloadRequest")
+    priv payload: Option<AuditMiddle> = .None
+}
+
+@derive(aws.RestOutput, Default)
+@aws.Http(format: "xml")
+priv struct AuditPayloadResponse {
+    @aws.Http(payload: "data", body: "XmlAttributesInMiddlePayloadResponse")
     priv payload: Option<AuditMiddle> = .None
 }
 
@@ -114,7 +121,7 @@ priv service AuditXml {
     @aws.op(name: "HttpRequestWithGreedyLabelInPath", method: "GET", uri: "/HttpRequestWithGreedyLabelInPath/foo/{foo}/baz/{baz+}")
     fn greedy(input: AuditGreedy) fails { Error }
     @aws.op(name: "XmlAttributesInMiddle", method: "PUT", uri: "/XmlAttributesInMiddle")
-    fn attributes(input: AuditPayload) -> AuditPayload fails { Error }
+    fn attributes(input: AuditPayload) -> AuditPayloadResponse fails { Error }
     @aws.op(name: "HttpPrefixHeaders", method: "GET", uri: "/HttpPrefixHeaders")
     fn prefix(input: AuditPrefix) -> AuditPrefix fails { Error }
     @aws.op(name: "DatetimeOffsets", method: "POST", uri: "/DatetimeOffsets")

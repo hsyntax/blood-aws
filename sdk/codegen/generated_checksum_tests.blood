@@ -100,7 +100,7 @@ test "S3 operations that have to carry a checksum are given a CRC32 whatever the
     // What the AWS SDK for Python sends for this very call (botocore 1.45.8, both settings):
     // `x-amz-sdk-checksum-algorithm: CRC32` and `x-amz-checksum-crc32`, and no `Content-MD5`.
     for config in [in_region("eu-west-1"), aws.Config { region_name: "eu-west-1", request_checksums: .WhenRequired }] {
-        provide { std.sys.Random.Fixed, std.sys.Clock.Test, aws.CredentialsProvider.Static(sum_keys()), aws.Signer.SigV4, SumFake(s3_answer([], "")), aws.Call.Live(config), aws.s3.S3.Live } {
+        provide { std.sys.Random.Fixed, std.sys.Clock.Test, aws.CredentialsProvider.Static(sum_keys()), aws.Signer.SigV4, SumFake(s3_answer([], "<DeleteResult/>")), aws.Call.Live(config), aws.s3.S3.Live } {
             let _ = aws.s3.S3.delete_objects(aws.s3.DeleteObjectsRequest { bucket: "bkt", delete: aws.s3.Delete { objects: [aws.s3.ObjectIdentifier { key: "a" }] } })?
             let sent = SumSeenCtl.sent()
             assert std.text.from_utf8_lossy(sent[0].body) == "<Delete xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Object><Key>a</Key></Object></Delete>"

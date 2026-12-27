@@ -1,0 +1,158 @@
+namespace aws.conformance
+
+// Deserialize the Go request as the generated input. The public client must
+// re-encode it without losing fields or changing AttributeValue types.
+priv fn go_input<T: std.Json>(c: GoCase) -> T fails { std.json.Bad, std.Malformed } {
+    std.json.decode<T>(std.text.from_utf8(std.enc.hex_decode_vec(c.request.body_hex)?)?)?
+}
+
+test "Go interop DynamoDB GetItem missing" {
+    let c = provide { std.sys.Host } { go_vector("dynamodb", "ddb_get_item_missing")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.dynamodb.DynamoDb.Live } {
+        let input = go_input<aws.dynamodb.GetItemInput>(c)?
+        let out = aws.dynamodb.DynamoDb.get_item(input)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.item.is_none()
+    }
+}
+
+test "Go interop DynamoDB PutItem conditional" {
+    let c = provide { std.sys.Host } { go_vector("dynamodb", "ddb_put_item_conditional")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.dynamodb.DynamoDb.Live } {
+        let input = go_input<aws.dynamodb.PutItemInput>(c)?
+        let out = aws.dynamodb.DynamoDb.put_item(input)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.attributes.is_none()
+    }
+}
+
+test "Go interop DynamoDB UpdateItem" {
+    let c = provide { std.sys.Host } { go_vector("dynamodb", "ddb_update_item_return_all_new")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.dynamodb.DynamoDb.Live } {
+        let input = go_input<aws.dynamodb.UpdateItemInput>(c)?
+        let out = aws.dynamodb.DynamoDb.update_item(input)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert go_json_equal(std.json.Value.parse(std.json.encode(must_have(out.attributes)?))?, c.decoded.get("attributes")?)
+    }
+}
+
+test "Go interop DynamoDB DeleteItem" {
+    let c = provide { std.sys.Host } { go_vector("dynamodb", "ddb_delete_item_conditional")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.dynamodb.DynamoDb.Live } {
+        let input = go_input<aws.dynamodb.DeleteItemInput>(c)?
+        let out = aws.dynamodb.DynamoDb.delete_item(input)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.attributes.is_none()
+    }
+}
+
+test "Go interop DynamoDB Query" {
+    let c = provide { std.sys.Host } { go_vector("dynamodb", "ddb_query_gsi_paginated")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.dynamodb.DynamoDb.Live } {
+        let input = go_input<aws.dynamodb.QueryInput>(c)?
+        let out = aws.dynamodb.DynamoDb.query(input)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert c.decoded.get("count")?.as_i64() == .Some(must_have(out.count)?.to_i64())
+        assert c.decoded.get("scanned_count")?.as_i64() == .Some(must_have(out.scanned_count)?.to_i64())
+        assert go_json_equal(std.json.Value.parse(std.json.encode(must_have(out.items)?))?, c.decoded.get("items")?)
+        assert go_json_equal(std.json.Value.parse(std.json.encode(must_have(out.last_evaluated_key)?))?, c.decoded.get("last_evaluated_key")?)
+    }
+}
+
+test "Go interop DynamoDB BatchWriteItem" {
+    let c = provide { std.sys.Host } { go_vector("dynamodb", "ddb_batch_write_item_unprocessed")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.dynamodb.DynamoDb.Live } {
+        let input = go_input<aws.dynamodb.BatchWriteItemInput>(c)?
+        let out = aws.dynamodb.DynamoDb.batch_write_item(input)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let pending = must_have(out.unprocessed_items)?
+        assert c.decoded.get("unprocessed_table_count")?.as_i64() == .Some(pending.len().to_i64())
+        let requests = pending.get("example-items")?
+        assert requests.len() == 1
+        assert must_have(requests[0].delete_request)?.key.get("SK")? is .S("DEL#2")
+    }
+}
+
+test "Go interop DynamoDB TransactWriteItems" {
+    let c = provide { std.sys.Host } { go_vector("dynamodb", "ddb_transact_write_items_canceled")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.dynamodb.DynamoDb.Live } {
+        let input = go_input<aws.dynamodb.TransactWriteItemsInput>(c)?
+        let result = try aws.dynamodb.DynamoDb.transact_write_items(input)
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let .Err(e) = result else { fail std.NotFound {} }
+        assert e.code == go_string(c, "code")?
+        assert e.status == c.response.status
+        assert e.message == go_string(c, "message")?
+        let .TransactionCanceledException(detail) = aws.dynamodb.error.of(e) else { fail std.NotFound {} }
+        let reasons = must_have(detail.cancellation_reasons)?
+        let codes: Vec<str> = []
+        for reason in reasons { codes.push(must_have(reason.code)?) }
+        assert go_json_equal(std.json.Value.parse(std.json.encode(codes))?, c.decoded.get("cancellation_reasons")?)
+    }
+}
+
+test "Go interop DynamoDB GetItem resource not found" {
+    let c = provide { std.sys.Host } { go_vector("dynamodb", "ddb_get_item_resource_not_found")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.dynamodb.DynamoDb.Live } {
+        let input = go_input<aws.dynamodb.GetItemInput>(c)?
+        let result = try aws.dynamodb.DynamoDb.get_item(input)
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let .Err(e) = result else { fail std.NotFound {} }
+        assert e.code == go_string(c, "code")?
+        assert e.status == c.response.status
+        assert e.message == go_string(c, "message")?
+    }
+}
+
+test "Go interop DynamoDB BatchGetItem" {
+    let c = provide { std.sys.Host } { go_vector("dynamodb", "ddb_batch_get_item_unprocessed")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.dynamodb.DynamoDb.Live } {
+        let input = go_input<aws.dynamodb.BatchGetItemInput>(c)?
+        let out = aws.dynamodb.DynamoDb.batch_get_item(input)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let items = must_have(out.responses)?.get("rows")?
+        let pending = must_have(out.unprocessed_keys)?.get("rows")?
+        assert items.len() == 1 && pending.keys.len() == 1 && pending.consistent_read == .Some(true)
+        assert go_json_equal(std.json.Value.parse(std.json.encode(items[0]))?, c.decoded.get("item")?)
+        assert go_json_equal(std.json.Value.parse(std.json.encode(pending.keys[0]))?, c.decoded.get("unprocessed_key")?)
+    }
+}
+
+test "Go interop DynamoDB Scan" {
+    let c = provide { std.sys.Host } { go_vector("dynamodb", "ddb_scan_filtered_page")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.dynamodb.DynamoDb.Live } {
+        let input = go_input<aws.dynamodb.ScanInput>(c)?
+        let out = aws.dynamodb.DynamoDb.scan(input)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert c.decoded.get("count")?.as_i64() == .Some(must_have(out.count)?.to_i64())
+        assert c.decoded.get("scanned_count")?.as_i64() == .Some(must_have(out.scanned_count)?.to_i64())
+        assert go_json_equal(std.json.Value.parse(std.json.encode(must_have(out.last_evaluated_key)?))?, c.decoded.get("last_evaluated_key")?)
+    }
+}
+
+test "Go interop DynamoDB TransactGetItems" {
+    let c = provide { std.sys.Host } { go_vector("dynamodb", "ddb_transact_get_missing")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.dynamodb.DynamoDb.Live } {
+        let input = go_input<aws.dynamodb.TransactGetItemsInput>(c)?
+        let out = aws.dynamodb.DynamoDb.transact_get_items(input)?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let replies = must_have(out.responses)?
+        assert replies.len() == 2 && replies[0].item.is_none()
+        let .List { items } = c.decoded.get("items")? else { fail std.NotFound {} }
+        assert items.len() == 2 && items[0] is .Null
+        assert go_json_equal(std.json.Value.parse(std.json.encode(must_have(replies[1].item)?))?, items[1])
+        let capacity = must_have(out.consumed_capacity)?
+        assert capacity.len() == 1 && capacity[0].capacity_units == .Some(4.0)
+    }
+}

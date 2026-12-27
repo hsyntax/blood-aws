@@ -55,8 +55,7 @@ priv fn of_parts(value: str) -> bool {
 /// `last`, both included.
 priv struct Range {
     index: u64
-    first: u64
-    last: u64
+    span: aws.ClosedByteRange
 }
 
 priv enum RangeOutcome {
@@ -104,21 +103,21 @@ priv fn get_bytes(request: aws.s3.GetObjectRequest, size: u64, span: Option<Rang
         (request.version_id.is_some() && answer.version_id.is_some() && answer.version_id != request.version_id) {
         fail aws.Error { kind: .Serialization, code: aws.error.MALFORMED_RESPONSE, message: "GetObject answered with a different ETag or version of `${request.key}` than HeadObject" }
     }
-    let content_range = answer.content_range.clone()
+    let content_range = answer.content_range
     let bytes = body_of(move answer)
     if span is .Some(range) {
-        let wanted = range.last - range.first + 1
+        let wanted = range.span.last() - range.span.first() + 1
         if bytes.len() != wanted {
             fail aws.Error {
                 kind: .Transport,
                 code: aws.error.RANGE_MISMATCH,
-                message: "the bytes ${range.first} to ${range.last} of `${request.key}` were asked for, which are ${wanted}, and ${bytes.len()} came",
+                message: "the bytes ${range.span.first()} to ${range.span.last()} of `${request.key}` were asked for, which are ${wanted}, and ${bytes.len()} came",
             }
         }
         // Even a correctly positioned range can belong to an object of another size.
-        let expected = "bytes ${range.first}-${range.last}/${size}"
-        if content_range != .Some(expected.clone()) {
-            fail aws.Error { kind: .Transport, code: aws.error.RANGE_MISMATCH, message: "expected Content-Range `${expected}` for `${request.key}`" }
+        let expected = aws.ContentRange.new(range.span.first(), range.span.last(), size)?
+        if content_range != .Some(expected) {
+            fail aws.Error { kind: .Transport, code: aws.error.RANGE_MISMATCH, message: "expected Content-Range `${expected.header()}` for `${request.key}`" }
         }
     } else if bytes.len() != size || content_range.is_some() {
         fail aws.Error { kind: .Transport, code: aws.error.RANGE_MISMATCH, message: "`${request.key}` has ${size} bytes, and ${bytes.len()} came" }
@@ -137,7 +136,7 @@ priv fn read_ranges(ranges: std.sync.Channel<Range>, results: std.sync.Channel<R
             .Skipped
         } else {
             let read = try get_bytes(aws.s3.GetObjectRequest {
-                range: .Some("bytes=${range.first}-${range.last}"),
+                range: .Some(range.span.as_range()),
                 checksum_mode: .None,
                 ..request.clone()
             }, size, .Some(range))
@@ -189,7 +188,8 @@ priv fn hand_over(
         if asked < count && asked - handed < concurrency {
             let first = asked * range_size
             let last = if size - first > range_size { first + range_size - 1 } else { size - 1 }
-            if ranges.send(Range { index: asked, first, last }) is .Err(_) { return .Some(cancelled("the download")) }
+            let span = match try aws.ClosedByteRange.new(first, last) { .Ok(value) => value, .Err(e) => return .Some(e) }
+            if ranges.send(Range { index: asked, span }) is .Err(_) { return .Some(cancelled("the download")) }
             asked += 1
             continue
         }
@@ -355,7 +355,7 @@ pub fn download(
             failure.retryable = false
             fail failure
         }
-        checked = .Some(aws.s3.ChecksumAlgorithm { value: said.algorithm.clone() })
+        checked = .Some(aws.s3.ChecksumAlgorithm.from_str(said.algorithm))
     }
     Downloaded { size, etag, requests: count, checked, head }
 }

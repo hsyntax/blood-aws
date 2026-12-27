@@ -23,7 +23,7 @@ pub shareable service SecretsManager {
     ///
     /// Errors: `DecryptionFailure`, `InternalServiceError`, `InvalidNextTokenException`,
     /// `InvalidParameterException`, `InvalidRequestException`, `ResourceNotFoundException`.
-    @aws.op(name: "BatchGetSecretValue")
+    @aws.op(name: "BatchGetSecretValue", check_input: valid_batch_get_secret_value_request)
     fn batch_get_secret_value(input: BatchGetSecretValueRequest) -> BatchGetSecretValueResponse fails { aws.Error } { fail aws.internal.not_provided("aws.secretsmanager.SecretsManager.batch_get_secret_value") }
 
     /// Turns off automatic rotation, and if a rotation is currently in progress, cancels the
@@ -71,7 +71,7 @@ pub shareable service SecretsManager {
     /// Manager only returns fields that have a value in the response.
     ///
     /// Errors: `InternalServiceError`, `InvalidParameterException`, `ResourceNotFoundException`.
-    @aws.op(name: "DescribeSecret")
+    @aws.op(name: "DescribeSecret", check_output: valid_describe_secret_response)
     fn describe_secret(input: DescribeSecretRequest) -> DescribeSecretResponse fails { aws.Error } { fail aws.internal.not_provided("aws.secretsmanager.SecretsManager.describe_secret") }
 
     /// Removes the link between a primary secret in your account and a cross-account replica
@@ -89,7 +89,7 @@ pub shareable service SecretsManager {
     /// characters in passwords: !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~
     ///
     /// Errors: `InternalServiceError`, `InvalidParameterException`, `InvalidRequestException`.
-    @aws.op(name: "GetRandomPassword")
+    @aws.op(name: "GetRandomPassword", check_input: valid_get_random_password_request)
     fn get_random_password(input: GetRandomPasswordRequest) -> GetRandomPasswordResponse fails { aws.Error } { fail aws.internal.not_provided("aws.secretsmanager.SecretsManager.get_random_password") }
 
     /// Retrieves the JSON text of the resource-based policy document attached to the secret. For
@@ -116,7 +116,7 @@ pub shareable service SecretsManager {
     ///
     /// Errors: `InternalServiceError`, `InvalidNextTokenException`, `InvalidParameterException`,
     /// `InvalidRequestException`, `ResourceNotFoundException`.
-    @aws.op(name: "ListResourcePolicies")
+    @aws.op(name: "ListResourcePolicies", check_input: valid_list_resource_policies_request)
     fn list_resource_policies(input: ListResourcePoliciesRequest) -> ListResourcePoliciesResponse fails { aws.Error } { fail aws.internal.not_provided("aws.secretsmanager.SecretsManager.list_resource_policies") }
 
     /// Lists the versions of a secret. Secrets Manager uses staging labels to indicate the
@@ -125,7 +125,7 @@ pub shareable service SecretsManager {
     ///
     /// Errors: `InternalServiceError`, `InvalidNextTokenException`, `InvalidParameterException`,
     /// `ResourceNotFoundException`.
-    @aws.op(name: "ListSecretVersionIds")
+    @aws.op(name: "ListSecretVersionIds", check_input: valid_list_secret_version_ids_request)
     fn list_secret_version_ids(input: ListSecretVersionIdsRequest) -> ListSecretVersionIdsResponse fails { aws.Error } { fail aws.internal.not_provided("aws.secretsmanager.SecretsManager.list_secret_version_ids") }
 
     /// Lists the secrets that are stored by Secrets Manager in the Amazon Web Services account, not
@@ -134,7 +134,7 @@ pub shareable service SecretsManager {
     ///
     /// Errors: `InternalServiceError`, `InvalidNextTokenException`, `InvalidParameterException`,
     /// `InvalidRequestException`.
-    @aws.op(name: "ListSecrets")
+    @aws.op(name: "ListSecrets", check_input: valid_list_secrets_request, check_output: valid_list_secrets_response)
     fn list_secrets(input: ListSecretsRequest) -> ListSecretsResponse fails { aws.Error } { fail aws.internal.not_provided("aws.secretsmanager.SecretsManager.list_secrets") }
 
     /// Attaches a resource-based permission policy to a secret. A resource-based policy is
@@ -185,7 +185,7 @@ pub shareable service SecretsManager {
     ///
     /// Errors: `InternalServiceError`, `InvalidParameterException`, `InvalidRequestException`,
     /// `ResourceNotFoundException`.
-    @aws.op(name: "RotateSecret", token: "ClientRequestToken")
+    @aws.op(name: "RotateSecret", token: "ClientRequestToken", check_input: valid_rotate_secret_request)
     fn rotate_secret(input: RotateSecretRequest) -> RotateSecretResponse fails { aws.Error } { fail aws.internal.not_provided("aws.secretsmanager.SecretsManager.rotate_secret") }
 
     /// Removes the link between a replica secret and its primary secret, and stops replication to
@@ -241,4 +241,76 @@ pub shareable service SecretsManager {
     /// `MalformedPolicyDocumentException`, `ResourceNotFoundException`.
     @aws.op(name: "ValidateResourcePolicy")
     fn validate_resource_policy(input: ValidateResourcePolicyRequest) -> ValidateResourcePolicyResponse fails { aws.Error } { fail aws.internal.not_provided("aws.secretsmanager.SecretsManager.validate_resource_policy") }
+}
+
+priv fn valid_batch_get_secret_value_request(x: BatchGetSecretValueRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 20 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_secret_response(x: DescribeSecretResponse) -> bool {
+    if x.rotation_rules is .Some(v0) {
+        if !valid_rotation_rules_type(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_get_random_password_request(x: GetRandomPasswordRequest) -> bool {
+    if x.password_length is .Some(v0) {
+        if v0 < 1 || v0 > 4096 { return false }
+    }
+    true
+}
+
+priv fn valid_list_resource_policies_request(x: ListResourcePoliciesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_list_secret_version_ids_request(x: ListSecretVersionIdsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_list_secrets_request(x: ListSecretsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_list_secrets_response(x: ListSecretsResponse) -> bool {
+    if x.secret_list is .Some(v0) {
+        for v1 in v0 {
+            if !valid_secret_list_entry(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_rotate_secret_request(x: RotateSecretRequest) -> bool {
+    if x.rotation_rules is .Some(v0) {
+        if !valid_rotation_rules_type(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_rotation_rules_type(x: RotationRulesType) -> bool {
+    if x.automatically_after_days is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_secret_list_entry(x: SecretListEntry) -> bool {
+    if x.rotation_rules is .Some(v0) {
+        if !valid_rotation_rules_type(v0) { return false }
+    }
+    true
 }

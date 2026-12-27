@@ -15,8 +15,8 @@ pub enum Place {
 /// one for each element of a list. `from_http` reads a value back from the texts a message
 /// carries under one name; no text at all is the absent value.
 ///
-/// `@derive(aws.HttpValue)` on a structure with one `str` field, which is what a generated
-/// enum is, makes it travel as that string.
+/// `@derive(aws.HttpValue)` on a structure with one `str` field makes it travel as that string.
+/// Generated enums implement this trait directly using their modeled wire strings.
 @deriver(aws.internal.derive_http_value, uses: [aws.internal.put_inner, aws.internal.get_inner])
 pub trait HttpValue {
     fn to_http(x: Self, at: Place, mut out: Vec<str>)

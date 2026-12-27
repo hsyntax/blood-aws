@@ -218,7 +218,7 @@ pub shareable service Ses {
 
     /// Lists the existing custom verification email templates for your account in the current
     /// Amazon Web Services Region.
-    @aws.op(name: "ListCustomVerificationEmailTemplates")
+    @aws.op(name: "ListCustomVerificationEmailTemplates", check_input: valid_list_custom_verification_email_templates_request)
     fn list_custom_verification_email_templates(input: ListCustomVerificationEmailTemplatesRequest) -> ListCustomVerificationEmailTemplatesResponse fails { aws.Error } { fail aws.internal.not_provided("aws.ses.Ses.list_custom_verification_email_templates") }
 
     /// Returns a list containing all of the identities (email addresses and domains) for your
@@ -463,4 +463,11 @@ pub shareable service Ses {
     /// operation, a verification email is sent to the specified address.
     @aws.op(name: "VerifyEmailIdentity")
     fn verify_email_identity(input: VerifyEmailIdentityRequest) -> VerifyEmailIdentityResponse fails { aws.Error } { fail aws.internal.not_provided("aws.ses.Ses.verify_email_identity") }
+}
+
+priv fn valid_list_custom_verification_email_templates_request(x: ListCustomVerificationEmailTemplatesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 50 { return false }
+    }
+    true
 }

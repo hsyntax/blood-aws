@@ -3618,6 +3618,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn assign_private_nat_gateway_address(input: AssignPrivateNatGatewayAddressRequest) -> AssignPrivateNatGatewayAddressResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_assign_private_nat_gateway_address_request(input), "AssignPrivateNatGatewayAddress")?
         aws.internal.call_query<AssignPrivateNatGatewayAddressRequest, AssignPrivateNatGatewayAddressResult>(Ec2.api(), "AssignPrivateNatGatewayAddress", "", "", input)?
     }
 
@@ -3650,7 +3651,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn associate_instance_event_window(input: AssociateInstanceEventWindowRequest) -> AssociateInstanceEventWindowResult fails { aws.Error } {
-        aws.internal.call_query<AssociateInstanceEventWindowRequest, AssociateInstanceEventWindowResult>(Ec2.api(), "AssociateInstanceEventWindow", "", "", input)?
+        aws.internal.call_query<AssociateInstanceEventWindowRequest, AssociateInstanceEventWindowResult>(Ec2.api(), "AssociateInstanceEventWindow", "", "", input, .Some(valid_associate_instance_event_window_result))?
     }
 
     fn associate_ipam_byoasn(input: AssociateIpamByoasnRequest) -> AssociateIpamByoasnResult fails { aws.Error } {
@@ -3814,6 +3815,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn copy_snapshot(input: CopySnapshotRequest) -> CopySnapshotResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_copy_snapshot_request(input), "CopySnapshot")?
         aws.internal.call_query_presigned<CopySnapshotRequest, CopySnapshotResult>(Ec2.api(), "CopySnapshot", "", "", aws.PresignedCopy { url_member: "PresignedUrl", sends_regions: true }, input)?
     }
 
@@ -3822,7 +3824,8 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn create_application_status_check(input: CreateApplicationStatusCheckRequest) -> CreateApplicationStatusCheckResult fails { aws.Error } {
-        aws.internal.call_query<CreateApplicationStatusCheckRequest, CreateApplicationStatusCheckResult>(Ec2.api(), "CreateApplicationStatusCheck", "", "ClientToken", input)?
+        aws.internal.require_valid_input(valid_create_application_status_check_request(input), "CreateApplicationStatusCheck")?
+        aws.internal.call_query<CreateApplicationStatusCheckRequest, CreateApplicationStatusCheckResult>(Ec2.api(), "CreateApplicationStatusCheck", "", "ClientToken", input, .Some(valid_create_application_status_check_result))?
     }
 
     fn create_capacity_manager_data_export(input: CreateCapacityManagerDataExportRequest) -> CreateCapacityManagerDataExportResult fails { aws.Error } {
@@ -3830,6 +3833,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn create_capacity_reservation(input: CreateCapacityReservationRequest) -> CreateCapacityReservationResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_create_capacity_reservation_request(input), "CreateCapacityReservation")?
         aws.internal.call_query<CreateCapacityReservationRequest, CreateCapacityReservationResult>(Ec2.api(), "CreateCapacityReservation", "", "", input)?
     }
 
@@ -3846,7 +3850,8 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn create_capacity_reservation_fleet(input: CreateCapacityReservationFleetRequest) -> CreateCapacityReservationFleetResult fails { aws.Error } {
-        aws.internal.call_query<CreateCapacityReservationFleetRequest, CreateCapacityReservationFleetResult>(Ec2.api(), "CreateCapacityReservationFleet", "", "ClientToken", input)?
+        aws.internal.require_valid_input(valid_create_capacity_reservation_fleet_request(input), "CreateCapacityReservationFleet")?
+        aws.internal.call_query<CreateCapacityReservationFleetRequest, CreateCapacityReservationFleetResult>(Ec2.api(), "CreateCapacityReservationFleet", "", "ClientToken", input, .Some(valid_create_capacity_reservation_fleet_result))?
     }
 
     fn create_carrier_gateway(input: CreateCarrierGatewayRequest) -> CreateCarrierGatewayResult fails { aws.Error } {
@@ -3918,7 +3923,8 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn create_instance_event_window(input: CreateInstanceEventWindowRequest) -> CreateInstanceEventWindowResult fails { aws.Error } {
-        aws.internal.call_query<CreateInstanceEventWindowRequest, CreateInstanceEventWindowResult>(Ec2.api(), "CreateInstanceEventWindow", "", "", input)?
+        aws.internal.require_valid_input(valid_create_instance_event_window_request(input), "CreateInstanceEventWindow")?
+        aws.internal.call_query<CreateInstanceEventWindowRequest, CreateInstanceEventWindowResult>(Ec2.api(), "CreateInstanceEventWindow", "", "", input, .Some(valid_create_instance_event_window_result))?
     }
 
     fn create_instance_export_task(input: CreateInstanceExportTaskRequest) -> CreateInstanceExportTaskResult fails { aws.Error } {
@@ -3950,7 +3956,8 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn create_ipam_pool(input: CreateIpamPoolRequest) -> CreateIpamPoolResult fails { aws.Error } {
-        aws.internal.call_query<CreateIpamPoolRequest, CreateIpamPoolResult>(Ec2.api(), "CreateIpamPool", "", "ClientToken", input)?
+        aws.internal.require_valid_input(valid_create_ipam_pool_request(input), "CreateIpamPool")?
+        aws.internal.call_query<CreateIpamPoolRequest, CreateIpamPoolResult>(Ec2.api(), "CreateIpamPool", "", "ClientToken", input, .Some(valid_create_ipam_pool_result))?
     }
 
     fn create_ipam_prefix_list_resolver(input: CreateIpamPrefixListResolverRequest) -> CreateIpamPrefixListResolverResult fails { aws.Error } {
@@ -3966,6 +3973,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn create_ipam_routing_policy_registration(input: CreateIpamRoutingPolicyRegistrationRequest) -> CreateIpamRoutingPolicyRegistrationResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_create_ipam_routing_policy_registration_request(input), "CreateIpamRoutingPolicyRegistration")?
         aws.internal.call_query<CreateIpamRoutingPolicyRegistrationRequest, CreateIpamRoutingPolicyRegistrationResult>(Ec2.api(), "CreateIpamRoutingPolicyRegistration", "", "ClientToken", input)?
     }
 
@@ -3978,10 +3986,12 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn create_launch_template(input: CreateLaunchTemplateRequest) -> CreateLaunchTemplateResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_create_launch_template_request(input), "CreateLaunchTemplate")?
         aws.internal.call_query<CreateLaunchTemplateRequest, CreateLaunchTemplateResult>(Ec2.api(), "CreateLaunchTemplate", "", "ClientToken", input)?
     }
 
     fn create_launch_template_version(input: CreateLaunchTemplateVersionRequest) -> CreateLaunchTemplateVersionResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_create_launch_template_version_request(input), "CreateLaunchTemplateVersion")?
         aws.internal.call_query<CreateLaunchTemplateVersionRequest, CreateLaunchTemplateVersionResult>(Ec2.api(), "CreateLaunchTemplateVersion", "", "ClientToken", input)?
     }
 
@@ -4022,6 +4032,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn create_nat_gateway(input: CreateNatGatewayRequest) -> CreateNatGatewayResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_create_nat_gateway_request(input), "CreateNatGateway")?
         aws.internal.call_query<CreateNatGatewayRequest, CreateNatGatewayResult>(Ec2.api(), "CreateNatGateway", "", "ClientToken", input)?
     }
 
@@ -4038,7 +4049,8 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn create_network_insights_path(input: CreateNetworkInsightsPathRequest) -> CreateNetworkInsightsPathResult fails { aws.Error } {
-        aws.internal.call_query<CreateNetworkInsightsPathRequest, CreateNetworkInsightsPathResult>(Ec2.api(), "CreateNetworkInsightsPath", "", "ClientToken", input)?
+        aws.internal.require_valid_input(valid_create_network_insights_path_request(input), "CreateNetworkInsightsPath")?
+        aws.internal.call_query<CreateNetworkInsightsPathRequest, CreateNetworkInsightsPathResult>(Ec2.api(), "CreateNetworkInsightsPath", "", "ClientToken", input, .Some(valid_create_network_insights_path_result))?
     }
 
     fn create_network_interface(input: CreateNetworkInterfaceRequest) -> CreateNetworkInterfaceResult fails { aws.Error } {
@@ -4222,7 +4234,8 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn create_verified_access_endpoint(input: CreateVerifiedAccessEndpointRequest) -> CreateVerifiedAccessEndpointResult fails { aws.Error } {
-        aws.internal.call_query<CreateVerifiedAccessEndpointRequest, CreateVerifiedAccessEndpointResult>(Ec2.api(), "CreateVerifiedAccessEndpoint", "", "ClientToken", input)?
+        aws.internal.require_valid_input(valid_create_verified_access_endpoint_request(input), "CreateVerifiedAccessEndpoint")?
+        aws.internal.call_query<CreateVerifiedAccessEndpointRequest, CreateVerifiedAccessEndpointResult>(Ec2.api(), "CreateVerifiedAccessEndpoint", "", "ClientToken", input, .Some(valid_create_verified_access_endpoint_result))?
     }
 
     fn create_verified_access_group(input: CreateVerifiedAccessGroupRequest) -> CreateVerifiedAccessGroupResult fails { aws.Error } {
@@ -4298,6 +4311,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn create_vpn_connection(input: CreateVpnConnectionRequest) -> CreateVpnConnectionResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_create_vpn_connection_request(input), "CreateVpnConnection")?
         aws.internal.call_query<CreateVpnConnectionRequest, CreateVpnConnectionResult>(Ec2.api(), "CreateVpnConnection", "", "", input)?
     }
 
@@ -4310,7 +4324,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn delete_application_status_check(input: DeleteApplicationStatusCheckRequest) -> DeleteApplicationStatusCheckResult fails { aws.Error } {
-        aws.internal.call_query<DeleteApplicationStatusCheckRequest, DeleteApplicationStatusCheckResult>(Ec2.api(), "DeleteApplicationStatusCheck", "", "ClientToken", input)?
+        aws.internal.call_query<DeleteApplicationStatusCheckRequest, DeleteApplicationStatusCheckResult>(Ec2.api(), "DeleteApplicationStatusCheck", "", "ClientToken", input, .Some(valid_delete_application_status_check_result))?
     }
 
     fn delete_capacity_manager_data_export(input: DeleteCapacityManagerDataExportRequest) -> DeleteCapacityManagerDataExportResult fails { aws.Error } {
@@ -4398,7 +4412,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn delete_ipam_pool(input: DeleteIpamPoolRequest) -> DeleteIpamPoolResult fails { aws.Error } {
-        aws.internal.call_query<DeleteIpamPoolRequest, DeleteIpamPoolResult>(Ec2.api(), "DeleteIpamPool", "", "", input)?
+        aws.internal.call_query<DeleteIpamPoolRequest, DeleteIpamPoolResult>(Ec2.api(), "DeleteIpamPool", "", "", input, .Some(valid_delete_ipam_pool_result))?
     }
 
     fn delete_ipam_prefix_list_resolver(input: DeleteIpamPrefixListResolverRequest) -> DeleteIpamPrefixListResolverResult fails { aws.Error } {
@@ -4662,7 +4676,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn delete_verified_access_endpoint(input: DeleteVerifiedAccessEndpointRequest) -> DeleteVerifiedAccessEndpointResult fails { aws.Error } {
-        aws.internal.call_query<DeleteVerifiedAccessEndpointRequest, DeleteVerifiedAccessEndpointResult>(Ec2.api(), "DeleteVerifiedAccessEndpoint", "", "ClientToken", input)?
+        aws.internal.call_query<DeleteVerifiedAccessEndpointRequest, DeleteVerifiedAccessEndpointResult>(Ec2.api(), "DeleteVerifiedAccessEndpoint", "", "ClientToken", input, .Some(valid_delete_verified_access_endpoint_result))?
     }
 
     fn delete_verified_access_group(input: DeleteVerifiedAccessGroupRequest) -> DeleteVerifiedAccessGroupResult fails { aws.Error } {
@@ -4790,6 +4804,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_address_transfers(input: DescribeAddressTransfersRequest) -> DescribeAddressTransfersResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_address_transfers_request(input), "DescribeAddressTransfers")?
         aws.internal.call_query<DescribeAddressTransfersRequest, DescribeAddressTransfersResult>(Ec2.api(), "DescribeAddressTransfers", "", "", input)?
     }
 
@@ -4798,6 +4813,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_addresses_attribute(input: DescribeAddressesAttributeRequest) -> DescribeAddressesAttributeResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_addresses_attribute_request(input), "DescribeAddressesAttribute")?
         aws.internal.call_query<DescribeAddressesAttributeRequest, DescribeAddressesAttributeResult>(Ec2.api(), "DescribeAddressesAttribute", "", "", input)?
     }
 
@@ -4806,15 +4822,18 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_application_status(input: DescribeApplicationStatusRequest) -> DescribeApplicationStatusResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_application_status_request(input), "DescribeApplicationStatus")?
         aws.internal.call_query<DescribeApplicationStatusRequest, DescribeApplicationStatusResult>(Ec2.api(), "DescribeApplicationStatus", "", "", input)?
     }
 
     fn describe_application_status_check_associations(input: DescribeApplicationStatusCheckAssociationsRequest) -> DescribeApplicationStatusCheckAssociationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_application_status_check_associations_request(input), "DescribeApplicationStatusCheckAssociations")?
         aws.internal.call_query<DescribeApplicationStatusCheckAssociationsRequest, DescribeApplicationStatusCheckAssociationsResult>(Ec2.api(), "DescribeApplicationStatusCheckAssociations", "", "", input)?
     }
 
     fn describe_application_status_checks(input: DescribeApplicationStatusChecksRequest) -> DescribeApplicationStatusChecksResult fails { aws.Error } {
-        aws.internal.call_query<DescribeApplicationStatusChecksRequest, DescribeApplicationStatusChecksResult>(Ec2.api(), "DescribeApplicationStatusChecks", "", "", input)?
+        aws.internal.require_valid_input(valid_describe_application_status_checks_request(input), "DescribeApplicationStatusChecks")?
+        aws.internal.call_query<DescribeApplicationStatusChecksRequest, DescribeApplicationStatusChecksResult>(Ec2.api(), "DescribeApplicationStatusChecks", "", "", input, .Some(valid_describe_application_status_checks_result))?
     }
 
     fn describe_availability_zones(input: DescribeAvailabilityZonesRequest) -> DescribeAvailabilityZonesResult fails { aws.Error } {
@@ -4822,6 +4841,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_aws_network_performance_metric_subscriptions(input: DescribeAwsNetworkPerformanceMetricSubscriptionsRequest) -> DescribeAwsNetworkPerformanceMetricSubscriptionsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_aws_network_performance_metric_subscriptions_request(input), "DescribeAwsNetworkPerformanceMetricSubscriptions")?
         aws.internal.call_query<DescribeAwsNetworkPerformanceMetricSubscriptionsRequest, DescribeAwsNetworkPerformanceMetricSubscriptionsResult>(Ec2.api(), "DescribeAwsNetworkPerformanceMetricSubscriptions", "", "", input)?
     }
 
@@ -4830,86 +4850,107 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_byoip_cidrs(input: DescribeByoipCidrsRequest) -> DescribeByoipCidrsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_byoip_cidrs_request(input), "DescribeByoipCidrs")?
         aws.internal.call_query<DescribeByoipCidrsRequest, DescribeByoipCidrsResult>(Ec2.api(), "DescribeByoipCidrs", "", "", input)?
     }
 
     fn describe_capacity_block_extension_history(input: DescribeCapacityBlockExtensionHistoryRequest) -> DescribeCapacityBlockExtensionHistoryResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_capacity_block_extension_history_request(input), "DescribeCapacityBlockExtensionHistory")?
         aws.internal.call_query<DescribeCapacityBlockExtensionHistoryRequest, DescribeCapacityBlockExtensionHistoryResult>(Ec2.api(), "DescribeCapacityBlockExtensionHistory", "", "", input)?
     }
 
     fn describe_capacity_block_extension_offerings(input: DescribeCapacityBlockExtensionOfferingsRequest) -> DescribeCapacityBlockExtensionOfferingsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_capacity_block_extension_offerings_request(input), "DescribeCapacityBlockExtensionOfferings")?
         aws.internal.call_query<DescribeCapacityBlockExtensionOfferingsRequest, DescribeCapacityBlockExtensionOfferingsResult>(Ec2.api(), "DescribeCapacityBlockExtensionOfferings", "", "", input)?
     }
 
     fn describe_capacity_block_offerings(input: DescribeCapacityBlockOfferingsRequest) -> DescribeCapacityBlockOfferingsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_capacity_block_offerings_request(input), "DescribeCapacityBlockOfferings")?
         aws.internal.call_query<DescribeCapacityBlockOfferingsRequest, DescribeCapacityBlockOfferingsResult>(Ec2.api(), "DescribeCapacityBlockOfferings", "", "", input)?
     }
 
     fn describe_capacity_block_status(input: DescribeCapacityBlockStatusRequest) -> DescribeCapacityBlockStatusResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_capacity_block_status_request(input), "DescribeCapacityBlockStatus")?
         aws.internal.call_query<DescribeCapacityBlockStatusRequest, DescribeCapacityBlockStatusResult>(Ec2.api(), "DescribeCapacityBlockStatus", "", "", input)?
     }
 
     fn describe_capacity_blocks(input: DescribeCapacityBlocksRequest) -> DescribeCapacityBlocksResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_capacity_blocks_request(input), "DescribeCapacityBlocks")?
         aws.internal.call_query<DescribeCapacityBlocksRequest, DescribeCapacityBlocksResult>(Ec2.api(), "DescribeCapacityBlocks", "", "", input)?
     }
 
     fn describe_capacity_manager_data_exports(input: DescribeCapacityManagerDataExportsRequest) -> DescribeCapacityManagerDataExportsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_capacity_manager_data_exports_request(input), "DescribeCapacityManagerDataExports")?
         aws.internal.call_query<DescribeCapacityManagerDataExportsRequest, DescribeCapacityManagerDataExportsResult>(Ec2.api(), "DescribeCapacityManagerDataExports", "", "", input)?
     }
 
     fn describe_capacity_reservation_billing_requests(input: DescribeCapacityReservationBillingRequestsRequest) -> DescribeCapacityReservationBillingRequestsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_capacity_reservation_billing_requests_request(input), "DescribeCapacityReservationBillingRequests")?
         aws.internal.call_query<DescribeCapacityReservationBillingRequestsRequest, DescribeCapacityReservationBillingRequestsResult>(Ec2.api(), "DescribeCapacityReservationBillingRequests", "", "", input)?
     }
 
     fn describe_capacity_reservation_cancellation_quotes(input: DescribeCapacityReservationCancellationQuotesRequest) -> DescribeCapacityReservationCancellationQuotesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_capacity_reservation_cancellation_quotes_request(input), "DescribeCapacityReservationCancellationQuotes")?
         aws.internal.call_query<DescribeCapacityReservationCancellationQuotesRequest, DescribeCapacityReservationCancellationQuotesResult>(Ec2.api(), "DescribeCapacityReservationCancellationQuotes", "", "", input)?
     }
 
     fn describe_capacity_reservation_date_change_quotes(input: DescribeCapacityReservationDateChangeQuotesRequest) -> DescribeCapacityReservationDateChangeQuotesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_capacity_reservation_date_change_quotes_request(input), "DescribeCapacityReservationDateChangeQuotes")?
         aws.internal.call_query<DescribeCapacityReservationDateChangeQuotesRequest, DescribeCapacityReservationDateChangeQuotesResult>(Ec2.api(), "DescribeCapacityReservationDateChangeQuotes", "", "", input)?
     }
 
     fn describe_capacity_reservation_fleets(input: DescribeCapacityReservationFleetsRequest) -> DescribeCapacityReservationFleetsResult fails { aws.Error } {
-        aws.internal.call_query<DescribeCapacityReservationFleetsRequest, DescribeCapacityReservationFleetsResult>(Ec2.api(), "DescribeCapacityReservationFleets", "", "", input)?
+        aws.internal.require_valid_input(valid_describe_capacity_reservation_fleets_request(input), "DescribeCapacityReservationFleets")?
+        aws.internal.call_query<DescribeCapacityReservationFleetsRequest, DescribeCapacityReservationFleetsResult>(Ec2.api(), "DescribeCapacityReservationFleets", "", "", input, .Some(valid_describe_capacity_reservation_fleets_result))?
     }
 
     fn describe_capacity_reservation_topology(input: DescribeCapacityReservationTopologyRequest) -> DescribeCapacityReservationTopologyResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_capacity_reservation_topology_request(input), "DescribeCapacityReservationTopology")?
         aws.internal.call_query<DescribeCapacityReservationTopologyRequest, DescribeCapacityReservationTopologyResult>(Ec2.api(), "DescribeCapacityReservationTopology", "", "", input)?
     }
 
     fn describe_capacity_reservations(input: DescribeCapacityReservationsRequest) -> DescribeCapacityReservationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_capacity_reservations_request(input), "DescribeCapacityReservations")?
         aws.internal.call_query<DescribeCapacityReservationsRequest, DescribeCapacityReservationsResult>(Ec2.api(), "DescribeCapacityReservations", "", "", input)?
     }
 
     fn describe_carrier_gateways(input: DescribeCarrierGatewaysRequest) -> DescribeCarrierGatewaysResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_carrier_gateways_request(input), "DescribeCarrierGateways")?
         aws.internal.call_query<DescribeCarrierGatewaysRequest, DescribeCarrierGatewaysResult>(Ec2.api(), "DescribeCarrierGateways", "", "", input)?
     }
 
     fn describe_classic_link_instances(input: DescribeClassicLinkInstancesRequest) -> DescribeClassicLinkInstancesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_classic_link_instances_request(input), "DescribeClassicLinkInstances")?
         aws.internal.call_query<DescribeClassicLinkInstancesRequest, DescribeClassicLinkInstancesResult>(Ec2.api(), "DescribeClassicLinkInstances", "", "", input)?
     }
 
     fn describe_client_vpn_authorization_rules(input: DescribeClientVpnAuthorizationRulesRequest) -> DescribeClientVpnAuthorizationRulesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_client_vpn_authorization_rules_request(input), "DescribeClientVpnAuthorizationRules")?
         aws.internal.call_query<DescribeClientVpnAuthorizationRulesRequest, DescribeClientVpnAuthorizationRulesResult>(Ec2.api(), "DescribeClientVpnAuthorizationRules", "", "", input)?
     }
 
     fn describe_client_vpn_connections(input: DescribeClientVpnConnectionsRequest) -> DescribeClientVpnConnectionsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_client_vpn_connections_request(input), "DescribeClientVpnConnections")?
         aws.internal.call_query<DescribeClientVpnConnectionsRequest, DescribeClientVpnConnectionsResult>(Ec2.api(), "DescribeClientVpnConnections", "", "", input)?
     }
 
     fn describe_client_vpn_endpoints(input: DescribeClientVpnEndpointsRequest) -> DescribeClientVpnEndpointsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_client_vpn_endpoints_request(input), "DescribeClientVpnEndpoints")?
         aws.internal.call_query<DescribeClientVpnEndpointsRequest, DescribeClientVpnEndpointsResult>(Ec2.api(), "DescribeClientVpnEndpoints", "", "", input)?
     }
 
     fn describe_client_vpn_routes(input: DescribeClientVpnRoutesRequest) -> DescribeClientVpnRoutesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_client_vpn_routes_request(input), "DescribeClientVpnRoutes")?
         aws.internal.call_query<DescribeClientVpnRoutesRequest, DescribeClientVpnRoutesResult>(Ec2.api(), "DescribeClientVpnRoutes", "", "", input)?
     }
 
     fn describe_client_vpn_target_networks(input: DescribeClientVpnTargetNetworksRequest) -> DescribeClientVpnTargetNetworksResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_client_vpn_target_networks_request(input), "DescribeClientVpnTargetNetworks")?
         aws.internal.call_query<DescribeClientVpnTargetNetworksRequest, DescribeClientVpnTargetNetworksResult>(Ec2.api(), "DescribeClientVpnTargetNetworks", "", "", input)?
     }
 
     fn describe_coip_pools(input: DescribeCoipPoolsRequest) -> DescribeCoipPoolsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_coip_pools_request(input), "DescribeCoipPools")?
         aws.internal.call_query<DescribeCoipPoolsRequest, DescribeCoipPoolsResult>(Ec2.api(), "DescribeCoipPools", "", "", input)?
     }
 
@@ -4922,22 +4963,27 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_declarative_policies_reports(input: DescribeDeclarativePoliciesReportsRequest) -> DescribeDeclarativePoliciesReportsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_declarative_policies_reports_request(input), "DescribeDeclarativePoliciesReports")?
         aws.internal.call_query<DescribeDeclarativePoliciesReportsRequest, DescribeDeclarativePoliciesReportsResult>(Ec2.api(), "DescribeDeclarativePoliciesReports", "", "", input)?
     }
 
     fn describe_dhcp_options(input: DescribeDhcpOptionsRequest) -> DescribeDhcpOptionsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_dhcp_options_request(input), "DescribeDhcpOptions")?
         aws.internal.call_query<DescribeDhcpOptionsRequest, DescribeDhcpOptionsResult>(Ec2.api(), "DescribeDhcpOptions", "", "", input)?
     }
 
     fn describe_egress_only_internet_gateways(input: DescribeEgressOnlyInternetGatewaysRequest) -> DescribeEgressOnlyInternetGatewaysResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_egress_only_internet_gateways_request(input), "DescribeEgressOnlyInternetGateways")?
         aws.internal.call_query<DescribeEgressOnlyInternetGatewaysRequest, DescribeEgressOnlyInternetGatewaysResult>(Ec2.api(), "DescribeEgressOnlyInternetGateways", "", "", input)?
     }
 
     fn describe_elastic_gpus(input: DescribeElasticGpusRequest) -> DescribeElasticGpusResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_elastic_gpus_request(input), "DescribeElasticGpus")?
         aws.internal.call_query<DescribeElasticGpusRequest, DescribeElasticGpusResult>(Ec2.api(), "DescribeElasticGpus", "", "", input)?
     }
 
     fn describe_export_image_tasks(input: DescribeExportImageTasksRequest) -> DescribeExportImageTasksResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_export_image_tasks_request(input), "DescribeExportImageTasks")?
         aws.internal.call_query<DescribeExportImageTasksRequest, DescribeExportImageTasksResult>(Ec2.api(), "DescribeExportImageTasks", "", "", input)?
     }
 
@@ -4946,10 +4992,12 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_fast_launch_images(input: DescribeFastLaunchImagesRequest) -> DescribeFastLaunchImagesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_fast_launch_images_request(input), "DescribeFastLaunchImages")?
         aws.internal.call_query<DescribeFastLaunchImagesRequest, DescribeFastLaunchImagesResult>(Ec2.api(), "DescribeFastLaunchImages", "", "", input)?
     }
 
     fn describe_fast_snapshot_restores(input: DescribeFastSnapshotRestoresRequest) -> DescribeFastSnapshotRestoresResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_fast_snapshot_restores_request(input), "DescribeFastSnapshotRestores")?
         aws.internal.call_query<DescribeFastSnapshotRestoresRequest, DescribeFastSnapshotRestoresResult>(Ec2.api(), "DescribeFastSnapshotRestores", "", "", input)?
     }
 
@@ -4974,10 +5022,12 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_fpga_images(input: DescribeFpgaImagesRequest) -> DescribeFpgaImagesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_fpga_images_request(input), "DescribeFpgaImages")?
         aws.internal.call_query<DescribeFpgaImagesRequest, DescribeFpgaImagesResult>(Ec2.api(), "DescribeFpgaImages", "", "", input)?
     }
 
     fn describe_host_reservation_offerings(input: DescribeHostReservationOfferingsRequest) -> DescribeHostReservationOfferingsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_host_reservation_offerings_request(input), "DescribeHostReservationOfferings")?
         aws.internal.call_query<DescribeHostReservationOfferingsRequest, DescribeHostReservationOfferingsResult>(Ec2.api(), "DescribeHostReservationOfferings", "", "", input)?
     }
 
@@ -4990,6 +5040,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_iam_instance_profile_associations(input: DescribeIamInstanceProfileAssociationsRequest) -> DescribeIamInstanceProfileAssociationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_iam_instance_profile_associations_request(input), "DescribeIamInstanceProfileAssociations")?
         aws.internal.call_query<DescribeIamInstanceProfileAssociationsRequest, DescribeIamInstanceProfileAssociationsResult>(Ec2.api(), "DescribeIamInstanceProfileAssociations", "", "", input)?
     }
 
@@ -5006,14 +5057,17 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_image_references(input: DescribeImageReferencesRequest) -> DescribeImageReferencesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_image_references_request(input), "DescribeImageReferences")?
         aws.internal.call_query<DescribeImageReferencesRequest, DescribeImageReferencesResult>(Ec2.api(), "DescribeImageReferences", "", "", input)?
     }
 
     fn describe_image_usage_report_entries(input: DescribeImageUsageReportEntriesRequest) -> DescribeImageUsageReportEntriesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_image_usage_report_entries_request(input), "DescribeImageUsageReportEntries")?
         aws.internal.call_query<DescribeImageUsageReportEntriesRequest, DescribeImageUsageReportEntriesResult>(Ec2.api(), "DescribeImageUsageReportEntries", "", "", input)?
     }
 
     fn describe_image_usage_reports(input: DescribeImageUsageReportsRequest) -> DescribeImageUsageReportsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_image_usage_reports_request(input), "DescribeImageUsageReports")?
         aws.internal.call_query<DescribeImageUsageReportsRequest, DescribeImageUsageReportsResult>(Ec2.api(), "DescribeImageUsageReports", "", "", input)?
     }
 
@@ -5034,10 +5088,12 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_instance_connect_endpoints(input: DescribeInstanceConnectEndpointsRequest) -> DescribeInstanceConnectEndpointsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_instance_connect_endpoints_request(input), "DescribeInstanceConnectEndpoints")?
         aws.internal.call_query<DescribeInstanceConnectEndpointsRequest, DescribeInstanceConnectEndpointsResult>(Ec2.api(), "DescribeInstanceConnectEndpoints", "", "", input)?
     }
 
     fn describe_instance_credit_specifications(input: DescribeInstanceCreditSpecificationsRequest) -> DescribeInstanceCreditSpecificationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_instance_credit_specifications_request(input), "DescribeInstanceCreditSpecifications")?
         aws.internal.call_query<DescribeInstanceCreditSpecificationsRequest, DescribeInstanceCreditSpecificationsResult>(Ec2.api(), "DescribeInstanceCreditSpecifications", "", "", input)?
     }
 
@@ -5046,18 +5102,22 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_instance_event_windows(input: DescribeInstanceEventWindowsRequest) -> DescribeInstanceEventWindowsResult fails { aws.Error } {
-        aws.internal.call_query<DescribeInstanceEventWindowsRequest, DescribeInstanceEventWindowsResult>(Ec2.api(), "DescribeInstanceEventWindows", "", "", input)?
+        aws.internal.require_valid_input(valid_describe_instance_event_windows_request(input), "DescribeInstanceEventWindows")?
+        aws.internal.call_query<DescribeInstanceEventWindowsRequest, DescribeInstanceEventWindowsResult>(Ec2.api(), "DescribeInstanceEventWindows", "", "", input, .Some(valid_describe_instance_event_windows_result))?
     }
 
     fn describe_instance_image_metadata(input: DescribeInstanceImageMetadataRequest) -> DescribeInstanceImageMetadataResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_instance_image_metadata_request(input), "DescribeInstanceImageMetadata")?
         aws.internal.call_query<DescribeInstanceImageMetadataRequest, DescribeInstanceImageMetadataResult>(Ec2.api(), "DescribeInstanceImageMetadata", "", "", input)?
     }
 
     fn describe_instance_sql_ha_history_states(input: DescribeInstanceSqlHaHistoryStatesRequest) -> DescribeInstanceSqlHaHistoryStatesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_instance_sql_ha_history_states_request(input), "DescribeInstanceSqlHaHistoryStates")?
         aws.internal.call_query<DescribeInstanceSqlHaHistoryStatesRequest, DescribeInstanceSqlHaHistoryStatesResult>(Ec2.api(), "DescribeInstanceSqlHaHistoryStates", "", "", input)?
     }
 
     fn describe_instance_sql_ha_states(input: DescribeInstanceSqlHaStatesRequest) -> DescribeInstanceSqlHaStatesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_instance_sql_ha_states_request(input), "DescribeInstanceSqlHaStates")?
         aws.internal.call_query<DescribeInstanceSqlHaStatesRequest, DescribeInstanceSqlHaStatesResult>(Ec2.api(), "DescribeInstanceSqlHaStates", "", "", input)?
     }
 
@@ -5066,14 +5126,17 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_instance_topology(input: DescribeInstanceTopologyRequest) -> DescribeInstanceTopologyResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_instance_topology_request(input), "DescribeInstanceTopology")?
         aws.internal.call_query<DescribeInstanceTopologyRequest, DescribeInstanceTopologyResult>(Ec2.api(), "DescribeInstanceTopology", "", "", input)?
     }
 
     fn describe_instance_type_offerings(input: DescribeInstanceTypeOfferingsRequest) -> DescribeInstanceTypeOfferingsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_instance_type_offerings_request(input), "DescribeInstanceTypeOfferings")?
         aws.internal.call_query<DescribeInstanceTypeOfferingsRequest, DescribeInstanceTypeOfferingsResult>(Ec2.api(), "DescribeInstanceTypeOfferings", "", "", input)?
     }
 
     fn describe_instance_types(input: DescribeInstanceTypesRequest) -> DescribeInstanceTypesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_instance_types_request(input), "DescribeInstanceTypes")?
         aws.internal.call_query<DescribeInstanceTypesRequest, DescribeInstanceTypesResult>(Ec2.api(), "DescribeInstanceTypes", "", "", input)?
     }
 
@@ -5082,58 +5145,72 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_internet_gateways(input: DescribeInternetGatewaysRequest) -> DescribeInternetGatewaysResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_internet_gateways_request(input), "DescribeInternetGateways")?
         aws.internal.call_query<DescribeInternetGatewaysRequest, DescribeInternetGatewaysResult>(Ec2.api(), "DescribeInternetGateways", "", "", input)?
     }
 
     fn describe_ipam_byoasn(input: DescribeIpamByoasnRequest) -> DescribeIpamByoasnResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_ipam_byoasn_request(input), "DescribeIpamByoasn")?
         aws.internal.call_query<DescribeIpamByoasnRequest, DescribeIpamByoasnResult>(Ec2.api(), "DescribeIpamByoasn", "", "", input)?
     }
 
     fn describe_ipam_external_resource_verification_tokens(input: DescribeIpamExternalResourceVerificationTokensRequest) -> DescribeIpamExternalResourceVerificationTokensResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_ipam_external_resource_verification_tokens_request(input), "DescribeIpamExternalResourceVerificationTokens")?
         aws.internal.call_query<DescribeIpamExternalResourceVerificationTokensRequest, DescribeIpamExternalResourceVerificationTokensResult>(Ec2.api(), "DescribeIpamExternalResourceVerificationTokens", "", "", input)?
     }
 
     fn describe_ipam_internet_registry_associations(input: DescribeIpamInternetRegistryAssociationsRequest) -> DescribeIpamInternetRegistryAssociationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_ipam_internet_registry_associations_request(input), "DescribeIpamInternetRegistryAssociations")?
         aws.internal.call_query<DescribeIpamInternetRegistryAssociationsRequest, DescribeIpamInternetRegistryAssociationsResult>(Ec2.api(), "DescribeIpamInternetRegistryAssociations", "", "", input)?
     }
 
     fn describe_ipam_policies(input: DescribeIpamPoliciesRequest) -> DescribeIpamPoliciesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_ipam_policies_request(input), "DescribeIpamPolicies")?
         aws.internal.call_query<DescribeIpamPoliciesRequest, DescribeIpamPoliciesResult>(Ec2.api(), "DescribeIpamPolicies", "", "", input)?
     }
 
     fn describe_ipam_pool_allocations(input: DescribeIpamPoolAllocationsRequest) -> DescribeIpamPoolAllocationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_ipam_pool_allocations_request(input), "DescribeIpamPoolAllocations")?
         aws.internal.call_query<DescribeIpamPoolAllocationsRequest, DescribeIpamPoolAllocationsResult>(Ec2.api(), "DescribeIpamPoolAllocations", "", "", input)?
     }
 
     fn describe_ipam_pools(input: DescribeIpamPoolsRequest) -> DescribeIpamPoolsResult fails { aws.Error } {
-        aws.internal.call_query<DescribeIpamPoolsRequest, DescribeIpamPoolsResult>(Ec2.api(), "DescribeIpamPools", "", "", input)?
+        aws.internal.require_valid_input(valid_describe_ipam_pools_request(input), "DescribeIpamPools")?
+        aws.internal.call_query<DescribeIpamPoolsRequest, DescribeIpamPoolsResult>(Ec2.api(), "DescribeIpamPools", "", "", input, .Some(valid_describe_ipam_pools_result))?
     }
 
     fn describe_ipam_prefix_list_resolver_targets(input: DescribeIpamPrefixListResolverTargetsRequest) -> DescribeIpamPrefixListResolverTargetsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_ipam_prefix_list_resolver_targets_request(input), "DescribeIpamPrefixListResolverTargets")?
         aws.internal.call_query<DescribeIpamPrefixListResolverTargetsRequest, DescribeIpamPrefixListResolverTargetsResult>(Ec2.api(), "DescribeIpamPrefixListResolverTargets", "", "", input)?
     }
 
     fn describe_ipam_prefix_list_resolvers(input: DescribeIpamPrefixListResolversRequest) -> DescribeIpamPrefixListResolversResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_ipam_prefix_list_resolvers_request(input), "DescribeIpamPrefixListResolvers")?
         aws.internal.call_query<DescribeIpamPrefixListResolversRequest, DescribeIpamPrefixListResolversResult>(Ec2.api(), "DescribeIpamPrefixListResolvers", "", "", input)?
     }
 
     fn describe_ipam_resource_discoveries(input: DescribeIpamResourceDiscoveriesRequest) -> DescribeIpamResourceDiscoveriesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_ipam_resource_discoveries_request(input), "DescribeIpamResourceDiscoveries")?
         aws.internal.call_query<DescribeIpamResourceDiscoveriesRequest, DescribeIpamResourceDiscoveriesResult>(Ec2.api(), "DescribeIpamResourceDiscoveries", "", "", input)?
     }
 
     fn describe_ipam_resource_discovery_associations(input: DescribeIpamResourceDiscoveryAssociationsRequest) -> DescribeIpamResourceDiscoveryAssociationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_ipam_resource_discovery_associations_request(input), "DescribeIpamResourceDiscoveryAssociations")?
         aws.internal.call_query<DescribeIpamResourceDiscoveryAssociationsRequest, DescribeIpamResourceDiscoveryAssociationsResult>(Ec2.api(), "DescribeIpamResourceDiscoveryAssociations", "", "", input)?
     }
 
     fn describe_ipam_scopes(input: DescribeIpamScopesRequest) -> DescribeIpamScopesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_ipam_scopes_request(input), "DescribeIpamScopes")?
         aws.internal.call_query<DescribeIpamScopesRequest, DescribeIpamScopesResult>(Ec2.api(), "DescribeIpamScopes", "", "", input)?
     }
 
     fn describe_ipams(input: DescribeIpamsRequest) -> DescribeIpamsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_ipams_request(input), "DescribeIpams")?
         aws.internal.call_query<DescribeIpamsRequest, DescribeIpamsResult>(Ec2.api(), "DescribeIpams", "", "", input)?
     }
 
     fn describe_ipv6_pools(input: DescribeIpv6PoolsRequest) -> DescribeIpv6PoolsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_ipv6_pools_request(input), "DescribeIpv6Pools")?
         aws.internal.call_query<DescribeIpv6PoolsRequest, DescribeIpv6PoolsResult>(Ec2.api(), "DescribeIpv6Pools", "", "", input)?
     }
 
@@ -5146,79 +5223,98 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_launch_templates(input: DescribeLaunchTemplatesRequest) -> DescribeLaunchTemplatesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_launch_templates_request(input), "DescribeLaunchTemplates")?
         aws.internal.call_query<DescribeLaunchTemplatesRequest, DescribeLaunchTemplatesResult>(Ec2.api(), "DescribeLaunchTemplates", "", "", input)?
     }
 
     fn describe_local_gateway_route_table_virtual_interface_group_associations(input: DescribeLocalGatewayRouteTableVirtualInterfaceGroupAssociationsRequest) -> DescribeLocalGatewayRouteTableVirtualInterfaceGroupAssociationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_local_gateway_route_table_virtual_interface_group_associations_request(input), "DescribeLocalGatewayRouteTableVirtualInterfaceGroupAssociations")?
         aws.internal.call_query<DescribeLocalGatewayRouteTableVirtualInterfaceGroupAssociationsRequest, DescribeLocalGatewayRouteTableVirtualInterfaceGroupAssociationsResult>(Ec2.api(), "DescribeLocalGatewayRouteTableVirtualInterfaceGroupAssociations", "", "", input)?
     }
 
     fn describe_local_gateway_route_table_vpc_associations(input: DescribeLocalGatewayRouteTableVpcAssociationsRequest) -> DescribeLocalGatewayRouteTableVpcAssociationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_local_gateway_route_table_vpc_associations_request(input), "DescribeLocalGatewayRouteTableVpcAssociations")?
         aws.internal.call_query<DescribeLocalGatewayRouteTableVpcAssociationsRequest, DescribeLocalGatewayRouteTableVpcAssociationsResult>(Ec2.api(), "DescribeLocalGatewayRouteTableVpcAssociations", "", "", input)?
     }
 
     fn describe_local_gateway_route_tables(input: DescribeLocalGatewayRouteTablesRequest) -> DescribeLocalGatewayRouteTablesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_local_gateway_route_tables_request(input), "DescribeLocalGatewayRouteTables")?
         aws.internal.call_query<DescribeLocalGatewayRouteTablesRequest, DescribeLocalGatewayRouteTablesResult>(Ec2.api(), "DescribeLocalGatewayRouteTables", "", "", input)?
     }
 
     fn describe_local_gateway_virtual_interface_groups(input: DescribeLocalGatewayVirtualInterfaceGroupsRequest) -> DescribeLocalGatewayVirtualInterfaceGroupsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_local_gateway_virtual_interface_groups_request(input), "DescribeLocalGatewayVirtualInterfaceGroups")?
         aws.internal.call_query<DescribeLocalGatewayVirtualInterfaceGroupsRequest, DescribeLocalGatewayVirtualInterfaceGroupsResult>(Ec2.api(), "DescribeLocalGatewayVirtualInterfaceGroups", "", "", input)?
     }
 
     fn describe_local_gateway_virtual_interfaces(input: DescribeLocalGatewayVirtualInterfacesRequest) -> DescribeLocalGatewayVirtualInterfacesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_local_gateway_virtual_interfaces_request(input), "DescribeLocalGatewayVirtualInterfaces")?
         aws.internal.call_query<DescribeLocalGatewayVirtualInterfacesRequest, DescribeLocalGatewayVirtualInterfacesResult>(Ec2.api(), "DescribeLocalGatewayVirtualInterfaces", "", "", input)?
     }
 
     fn describe_local_gateways(input: DescribeLocalGatewaysRequest) -> DescribeLocalGatewaysResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_local_gateways_request(input), "DescribeLocalGateways")?
         aws.internal.call_query<DescribeLocalGatewaysRequest, DescribeLocalGatewaysResult>(Ec2.api(), "DescribeLocalGateways", "", "", input)?
     }
 
     fn describe_locked_snapshots(input: DescribeLockedSnapshotsRequest) -> DescribeLockedSnapshotsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_locked_snapshots_request(input), "DescribeLockedSnapshots")?
         aws.internal.call_query<DescribeLockedSnapshotsRequest, DescribeLockedSnapshotsResult>(Ec2.api(), "DescribeLockedSnapshots", "", "", input)?
     }
 
     fn describe_mac_hosts(input: DescribeMacHostsRequest) -> DescribeMacHostsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_mac_hosts_request(input), "DescribeMacHosts")?
         aws.internal.call_query<DescribeMacHostsRequest, DescribeMacHostsResult>(Ec2.api(), "DescribeMacHosts", "", "", input)?
     }
 
     fn describe_mac_modification_tasks(input: DescribeMacModificationTasksRequest) -> DescribeMacModificationTasksResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_mac_modification_tasks_request(input), "DescribeMacModificationTasks")?
         aws.internal.call_query<DescribeMacModificationTasksRequest, DescribeMacModificationTasksResult>(Ec2.api(), "DescribeMacModificationTasks", "", "", input)?
     }
 
     fn describe_managed_prefix_lists(input: DescribeManagedPrefixListsRequest) -> DescribeManagedPrefixListsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_managed_prefix_lists_request(input), "DescribeManagedPrefixLists")?
         aws.internal.call_query<DescribeManagedPrefixListsRequest, DescribeManagedPrefixListsResult>(Ec2.api(), "DescribeManagedPrefixLists", "", "", input)?
     }
 
     fn describe_metric_categories(input: DescribeMetricCategoriesRequest) -> DescribeMetricCategoriesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_metric_categories_request(input), "DescribeMetricCategories")?
         aws.internal.call_query<DescribeMetricCategoriesRequest, DescribeMetricCategoriesResult>(Ec2.api(), "DescribeMetricCategories", "", "", input)?
     }
 
     fn describe_moving_addresses(input: DescribeMovingAddressesRequest) -> DescribeMovingAddressesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_moving_addresses_request(input), "DescribeMovingAddresses")?
         aws.internal.call_query<DescribeMovingAddressesRequest, DescribeMovingAddressesResult>(Ec2.api(), "DescribeMovingAddresses", "", "", input)?
     }
 
     fn describe_nat_gateways(input: DescribeNatGatewaysRequest) -> DescribeNatGatewaysResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_nat_gateways_request(input), "DescribeNatGateways")?
         aws.internal.call_query<DescribeNatGatewaysRequest, DescribeNatGatewaysResult>(Ec2.api(), "DescribeNatGateways", "", "", input)?
     }
 
     fn describe_network_acls(input: DescribeNetworkAclsRequest) -> DescribeNetworkAclsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_network_acls_request(input), "DescribeNetworkAcls")?
         aws.internal.call_query<DescribeNetworkAclsRequest, DescribeNetworkAclsResult>(Ec2.api(), "DescribeNetworkAcls", "", "", input)?
     }
 
     fn describe_network_insights_access_scope_analyses(input: DescribeNetworkInsightsAccessScopeAnalysesRequest) -> DescribeNetworkInsightsAccessScopeAnalysesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_network_insights_access_scope_analyses_request(input), "DescribeNetworkInsightsAccessScopeAnalyses")?
         aws.internal.call_query<DescribeNetworkInsightsAccessScopeAnalysesRequest, DescribeNetworkInsightsAccessScopeAnalysesResult>(Ec2.api(), "DescribeNetworkInsightsAccessScopeAnalyses", "", "", input)?
     }
 
     fn describe_network_insights_access_scopes(input: DescribeNetworkInsightsAccessScopesRequest) -> DescribeNetworkInsightsAccessScopesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_network_insights_access_scopes_request(input), "DescribeNetworkInsightsAccessScopes")?
         aws.internal.call_query<DescribeNetworkInsightsAccessScopesRequest, DescribeNetworkInsightsAccessScopesResult>(Ec2.api(), "DescribeNetworkInsightsAccessScopes", "", "", input)?
     }
 
     fn describe_network_insights_analyses(input: DescribeNetworkInsightsAnalysesRequest) -> DescribeNetworkInsightsAnalysesResult fails { aws.Error } {
-        aws.internal.call_query<DescribeNetworkInsightsAnalysesRequest, DescribeNetworkInsightsAnalysesResult>(Ec2.api(), "DescribeNetworkInsightsAnalyses", "", "", input)?
+        aws.internal.require_valid_input(valid_describe_network_insights_analyses_request(input), "DescribeNetworkInsightsAnalyses")?
+        aws.internal.call_query<DescribeNetworkInsightsAnalysesRequest, DescribeNetworkInsightsAnalysesResult>(Ec2.api(), "DescribeNetworkInsightsAnalyses", "", "", input, .Some(valid_describe_network_insights_analyses_result))?
     }
 
     fn describe_network_insights_paths(input: DescribeNetworkInsightsPathsRequest) -> DescribeNetworkInsightsPathsResult fails { aws.Error } {
-        aws.internal.call_query<DescribeNetworkInsightsPathsRequest, DescribeNetworkInsightsPathsResult>(Ec2.api(), "DescribeNetworkInsightsPaths", "", "", input)?
+        aws.internal.require_valid_input(valid_describe_network_insights_paths_request(input), "DescribeNetworkInsightsPaths")?
+        aws.internal.call_query<DescribeNetworkInsightsPathsRequest, DescribeNetworkInsightsPathsResult>(Ec2.api(), "DescribeNetworkInsightsPaths", "", "", input, .Some(valid_describe_network_insights_paths_result))?
     }
 
     fn describe_network_interface_attribute(input: DescribeNetworkInterfaceAttributeRequest) -> DescribeNetworkInterfaceAttributeResult fails { aws.Error } {
@@ -5226,22 +5322,27 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_network_interface_permissions(input: DescribeNetworkInterfacePermissionsRequest) -> DescribeNetworkInterfacePermissionsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_network_interface_permissions_request(input), "DescribeNetworkInterfacePermissions")?
         aws.internal.call_query<DescribeNetworkInterfacePermissionsRequest, DescribeNetworkInterfacePermissionsResult>(Ec2.api(), "DescribeNetworkInterfacePermissions", "", "", input)?
     }
 
     fn describe_network_interfaces(input: DescribeNetworkInterfacesRequest) -> DescribeNetworkInterfacesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_network_interfaces_request(input), "DescribeNetworkInterfaces")?
         aws.internal.call_query<DescribeNetworkInterfacesRequest, DescribeNetworkInterfacesResult>(Ec2.api(), "DescribeNetworkInterfaces", "", "", input)?
     }
 
     fn describe_networking_flex_cost_allocation_policies(input: DescribeNetworkingFlexCostAllocationPoliciesRequest) -> DescribeNetworkingFlexCostAllocationPoliciesResult fails { aws.Error } {
-        aws.internal.call_query<DescribeNetworkingFlexCostAllocationPoliciesRequest, DescribeNetworkingFlexCostAllocationPoliciesResult>(Ec2.api(), "DescribeNetworkingFlexCostAllocationPolicies", "", "", input)?
+        aws.internal.require_valid_input(valid_describe_networking_flex_cost_allocation_policies_request(input), "DescribeNetworkingFlexCostAllocationPolicies")?
+        aws.internal.call_query<DescribeNetworkingFlexCostAllocationPoliciesRequest, DescribeNetworkingFlexCostAllocationPoliciesResult>(Ec2.api(), "DescribeNetworkingFlexCostAllocationPolicies", "", "", input, .Some(valid_describe_networking_flex_cost_allocation_policies_result))?
     }
 
     fn describe_networking_flex_cost_allocation_policy_associations(input: DescribeNetworkingFlexCostAllocationPolicyAssociationsRequest) -> DescribeNetworkingFlexCostAllocationPolicyAssociationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_networking_flex_cost_allocation_policy_associations_request(input), "DescribeNetworkingFlexCostAllocationPolicyAssociations")?
         aws.internal.call_query<DescribeNetworkingFlexCostAllocationPolicyAssociationsRequest, DescribeNetworkingFlexCostAllocationPolicyAssociationsResult>(Ec2.api(), "DescribeNetworkingFlexCostAllocationPolicyAssociations", "", "", input)?
     }
 
     fn describe_outpost_lags(input: DescribeOutpostLagsRequest) -> DescribeOutpostLagsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_outpost_lags_request(input), "DescribeOutpostLags")?
         aws.internal.call_query<DescribeOutpostLagsRequest, DescribeOutpostLagsResult>(Ec2.api(), "DescribeOutpostLags", "", "", input)?
     }
 
@@ -5254,10 +5355,12 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_principal_id_format(input: DescribePrincipalIdFormatRequest) -> DescribePrincipalIdFormatResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_principal_id_format_request(input), "DescribePrincipalIdFormat")?
         aws.internal.call_query<DescribePrincipalIdFormatRequest, DescribePrincipalIdFormatResult>(Ec2.api(), "DescribePrincipalIdFormat", "", "", input)?
     }
 
     fn describe_public_ipv4_pools(input: DescribePublicIpv4PoolsRequest) -> DescribePublicIpv4PoolsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_public_ipv4_pools_request(input), "DescribePublicIpv4Pools")?
         aws.internal.call_query<DescribePublicIpv4PoolsRequest, DescribePublicIpv4PoolsResult>(Ec2.api(), "DescribePublicIpv4Pools", "", "", input)?
     }
 
@@ -5266,6 +5369,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_replace_root_volume_tasks(input: DescribeReplaceRootVolumeTasksRequest) -> DescribeReplaceRootVolumeTasksResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_replace_root_volume_tasks_request(input), "DescribeReplaceRootVolumeTasks")?
         aws.internal.call_query<DescribeReplaceRootVolumeTasksRequest, DescribeReplaceRootVolumeTasksResult>(Ec2.api(), "DescribeReplaceRootVolumeTasks", "", "", input)?
     }
 
@@ -5286,22 +5390,27 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_route_server_endpoints(input: DescribeRouteServerEndpointsRequest) -> DescribeRouteServerEndpointsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_route_server_endpoints_request(input), "DescribeRouteServerEndpoints")?
         aws.internal.call_query<DescribeRouteServerEndpointsRequest, DescribeRouteServerEndpointsResult>(Ec2.api(), "DescribeRouteServerEndpoints", "", "", input)?
     }
 
     fn describe_route_server_peers(input: DescribeRouteServerPeersRequest) -> DescribeRouteServerPeersResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_route_server_peers_request(input), "DescribeRouteServerPeers")?
         aws.internal.call_query<DescribeRouteServerPeersRequest, DescribeRouteServerPeersResult>(Ec2.api(), "DescribeRouteServerPeers", "", "", input)?
     }
 
     fn describe_route_servers(input: DescribeRouteServersRequest) -> DescribeRouteServersResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_route_servers_request(input), "DescribeRouteServers")?
         aws.internal.call_query<DescribeRouteServersRequest, DescribeRouteServersResult>(Ec2.api(), "DescribeRouteServers", "", "", input)?
     }
 
     fn describe_route_tables(input: DescribeRouteTablesRequest) -> DescribeRouteTablesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_route_tables_request(input), "DescribeRouteTables")?
         aws.internal.call_query<DescribeRouteTablesRequest, DescribeRouteTablesResult>(Ec2.api(), "DescribeRouteTables", "", "", input)?
     }
 
     fn describe_scheduled_instance_availability(input: DescribeScheduledInstanceAvailabilityRequest) -> DescribeScheduledInstanceAvailabilityResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_scheduled_instance_availability_request(input), "DescribeScheduledInstanceAvailability")?
         aws.internal.call_query<DescribeScheduledInstanceAvailabilityRequest, DescribeScheduledInstanceAvailabilityResult>(Ec2.api(), "DescribeScheduledInstanceAvailability", "", "", input)?
     }
 
@@ -5310,26 +5419,32 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_secondary_interfaces(input: DescribeSecondaryInterfacesRequest) -> DescribeSecondaryInterfacesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_secondary_interfaces_request(input), "DescribeSecondaryInterfaces")?
         aws.internal.call_query<DescribeSecondaryInterfacesRequest, DescribeSecondaryInterfacesResult>(Ec2.api(), "DescribeSecondaryInterfaces", "", "", input)?
     }
 
     fn describe_secondary_network_acl_associations(input: DescribeSecondaryNetworkAclAssociationsRequest) -> DescribeSecondaryNetworkAclAssociationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_secondary_network_acl_associations_request(input), "DescribeSecondaryNetworkAclAssociations")?
         aws.internal.call_query<DescribeSecondaryNetworkAclAssociationsRequest, DescribeSecondaryNetworkAclAssociationsResult>(Ec2.api(), "DescribeSecondaryNetworkAclAssociations", "", "", input)?
     }
 
     fn describe_secondary_network_acl_entries(input: DescribeSecondaryNetworkAclEntriesRequest) -> DescribeSecondaryNetworkAclEntriesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_secondary_network_acl_entries_request(input), "DescribeSecondaryNetworkAclEntries")?
         aws.internal.call_query<DescribeSecondaryNetworkAclEntriesRequest, DescribeSecondaryNetworkAclEntriesResult>(Ec2.api(), "DescribeSecondaryNetworkAclEntries", "", "", input)?
     }
 
     fn describe_secondary_network_acls(input: DescribeSecondaryNetworkAclsRequest) -> DescribeSecondaryNetworkAclsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_secondary_network_acls_request(input), "DescribeSecondaryNetworkAcls")?
         aws.internal.call_query<DescribeSecondaryNetworkAclsRequest, DescribeSecondaryNetworkAclsResult>(Ec2.api(), "DescribeSecondaryNetworkAcls", "", "", input)?
     }
 
     fn describe_secondary_networks(input: DescribeSecondaryNetworksRequest) -> DescribeSecondaryNetworksResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_secondary_networks_request(input), "DescribeSecondaryNetworks")?
         aws.internal.call_query<DescribeSecondaryNetworksRequest, DescribeSecondaryNetworksResult>(Ec2.api(), "DescribeSecondaryNetworks", "", "", input)?
     }
 
     fn describe_secondary_subnets(input: DescribeSecondarySubnetsRequest) -> DescribeSecondarySubnetsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_secondary_subnets_request(input), "DescribeSecondarySubnets")?
         aws.internal.call_query<DescribeSecondarySubnetsRequest, DescribeSecondarySubnetsResult>(Ec2.api(), "DescribeSecondarySubnets", "", "", input)?
     }
 
@@ -5338,18 +5453,22 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_security_group_rules(input: DescribeSecurityGroupRulesRequest) -> DescribeSecurityGroupRulesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_security_group_rules_request(input), "DescribeSecurityGroupRules")?
         aws.internal.call_query<DescribeSecurityGroupRulesRequest, DescribeSecurityGroupRulesResult>(Ec2.api(), "DescribeSecurityGroupRules", "", "", input)?
     }
 
     fn describe_security_group_vpc_associations(input: DescribeSecurityGroupVpcAssociationsRequest) -> DescribeSecurityGroupVpcAssociationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_security_group_vpc_associations_request(input), "DescribeSecurityGroupVpcAssociations")?
         aws.internal.call_query<DescribeSecurityGroupVpcAssociationsRequest, DescribeSecurityGroupVpcAssociationsResult>(Ec2.api(), "DescribeSecurityGroupVpcAssociations", "", "", input)?
     }
 
     fn describe_security_groups(input: DescribeSecurityGroupsRequest) -> DescribeSecurityGroupsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_security_groups_request(input), "DescribeSecurityGroups")?
         aws.internal.call_query<DescribeSecurityGroupsRequest, DescribeSecurityGroupsResult>(Ec2.api(), "DescribeSecurityGroups", "", "", input)?
     }
 
     fn describe_service_link_virtual_interfaces(input: DescribeServiceLinkVirtualInterfacesRequest) -> DescribeServiceLinkVirtualInterfacesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_service_link_virtual_interfaces_request(input), "DescribeServiceLinkVirtualInterfaces")?
         aws.internal.call_query<DescribeServiceLinkVirtualInterfacesRequest, DescribeServiceLinkVirtualInterfacesResult>(Ec2.api(), "DescribeServiceLinkVirtualInterfaces", "", "", input)?
     }
 
@@ -5370,10 +5489,12 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_spot_fleet_instances(input: DescribeSpotFleetInstancesRequest) -> DescribeSpotFleetInstancesResponse fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_spot_fleet_instances_request(input), "DescribeSpotFleetInstances")?
         aws.internal.call_query<DescribeSpotFleetInstancesRequest, DescribeSpotFleetInstancesResponse>(Ec2.api(), "DescribeSpotFleetInstances", "", "", input)?
     }
 
     fn describe_spot_fleet_request_history(input: DescribeSpotFleetRequestHistoryRequest) -> DescribeSpotFleetRequestHistoryResponse fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_spot_fleet_request_history_request(input), "DescribeSpotFleetRequestHistory")?
         aws.internal.call_query<DescribeSpotFleetRequestHistoryRequest, DescribeSpotFleetRequestHistoryResponse>(Ec2.api(), "DescribeSpotFleetRequestHistory", "", "", input)?
     }
 
@@ -5390,14 +5511,17 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_stale_security_groups(input: DescribeStaleSecurityGroupsRequest) -> DescribeStaleSecurityGroupsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_stale_security_groups_request(input), "DescribeStaleSecurityGroups")?
         aws.internal.call_query<DescribeStaleSecurityGroupsRequest, DescribeStaleSecurityGroupsResult>(Ec2.api(), "DescribeStaleSecurityGroups", "", "", input)?
     }
 
     fn describe_store_image_tasks(input: DescribeStoreImageTasksRequest) -> DescribeStoreImageTasksResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_store_image_tasks_request(input), "DescribeStoreImageTasks")?
         aws.internal.call_query<DescribeStoreImageTasksRequest, DescribeStoreImageTasksResult>(Ec2.api(), "DescribeStoreImageTasks", "", "", input)?
     }
 
     fn describe_subnets(input: DescribeSubnetsRequest) -> DescribeSubnetsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_subnets_request(input), "DescribeSubnets")?
         aws.internal.call_query<DescribeSubnetsRequest, DescribeSubnetsResult>(Ec2.api(), "DescribeSubnets", "", "", input)?
     }
 
@@ -5406,122 +5530,152 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_traffic_mirror_filter_rules(input: DescribeTrafficMirrorFilterRulesRequest) -> DescribeTrafficMirrorFilterRulesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_traffic_mirror_filter_rules_request(input), "DescribeTrafficMirrorFilterRules")?
         aws.internal.call_query<DescribeTrafficMirrorFilterRulesRequest, DescribeTrafficMirrorFilterRulesResult>(Ec2.api(), "DescribeTrafficMirrorFilterRules", "", "", input)?
     }
 
     fn describe_traffic_mirror_filters(input: DescribeTrafficMirrorFiltersRequest) -> DescribeTrafficMirrorFiltersResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_traffic_mirror_filters_request(input), "DescribeTrafficMirrorFilters")?
         aws.internal.call_query<DescribeTrafficMirrorFiltersRequest, DescribeTrafficMirrorFiltersResult>(Ec2.api(), "DescribeTrafficMirrorFilters", "", "", input)?
     }
 
     fn describe_traffic_mirror_sessions(input: DescribeTrafficMirrorSessionsRequest) -> DescribeTrafficMirrorSessionsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_traffic_mirror_sessions_request(input), "DescribeTrafficMirrorSessions")?
         aws.internal.call_query<DescribeTrafficMirrorSessionsRequest, DescribeTrafficMirrorSessionsResult>(Ec2.api(), "DescribeTrafficMirrorSessions", "", "", input)?
     }
 
     fn describe_traffic_mirror_targets(input: DescribeTrafficMirrorTargetsRequest) -> DescribeTrafficMirrorTargetsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_traffic_mirror_targets_request(input), "DescribeTrafficMirrorTargets")?
         aws.internal.call_query<DescribeTrafficMirrorTargetsRequest, DescribeTrafficMirrorTargetsResult>(Ec2.api(), "DescribeTrafficMirrorTargets", "", "", input)?
     }
 
     fn describe_transit_gateway_attachments(input: DescribeTransitGatewayAttachmentsRequest) -> DescribeTransitGatewayAttachmentsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_transit_gateway_attachments_request(input), "DescribeTransitGatewayAttachments")?
         aws.internal.call_query<DescribeTransitGatewayAttachmentsRequest, DescribeTransitGatewayAttachmentsResult>(Ec2.api(), "DescribeTransitGatewayAttachments", "", "", input)?
     }
 
     fn describe_transit_gateway_connect_peers(input: DescribeTransitGatewayConnectPeersRequest) -> DescribeTransitGatewayConnectPeersResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_transit_gateway_connect_peers_request(input), "DescribeTransitGatewayConnectPeers")?
         aws.internal.call_query<DescribeTransitGatewayConnectPeersRequest, DescribeTransitGatewayConnectPeersResult>(Ec2.api(), "DescribeTransitGatewayConnectPeers", "", "", input)?
     }
 
     fn describe_transit_gateway_connects(input: DescribeTransitGatewayConnectsRequest) -> DescribeTransitGatewayConnectsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_transit_gateway_connects_request(input), "DescribeTransitGatewayConnects")?
         aws.internal.call_query<DescribeTransitGatewayConnectsRequest, DescribeTransitGatewayConnectsResult>(Ec2.api(), "DescribeTransitGatewayConnects", "", "", input)?
     }
 
     fn describe_transit_gateway_metering_policies(input: DescribeTransitGatewayMeteringPoliciesRequest) -> DescribeTransitGatewayMeteringPoliciesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_transit_gateway_metering_policies_request(input), "DescribeTransitGatewayMeteringPolicies")?
         aws.internal.call_query<DescribeTransitGatewayMeteringPoliciesRequest, DescribeTransitGatewayMeteringPoliciesResult>(Ec2.api(), "DescribeTransitGatewayMeteringPolicies", "", "", input)?
     }
 
     fn describe_transit_gateway_multicast_domains(input: DescribeTransitGatewayMulticastDomainsRequest) -> DescribeTransitGatewayMulticastDomainsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_transit_gateway_multicast_domains_request(input), "DescribeTransitGatewayMulticastDomains")?
         aws.internal.call_query<DescribeTransitGatewayMulticastDomainsRequest, DescribeTransitGatewayMulticastDomainsResult>(Ec2.api(), "DescribeTransitGatewayMulticastDomains", "", "", input)?
     }
 
     fn describe_transit_gateway_network_function_attachments(input: DescribeTransitGatewayNetworkFunctionAttachmentsRequest) -> DescribeTransitGatewayNetworkFunctionAttachmentsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_transit_gateway_network_function_attachments_request(input), "DescribeTransitGatewayNetworkFunctionAttachments")?
         aws.internal.call_query<DescribeTransitGatewayNetworkFunctionAttachmentsRequest, DescribeTransitGatewayNetworkFunctionAttachmentsResult>(Ec2.api(), "DescribeTransitGatewayNetworkFunctionAttachments", "", "", input)?
     }
 
     fn describe_transit_gateway_peering_attachments(input: DescribeTransitGatewayPeeringAttachmentsRequest) -> DescribeTransitGatewayPeeringAttachmentsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_transit_gateway_peering_attachments_request(input), "DescribeTransitGatewayPeeringAttachments")?
         aws.internal.call_query<DescribeTransitGatewayPeeringAttachmentsRequest, DescribeTransitGatewayPeeringAttachmentsResult>(Ec2.api(), "DescribeTransitGatewayPeeringAttachments", "", "", input)?
     }
 
     fn describe_transit_gateway_policy_tables(input: DescribeTransitGatewayPolicyTablesRequest) -> DescribeTransitGatewayPolicyTablesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_transit_gateway_policy_tables_request(input), "DescribeTransitGatewayPolicyTables")?
         aws.internal.call_query<DescribeTransitGatewayPolicyTablesRequest, DescribeTransitGatewayPolicyTablesResult>(Ec2.api(), "DescribeTransitGatewayPolicyTables", "", "", input)?
     }
 
     fn describe_transit_gateway_route_table_announcements(input: DescribeTransitGatewayRouteTableAnnouncementsRequest) -> DescribeTransitGatewayRouteTableAnnouncementsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_transit_gateway_route_table_announcements_request(input), "DescribeTransitGatewayRouteTableAnnouncements")?
         aws.internal.call_query<DescribeTransitGatewayRouteTableAnnouncementsRequest, DescribeTransitGatewayRouteTableAnnouncementsResult>(Ec2.api(), "DescribeTransitGatewayRouteTableAnnouncements", "", "", input)?
     }
 
     fn describe_transit_gateway_route_tables(input: DescribeTransitGatewayRouteTablesRequest) -> DescribeTransitGatewayRouteTablesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_transit_gateway_route_tables_request(input), "DescribeTransitGatewayRouteTables")?
         aws.internal.call_query<DescribeTransitGatewayRouteTablesRequest, DescribeTransitGatewayRouteTablesResult>(Ec2.api(), "DescribeTransitGatewayRouteTables", "", "", input)?
     }
 
     fn describe_transit_gateway_vpc_attachments(input: DescribeTransitGatewayVpcAttachmentsRequest) -> DescribeTransitGatewayVpcAttachmentsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_transit_gateway_vpc_attachments_request(input), "DescribeTransitGatewayVpcAttachments")?
         aws.internal.call_query<DescribeTransitGatewayVpcAttachmentsRequest, DescribeTransitGatewayVpcAttachmentsResult>(Ec2.api(), "DescribeTransitGatewayVpcAttachments", "", "", input)?
     }
 
     fn describe_transit_gateways(input: DescribeTransitGatewaysRequest) -> DescribeTransitGatewaysResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_transit_gateways_request(input), "DescribeTransitGateways")?
         aws.internal.call_query<DescribeTransitGatewaysRequest, DescribeTransitGatewaysResult>(Ec2.api(), "DescribeTransitGateways", "", "", input)?
     }
 
     fn describe_trunk_interface_associations(input: DescribeTrunkInterfaceAssociationsRequest) -> DescribeTrunkInterfaceAssociationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_trunk_interface_associations_request(input), "DescribeTrunkInterfaceAssociations")?
         aws.internal.call_query<DescribeTrunkInterfaceAssociationsRequest, DescribeTrunkInterfaceAssociationsResult>(Ec2.api(), "DescribeTrunkInterfaceAssociations", "", "", input)?
     }
 
     fn describe_verified_access_endpoints(input: DescribeVerifiedAccessEndpointsRequest) -> DescribeVerifiedAccessEndpointsResult fails { aws.Error } {
-        aws.internal.call_query<DescribeVerifiedAccessEndpointsRequest, DescribeVerifiedAccessEndpointsResult>(Ec2.api(), "DescribeVerifiedAccessEndpoints", "", "", input)?
+        aws.internal.require_valid_input(valid_describe_verified_access_endpoints_request(input), "DescribeVerifiedAccessEndpoints")?
+        aws.internal.call_query<DescribeVerifiedAccessEndpointsRequest, DescribeVerifiedAccessEndpointsResult>(Ec2.api(), "DescribeVerifiedAccessEndpoints", "", "", input, .Some(valid_describe_verified_access_endpoints_result))?
     }
 
     fn describe_verified_access_groups(input: DescribeVerifiedAccessGroupsRequest) -> DescribeVerifiedAccessGroupsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_verified_access_groups_request(input), "DescribeVerifiedAccessGroups")?
         aws.internal.call_query<DescribeVerifiedAccessGroupsRequest, DescribeVerifiedAccessGroupsResult>(Ec2.api(), "DescribeVerifiedAccessGroups", "", "", input)?
     }
 
     fn describe_verified_access_instance_logging_configurations(input: DescribeVerifiedAccessInstanceLoggingConfigurationsRequest) -> DescribeVerifiedAccessInstanceLoggingConfigurationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_verified_access_instance_logging_configurations_request(input), "DescribeVerifiedAccessInstanceLoggingConfigurations")?
         aws.internal.call_query<DescribeVerifiedAccessInstanceLoggingConfigurationsRequest, DescribeVerifiedAccessInstanceLoggingConfigurationsResult>(Ec2.api(), "DescribeVerifiedAccessInstanceLoggingConfigurations", "", "", input)?
     }
 
     fn describe_verified_access_instances(input: DescribeVerifiedAccessInstancesRequest) -> DescribeVerifiedAccessInstancesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_verified_access_instances_request(input), "DescribeVerifiedAccessInstances")?
         aws.internal.call_query<DescribeVerifiedAccessInstancesRequest, DescribeVerifiedAccessInstancesResult>(Ec2.api(), "DescribeVerifiedAccessInstances", "", "", input)?
     }
 
     fn describe_verified_access_trust_providers(input: DescribeVerifiedAccessTrustProvidersRequest) -> DescribeVerifiedAccessTrustProvidersResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_verified_access_trust_providers_request(input), "DescribeVerifiedAccessTrustProviders")?
         aws.internal.call_query<DescribeVerifiedAccessTrustProvidersRequest, DescribeVerifiedAccessTrustProvidersResult>(Ec2.api(), "DescribeVerifiedAccessTrustProviders", "", "", input)?
     }
 
     fn describe_virtual_edge_network_gateway_allowed_advertisements(input: DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsRequest) -> DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_virtual_edge_network_gateway_allowed_advertisements_request(input), "DescribeVirtualEdgeNetworkGatewayAllowedAdvertisements")?
         aws.internal.call_query<DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsRequest, DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsResult>(Ec2.api(), "DescribeVirtualEdgeNetworkGatewayAllowedAdvertisements", "", "", input)?
     }
 
     fn describe_virtual_edge_network_gateway_route_table_associations(input: DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsRequest) -> DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_virtual_edge_network_gateway_route_table_associations_request(input), "DescribeVirtualEdgeNetworkGatewayRouteTableAssociations")?
         aws.internal.call_query<DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsRequest, DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsResult>(Ec2.api(), "DescribeVirtualEdgeNetworkGatewayRouteTableAssociations", "", "", input)?
     }
 
     fn describe_virtual_edge_network_gateway_route_table_fib(input: DescribeVirtualEdgeNetworkGatewayRouteTableFibRequest) -> DescribeVirtualEdgeNetworkGatewayRouteTableFibResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_virtual_edge_network_gateway_route_table_fib_request(input), "DescribeVirtualEdgeNetworkGatewayRouteTableFib")?
         aws.internal.call_query<DescribeVirtualEdgeNetworkGatewayRouteTableFibRequest, DescribeVirtualEdgeNetworkGatewayRouteTableFibResult>(Ec2.api(), "DescribeVirtualEdgeNetworkGatewayRouteTableFib", "", "", input)?
     }
 
     fn describe_virtual_edge_network_gateway_route_table_rib(input: DescribeVirtualEdgeNetworkGatewayRouteTableRibRequest) -> DescribeVirtualEdgeNetworkGatewayRouteTableRibResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_virtual_edge_network_gateway_route_table_rib_request(input), "DescribeVirtualEdgeNetworkGatewayRouteTableRib")?
         aws.internal.call_query<DescribeVirtualEdgeNetworkGatewayRouteTableRibRequest, DescribeVirtualEdgeNetworkGatewayRouteTableRibResult>(Ec2.api(), "DescribeVirtualEdgeNetworkGatewayRouteTableRib", "", "", input)?
     }
 
     fn describe_virtual_edge_network_gateway_route_tables(input: DescribeVirtualEdgeNetworkGatewayRouteTablesRequest) -> DescribeVirtualEdgeNetworkGatewayRouteTablesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_virtual_edge_network_gateway_route_tables_request(input), "DescribeVirtualEdgeNetworkGatewayRouteTables")?
         aws.internal.call_query<DescribeVirtualEdgeNetworkGatewayRouteTablesRequest, DescribeVirtualEdgeNetworkGatewayRouteTablesResult>(Ec2.api(), "DescribeVirtualEdgeNetworkGatewayRouteTables", "", "", input)?
     }
 
     fn describe_virtual_edge_network_gateway_routes(input: DescribeVirtualEdgeNetworkGatewayRoutesRequest) -> DescribeVirtualEdgeNetworkGatewayRoutesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_virtual_edge_network_gateway_routes_request(input), "DescribeVirtualEdgeNetworkGatewayRoutes")?
         aws.internal.call_query<DescribeVirtualEdgeNetworkGatewayRoutesRequest, DescribeVirtualEdgeNetworkGatewayRoutesResult>(Ec2.api(), "DescribeVirtualEdgeNetworkGatewayRoutes", "", "", input)?
     }
 
     fn describe_virtual_edge_network_gateways(input: DescribeVirtualEdgeNetworkGatewaysRequest) -> DescribeVirtualEdgeNetworkGatewaysResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_virtual_edge_network_gateways_request(input), "DescribeVirtualEdgeNetworkGateways")?
         aws.internal.call_query<DescribeVirtualEdgeNetworkGatewaysRequest, DescribeVirtualEdgeNetworkGatewaysResult>(Ec2.api(), "DescribeVirtualEdgeNetworkGateways", "", "", input)?
     }
 
     fn describe_virtual_edge_network_route_server_peers(input: DescribeVirtualEdgeNetworkRouteServerPeersRequest) -> DescribeVirtualEdgeNetworkRouteServerPeersResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_virtual_edge_network_route_server_peers_request(input), "DescribeVirtualEdgeNetworkRouteServerPeers")?
         aws.internal.call_query<DescribeVirtualEdgeNetworkRouteServerPeersRequest, DescribeVirtualEdgeNetworkRouteServerPeersResult>(Ec2.api(), "DescribeVirtualEdgeNetworkRouteServerPeers", "", "", input)?
     }
 
@@ -5530,7 +5684,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_volume_status(input: DescribeVolumeStatusRequest) -> DescribeVolumeStatusResult fails { aws.Error } {
-        aws.internal.call_query<DescribeVolumeStatusRequest, DescribeVolumeStatusResult>(Ec2.api(), "DescribeVolumeStatus", "", "", input)?
+        aws.internal.call_query<DescribeVolumeStatusRequest, DescribeVolumeStatusResult>(Ec2.api(), "DescribeVolumeStatus", "", "", input, .Some(valid_describe_volume_status_result))?
     }
 
     fn describe_volumes(input: DescribeVolumesRequest) -> DescribeVolumesResult fails { aws.Error } {
@@ -5546,6 +5700,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_vpc_block_public_access_exclusions(input: DescribeVpcBlockPublicAccessExclusionsRequest) -> DescribeVpcBlockPublicAccessExclusionsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_vpc_block_public_access_exclusions_request(input), "DescribeVpcBlockPublicAccessExclusions")?
         aws.internal.call_query<DescribeVpcBlockPublicAccessExclusionsRequest, DescribeVpcBlockPublicAccessExclusionsResult>(Ec2.api(), "DescribeVpcBlockPublicAccessExclusions", "", "", input)?
     }
 
@@ -5558,14 +5713,17 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_vpc_classic_link_dns_support(input: DescribeVpcClassicLinkDnsSupportRequest) -> DescribeVpcClassicLinkDnsSupportResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_vpc_classic_link_dns_support_request(input), "DescribeVpcClassicLinkDnsSupport")?
         aws.internal.call_query<DescribeVpcClassicLinkDnsSupportRequest, DescribeVpcClassicLinkDnsSupportResult>(Ec2.api(), "DescribeVpcClassicLinkDnsSupport", "", "", input)?
     }
 
     fn describe_vpc_encryption_controls(input: DescribeVpcEncryptionControlsRequest) -> DescribeVpcEncryptionControlsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_vpc_encryption_controls_request(input), "DescribeVpcEncryptionControls")?
         aws.internal.call_query<DescribeVpcEncryptionControlsRequest, DescribeVpcEncryptionControlsResult>(Ec2.api(), "DescribeVpcEncryptionControls", "", "", input)?
     }
 
     fn describe_vpc_endpoint_associations(input: DescribeVpcEndpointAssociationsRequest) -> DescribeVpcEndpointAssociationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_vpc_endpoint_associations_request(input), "DescribeVpcEndpointAssociations")?
         aws.internal.call_query<DescribeVpcEndpointAssociationsRequest, DescribeVpcEndpointAssociationsResult>(Ec2.api(), "DescribeVpcEndpointAssociations", "", "", input)?
     }
 
@@ -5594,14 +5752,17 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn describe_vpc_peering_connections(input: DescribeVpcPeeringConnectionsRequest) -> DescribeVpcPeeringConnectionsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_vpc_peering_connections_request(input), "DescribeVpcPeeringConnections")?
         aws.internal.call_query<DescribeVpcPeeringConnectionsRequest, DescribeVpcPeeringConnectionsResult>(Ec2.api(), "DescribeVpcPeeringConnections", "", "", input)?
     }
 
     fn describe_vpcs(input: DescribeVpcsRequest) -> DescribeVpcsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_vpcs_request(input), "DescribeVpcs")?
         aws.internal.call_query<DescribeVpcsRequest, DescribeVpcsResult>(Ec2.api(), "DescribeVpcs", "", "", input)?
     }
 
     fn describe_vpn_concentrators(input: DescribeVpnConcentratorsRequest) -> DescribeVpnConcentratorsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_describe_vpn_concentrators_request(input), "DescribeVpnConcentrators")?
         aws.internal.call_query<DescribeVpnConcentratorsRequest, DescribeVpnConcentratorsResult>(Ec2.api(), "DescribeVpnConcentrators", "", "", input)?
     }
 
@@ -5762,7 +5923,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn disassociate_instance_event_window(input: DisassociateInstanceEventWindowRequest) -> DisassociateInstanceEventWindowResult fails { aws.Error } {
-        aws.internal.call_query<DisassociateInstanceEventWindowRequest, DisassociateInstanceEventWindowResult>(Ec2.api(), "DisassociateInstanceEventWindow", "", "", input)?
+        aws.internal.call_query<DisassociateInstanceEventWindowRequest, DisassociateInstanceEventWindowResult>(Ec2.api(), "DisassociateInstanceEventWindow", "", "", input, .Some(valid_disassociate_instance_event_window_result))?
     }
 
     fn disassociate_ipam_byoasn(input: DisassociateIpamByoasnRequest) -> DisassociateIpamByoasnResult fails { aws.Error } {
@@ -5778,6 +5939,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn disassociate_nat_gateway_address(input: DisassociateNatGatewayAddressRequest) -> DisassociateNatGatewayAddressResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_disassociate_nat_gateway_address_request(input), "DisassociateNatGatewayAddress")?
         aws.internal.call_query<DisassociateNatGatewayAddressRequest, DisassociateNatGatewayAddressResult>(Ec2.api(), "DisassociateNatGatewayAddress", "", "", input)?
     }
 
@@ -5958,7 +6120,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn get_allowed_images_settings(input: GetAllowedImagesSettingsRequest) -> GetAllowedImagesSettingsResult fails { aws.Error } {
-        aws.internal.call_query<GetAllowedImagesSettingsRequest, GetAllowedImagesSettingsResult>(Ec2.api(), "GetAllowedImagesSettings", "", "", input)?
+        aws.internal.call_query<GetAllowedImagesSettingsRequest, GetAllowedImagesSettingsResult>(Ec2.api(), "GetAllowedImagesSettings", "", "", input, .Some(valid_get_allowed_images_settings_result))?
     }
 
     fn get_associated_enclave_certificate_iam_roles(input: GetAssociatedEnclaveCertificateIamRolesRequest) -> GetAssociatedEnclaveCertificateIamRolesResult fails { aws.Error } {
@@ -5966,6 +6128,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn get_associated_ipv6_pool_cidrs(input: GetAssociatedIpv6PoolCidrsRequest) -> GetAssociatedIpv6PoolCidrsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_associated_ipv6_pool_cidrs_request(input), "GetAssociatedIpv6PoolCidrs")?
         aws.internal.call_query<GetAssociatedIpv6PoolCidrsRequest, GetAssociatedIpv6PoolCidrsResult>(Ec2.api(), "GetAssociatedIpv6PoolCidrs", "", "", input)?
     }
 
@@ -5982,6 +6145,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn get_capacity_manager_metric_data(input: GetCapacityManagerMetricDataRequest) -> GetCapacityManagerMetricDataResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_capacity_manager_metric_data_request(input), "GetCapacityManagerMetricData")?
         aws.internal.call_query<GetCapacityManagerMetricDataRequest, GetCapacityManagerMetricDataResult>(Ec2.api(), "GetCapacityManagerMetricData", "", "", input)?
     }
 
@@ -5990,14 +6154,17 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn get_capacity_manager_monitored_tag_keys(input: GetCapacityManagerMonitoredTagKeysRequest) -> GetCapacityManagerMonitoredTagKeysResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_capacity_manager_monitored_tag_keys_request(input), "GetCapacityManagerMonitoredTagKeys")?
         aws.internal.call_query<GetCapacityManagerMonitoredTagKeysRequest, GetCapacityManagerMonitoredTagKeysResult>(Ec2.api(), "GetCapacityManagerMonitoredTagKeys", "", "", input)?
     }
 
     fn get_capacity_manager_supportability_scores(input: GetCapacityManagerSupportabilityScoresRequest) -> GetCapacityManagerSupportabilityScoresResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_capacity_manager_supportability_scores_request(input), "GetCapacityManagerSupportabilityScores")?
         aws.internal.call_query<GetCapacityManagerSupportabilityScoresRequest, GetCapacityManagerSupportabilityScoresResult>(Ec2.api(), "GetCapacityManagerSupportabilityScores", "", "", input)?
     }
 
     fn get_capacity_reservation_usage(input: GetCapacityReservationUsageRequest) -> GetCapacityReservationUsageResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_capacity_reservation_usage_request(input), "GetCapacityReservationUsage")?
         aws.internal.call_query<GetCapacityReservationUsageRequest, GetCapacityReservationUsageResult>(Ec2.api(), "GetCapacityReservationUsage", "", "", input)?
     }
 
@@ -6006,6 +6173,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn get_coip_pool_usage(input: GetCoipPoolUsageRequest) -> GetCoipPoolUsageResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_coip_pool_usage_request(input), "GetCoipPoolUsage")?
         aws.internal.call_query<GetCoipPoolUsageRequest, GetCoipPoolUsageResult>(Ec2.api(), "GetCoipPoolUsage", "", "", input)?
     }
 
@@ -6042,6 +6210,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn get_groups_for_capacity_reservation(input: GetGroupsForCapacityReservationRequest) -> GetGroupsForCapacityReservationResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_groups_for_capacity_reservation_request(input), "GetGroupsForCapacityReservation")?
         aws.internal.call_query<GetGroupsForCapacityReservationRequest, GetGroupsForCapacityReservationResult>(Ec2.api(), "GetGroupsForCapacityReservation", "", "", input)?
     }
 
@@ -6058,6 +6227,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn get_image_findings(input: GetImageFindingsRequest) -> GetImageFindingsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_image_findings_request(input), "GetImageFindings")?
         aws.internal.call_query<GetImageFindingsRequest, GetImageFindingsResult>(Ec2.api(), "GetImageFindings", "", "", input)?
     }
 
@@ -6078,79 +6248,98 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn get_ipam_address_history(input: GetIpamAddressHistoryRequest) -> GetIpamAddressHistoryResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_ipam_address_history_request(input), "GetIpamAddressHistory")?
         aws.internal.call_query<GetIpamAddressHistoryRequest, GetIpamAddressHistoryResult>(Ec2.api(), "GetIpamAddressHistory", "", "", input)?
     }
 
     fn get_ipam_discovered_accounts(input: GetIpamDiscoveredAccountsRequest) -> GetIpamDiscoveredAccountsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_ipam_discovered_accounts_request(input), "GetIpamDiscoveredAccounts")?
         aws.internal.call_query<GetIpamDiscoveredAccountsRequest, GetIpamDiscoveredAccountsResult>(Ec2.api(), "GetIpamDiscoveredAccounts", "", "", input)?
     }
 
     fn get_ipam_discovered_public_addresses(input: GetIpamDiscoveredPublicAddressesRequest) -> GetIpamDiscoveredPublicAddressesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_ipam_discovered_public_addresses_request(input), "GetIpamDiscoveredPublicAddresses")?
         aws.internal.call_query<GetIpamDiscoveredPublicAddressesRequest, GetIpamDiscoveredPublicAddressesResult>(Ec2.api(), "GetIpamDiscoveredPublicAddresses", "", "", input)?
     }
 
     fn get_ipam_discovered_resource_cidrs(input: GetIpamDiscoveredResourceCidrsRequest) -> GetIpamDiscoveredResourceCidrsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_ipam_discovered_resource_cidrs_request(input), "GetIpamDiscoveredResourceCidrs")?
         aws.internal.call_query<GetIpamDiscoveredResourceCidrsRequest, GetIpamDiscoveredResourceCidrsResult>(Ec2.api(), "GetIpamDiscoveredResourceCidrs", "", "", input)?
     }
 
     fn get_ipam_discovered_routes(input: GetIpamDiscoveredRoutesRequest) -> GetIpamDiscoveredRoutesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_ipam_discovered_routes_request(input), "GetIpamDiscoveredRoutes")?
         aws.internal.call_query<GetIpamDiscoveredRoutesRequest, GetIpamDiscoveredRoutesResult>(Ec2.api(), "GetIpamDiscoveredRoutes", "", "", input)?
     }
 
     fn get_ipam_internet_registry_association_asns(input: GetIpamInternetRegistryAssociationAsnsRequest) -> GetIpamInternetRegistryAssociationAsnsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_ipam_internet_registry_association_asns_request(input), "GetIpamInternetRegistryAssociationAsns")?
         aws.internal.call_query<GetIpamInternetRegistryAssociationAsnsRequest, GetIpamInternetRegistryAssociationAsnsResult>(Ec2.api(), "GetIpamInternetRegistryAssociationAsns", "", "", input)?
     }
 
     fn get_ipam_internet_registry_association_cidrs(input: GetIpamInternetRegistryAssociationCidrsRequest) -> GetIpamInternetRegistryAssociationCidrsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_ipam_internet_registry_association_cidrs_request(input), "GetIpamInternetRegistryAssociationCidrs")?
         aws.internal.call_query<GetIpamInternetRegistryAssociationCidrsRequest, GetIpamInternetRegistryAssociationCidrsResult>(Ec2.api(), "GetIpamInternetRegistryAssociationCidrs", "", "", input)?
     }
 
     fn get_ipam_policy_allocation_rules(input: GetIpamPolicyAllocationRulesRequest) -> GetIpamPolicyAllocationRulesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_ipam_policy_allocation_rules_request(input), "GetIpamPolicyAllocationRules")?
         aws.internal.call_query<GetIpamPolicyAllocationRulesRequest, GetIpamPolicyAllocationRulesResult>(Ec2.api(), "GetIpamPolicyAllocationRules", "", "", input)?
     }
 
     fn get_ipam_policy_organization_targets(input: GetIpamPolicyOrganizationTargetsRequest) -> GetIpamPolicyOrganizationTargetsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_ipam_policy_organization_targets_request(input), "GetIpamPolicyOrganizationTargets")?
         aws.internal.call_query<GetIpamPolicyOrganizationTargetsRequest, GetIpamPolicyOrganizationTargetsResult>(Ec2.api(), "GetIpamPolicyOrganizationTargets", "", "", input)?
     }
 
     fn get_ipam_pool_allocations(input: GetIpamPoolAllocationsRequest) -> GetIpamPoolAllocationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_ipam_pool_allocations_request(input), "GetIpamPoolAllocations")?
         aws.internal.call_query<GetIpamPoolAllocationsRequest, GetIpamPoolAllocationsResult>(Ec2.api(), "GetIpamPoolAllocations", "", "", input)?
     }
 
     fn get_ipam_pool_cidrs(input: GetIpamPoolCidrsRequest) -> GetIpamPoolCidrsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_ipam_pool_cidrs_request(input), "GetIpamPoolCidrs")?
         aws.internal.call_query<GetIpamPoolCidrsRequest, GetIpamPoolCidrsResult>(Ec2.api(), "GetIpamPoolCidrs", "", "", input)?
     }
 
     fn get_ipam_prefix_list_resolver_rules(input: GetIpamPrefixListResolverRulesRequest) -> GetIpamPrefixListResolverRulesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_ipam_prefix_list_resolver_rules_request(input), "GetIpamPrefixListResolverRules")?
         aws.internal.call_query<GetIpamPrefixListResolverRulesRequest, GetIpamPrefixListResolverRulesResult>(Ec2.api(), "GetIpamPrefixListResolverRules", "", "", input)?
     }
 
     fn get_ipam_prefix_list_resolver_version_entries(input: GetIpamPrefixListResolverVersionEntriesRequest) -> GetIpamPrefixListResolverVersionEntriesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_ipam_prefix_list_resolver_version_entries_request(input), "GetIpamPrefixListResolverVersionEntries")?
         aws.internal.call_query<GetIpamPrefixListResolverVersionEntriesRequest, GetIpamPrefixListResolverVersionEntriesResult>(Ec2.api(), "GetIpamPrefixListResolverVersionEntries", "", "", input)?
     }
 
     fn get_ipam_prefix_list_resolver_versions(input: GetIpamPrefixListResolverVersionsRequest) -> GetIpamPrefixListResolverVersionsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_ipam_prefix_list_resolver_versions_request(input), "GetIpamPrefixListResolverVersions")?
         aws.internal.call_query<GetIpamPrefixListResolverVersionsRequest, GetIpamPrefixListResolverVersionsResult>(Ec2.api(), "GetIpamPrefixListResolverVersions", "", "", input)?
     }
 
     fn get_ipam_resource_cidrs(input: GetIpamResourceCidrsRequest) -> GetIpamResourceCidrsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_ipam_resource_cidrs_request(input), "GetIpamResourceCidrs")?
         aws.internal.call_query<GetIpamResourceCidrsRequest, GetIpamResourceCidrsResult>(Ec2.api(), "GetIpamResourceCidrs", "", "", input)?
     }
 
     fn get_ipam_route_origin_authorizations(input: GetIpamRouteOriginAuthorizationsRequest) -> GetIpamRouteOriginAuthorizationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_ipam_route_origin_authorizations_request(input), "GetIpamRouteOriginAuthorizations")?
         aws.internal.call_query<GetIpamRouteOriginAuthorizationsRequest, GetIpamRouteOriginAuthorizationsResult>(Ec2.api(), "GetIpamRouteOriginAuthorizations", "", "", input)?
     }
 
     fn get_ipam_route_protection_findings(input: GetIpamRouteProtectionFindingsRequest) -> GetIpamRouteProtectionFindingsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_ipam_route_protection_findings_request(input), "GetIpamRouteProtectionFindings")?
         aws.internal.call_query<GetIpamRouteProtectionFindingsRequest, GetIpamRouteProtectionFindingsResult>(Ec2.api(), "GetIpamRouteProtectionFindings", "", "", input)?
     }
 
     fn get_ipam_routing_policy_registration_deltas(input: GetIpamRoutingPolicyRegistrationDeltasRequest) -> GetIpamRoutingPolicyRegistrationDeltasResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_ipam_routing_policy_registration_deltas_request(input), "GetIpamRoutingPolicyRegistrationDeltas")?
         aws.internal.call_query<GetIpamRoutingPolicyRegistrationDeltasRequest, GetIpamRoutingPolicyRegistrationDeltasResult>(Ec2.api(), "GetIpamRoutingPolicyRegistrationDeltas", "", "", input)?
     }
 
     fn get_ipam_routing_policy_registrations(input: GetIpamRoutingPolicyRegistrationsRequest) -> GetIpamRoutingPolicyRegistrationsResult fails { aws.Error } {
-        aws.internal.call_query<GetIpamRoutingPolicyRegistrationsRequest, GetIpamRoutingPolicyRegistrationsResult>(Ec2.api(), "GetIpamRoutingPolicyRegistrations", "", "", input)?
+        aws.internal.require_valid_input(valid_get_ipam_routing_policy_registrations_request(input), "GetIpamRoutingPolicyRegistrations")?
+        aws.internal.call_query<GetIpamRoutingPolicyRegistrationsRequest, GetIpamRoutingPolicyRegistrationsResult>(Ec2.api(), "GetIpamRoutingPolicyRegistrations", "", "", input, .Some(valid_get_ipam_routing_policy_registrations_result))?
     }
 
     fn get_launch_template_data(input: GetLaunchTemplateDataRequest) -> GetLaunchTemplateDataResult fails { aws.Error } {
@@ -6158,10 +6347,12 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn get_managed_prefix_list_associations(input: GetManagedPrefixListAssociationsRequest) -> GetManagedPrefixListAssociationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_managed_prefix_list_associations_request(input), "GetManagedPrefixListAssociations")?
         aws.internal.call_query<GetManagedPrefixListAssociationsRequest, GetManagedPrefixListAssociationsResult>(Ec2.api(), "GetManagedPrefixListAssociations", "", "", input)?
     }
 
     fn get_managed_prefix_list_entries(input: GetManagedPrefixListEntriesRequest) -> GetManagedPrefixListEntriesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_managed_prefix_list_entries_request(input), "GetManagedPrefixListEntries")?
         aws.internal.call_query<GetManagedPrefixListEntriesRequest, GetManagedPrefixListEntriesResult>(Ec2.api(), "GetManagedPrefixListEntries", "", "", input)?
     }
 
@@ -6170,7 +6361,8 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn get_network_insights_access_scope_analysis_findings(input: GetNetworkInsightsAccessScopeAnalysisFindingsRequest) -> GetNetworkInsightsAccessScopeAnalysisFindingsResult fails { aws.Error } {
-        aws.internal.call_query<GetNetworkInsightsAccessScopeAnalysisFindingsRequest, GetNetworkInsightsAccessScopeAnalysisFindingsResult>(Ec2.api(), "GetNetworkInsightsAccessScopeAnalysisFindings", "", "", input)?
+        aws.internal.require_valid_input(valid_get_network_insights_access_scope_analysis_findings_request(input), "GetNetworkInsightsAccessScopeAnalysisFindings")?
+        aws.internal.call_query<GetNetworkInsightsAccessScopeAnalysisFindingsRequest, GetNetworkInsightsAccessScopeAnalysisFindingsResult>(Ec2.api(), "GetNetworkInsightsAccessScopeAnalysisFindings", "", "", input, .Some(valid_get_network_insights_access_scope_analysis_findings_result))?
     }
 
     fn get_network_insights_access_scope_content(input: GetNetworkInsightsAccessScopeContentRequest) -> GetNetworkInsightsAccessScopeContentResult fails { aws.Error } {
@@ -6178,7 +6370,8 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn get_networking_flex_cost_allocation_policy_versions(input: GetNetworkingFlexCostAllocationPolicyVersionsRequest) -> GetNetworkingFlexCostAllocationPolicyVersionsResult fails { aws.Error } {
-        aws.internal.call_query<GetNetworkingFlexCostAllocationPolicyVersionsRequest, GetNetworkingFlexCostAllocationPolicyVersionsResult>(Ec2.api(), "GetNetworkingFlexCostAllocationPolicyVersions", "", "", input)?
+        aws.internal.require_valid_input(valid_get_networking_flex_cost_allocation_policy_versions_request(input), "GetNetworkingFlexCostAllocationPolicyVersions")?
+        aws.internal.call_query<GetNetworkingFlexCostAllocationPolicyVersionsRequest, GetNetworkingFlexCostAllocationPolicyVersionsResult>(Ec2.api(), "GetNetworkingFlexCostAllocationPolicyVersions", "", "", input, .Some(valid_get_networking_flex_cost_allocation_policy_versions_result))?
     }
 
     fn get_password_data(input: GetPasswordDataRequest) -> GetPasswordDataResult fails { aws.Error } {
@@ -6198,10 +6391,12 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn get_route_server_routing_database(input: GetRouteServerRoutingDatabaseRequest) -> GetRouteServerRoutingDatabaseResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_route_server_routing_database_request(input), "GetRouteServerRoutingDatabase")?
         aws.internal.call_query<GetRouteServerRoutingDatabaseRequest, GetRouteServerRoutingDatabaseResult>(Ec2.api(), "GetRouteServerRoutingDatabase", "", "", input)?
     }
 
     fn get_security_groups_for_vpc(input: GetSecurityGroupsForVpcRequest) -> GetSecurityGroupsForVpcResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_security_groups_for_vpc_request(input), "GetSecurityGroupsForVpc")?
         aws.internal.call_query<GetSecurityGroupsForVpcRequest, GetSecurityGroupsForVpcResult>(Ec2.api(), "GetSecurityGroupsForVpc", "", "", input)?
     }
 
@@ -6214,10 +6409,12 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn get_spot_placement_scores(input: GetSpotPlacementScoresRequest) -> GetSpotPlacementScoresResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_spot_placement_scores_request(input), "GetSpotPlacementScores")?
         aws.internal.call_query<GetSpotPlacementScoresRequest, GetSpotPlacementScoresResult>(Ec2.api(), "GetSpotPlacementScores", "", "", input)?
     }
 
     fn get_subnet_cidr_reservations(input: GetSubnetCidrReservationsRequest) -> GetSubnetCidrReservationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_subnet_cidr_reservations_request(input), "GetSubnetCidrReservations")?
         aws.internal.call_query<GetSubnetCidrReservationsRequest, GetSubnetCidrReservationsResult>(Ec2.api(), "GetSubnetCidrReservations", "", "", input)?
     }
 
@@ -6226,34 +6423,42 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn get_transit_gateway_attachment_propagations(input: GetTransitGatewayAttachmentPropagationsRequest) -> GetTransitGatewayAttachmentPropagationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_transit_gateway_attachment_propagations_request(input), "GetTransitGatewayAttachmentPropagations")?
         aws.internal.call_query<GetTransitGatewayAttachmentPropagationsRequest, GetTransitGatewayAttachmentPropagationsResult>(Ec2.api(), "GetTransitGatewayAttachmentPropagations", "", "", input)?
     }
 
     fn get_transit_gateway_metering_policy_entries(input: GetTransitGatewayMeteringPolicyEntriesRequest) -> GetTransitGatewayMeteringPolicyEntriesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_transit_gateway_metering_policy_entries_request(input), "GetTransitGatewayMeteringPolicyEntries")?
         aws.internal.call_query<GetTransitGatewayMeteringPolicyEntriesRequest, GetTransitGatewayMeteringPolicyEntriesResult>(Ec2.api(), "GetTransitGatewayMeteringPolicyEntries", "", "", input)?
     }
 
     fn get_transit_gateway_multicast_domain_associations(input: GetTransitGatewayMulticastDomainAssociationsRequest) -> GetTransitGatewayMulticastDomainAssociationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_transit_gateway_multicast_domain_associations_request(input), "GetTransitGatewayMulticastDomainAssociations")?
         aws.internal.call_query<GetTransitGatewayMulticastDomainAssociationsRequest, GetTransitGatewayMulticastDomainAssociationsResult>(Ec2.api(), "GetTransitGatewayMulticastDomainAssociations", "", "", input)?
     }
 
     fn get_transit_gateway_policy_table_associations(input: GetTransitGatewayPolicyTableAssociationsRequest) -> GetTransitGatewayPolicyTableAssociationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_transit_gateway_policy_table_associations_request(input), "GetTransitGatewayPolicyTableAssociations")?
         aws.internal.call_query<GetTransitGatewayPolicyTableAssociationsRequest, GetTransitGatewayPolicyTableAssociationsResult>(Ec2.api(), "GetTransitGatewayPolicyTableAssociations", "", "", input)?
     }
 
     fn get_transit_gateway_policy_table_entries(input: GetTransitGatewayPolicyTableEntriesRequest) -> GetTransitGatewayPolicyTableEntriesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_transit_gateway_policy_table_entries_request(input), "GetTransitGatewayPolicyTableEntries")?
         aws.internal.call_query<GetTransitGatewayPolicyTableEntriesRequest, GetTransitGatewayPolicyTableEntriesResult>(Ec2.api(), "GetTransitGatewayPolicyTableEntries", "", "", input)?
     }
 
     fn get_transit_gateway_prefix_list_references(input: GetTransitGatewayPrefixListReferencesRequest) -> GetTransitGatewayPrefixListReferencesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_transit_gateway_prefix_list_references_request(input), "GetTransitGatewayPrefixListReferences")?
         aws.internal.call_query<GetTransitGatewayPrefixListReferencesRequest, GetTransitGatewayPrefixListReferencesResult>(Ec2.api(), "GetTransitGatewayPrefixListReferences", "", "", input)?
     }
 
     fn get_transit_gateway_route_table_associations(input: GetTransitGatewayRouteTableAssociationsRequest) -> GetTransitGatewayRouteTableAssociationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_transit_gateway_route_table_associations_request(input), "GetTransitGatewayRouteTableAssociations")?
         aws.internal.call_query<GetTransitGatewayRouteTableAssociationsRequest, GetTransitGatewayRouteTableAssociationsResult>(Ec2.api(), "GetTransitGatewayRouteTableAssociations", "", "", input)?
     }
 
     fn get_transit_gateway_route_table_propagations(input: GetTransitGatewayRouteTablePropagationsRequest) -> GetTransitGatewayRouteTablePropagationsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_transit_gateway_route_table_propagations_request(input), "GetTransitGatewayRouteTablePropagations")?
         aws.internal.call_query<GetTransitGatewayRouteTablePropagationsRequest, GetTransitGatewayRouteTablePropagationsResult>(Ec2.api(), "GetTransitGatewayRouteTablePropagations", "", "", input)?
     }
 
@@ -6262,6 +6467,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn get_verified_access_endpoint_targets(input: GetVerifiedAccessEndpointTargetsRequest) -> GetVerifiedAccessEndpointTargetsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_verified_access_endpoint_targets_request(input), "GetVerifiedAccessEndpointTargets")?
         aws.internal.call_query<GetVerifiedAccessEndpointTargetsRequest, GetVerifiedAccessEndpointTargetsResult>(Ec2.api(), "GetVerifiedAccessEndpointTargets", "", "", input)?
     }
 
@@ -6270,6 +6476,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn get_vpc_resources_blocking_encryption_enforcement(input: GetVpcResourcesBlockingEncryptionEnforcementRequest) -> GetVpcResourcesBlockingEncryptionEnforcementResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_vpc_resources_blocking_encryption_enforcement_request(input), "GetVpcResourcesBlockingEncryptionEnforcement")?
         aws.internal.call_query<GetVpcResourcesBlockingEncryptionEnforcementRequest, GetVpcResourcesBlockingEncryptionEnforcementResult>(Ec2.api(), "GetVpcResourcesBlockingEncryptionEnforcement", "", "", input)?
     }
 
@@ -6278,6 +6485,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn get_vpn_connection_device_types(input: GetVpnConnectionDeviceTypesRequest) -> GetVpnConnectionDeviceTypesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_get_vpn_connection_device_types_request(input), "GetVpnConnectionDeviceTypes")?
         aws.internal.call_query<GetVpnConnectionDeviceTypesRequest, GetVpnConnectionDeviceTypesResult>(Ec2.api(), "GetVpnConnectionDeviceTypes", "", "", input)?
     }
 
@@ -6310,10 +6518,12 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn list_images_in_recycle_bin(input: ListImagesInRecycleBinRequest) -> ListImagesInRecycleBinResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_list_images_in_recycle_bin_request(input), "ListImagesInRecycleBin")?
         aws.internal.call_query<ListImagesInRecycleBinRequest, ListImagesInRecycleBinResult>(Ec2.api(), "ListImagesInRecycleBin", "", "", input)?
     }
 
     fn list_snapshots_in_recycle_bin(input: ListSnapshotsInRecycleBinRequest) -> ListSnapshotsInRecycleBinResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_list_snapshots_in_recycle_bin_request(input), "ListSnapshotsInRecycleBin")?
         aws.internal.call_query<ListSnapshotsInRecycleBinRequest, ListSnapshotsInRecycleBinResult>(Ec2.api(), "ListSnapshotsInRecycleBin", "", "", input)?
     }
 
@@ -6322,6 +6532,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn lock_snapshot(input: LockSnapshotRequest) -> LockSnapshotResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_lock_snapshot_request(input), "LockSnapshot")?
         aws.internal.call_query<LockSnapshotRequest, LockSnapshotResult>(Ec2.api(), "LockSnapshot", "", "", input)?
     }
 
@@ -6334,7 +6545,8 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn modify_application_status_check(input: ModifyApplicationStatusCheckRequest) -> ModifyApplicationStatusCheckResult fails { aws.Error } {
-        aws.internal.call_query<ModifyApplicationStatusCheckRequest, ModifyApplicationStatusCheckResult>(Ec2.api(), "ModifyApplicationStatusCheck", "", "ClientToken", input)?
+        aws.internal.require_valid_input(valid_modify_application_status_check_request(input), "ModifyApplicationStatusCheck")?
+        aws.internal.call_query<ModifyApplicationStatusCheckRequest, ModifyApplicationStatusCheckResult>(Ec2.api(), "ModifyApplicationStatusCheck", "", "ClientToken", input, .Some(valid_modify_application_status_check_result))?
     }
 
     fn modify_availability_zone_group(input: ModifyAvailabilityZoneGroupRequest) -> ModifyAvailabilityZoneGroupResult fails { aws.Error } {
@@ -6414,7 +6626,8 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn modify_instance_event_window(input: ModifyInstanceEventWindowRequest) -> ModifyInstanceEventWindowResult fails { aws.Error } {
-        aws.internal.call_query<ModifyInstanceEventWindowRequest, ModifyInstanceEventWindowResult>(Ec2.api(), "ModifyInstanceEventWindow", "", "", input)?
+        aws.internal.require_valid_input(valid_modify_instance_event_window_request(input), "ModifyInstanceEventWindow")?
+        aws.internal.call_query<ModifyInstanceEventWindowRequest, ModifyInstanceEventWindowResult>(Ec2.api(), "ModifyInstanceEventWindow", "", "", input, .Some(valid_modify_instance_event_window_result))?
     }
 
     fn modify_instance_maintenance_options(input: ModifyInstanceMaintenanceOptionsRequest) -> ModifyInstanceMaintenanceOptionsResult fails { aws.Error } {
@@ -6446,7 +6659,8 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn modify_ipam_pool(input: ModifyIpamPoolRequest) -> ModifyIpamPoolResult fails { aws.Error } {
-        aws.internal.call_query<ModifyIpamPoolRequest, ModifyIpamPoolResult>(Ec2.api(), "ModifyIpamPool", "", "", input)?
+        aws.internal.require_valid_input(valid_modify_ipam_pool_request(input), "ModifyIpamPool")?
+        aws.internal.call_query<ModifyIpamPoolRequest, ModifyIpamPoolResult>(Ec2.api(), "ModifyIpamPool", "", "", input, .Some(valid_modify_ipam_pool_result))?
     }
 
     fn modify_ipam_pool_allocation(input: ModifyIpamPoolAllocationRequest) -> ModifyIpamPoolAllocationResult fails { aws.Error } {
@@ -6470,6 +6684,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn modify_ipam_routing_policy_registration(input: ModifyIpamRoutingPolicyRegistrationRequest) -> ModifyIpamRoutingPolicyRegistrationResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_modify_ipam_routing_policy_registration_request(input), "ModifyIpamRoutingPolicyRegistration")?
         aws.internal.call_query<ModifyIpamRoutingPolicyRegistrationRequest, ModifyIpamRoutingPolicyRegistrationResult>(Ec2.api(), "ModifyIpamRoutingPolicyRegistration", "", "ClientToken", input)?
     }
 
@@ -6502,7 +6717,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn modify_networking_flex_cost_allocation_policy(input: ModifyNetworkingFlexCostAllocationPolicyRequest) -> ModifyNetworkingFlexCostAllocationPolicyResult fails { aws.Error } {
-        aws.internal.call_query<ModifyNetworkingFlexCostAllocationPolicyRequest, ModifyNetworkingFlexCostAllocationPolicyResult>(Ec2.api(), "ModifyNetworkingFlexCostAllocationPolicy", "", "ClientToken", input)?
+        aws.internal.call_query<ModifyNetworkingFlexCostAllocationPolicyRequest, ModifyNetworkingFlexCostAllocationPolicyResult>(Ec2.api(), "ModifyNetworkingFlexCostAllocationPolicy", "", "ClientToken", input, .Some(valid_modify_networking_flex_cost_allocation_policy_result))?
     }
 
     fn modify_private_dns_name_options(input: ModifyPrivateDnsNameOptionsRequest) -> ModifyPrivateDnsNameOptionsResult fails { aws.Error } {
@@ -6590,7 +6805,8 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn modify_verified_access_endpoint(input: ModifyVerifiedAccessEndpointRequest) -> ModifyVerifiedAccessEndpointResult fails { aws.Error } {
-        aws.internal.call_query<ModifyVerifiedAccessEndpointRequest, ModifyVerifiedAccessEndpointResult>(Ec2.api(), "ModifyVerifiedAccessEndpoint", "", "ClientToken", input)?
+        aws.internal.require_valid_input(valid_modify_verified_access_endpoint_request(input), "ModifyVerifiedAccessEndpoint")?
+        aws.internal.call_query<ModifyVerifiedAccessEndpointRequest, ModifyVerifiedAccessEndpointResult>(Ec2.api(), "ModifyVerifiedAccessEndpoint", "", "ClientToken", input, .Some(valid_modify_verified_access_endpoint_result))?
     }
 
     fn modify_verified_access_endpoint_policy(input: ModifyVerifiedAccessEndpointPolicyRequest) -> ModifyVerifiedAccessEndpointPolicyResult fails { aws.Error } {
@@ -6686,6 +6902,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn modify_vpn_tunnel_options(input: ModifyVpnTunnelOptionsRequest) -> ModifyVpnTunnelOptionsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_modify_vpn_tunnel_options_request(input), "ModifyVpnTunnelOptions")?
         aws.internal.call_query<ModifyVpnTunnelOptionsRequest, ModifyVpnTunnelOptionsResult>(Ec2.api(), "ModifyVpnTunnelOptions", "", "", input)?
     }
 
@@ -6810,6 +7027,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn replace_image_criteria_in_allowed_images_settings(input: ReplaceImageCriteriaInAllowedImagesSettingsRequest) -> ReplaceImageCriteriaInAllowedImagesSettingsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_replace_image_criteria_in_allowed_images_settings_request(input), "ReplaceImageCriteriaInAllowedImagesSettings")?
         aws.internal.call_query<ReplaceImageCriteriaInAllowedImagesSettingsRequest, ReplaceImageCriteriaInAllowedImagesSettingsResult>(Ec2.api(), "ReplaceImageCriteriaInAllowedImagesSettings", "", "", input)?
     }
 
@@ -6922,6 +7140,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn run_instances(input: RunInstancesRequest) -> Reservation fails { aws.Error } {
+        aws.internal.require_valid_input(valid_run_instances_request(input), "RunInstances")?
         aws.internal.call_query<RunInstancesRequest, Reservation>(Ec2.api(), "RunInstances", "", "ClientToken", input)?
     }
 
@@ -6934,10 +7153,12 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn search_transit_gateway_multicast_groups(input: SearchTransitGatewayMulticastGroupsRequest) -> SearchTransitGatewayMulticastGroupsResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_search_transit_gateway_multicast_groups_request(input), "SearchTransitGatewayMulticastGroups")?
         aws.internal.call_query<SearchTransitGatewayMulticastGroupsRequest, SearchTransitGatewayMulticastGroupsResult>(Ec2.api(), "SearchTransitGatewayMulticastGroups", "", "", input)?
     }
 
     fn search_transit_gateway_routes(input: SearchTransitGatewayRoutesRequest) -> SearchTransitGatewayRoutesResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_search_transit_gateway_routes_request(input), "SearchTransitGatewayRoutes")?
         aws.internal.call_query<SearchTransitGatewayRoutesRequest, SearchTransitGatewayRoutesResult>(Ec2.api(), "SearchTransitGatewayRoutes", "", "", input)?
     }
 
@@ -6958,7 +7179,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn start_network_insights_analysis(input: StartNetworkInsightsAnalysisRequest) -> StartNetworkInsightsAnalysisResult fails { aws.Error } {
-        aws.internal.call_query<StartNetworkInsightsAnalysisRequest, StartNetworkInsightsAnalysisResult>(Ec2.api(), "StartNetworkInsightsAnalysis", "", "ClientToken", input)?
+        aws.internal.call_query<StartNetworkInsightsAnalysisRequest, StartNetworkInsightsAnalysisResult>(Ec2.api(), "StartNetworkInsightsAnalysis", "", "ClientToken", input, .Some(valid_start_network_insights_analysis_result))?
     }
 
     fn start_vpc_endpoint_service_private_dns_verification(input: StartVpcEndpointServicePrivateDnsVerificationRequest) -> StartVpcEndpointServicePrivateDnsVerificationResult fails { aws.Error } {
@@ -6986,6 +7207,7 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     }
 
     fn unassign_private_nat_gateway_address(input: UnassignPrivateNatGatewayAddressRequest) -> UnassignPrivateNatGatewayAddressResult fails { aws.Error } {
+        aws.internal.require_valid_input(valid_unassign_private_nat_gateway_address_request(input), "UnassignPrivateNatGatewayAddress")?
         aws.internal.call_query<UnassignPrivateNatGatewayAddressRequest, UnassignPrivateNatGatewayAddressResult>(Ec2.api(), "UnassignPrivateNatGatewayAddress", "", "", input)?
     }
 
@@ -7024,4 +7246,2441 @@ pub layer Ec2.Live: Ec2 needs { aws.Call } {
     fn withdraw_byoip_cidr(input: WithdrawByoipCidrRequest) -> WithdrawByoipCidrResult fails { aws.Error } {
         aws.internal.call_query<WithdrawByoipCidrRequest, WithdrawByoipCidrResult>(Ec2.api(), "WithdrawByoipCidr", "", "", input)?
     }
+}
+
+priv fn valid_access_scope_analysis_finding(x: AccessScopeAnalysisFinding) -> bool {
+    if x.finding_components is .Some(v0) {
+        for v1 in v0 {
+            if !valid_path_component(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_analysis_load_balancer_listener(x: AnalysisLoadBalancerListener) -> bool {
+    if x.load_balancer_port is .Some(v0) {
+        if v0 < 0 || v0 > 65535 { return false }
+    }
+    if x.instance_port is .Some(v0) {
+        if v0 < 0 || v0 > 65535 { return false }
+    }
+    true
+}
+
+priv fn valid_analysis_load_balancer_target(x: AnalysisLoadBalancerTarget) -> bool {
+    if x.port is .Some(v0) {
+        if v0 < 0 || v0 > 65535 { return false }
+    }
+    true
+}
+
+priv fn valid_application_status_check_response_object(x: ApplicationStatusCheckResponseObject) -> bool {
+    if x.initialization_grace_period_seconds is .Some(v0) {
+        if v0 < -1 || v0 > 600 { return false }
+    }
+    true
+}
+
+priv fn valid_assign_private_nat_gateway_address_request(x: AssignPrivateNatGatewayAddressRequest) -> bool {
+    if x.private_ip_address_count is .Some(v0) {
+        if v0 < 1 || v0 > 31 { return false }
+    }
+    true
+}
+
+priv fn valid_associate_instance_event_window_result(x: AssociateInstanceEventWindowResult) -> bool {
+    if x.instance_event_window is .Some(v0) {
+        if !valid_instance_event_window(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_capacity_reservation_fleet(x: CapacityReservationFleet) -> bool {
+    if x.instance_type_specifications is .Some(v0) {
+        for v1 in v0 {
+            if !valid_fleet_capacity_reservation(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_copy_snapshot_request(x: CopySnapshotRequest) -> bool {
+    if x.completion_duration_minutes is .Some(v0) {
+        if v0 < 1 || v0 > 2880 { return false }
+    }
+    true
+}
+
+priv fn valid_create_application_status_check_request(x: CreateApplicationStatusCheckRequest) -> bool {
+    if x.port is .Some(v0) {
+        if v0 < 1 || v0 > 65535 { return false }
+    }
+    if x.initialization_grace_period_seconds is .Some(v0) {
+        if v0 < -1 || v0 > 600 { return false }
+    }
+    true
+}
+
+priv fn valid_create_application_status_check_result(x: CreateApplicationStatusCheckResult) -> bool {
+    if x.application_status_check is .Some(v0) {
+        if !valid_application_status_check_response_object(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_create_capacity_reservation_fleet_request(x: CreateCapacityReservationFleetRequest) -> bool {
+    if x.instance_type_specifications is .Some(v0) {
+        for v1 in v0 {
+            if !valid_reservation_fleet_instance_specification(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_create_capacity_reservation_fleet_result(x: CreateCapacityReservationFleetResult) -> bool {
+    if x.fleet_capacity_reservations is .Some(v0) {
+        for v1 in v0 {
+            if !valid_fleet_capacity_reservation(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_create_capacity_reservation_request(x: CreateCapacityReservationRequest) -> bool {
+    if x.commitment_duration is .Some(v0) {
+        if v0 < 1 || v0 > 200000000 { return false }
+    }
+    true
+}
+
+priv fn valid_create_instance_event_window_request(x: CreateInstanceEventWindowRequest) -> bool {
+    if x.time_ranges is .Some(v0) {
+        for v1 in v0 {
+            if !valid_instance_event_window_time_range_request(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_create_instance_event_window_result(x: CreateInstanceEventWindowResult) -> bool {
+    if x.instance_event_window is .Some(v0) {
+        if !valid_instance_event_window(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_create_ipam_pool_request(x: CreateIpamPoolRequest) -> bool {
+    if x.allocation_min_netmask_length is .Some(v0) {
+        if v0 < 0 || v0 > 128 { return false }
+    }
+    if x.allocation_max_netmask_length is .Some(v0) {
+        if v0 < 0 || v0 > 128 { return false }
+    }
+    if x.allocation_default_netmask_length is .Some(v0) {
+        if v0 < 0 || v0 > 128 { return false }
+    }
+    true
+}
+
+priv fn valid_create_ipam_pool_result(x: CreateIpamPoolResult) -> bool {
+    if x.ipam_pool is .Some(v0) {
+        if !valid_ipam_pool(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_create_ipam_routing_policy_registration_request(x: CreateIpamRoutingPolicyRegistrationRequest) -> bool {
+    if x.max_length is .Some(v0) {
+        if v0 < 0 || v0 > 48 { return false }
+    }
+    true
+}
+
+priv fn valid_create_launch_template_request(x: CreateLaunchTemplateRequest) -> bool {
+    if x.launch_template_data is .Some(v0) {
+        if !valid_request_launch_template_data(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_create_launch_template_version_request(x: CreateLaunchTemplateVersionRequest) -> bool {
+    if x.launch_template_data is .Some(v0) {
+        if !valid_request_launch_template_data(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_create_nat_gateway_request(x: CreateNatGatewayRequest) -> bool {
+    if x.secondary_private_ip_address_count is .Some(v0) {
+        if v0 < 1 || v0 > 31 { return false }
+    }
+    true
+}
+
+priv fn valid_create_network_insights_path_request(x: CreateNetworkInsightsPathRequest) -> bool {
+    if x.destination_port is .Some(v0) {
+        if v0 < 0 || v0 > 65535 { return false }
+    }
+    if x.filter_at_source is .Some(v0) {
+        if !valid_path_request_filter(v0) { return false }
+    }
+    if x.filter_at_destination is .Some(v0) {
+        if !valid_path_request_filter(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_create_network_insights_path_result(x: CreateNetworkInsightsPathResult) -> bool {
+    if x.network_insights_path is .Some(v0) {
+        if !valid_network_insights_path(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_create_verified_access_endpoint_cidr_options(x: CreateVerifiedAccessEndpointCidrOptions) -> bool {
+    if x.port_ranges is .Some(v0) {
+        for v1 in v0 {
+            if !valid_create_verified_access_endpoint_port_range(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_create_verified_access_endpoint_eni_options(x: CreateVerifiedAccessEndpointEniOptions) -> bool {
+    if x.port is .Some(v0) {
+        if v0 < 1 || v0 > 65535 { return false }
+    }
+    if x.port_ranges is .Some(v0) {
+        for v1 in v0 {
+            if !valid_create_verified_access_endpoint_port_range(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_create_verified_access_endpoint_load_balancer_options(x: CreateVerifiedAccessEndpointLoadBalancerOptions) -> bool {
+    if x.port is .Some(v0) {
+        if v0 < 1 || v0 > 65535 { return false }
+    }
+    if x.port_ranges is .Some(v0) {
+        for v1 in v0 {
+            if !valid_create_verified_access_endpoint_port_range(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_create_verified_access_endpoint_port_range(x: CreateVerifiedAccessEndpointPortRange) -> bool {
+    if x.from_port is .Some(v0) {
+        if v0 < 1 || v0 > 65535 { return false }
+    }
+    if x.to_port is .Some(v0) {
+        if v0 < 1 || v0 > 65535 { return false }
+    }
+    true
+}
+
+priv fn valid_create_verified_access_endpoint_rds_options(x: CreateVerifiedAccessEndpointRdsOptions) -> bool {
+    if x.port is .Some(v0) {
+        if v0 < 1 || v0 > 65535 { return false }
+    }
+    true
+}
+
+priv fn valid_create_verified_access_endpoint_request(x: CreateVerifiedAccessEndpointRequest) -> bool {
+    if x.load_balancer_options is .Some(v0) {
+        if !valid_create_verified_access_endpoint_load_balancer_options(v0) { return false }
+    }
+    if x.network_interface_options is .Some(v0) {
+        if !valid_create_verified_access_endpoint_eni_options(v0) { return false }
+    }
+    if x.rds_options is .Some(v0) {
+        if !valid_create_verified_access_endpoint_rds_options(v0) { return false }
+    }
+    if x.cidr_options is .Some(v0) {
+        if !valid_create_verified_access_endpoint_cidr_options(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_create_verified_access_endpoint_result(x: CreateVerifiedAccessEndpointResult) -> bool {
+    if x.verified_access_endpoint is .Some(v0) {
+        if !valid_verified_access_endpoint(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_create_vpn_connection_request(x: CreateVpnConnectionRequest) -> bool {
+    if x.options is .Some(v0) {
+        if !valid_vpn_connection_options_specification(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_creation_date_condition(x: CreationDateCondition) -> bool {
+    if x.maximum_days_since_created is .Some(v0) {
+        if v0 < 0 || v0 > 2147483647 { return false }
+    }
+    true
+}
+
+priv fn valid_creation_date_condition_request(x: CreationDateConditionRequest) -> bool {
+    if x.maximum_days_since_created is .Some(v0) {
+        if v0 < 0 || v0 > 2147483647 { return false }
+    }
+    true
+}
+
+priv fn valid_delete_application_status_check_result(x: DeleteApplicationStatusCheckResult) -> bool {
+    if x.application_status_check is .Some(v0) {
+        if !valid_application_status_check_response_object(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_delete_ipam_pool_result(x: DeleteIpamPoolResult) -> bool {
+    if x.ipam_pool is .Some(v0) {
+        if !valid_ipam_pool(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_delete_verified_access_endpoint_result(x: DeleteVerifiedAccessEndpointResult) -> bool {
+    if x.verified_access_endpoint is .Some(v0) {
+        if !valid_verified_access_endpoint(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_deprecation_time_condition(x: DeprecationTimeCondition) -> bool {
+    if x.maximum_days_since_deprecated is .Some(v0) {
+        if v0 < 0 || v0 > 2147483647 { return false }
+    }
+    true
+}
+
+priv fn valid_deprecation_time_condition_request(x: DeprecationTimeConditionRequest) -> bool {
+    if x.maximum_days_since_deprecated is .Some(v0) {
+        if v0 < 0 || v0 > 2147483647 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_address_transfers_request(x: DescribeAddressTransfersRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_addresses_attribute_request(x: DescribeAddressesAttributeRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_application_status_check_associations_request(x: DescribeApplicationStatusCheckAssociationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_application_status_checks_request(x: DescribeApplicationStatusChecksRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_application_status_checks_result(x: DescribeApplicationStatusChecksResult) -> bool {
+    if x.application_status_checks is .Some(v0) {
+        for v1 in v0 {
+            if !valid_application_status_check_response_object(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_describe_application_status_request(x: DescribeApplicationStatusRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_aws_network_performance_metric_subscriptions_request(x: DescribeAwsNetworkPerformanceMetricSubscriptionsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 0 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_byoip_cidrs_request(x: DescribeByoipCidrsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_capacity_block_extension_history_request(x: DescribeCapacityBlockExtensionHistoryRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_capacity_block_extension_offerings_request(x: DescribeCapacityBlockExtensionOfferingsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_capacity_block_offerings_request(x: DescribeCapacityBlockOfferingsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_capacity_block_status_request(x: DescribeCapacityBlockStatusRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_capacity_blocks_request(x: DescribeCapacityBlocksRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_capacity_manager_data_exports_request(x: DescribeCapacityManagerDataExportsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_capacity_reservation_billing_requests_request(x: DescribeCapacityReservationBillingRequestsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_capacity_reservation_cancellation_quotes_request(x: DescribeCapacityReservationCancellationQuotesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_capacity_reservation_date_change_quotes_request(x: DescribeCapacityReservationDateChangeQuotesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_capacity_reservation_fleets_request(x: DescribeCapacityReservationFleetsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_capacity_reservation_fleets_result(x: DescribeCapacityReservationFleetsResult) -> bool {
+    if x.capacity_reservation_fleets is .Some(v0) {
+        for v1 in v0 {
+            if !valid_capacity_reservation_fleet(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_describe_capacity_reservation_topology_request(x: DescribeCapacityReservationTopologyRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 10 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_capacity_reservations_request(x: DescribeCapacityReservationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_carrier_gateways_request(x: DescribeCarrierGatewaysRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_classic_link_instances_request(x: DescribeClassicLinkInstancesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_client_vpn_authorization_rules_request(x: DescribeClientVpnAuthorizationRulesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_client_vpn_connections_request(x: DescribeClientVpnConnectionsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_client_vpn_endpoints_request(x: DescribeClientVpnEndpointsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_client_vpn_routes_request(x: DescribeClientVpnRoutesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_client_vpn_target_networks_request(x: DescribeClientVpnTargetNetworksRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_coip_pools_request(x: DescribeCoipPoolsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_declarative_policies_reports_request(x: DescribeDeclarativePoliciesReportsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_dhcp_options_request(x: DescribeDhcpOptionsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_egress_only_internet_gateways_request(x: DescribeEgressOnlyInternetGatewaysRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 255 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_elastic_gpus_request(x: DescribeElasticGpusRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 10 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_export_image_tasks_request(x: DescribeExportImageTasksRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 500 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_fast_launch_images_request(x: DescribeFastLaunchImagesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 0 || v0 > 200 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_fast_snapshot_restores_request(x: DescribeFastSnapshotRestoresRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 0 || v0 > 200 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_fpga_images_request(x: DescribeFpgaImagesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_host_reservation_offerings_request(x: DescribeHostReservationOfferingsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 500 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_iam_instance_profile_associations_request(x: DescribeIamInstanceProfileAssociationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_image_references_request(x: DescribeImageReferencesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_image_usage_report_entries_request(x: DescribeImageUsageReportEntriesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_image_usage_reports_request(x: DescribeImageUsageReportsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_instance_connect_endpoints_request(x: DescribeInstanceConnectEndpointsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 50 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_instance_credit_specifications_request(x: DescribeInstanceCreditSpecificationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_instance_event_windows_request(x: DescribeInstanceEventWindowsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 20 || v0 > 500 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_instance_event_windows_result(x: DescribeInstanceEventWindowsResult) -> bool {
+    if x.instance_event_windows is .Some(v0) {
+        for v1 in v0 {
+            if !valid_instance_event_window(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_describe_instance_image_metadata_request(x: DescribeInstanceImageMetadataRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_instance_sql_ha_history_states_request(x: DescribeInstanceSqlHaHistoryStatesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_instance_sql_ha_states_request(x: DescribeInstanceSqlHaStatesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_instance_topology_request(x: DescribeInstanceTopologyRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_instance_type_offerings_request(x: DescribeInstanceTypeOfferingsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_instance_types_request(x: DescribeInstanceTypesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_internet_gateways_request(x: DescribeInternetGatewaysRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_ipam_byoasn_request(x: DescribeIpamByoasnRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_ipam_external_resource_verification_tokens_request(x: DescribeIpamExternalResourceVerificationTokensRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_ipam_internet_registry_associations_request(x: DescribeIpamInternetRegistryAssociationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_ipam_policies_request(x: DescribeIpamPoliciesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_ipam_pool_allocations_request(x: DescribeIpamPoolAllocationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1000 || v0 > 100000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_ipam_pools_request(x: DescribeIpamPoolsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_ipam_pools_result(x: DescribeIpamPoolsResult) -> bool {
+    if x.ipam_pools is .Some(v0) {
+        for v1 in v0 {
+            if !valid_ipam_pool(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_describe_ipam_prefix_list_resolver_targets_request(x: DescribeIpamPrefixListResolverTargetsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_ipam_prefix_list_resolvers_request(x: DescribeIpamPrefixListResolversRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_ipam_resource_discoveries_request(x: DescribeIpamResourceDiscoveriesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_ipam_resource_discovery_associations_request(x: DescribeIpamResourceDiscoveryAssociationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_ipam_scopes_request(x: DescribeIpamScopesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_ipams_request(x: DescribeIpamsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_ipv6_pools_request(x: DescribeIpv6PoolsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_launch_templates_request(x: DescribeLaunchTemplatesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 200 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_local_gateway_route_table_virtual_interface_group_associations_request(x: DescribeLocalGatewayRouteTableVirtualInterfaceGroupAssociationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_local_gateway_route_table_vpc_associations_request(x: DescribeLocalGatewayRouteTableVpcAssociationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_local_gateway_route_tables_request(x: DescribeLocalGatewayRouteTablesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_local_gateway_virtual_interface_groups_request(x: DescribeLocalGatewayVirtualInterfaceGroupsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_local_gateway_virtual_interfaces_request(x: DescribeLocalGatewayVirtualInterfacesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_local_gateways_request(x: DescribeLocalGatewaysRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_locked_snapshots_request(x: DescribeLockedSnapshotsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_mac_hosts_request(x: DescribeMacHostsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 500 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_mac_modification_tasks_request(x: DescribeMacModificationTasksRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 500 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_managed_prefix_lists_request(x: DescribeManagedPrefixListsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_metric_categories_request(x: DescribeMetricCategoriesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_moving_addresses_request(x: DescribeMovingAddressesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_nat_gateways_request(x: DescribeNatGatewaysRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_network_acls_request(x: DescribeNetworkAclsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_network_insights_access_scope_analyses_request(x: DescribeNetworkInsightsAccessScopeAnalysesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_network_insights_access_scopes_request(x: DescribeNetworkInsightsAccessScopesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_network_insights_analyses_request(x: DescribeNetworkInsightsAnalysesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_network_insights_analyses_result(x: DescribeNetworkInsightsAnalysesResult) -> bool {
+    if x.network_insights_analyses is .Some(v0) {
+        for v1 in v0 {
+            if !valid_network_insights_analysis(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_describe_network_insights_paths_request(x: DescribeNetworkInsightsPathsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_network_insights_paths_result(x: DescribeNetworkInsightsPathsResult) -> bool {
+    if x.network_insights_paths is .Some(v0) {
+        for v1 in v0 {
+            if !valid_network_insights_path(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_describe_network_interface_permissions_request(x: DescribeNetworkInterfacePermissionsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 255 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_network_interfaces_request(x: DescribeNetworkInterfacesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_networking_flex_cost_allocation_policies_request(x: DescribeNetworkingFlexCostAllocationPoliciesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_networking_flex_cost_allocation_policies_result(x: DescribeNetworkingFlexCostAllocationPoliciesResult) -> bool {
+    if x.flex_cost_allocation_policies is .Some(v0) {
+        for v1 in v0 {
+            if !valid_flex_cost_allocation_policy_description(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_describe_networking_flex_cost_allocation_policy_associations_request(x: DescribeNetworkingFlexCostAllocationPolicyAssociationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_outpost_lags_request(x: DescribeOutpostLagsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_principal_id_format_request(x: DescribePrincipalIdFormatRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_public_ipv4_pools_request(x: DescribePublicIpv4PoolsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 10 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_replace_root_volume_tasks_request(x: DescribeReplaceRootVolumeTasksRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 50 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_route_server_endpoints_request(x: DescribeRouteServerEndpointsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_route_server_peers_request(x: DescribeRouteServerPeersRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_route_servers_request(x: DescribeRouteServersRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_route_tables_request(x: DescribeRouteTablesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_scheduled_instance_availability_request(x: DescribeScheduledInstanceAvailabilityRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 300 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_secondary_interfaces_request(x: DescribeSecondaryInterfacesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_secondary_network_acl_associations_request(x: DescribeSecondaryNetworkAclAssociationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_secondary_network_acl_entries_request(x: DescribeSecondaryNetworkAclEntriesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_secondary_network_acls_request(x: DescribeSecondaryNetworkAclsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_secondary_networks_request(x: DescribeSecondaryNetworksRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_secondary_subnets_request(x: DescribeSecondarySubnetsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_security_group_rules_request(x: DescribeSecurityGroupRulesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_security_group_vpc_associations_request(x: DescribeSecurityGroupVpcAssociationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_security_groups_request(x: DescribeSecurityGroupsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_service_link_virtual_interfaces_request(x: DescribeServiceLinkVirtualInterfacesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_spot_fleet_instances_request(x: DescribeSpotFleetInstancesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_spot_fleet_request_history_request(x: DescribeSpotFleetRequestHistoryRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_stale_security_groups_request(x: DescribeStaleSecurityGroupsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 255 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_store_image_tasks_request(x: DescribeStoreImageTasksRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 200 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_subnets_request(x: DescribeSubnetsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_traffic_mirror_filter_rules_request(x: DescribeTrafficMirrorFilterRulesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_traffic_mirror_filters_request(x: DescribeTrafficMirrorFiltersRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_traffic_mirror_sessions_request(x: DescribeTrafficMirrorSessionsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_traffic_mirror_targets_request(x: DescribeTrafficMirrorTargetsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_transit_gateway_attachments_request(x: DescribeTransitGatewayAttachmentsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_transit_gateway_connect_peers_request(x: DescribeTransitGatewayConnectPeersRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_transit_gateway_connects_request(x: DescribeTransitGatewayConnectsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_transit_gateway_metering_policies_request(x: DescribeTransitGatewayMeteringPoliciesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_transit_gateway_multicast_domains_request(x: DescribeTransitGatewayMulticastDomainsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_transit_gateway_network_function_attachments_request(x: DescribeTransitGatewayNetworkFunctionAttachmentsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_transit_gateway_peering_attachments_request(x: DescribeTransitGatewayPeeringAttachmentsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_transit_gateway_policy_tables_request(x: DescribeTransitGatewayPolicyTablesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_transit_gateway_route_table_announcements_request(x: DescribeTransitGatewayRouteTableAnnouncementsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_transit_gateway_route_tables_request(x: DescribeTransitGatewayRouteTablesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_transit_gateway_vpc_attachments_request(x: DescribeTransitGatewayVpcAttachmentsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_transit_gateways_request(x: DescribeTransitGatewaysRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_trunk_interface_associations_request(x: DescribeTrunkInterfaceAssociationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 255 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_verified_access_endpoints_request(x: DescribeVerifiedAccessEndpointsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_verified_access_endpoints_result(x: DescribeVerifiedAccessEndpointsResult) -> bool {
+    if x.verified_access_endpoints is .Some(v0) {
+        for v1 in v0 {
+            if !valid_verified_access_endpoint(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_describe_verified_access_groups_request(x: DescribeVerifiedAccessGroupsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_verified_access_instance_logging_configurations_request(x: DescribeVerifiedAccessInstanceLoggingConfigurationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 10 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_verified_access_instances_request(x: DescribeVerifiedAccessInstancesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 200 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_verified_access_trust_providers_request(x: DescribeVerifiedAccessTrustProvidersRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 200 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_virtual_edge_network_gateway_allowed_advertisements_request(x: DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_virtual_edge_network_gateway_route_table_associations_request(x: DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_virtual_edge_network_gateway_route_table_fib_request(x: DescribeVirtualEdgeNetworkGatewayRouteTableFibRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_virtual_edge_network_gateway_route_table_rib_request(x: DescribeVirtualEdgeNetworkGatewayRouteTableRibRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_virtual_edge_network_gateway_route_tables_request(x: DescribeVirtualEdgeNetworkGatewayRouteTablesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_virtual_edge_network_gateway_routes_request(x: DescribeVirtualEdgeNetworkGatewayRoutesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_virtual_edge_network_gateways_request(x: DescribeVirtualEdgeNetworkGatewaysRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_virtual_edge_network_route_server_peers_request(x: DescribeVirtualEdgeNetworkRouteServerPeersRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_volume_status_result(x: DescribeVolumeStatusResult) -> bool {
+    if x.volume_statuses is .Some(v0) {
+        for v1 in v0 {
+            if !valid_volume_status_item(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_describe_vpc_block_public_access_exclusions_request(x: DescribeVpcBlockPublicAccessExclusionsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_vpc_classic_link_dns_support_request(x: DescribeVpcClassicLinkDnsSupportRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 255 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_vpc_encryption_controls_request(x: DescribeVpcEncryptionControlsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_vpc_endpoint_associations_request(x: DescribeVpcEndpointAssociationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_vpc_peering_connections_request(x: DescribeVpcPeeringConnectionsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_vpcs_request(x: DescribeVpcsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_vpn_concentrators_request(x: DescribeVpnConcentratorsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 200 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_disassociate_instance_event_window_result(x: DisassociateInstanceEventWindowResult) -> bool {
+    if x.instance_event_window is .Some(v0) {
+        if !valid_instance_event_window(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_disassociate_nat_gateway_address_request(x: DisassociateNatGatewayAddressRequest) -> bool {
+    if x.max_drain_duration_seconds is .Some(v0) {
+        if v0 < 1 || v0 > 4000 { return false }
+    }
+    true
+}
+
+priv fn valid_elastic_inference_accelerator(x: ElasticInferenceAccelerator) -> bool {
+    if x.count is .Some(v0) {
+        if v0 < 1 { return false }
+    }
+    true
+}
+
+priv fn valid_explanation(x: Explanation) -> bool {
+    if x.classic_load_balancer_listener is .Some(v0) {
+        if !valid_analysis_load_balancer_listener(v0) { return false }
+    }
+    if x.load_balancer_listener_port is .Some(v0) {
+        if v0 < 0 || v0 > 65535 { return false }
+    }
+    if x.load_balancer_target is .Some(v0) {
+        if !valid_analysis_load_balancer_target(v0) { return false }
+    }
+    if x.load_balancer_target_port is .Some(v0) {
+        if v0 < 0 || v0 > 65535 { return false }
+    }
+    if x.port is .Some(v0) {
+        if v0 < 0 || v0 > 65535 { return false }
+    }
+    if x.firewall_stateless_rule is .Some(v0) {
+        if !valid_firewall_stateless_rule(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_filter_port_range(x: FilterPortRange) -> bool {
+    if x.from_port is .Some(v0) {
+        if v0 < 0 || v0 > 65535 { return false }
+    }
+    if x.to_port is .Some(v0) {
+        if v0 < 0 || v0 > 65535 { return false }
+    }
+    true
+}
+
+priv fn valid_firewall_stateless_rule(x: FirewallStatelessRule) -> bool {
+    if x.protocols is .Some(v0) {
+        for v1 in v0 {
+            if v1 < 0 || v1 > 255 { return false }
+        }
+    }
+    if x.priority is .Some(v0) {
+        if v0 < -1 || v0 > 65535 { return false }
+    }
+    true
+}
+
+priv fn valid_fleet_capacity_reservation(x: FleetCapacityReservation) -> bool {
+    if x.weight is .Some(v0) {
+        if !std.f64.is_finite(v0) || v0 < 0.001 || v0 > 99.999 { return false }
+    }
+    if x.priority is .Some(v0) {
+        if v0 < 0 { return false }
+    }
+    true
+}
+
+priv fn valid_flex_cost_allocation_policy_description(x: FlexCostAllocationPolicyDescription) -> bool {
+    if x.latest_version is .Some(v0) {
+        if v0 < 1 || v0 > 2147483647 { return false }
+    }
+    true
+}
+
+priv fn valid_flex_cost_allocation_policy_version(x: FlexCostAllocationPolicyVersion) -> bool {
+    if x.version is .Some(v0) {
+        if v0 < 1 || v0 > 2147483647 { return false }
+    }
+    true
+}
+
+priv fn valid_get_allowed_images_settings_result(x: GetAllowedImagesSettingsResult) -> bool {
+    if x.image_criteria is .Some(v0) {
+        for v1 in v0 {
+            if !valid_image_criterion(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_get_associated_ipv6_pool_cidrs_request(x: GetAssociatedIpv6PoolCidrsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_capacity_manager_metric_data_request(x: GetCapacityManagerMetricDataRequest) -> bool {
+    if x.period is .Some(v0) {
+        if v0 < 3600 { return false }
+    }
+    true
+}
+
+priv fn valid_get_capacity_manager_monitored_tag_keys_request(x: GetCapacityManagerMonitoredTagKeysRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_capacity_manager_supportability_scores_request(x: GetCapacityManagerSupportabilityScoresRequest) -> bool {
+    if x.capacity_amount is .Some(v0) {
+        if v0 < 1 { return false }
+    }
+    true
+}
+
+priv fn valid_get_capacity_reservation_usage_request(x: GetCapacityReservationUsageRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_coip_pool_usage_request(x: GetCoipPoolUsageRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_groups_for_capacity_reservation_request(x: GetGroupsForCapacityReservationRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_image_findings_request(x: GetImageFindingsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_ipam_address_history_request(x: GetIpamAddressHistoryRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_ipam_discovered_accounts_request(x: GetIpamDiscoveredAccountsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_ipam_discovered_public_addresses_request(x: GetIpamDiscoveredPublicAddressesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_ipam_discovered_resource_cidrs_request(x: GetIpamDiscoveredResourceCidrsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_ipam_discovered_routes_request(x: GetIpamDiscoveredRoutesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_ipam_internet_registry_association_asns_request(x: GetIpamInternetRegistryAssociationAsnsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_ipam_internet_registry_association_cidrs_request(x: GetIpamInternetRegistryAssociationCidrsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_ipam_policy_allocation_rules_request(x: GetIpamPolicyAllocationRulesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_ipam_policy_organization_targets_request(x: GetIpamPolicyOrganizationTargetsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_ipam_pool_allocations_request(x: GetIpamPoolAllocationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1000 || v0 > 100000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_ipam_pool_cidrs_request(x: GetIpamPoolCidrsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_ipam_prefix_list_resolver_rules_request(x: GetIpamPrefixListResolverRulesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_ipam_prefix_list_resolver_version_entries_request(x: GetIpamPrefixListResolverVersionEntriesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_ipam_prefix_list_resolver_versions_request(x: GetIpamPrefixListResolverVersionsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_ipam_resource_cidrs_request(x: GetIpamResourceCidrsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_ipam_route_origin_authorizations_request(x: GetIpamRouteOriginAuthorizationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_ipam_route_protection_findings_request(x: GetIpamRouteProtectionFindingsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_ipam_routing_policy_registration_deltas_request(x: GetIpamRoutingPolicyRegistrationDeltasRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_ipam_routing_policy_registrations_request(x: GetIpamRoutingPolicyRegistrationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_ipam_routing_policy_registrations_result(x: GetIpamRoutingPolicyRegistrationsResult) -> bool {
+    if x.ipam_routing_policy_registrations is .Some(v0) {
+        for v1 in v0 {
+            if !valid_ipam_routing_policy_registration(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_get_managed_prefix_list_associations_request(x: GetManagedPrefixListAssociationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 255 { return false }
+    }
+    true
+}
+
+priv fn valid_get_managed_prefix_list_entries_request(x: GetManagedPrefixListEntriesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_get_network_insights_access_scope_analysis_findings_request(x: GetNetworkInsightsAccessScopeAnalysisFindingsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_network_insights_access_scope_analysis_findings_result(x: GetNetworkInsightsAccessScopeAnalysisFindingsResult) -> bool {
+    if x.analysis_findings is .Some(v0) {
+        for v1 in v0 {
+            if !valid_access_scope_analysis_finding(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_get_networking_flex_cost_allocation_policy_versions_request(x: GetNetworkingFlexCostAllocationPolicyVersionsRequest) -> bool {
+    if x.versions_to_include is .Some(v0) {
+        for v1 in v0 {
+            if v1 < 1 || v1 > 2147483647 { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_get_networking_flex_cost_allocation_policy_versions_result(x: GetNetworkingFlexCostAllocationPolicyVersionsResult) -> bool {
+    if x.fca_policy_versions is .Some(v0) {
+        for v1 in v0 {
+            if !valid_flex_cost_allocation_policy_version(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_get_route_server_routing_database_request(x: GetRouteServerRoutingDatabaseRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_security_groups_for_vpc_request(x: GetSecurityGroupsForVpcRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_spot_placement_scores_request(x: GetSpotPlacementScoresRequest) -> bool {
+    if x.target_capacity is .Some(v0) {
+        if v0 < 1 || v0 > 2000000000 { return false }
+    }
+    if x.max_results is .Some(v0) {
+        if v0 < 10 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_subnet_cidr_reservations_request(x: GetSubnetCidrReservationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_transit_gateway_attachment_propagations_request(x: GetTransitGatewayAttachmentPropagationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_transit_gateway_metering_policy_entries_request(x: GetTransitGatewayMeteringPolicyEntriesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_transit_gateway_multicast_domain_associations_request(x: GetTransitGatewayMulticastDomainAssociationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_transit_gateway_policy_table_associations_request(x: GetTransitGatewayPolicyTableAssociationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_transit_gateway_policy_table_entries_request(x: GetTransitGatewayPolicyTableEntriesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_transit_gateway_prefix_list_references_request(x: GetTransitGatewayPrefixListReferencesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_transit_gateway_route_table_associations_request(x: GetTransitGatewayRouteTableAssociationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_transit_gateway_route_table_propagations_request(x: GetTransitGatewayRouteTablePropagationsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_verified_access_endpoint_targets_request(x: GetVerifiedAccessEndpointTargetsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_vpc_resources_blocking_encryption_enforcement_request(x: GetVpcResourcesBlockingEncryptionEnforcementRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_get_vpn_connection_device_types_request(x: GetVpnConnectionDeviceTypesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 200 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_image_criterion(x: ImageCriterion) -> bool {
+    if x.deprecation_time_condition is .Some(v0) {
+        if !valid_deprecation_time_condition(v0) { return false }
+    }
+    if x.creation_date_condition is .Some(v0) {
+        if !valid_creation_date_condition(v0) { return false }
+    }
+    if x.scan_result_condition is .Some(v0) {
+        if !valid_scan_result_condition(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_image_criterion_request(x: ImageCriterionRequest) -> bool {
+    if x.deprecation_time_condition is .Some(v0) {
+        if !valid_deprecation_time_condition_request(v0) { return false }
+    }
+    if x.creation_date_condition is .Some(v0) {
+        if !valid_creation_date_condition_request(v0) { return false }
+    }
+    if x.scan_result_condition is .Some(v0) {
+        if !valid_scan_result_condition_request(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_instance_event_window(x: InstanceEventWindow) -> bool {
+    if x.time_ranges is .Some(v0) {
+        for v1 in v0 {
+            if !valid_instance_event_window_time_range(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_instance_event_window_time_range(x: InstanceEventWindowTimeRange) -> bool {
+    if x.start_hour is .Some(v0) {
+        if v0 < 0 || v0 > 23 { return false }
+    }
+    if x.end_hour is .Some(v0) {
+        if v0 < 0 || v0 > 23 { return false }
+    }
+    true
+}
+
+priv fn valid_instance_event_window_time_range_request(x: InstanceEventWindowTimeRangeRequest) -> bool {
+    if x.start_hour is .Some(v0) {
+        if v0 < 0 || v0 > 23 { return false }
+    }
+    if x.end_hour is .Some(v0) {
+        if v0 < 0 || v0 > 23 { return false }
+    }
+    true
+}
+
+priv fn valid_ipam_pool(x: IpamPool) -> bool {
+    if x.allocation_min_netmask_length is .Some(v0) {
+        if v0 < 0 || v0 > 128 { return false }
+    }
+    if x.allocation_max_netmask_length is .Some(v0) {
+        if v0 < 0 || v0 > 128 { return false }
+    }
+    if x.allocation_default_netmask_length is .Some(v0) {
+        if v0 < 0 || v0 > 128 { return false }
+    }
+    true
+}
+
+priv fn valid_ipam_routing_policy_registration(x: IpamRoutingPolicyRegistration) -> bool {
+    if x.max_length is .Some(v0) {
+        if v0 < 0 || v0 > 48 { return false }
+    }
+    true
+}
+
+priv fn valid_launch_template_elastic_inference_accelerator(x: LaunchTemplateElasticInferenceAccelerator) -> bool {
+    if x.count is .Some(v0) {
+        if v0 < 1 { return false }
+    }
+    true
+}
+
+priv fn valid_list_images_in_recycle_bin_request(x: ListImagesInRecycleBinRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_list_snapshots_in_recycle_bin_request(x: ListSnapshotsInRecycleBinRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_lock_snapshot_request(x: LockSnapshotRequest) -> bool {
+    if x.cool_off_period is .Some(v0) {
+        if v0 < 1 || v0 > 72 { return false }
+    }
+    if x.lock_duration is .Some(v0) {
+        if v0 < 1 || v0 > 36500 { return false }
+    }
+    true
+}
+
+priv fn valid_modify_application_status_check_request(x: ModifyApplicationStatusCheckRequest) -> bool {
+    if x.port is .Some(v0) {
+        if v0 < 1 || v0 > 65535 { return false }
+    }
+    if x.initialization_grace_period_seconds is .Some(v0) {
+        if v0 < -1 || v0 > 600 { return false }
+    }
+    true
+}
+
+priv fn valid_modify_application_status_check_result(x: ModifyApplicationStatusCheckResult) -> bool {
+    if x.application_status_check is .Some(v0) {
+        if !valid_application_status_check_response_object(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_modify_instance_event_window_request(x: ModifyInstanceEventWindowRequest) -> bool {
+    if x.time_ranges is .Some(v0) {
+        for v1 in v0 {
+            if !valid_instance_event_window_time_range_request(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_modify_instance_event_window_result(x: ModifyInstanceEventWindowResult) -> bool {
+    if x.instance_event_window is .Some(v0) {
+        if !valid_instance_event_window(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_modify_ipam_pool_request(x: ModifyIpamPoolRequest) -> bool {
+    if x.allocation_min_netmask_length is .Some(v0) {
+        if v0 < 0 || v0 > 128 { return false }
+    }
+    if x.allocation_max_netmask_length is .Some(v0) {
+        if v0 < 0 || v0 > 128 { return false }
+    }
+    if x.allocation_default_netmask_length is .Some(v0) {
+        if v0 < 0 || v0 > 128 { return false }
+    }
+    true
+}
+
+priv fn valid_modify_ipam_pool_result(x: ModifyIpamPoolResult) -> bool {
+    if x.ipam_pool is .Some(v0) {
+        if !valid_ipam_pool(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_modify_ipam_routing_policy_registration_request(x: ModifyIpamRoutingPolicyRegistrationRequest) -> bool {
+    if x.max_length is .Some(v0) {
+        if v0 < 0 || v0 > 48 { return false }
+    }
+    true
+}
+
+priv fn valid_modify_networking_flex_cost_allocation_policy_result(x: ModifyNetworkingFlexCostAllocationPolicyResult) -> bool {
+    if x.version is .Some(v0) {
+        if v0 < 1 || v0 > 2147483647 { return false }
+    }
+    true
+}
+
+priv fn valid_modify_verified_access_endpoint_cidr_options(x: ModifyVerifiedAccessEndpointCidrOptions) -> bool {
+    if x.port_ranges is .Some(v0) {
+        for v1 in v0 {
+            if !valid_modify_verified_access_endpoint_port_range(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_modify_verified_access_endpoint_eni_options(x: ModifyVerifiedAccessEndpointEniOptions) -> bool {
+    if x.port is .Some(v0) {
+        if v0 < 1 || v0 > 65535 { return false }
+    }
+    if x.port_ranges is .Some(v0) {
+        for v1 in v0 {
+            if !valid_modify_verified_access_endpoint_port_range(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_modify_verified_access_endpoint_load_balancer_options(x: ModifyVerifiedAccessEndpointLoadBalancerOptions) -> bool {
+    if x.port is .Some(v0) {
+        if v0 < 1 || v0 > 65535 { return false }
+    }
+    if x.port_ranges is .Some(v0) {
+        for v1 in v0 {
+            if !valid_modify_verified_access_endpoint_port_range(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_modify_verified_access_endpoint_port_range(x: ModifyVerifiedAccessEndpointPortRange) -> bool {
+    if x.from_port is .Some(v0) {
+        if v0 < 1 || v0 > 65535 { return false }
+    }
+    if x.to_port is .Some(v0) {
+        if v0 < 1 || v0 > 65535 { return false }
+    }
+    true
+}
+
+priv fn valid_modify_verified_access_endpoint_rds_options(x: ModifyVerifiedAccessEndpointRdsOptions) -> bool {
+    if x.port is .Some(v0) {
+        if v0 < 1 || v0 > 65535 { return false }
+    }
+    true
+}
+
+priv fn valid_modify_verified_access_endpoint_request(x: ModifyVerifiedAccessEndpointRequest) -> bool {
+    if x.load_balancer_options is .Some(v0) {
+        if !valid_modify_verified_access_endpoint_load_balancer_options(v0) { return false }
+    }
+    if x.network_interface_options is .Some(v0) {
+        if !valid_modify_verified_access_endpoint_eni_options(v0) { return false }
+    }
+    if x.rds_options is .Some(v0) {
+        if !valid_modify_verified_access_endpoint_rds_options(v0) { return false }
+    }
+    if x.cidr_options is .Some(v0) {
+        if !valid_modify_verified_access_endpoint_cidr_options(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_modify_verified_access_endpoint_result(x: ModifyVerifiedAccessEndpointResult) -> bool {
+    if x.verified_access_endpoint is .Some(v0) {
+        if !valid_verified_access_endpoint(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_modify_vpn_tunnel_options_request(x: ModifyVpnTunnelOptionsRequest) -> bool {
+    if x.tunnel_options is .Some(v0) {
+        if !valid_modify_vpn_tunnel_options_specification(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_modify_vpn_tunnel_options_specification(x: ModifyVpnTunnelOptionsSpecification) -> bool {
+    if x.phase1_additional_key_exchanges is .Some(v0) {
+        for v1 in v0 {
+            if !valid_vpn_additional_key_exchange_request(v1) { return false }
+        }
+    }
+    if x.phase2_additional_key_exchanges is .Some(v0) {
+        for v1 in v0 {
+            if !valid_vpn_additional_key_exchange_request(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_multi_availability_zone_status_details(x: MultiAvailabilityZoneStatusDetails) -> bool {
+    if x.catchup_progress is .Some(v0) {
+        if v0 < 0 || v0 > 100 { return false }
+    }
+    true
+}
+
+priv fn valid_network_insights_analysis(x: NetworkInsightsAnalysis) -> bool {
+    if x.forward_path_components is .Some(v0) {
+        for v1 in v0 {
+            if !valid_path_component(v1) { return false }
+        }
+    }
+    if x.return_path_components is .Some(v0) {
+        for v1 in v0 {
+            if !valid_path_component(v1) { return false }
+        }
+    }
+    if x.explanations is .Some(v0) {
+        for v1 in v0 {
+            if !valid_explanation(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_network_insights_path(x: NetworkInsightsPath) -> bool {
+    if x.filter_at_source is .Some(v0) {
+        if !valid_path_filter(v0) { return false }
+    }
+    if x.filter_at_destination is .Some(v0) {
+        if !valid_path_filter(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_path_component(x: PathComponent) -> bool {
+    if x.explanations is .Some(v0) {
+        for v1 in v0 {
+            if !valid_explanation(v1) { return false }
+        }
+    }
+    if x.firewall_stateless_rule is .Some(v0) {
+        if !valid_firewall_stateless_rule(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_path_filter(x: PathFilter) -> bool {
+    if x.source_port_range is .Some(v0) {
+        if !valid_filter_port_range(v0) { return false }
+    }
+    if x.destination_port_range is .Some(v0) {
+        if !valid_filter_port_range(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_path_request_filter(x: PathRequestFilter) -> bool {
+    if x.source_port_range is .Some(v0) {
+        if !valid_request_filter_port_range(v0) { return false }
+    }
+    if x.destination_port_range is .Some(v0) {
+        if !valid_request_filter_port_range(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_replace_image_criteria_in_allowed_images_settings_request(x: ReplaceImageCriteriaInAllowedImagesSettingsRequest) -> bool {
+    if x.image_criteria is .Some(v0) {
+        for v1 in v0 {
+            if !valid_image_criterion_request(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_request_filter_port_range(x: RequestFilterPortRange) -> bool {
+    if x.from_port is .Some(v0) {
+        if v0 < 0 || v0 > 65535 { return false }
+    }
+    if x.to_port is .Some(v0) {
+        if v0 < 0 || v0 > 65535 { return false }
+    }
+    true
+}
+
+priv fn valid_request_launch_template_data(x: RequestLaunchTemplateData) -> bool {
+    if x.elastic_inference_accelerators is .Some(v0) {
+        for v1 in v0 {
+            if !valid_launch_template_elastic_inference_accelerator(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_reservation_fleet_instance_specification(x: ReservationFleetInstanceSpecification) -> bool {
+    if x.weight is .Some(v0) {
+        if !std.f64.is_finite(v0) || v0 < 0.001 || v0 > 99.999 { return false }
+    }
+    if x.priority is .Some(v0) {
+        if v0 < 0 { return false }
+    }
+    true
+}
+
+priv fn valid_run_instances_request(x: RunInstancesRequest) -> bool {
+    if x.elastic_inference_accelerators is .Some(v0) {
+        for v1 in v0 {
+            if !valid_elastic_inference_accelerator(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_scan_result_condition(x: ScanResultCondition) -> bool {
+    if x.max_days_since_last_finding_scan is .Some(v0) {
+        if v0 < 0 || v0 > 2147483647 { return false }
+    }
+    if x.max_days_since_informational_fix_available is .Some(v0) {
+        if v0 < 0 || v0 > 2147483647 { return false }
+    }
+    if x.max_days_since_low_fix_available is .Some(v0) {
+        if v0 < 0 || v0 > 2147483647 { return false }
+    }
+    if x.max_days_since_medium_fix_available is .Some(v0) {
+        if v0 < 0 || v0 > 2147483647 { return false }
+    }
+    if x.max_days_since_high_fix_available is .Some(v0) {
+        if v0 < 0 || v0 > 2147483647 { return false }
+    }
+    if x.max_days_since_critical_fix_available is .Some(v0) {
+        if v0 < 0 || v0 > 2147483647 { return false }
+    }
+    true
+}
+
+priv fn valid_scan_result_condition_request(x: ScanResultConditionRequest) -> bool {
+    if x.max_days_since_last_finding_scan is .Some(v0) {
+        if v0 < 0 || v0 > 2147483647 { return false }
+    }
+    if x.max_days_since_informational_fix_available is .Some(v0) {
+        if v0 < 0 || v0 > 2147483647 { return false }
+    }
+    if x.max_days_since_low_fix_available is .Some(v0) {
+        if v0 < 0 || v0 > 2147483647 { return false }
+    }
+    if x.max_days_since_medium_fix_available is .Some(v0) {
+        if v0 < 0 || v0 > 2147483647 { return false }
+    }
+    if x.max_days_since_high_fix_available is .Some(v0) {
+        if v0 < 0 || v0 > 2147483647 { return false }
+    }
+    if x.max_days_since_critical_fix_available is .Some(v0) {
+        if v0 < 0 || v0 > 2147483647 { return false }
+    }
+    true
+}
+
+priv fn valid_search_transit_gateway_multicast_groups_request(x: SearchTransitGatewayMulticastGroupsRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_search_transit_gateway_routes_request(x: SearchTransitGatewayRoutesRequest) -> bool {
+    if x.max_results is .Some(v0) {
+        if v0 < 5 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_start_network_insights_analysis_result(x: StartNetworkInsightsAnalysisResult) -> bool {
+    if x.network_insights_analysis is .Some(v0) {
+        if !valid_network_insights_analysis(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_unassign_private_nat_gateway_address_request(x: UnassignPrivateNatGatewayAddressRequest) -> bool {
+    if x.max_drain_duration_seconds is .Some(v0) {
+        if v0 < 1 || v0 > 4000 { return false }
+    }
+    true
+}
+
+priv fn valid_verified_access_endpoint(x: VerifiedAccessEndpoint) -> bool {
+    if x.load_balancer_options is .Some(v0) {
+        if !valid_verified_access_endpoint_load_balancer_options(v0) { return false }
+    }
+    if x.network_interface_options is .Some(v0) {
+        if !valid_verified_access_endpoint_eni_options(v0) { return false }
+    }
+    if x.rds_options is .Some(v0) {
+        if !valid_verified_access_endpoint_rds_options(v0) { return false }
+    }
+    if x.cidr_options is .Some(v0) {
+        if !valid_verified_access_endpoint_cidr_options(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_verified_access_endpoint_cidr_options(x: VerifiedAccessEndpointCidrOptions) -> bool {
+    if x.port_ranges is .Some(v0) {
+        for v1 in v0 {
+            if !valid_verified_access_endpoint_port_range(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_verified_access_endpoint_eni_options(x: VerifiedAccessEndpointEniOptions) -> bool {
+    if x.port is .Some(v0) {
+        if v0 < 1 || v0 > 65535 { return false }
+    }
+    if x.port_ranges is .Some(v0) {
+        for v1 in v0 {
+            if !valid_verified_access_endpoint_port_range(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_verified_access_endpoint_load_balancer_options(x: VerifiedAccessEndpointLoadBalancerOptions) -> bool {
+    if x.port is .Some(v0) {
+        if v0 < 1 || v0 > 65535 { return false }
+    }
+    if x.port_ranges is .Some(v0) {
+        for v1 in v0 {
+            if !valid_verified_access_endpoint_port_range(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_verified_access_endpoint_port_range(x: VerifiedAccessEndpointPortRange) -> bool {
+    if x.from_port is .Some(v0) {
+        if v0 < 1 || v0 > 65535 { return false }
+    }
+    if x.to_port is .Some(v0) {
+        if v0 < 1 || v0 > 65535 { return false }
+    }
+    true
+}
+
+priv fn valid_verified_access_endpoint_rds_options(x: VerifiedAccessEndpointRdsOptions) -> bool {
+    if x.port is .Some(v0) {
+        if v0 < 1 || v0 > 65535 { return false }
+    }
+    true
+}
+
+priv fn valid_volume_status_item(x: VolumeStatusItem) -> bool {
+    if x.multi_availability_zone_status_details is .Some(v0) {
+        if !valid_multi_availability_zone_status_details(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_vpn_additional_key_exchange_request(x: VpnAdditionalKeyExchangeRequest) -> bool {
+    if x.additional_key_exchange_round is .Some(v0) {
+        if v0 < 1 || v0 > 7 { return false }
+    }
+    true
+}
+
+priv fn valid_vpn_connection_options_specification(x: VpnConnectionOptionsSpecification) -> bool {
+    if x.tunnel_options is .Some(v0) {
+        for v1 in v0 {
+            if !valid_vpn_tunnel_options_specification(v1) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_vpn_tunnel_options_specification(x: VpnTunnelOptionsSpecification) -> bool {
+    if x.phase1_additional_key_exchanges is .Some(v0) {
+        for v1 in v0 {
+            if !valid_vpn_additional_key_exchange_request(v1) { return false }
+        }
+    }
+    if x.phase2_additional_key_exchanges is .Some(v0) {
+        for v1 in v0 {
+            if !valid_vpn_additional_key_exchange_request(v1) { return false }
+        }
+    }
+    true
 }

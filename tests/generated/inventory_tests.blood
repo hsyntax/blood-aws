@@ -12,6 +12,64 @@ priv struct AuditPin {
 @derive(std.Json)
 priv struct AuditLock { models: Vec<AuditPin> }
 
+@derive(std.Json)
+priv struct Recording { name: str, operation: str }
+
+@derive(std.Json)
+priv struct Recordings { cases: Vec<Recording> }
+
+// Compare actual executions in the nested suite with the files, including new
+// fixtures. Repeated uses of the same recording cannot cover an omitted one.
+priv fn audit_go_replays() needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let ids: Set<str> = []
+    let operations: Set<str> = []
+    let folder = "tests/interop/fixtures"
+    for file in std.sys.Fs.list(folder)? {
+        if !file.name.ends_with("_protocol_vectors.json") { continue }
+        let vectors = std.json.decode<Recordings>(std.sys.Fs.read_text("$folder/${file.name}")?)?
+        for c in vectors.cases {
+            let id = std.enc.hex_str(std.bytes.of_str("${c.operation}/${c.name}"))
+            assert ids.insert(id.clone())
+            let _ = operations.insert("${file.name}/${c.operation}")
+            if !std.sys.Fs.exists("regenerated/.blood/replayed/$id")? {
+                std.test.fail_msg("missing Go replay: ${file.name} ${c.operation} ${c.name}")
+                return
+            }
+        }
+    }
+    // A deleted recording must fail even if its only test was also deleted.
+    assert ids.len() == 99 && operations.len() == 82
+}
+
+// Compile these checks with the newly rendered clients. This exercises the
+// public wire conversions and classifiers, including symbols no example uses.
+priv fn audit_types(p: Plan) -> str {
+    let out = "namespace aws.conformance\n"
+    for i in 0..p.enums.len() {
+        let d = p.enums[i]
+        if i % 16 == 0 { out.push("\ntest \"generated ${p.package} enum conversions $i\" {\n") }
+        if !d.members.is_empty() {
+            out.push("    for wire in [\n")
+            for member in d.members { out.push("        ${string_literal(member.value)},\n") }
+            out.push("    ] {\n")
+            out.push("        let v = ${p.package}.${d.name}.from_str(wire)\n")
+            out.push("        assert !(v is .Unknown(_)) && ${p.package}.${d.name}.as_str(v) == wire\n    }\n")
+        }
+        out.push("    assert ${p.package}.${d.name}.from_str(\"__future__\") is .Unknown(\"__future__\")\n")
+        if i % 16 == 15 || i + 1 == p.enums.len() { out.push("}\n") }
+    }
+    for i in 0..p.classifiers.len() {
+        let d = p.classifiers[i]
+        if i % 16 == 0 {
+            out.push("\ntest \"generated ${p.package} unknown service errors $i\" {\n")
+            out.push("    let e = aws.Error { kind: .Service, status: 400, code: \"Future.ServiceError\", message: \"\" }\n")
+        }
+        out.push("    assert ${p.package}.error.${d.name}.classify(e) is .Some(.Other(\"Future.ServiceError\"))\n")
+        if i % 16 == 15 || i + 1 == p.classifiers.len() { out.push("}\n") }
+    }
+    out
+}
+
 priv fn stage_xml_fixture() needs { std.sys.Fs } fails { Error } {
     let generated = generate(AUDIT_XML, "audit.json")?
     write_package("regenerated/aws/restxml", generated.files)?
@@ -82,6 +140,7 @@ test "audit: every pinned operation is planned once and regenerated deterministi
                 }
             }
             write_package("$generated/$service", files)?
+            std.sys.Fs.write_atomic("regenerated/conformance/${service}_type_tests.blood", audit_types(p))?
         }
         assert total == 1475
         stage_xml_fixture()?
@@ -104,5 +163,6 @@ test "audit: every pinned operation is planned once and regenerated deterministi
             let out = std.sys.Process.run_status(cmd)?
             assert out.status is .Code { code: 0 }
         }
+        audit_go_replays()?
     }
 }

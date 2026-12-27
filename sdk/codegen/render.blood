@@ -238,6 +238,8 @@ priv fn render_op(op: OpDef, derived: bool = true, owner: str = "") -> str {
         if !op.params_fn.is_empty() { how.push(", endpoint_params: ${op.params_fn}") }
         if !op.auth.is_empty() { how.push(", auth: ${string_literal(op.auth)}") }
         if op.http2 { how.push(", http2: true") }
+        if !op.check_input.is_empty() { how.push(", check_input: ${op.check_input}") }
+        if !op.check_output.is_empty() { how.push(", check_output: ${op.check_output}") }
         out.push("    @aws.op(${how})\n")
     }
     let named = if owner.is_empty() { op.name.clone() } else { "${owner}.${op.name}" }
@@ -276,6 +278,7 @@ priv fn op_call(p: Plan, op: OpDef) -> str {
     let types = if both { "<${op.input}, ${op.output}>" } else if !op.input.is_empty() { "<${op.input}>" } else if !op.output.is_empty() { "<${op.output}>" } else { "" }
     let shape = if both { "" } else if !op.input.is_empty() { "_unit" } else if !op.output.is_empty() { "_empty" } else { "_bare" }
     let input = if op.input.is_empty() { "" } else { ", input" }
+    let check = if op.check_output.is_empty() { "" } else { ", .Some(${op.check_output})" }
     // An answer that is read as it arrives: such an operation has an input and an output.
     let events = "<${op.input}, ${op.output}, ${op.events}>"
     if is_rest(p.protocol) {
@@ -283,12 +286,12 @@ priv fn op_call(p: Plan, op: OpDef) -> str {
         let how = "aws.RestOp { name: ${string_literal(op.wire)}, method: ${string_literal(op.method)}, uri: ${string_literal(op.uri)}, host_prefix: ${string_literal(op.host_prefix)}, bucket: ${string_literal(op.bucket)}, checksum: ${op.checksum}${checksum_keys(op)}${unsigned} }"
         if !op.sends_whole.is_empty() {
             let stored = if op.output.is_empty() { "aws.NoOutput" } else { op.output.clone() }
-            return "aws.internal.call_rest_upload<${op.input}, ${stored}>(${api}, ${how}, input, options)?"
+            return "aws.internal.call_rest_upload<${op.input}, ${stored}>(${api}, ${how}, input, options${check})?"
         }
         if op.answer == "events" { return "aws.internal.call_rest_events${events}(${api}, ${how}, input)?" }
         if op.answer == "duplex" { return "aws.internal.call_rest_duplex<${op.input}, ${op.sends}, ${op.output}, ${op.events}>(${api}, ${how}, input)?" }
-        if op.answer == "bytes" { return "aws.internal.call_rest_stream${types}(${api}, ${how}, input)?" }
-        return "aws.internal.call_rest${shape}${types}(${api}, ${how}${input})?"
+        if op.answer == "bytes" { return "aws.internal.call_rest_stream${types}(${api}, ${how}, input${check})?" }
+        return "aws.internal.call_rest${shape}${types}(${api}, ${how}${input}${check})?"
     }
     let family = if is_query(p.protocol) { "query" } else if is_cbor(p.protocol) { "cbor" } else { "json" }
     // Only an operation with an input can have a token in it.
@@ -300,9 +303,9 @@ priv fn op_call(p: Plan, op: OpDef) -> str {
     }
     // `plan` marks only an operation of a query protocol, and such an operation has an input.
     if !op.presigned_url.is_empty() {
-        return "aws.internal.call_query_presigned<${op.input}, ${op.output}>(${api}, ${string_literal(op.wire)}, ${string_literal(op.host_prefix)}${token}, aws.PresignedCopy { url_member: ${string_literal(op.presigned_url)}, sends_regions: ${op.sends_regions} }, input)?"
+        return "aws.internal.call_query_presigned<${op.input}, ${op.output}>(${api}, ${string_literal(op.wire)}, ${string_literal(op.host_prefix)}${token}, aws.PresignedCopy { url_member: ${string_literal(op.presigned_url)}, sends_regions: ${op.sends_regions} }, input${check})?"
     }
-    "aws.internal.call_${family}${shape}${types}(${api}, ${string_literal(op.wire)}, ${string_literal(op.host_prefix)}${token}${input})?"
+    "aws.internal.call_${family}${shape}${types}(${api}, ${string_literal(op.wire)}, ${string_literal(op.host_prefix)}${token}${input}${check})?"
 }
 
 // Only error names from the model may be exposed for APIs whose service
@@ -341,6 +344,7 @@ priv fn render_client(p: Plan) -> str {
         if !first { out.push("\n") }
         first = false
         out.push("    ${op_signature(op)} {\n")
+        if !op.check_input.is_empty() { out.push("        aws.internal.require_valid_input(${op.check_input}(input), ${string_literal(op.wire)})?\n") }
         out.push("        ${op_call(p, op)}\n")
         out.push("    }\n")
     }
@@ -389,6 +393,7 @@ priv fn render_service_as(p: Plan, derived: bool) -> str {
         out.push("}\n")
     }
     if !derived { out.push(render_client(p)) }
+    out.push(render_validation(p))
     out
 }
 
@@ -544,8 +549,8 @@ priv fn header_read(h: HeaderDef) -> str {
         return from_wire(h.wire_ty, read)
     }
     // An enum is the text of its value.
-    if h.required { return "${h.ty} { value: aws.internal.event_header_req<str>(message, ${name})? }" }
-    "match aws.internal.event_header<str>(message, ${name})? { .Some(value) => .Some(${h.ty} { value }), .None => .None }"
+    if h.required { return "${h.ty}.from_str(aws.internal.event_header_req<str>(message, ${name})?)" }
+    "match aws.internal.event_header<str>(message, ${name})? { .Some(value) => .Some(${h.ty}.from_str(value)), .None => .None }"
 }
 
 /// The event `e` as it is read by the function `read` from the payload of its message, which
@@ -714,9 +719,9 @@ priv fn render_sends(d: StructDef) -> str {
                 let ty = if h.wire_ty.is_empty() { h.ty.clone() } else { h.wire_ty.clone() }
                 out.push("                aws.internal.sent_header${opt}<${ty}>(mut message, ${name}, ${to_wire(h.wire_ty, part)})\n")
             } else if h.required {
-                out.push("                aws.internal.sent_header<str>(mut message, ${name}, ${part}.value)\n")
+                out.push("                aws.internal.sent_header<str>(mut message, ${name}, ${part}.as_str())\n")
             } else {
-                out.push("                if ${part} is .Some(set) { aws.internal.sent_header<str>(mut message, ${name}, set.value) }\n")
+                out.push("                if ${part} is .Some(set) { aws.internal.sent_header<str>(mut message, ${name}, set.as_str()) }\n")
             }
         }
         out.push("                message\n")
@@ -945,13 +950,21 @@ priv fn render_struct(d: StructDef) -> str {
     if d.is_input { derives.push("aws.RestInput") }
     if d.is_output { derives.push("aws.RestOutput") }
     // `std.time.Timestamp` has no `std.Default` for the deriver to call.
-    let zeroed = starts_at_epoch(d)
-    if !zeroed { derives.push("Default") }
+    // A required checked header (for example a copy source) has no valid zero value.
+    let can_default = true
+    for f in d.fields {
+        if f.required && f.checked_header { can_default = false }
+    }
+    let zeroed = can_default && starts_at_epoch(d)
+    if can_default && !zeroed { derives.push("Default") }
     if !derives.is_empty() { out.push("@derive(${join_names(derives)})\n") }
     if d.xml && (d.is_input || d.is_output) {
         let how = "format: \"xml\""
         // The members an input sends in the body are the children of a root element.
         if d.is_input && has_body_member(d) { how.push(", root: ${string_literal(d.xml_root)}") }
+        if d.is_output && !d.response_root.is_empty() && has_body_member(d) {
+            how.push(", response_root: ${string_literal(d.response_root)}")
+        }
         if d.unwrapped { how.push(", unwrapped: true") }
         out.push("@aws.Http(${how})\n")
     }
@@ -1069,63 +1082,62 @@ priv fn render_types(p: Plan) -> str {
     out
 }
 
-/// The `impl` of `trait_name` for the enum `name`: what the trait's deriver writes for a
-/// structure with one field that travels as that field does.
+/// Route all protocol conversions through the same case-sensitive wire names.
 priv fn render_enum_impl(name: str, trait_name: str) -> str {
     let out = "impl ${trait_name} for ${name} {\n"
-    if trait_name == "aws.Query" {
-        out.push("    fn to_query(x: Self, key: str, mut w: aws.query.Writer) { aws.internal.put_form_inner<str>(x.value, key, mut w) }\n")
+    if trait_name == "aws.HttpValue" {
+        out.push("    fn to_http(x: Self, at: aws.Place, mut out: Vec<str>) { aws.internal.put_inner<str>(x.as_str(), at, mut out) }\n")
+        out.push("    fn from_http(texts: Vec<str>, at: aws.Place) -> ${name} fails { aws.Error } { ${name}.from_str(aws.internal.get_inner<str>(texts, at)?) }\n")
+    } else if trait_name == "aws.Query" {
+        out.push("    fn to_query(x: Self, key: str, mut w: aws.query.Writer) { aws.internal.put_form_inner<str>(x.as_str(), key, mut w) }\n")
     } else if trait_name == "aws.Xml" {
-        out.push("    fn to_xml(x: Self, mut w: aws.xml.Writer) { aws.internal.put_xml_inner<str>(x.value, mut w) }\n")
-        out.push("    fn from_xml(node: aws.xml.Node) -> ${name} fails { aws.Error } { ${name} { value: aws.internal.get_xml_inner<str>(node)? } }\n")
+        out.push("    fn to_xml(x: Self, mut w: aws.xml.Writer) { aws.internal.put_xml_inner<str>(x.as_str(), mut w) }\n")
+        out.push("    fn from_xml(node: aws.xml.Node) -> ${name} fails { aws.Error } { ${name}.from_str(aws.internal.get_xml_inner<str>(node)?) }\n")
     } else if trait_name == "aws.Cbor" {
-        out.push("    fn to_cbor(x: Self, mut out: Vec<u8>) { aws.internal.put_cbor_inner<str>(x.value, mut out) }\n")
-        out.push("    fn from_cbor(v: aws.cbor.Value) -> ${name} fails { aws.Error } { ${name} { value: aws.internal.get_cbor_inner<str>(v)? } }\n")
+        out.push("    fn to_cbor(x: Self, mut out: Vec<u8>) { aws.internal.put_cbor_inner<str>(x.as_str(), mut out) }\n")
+        out.push("    fn from_cbor(v: aws.cbor.Value) -> ${name} fails { aws.Error } { ${name}.from_str(aws.internal.get_cbor_inner<str>(v)?) }\n")
     } else {
-        out.push("    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.Json.to_json(x.value, mut out, mut at) }\n")
+        out.push("    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.Json.to_json(x.as_str(), mut out, mut at) }\n")
         out.push("    fn from_json(bytes: [u8], mut at: u64) -> ${name} fails { std.json.Bad } { ${name}.from_json_at(bytes, mut at, 0)? }\n")
-        out.push("    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> ${name} fails { std.json.Bad } { ${name} { value: std.Json.from_json_at(bytes, mut at, depth)? } }\n")
-        out.push("    fn absent() -> ${name} fails { std.json.Bad } { ${name} { value: std.Json.absent()? } }\n")
+        out.push("    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> ${name} fails { std.json.Bad } { ${name}.from_str(std.Json.from_json_at(bytes, mut at, depth)?) }\n")
+        out.push("    fn absent() -> ${name} fails { std.json.Bad } { ${name}.from_str(std.Json.absent()?) }\n")
     }
     out.push("}\n")
     out
 }
 
-/// In a REST service an enum may be a label, a query parameter or a header: it travels as
-/// text there too. The protocol says what a body is, and so which traits an enum has for it.
-///
-/// Those traits are written out below the members, not derived: they are what
-/// `@aws.Query(text: true)`, `@aws.Xml(text: true)`, `@aws.Cbor(transparent: true)` and
-/// `@std.Json(transparent: true)` derive, and an attribute of a deriver on a type costs every
-/// constant of that type. Blood 0.0.23 lays a constant written as a literal out directly
-/// when its type reaches nothing but plain structures and enums, and runs its VM for one
-/// whose type carries such an attribute: the 3,579 members of EC2's enums took 263 seconds
-/// of processor time that way, and half a second this way. On 0.0.22 it was 236 seconds.
+/// Native variants avoid evaluating a typed constant for every modeled value.
+/// Keep unknown wire strings intact when AWS adds a member after generation.
 priv fn render_enum(d: EnumDef, protocol: str) -> str {
     let out = doc_comment(d.doc, "")
+    out.push("@derive(Eq)\npub enum ${d.name} {\n")
+    for m in d.members {
+        out.push(doc_comment(m.doc, "    "))
+        out.push("    ${m.name},\n")
+    }
+    out.push("    Unknown(str),\n}\n\n")
+    out.push("pub fn ${d.name}.from_str(value: str) -> ${d.name} {\n    match value {\n")
+    for m in d.members {
+        out.push("        ${string_literal(m.value)} => .${m.name},\n")
+    }
+    out.push("        _ => .Unknown(value.clone()),\n    }\n}\n\n")
+    out.push("pub fn ${d.name}.as_str(x: ${d.name}) -> str {\n    match x {\n")
+    for m in d.members {
+        out.push("        .${m.name} => ${string_literal(m.value)},\n")
+    }
+    out.push("        .Unknown(value) => value.clone(),\n    }\n}\n\n")
+    out.push("impl std.Default for ${d.name} {\n    fn default() -> ${d.name} { ${d.name}.from_str(\"\") }\n}\n")
     let traits: Vec<str> = []
+    if is_rest(protocol) { traits.push("aws.HttpValue") }
     if is_query(protocol) {
-        // It is its value in the form of a request, in the XML of an answer, or in both.
         if d.query { traits.push("aws.Query") }
         if d.xml { traits.push("aws.Xml") }
-        out.push("@derive(Eq, Default)\n")
     } else if protocol == "restXml" {
         traits.push("aws.Xml")
-        out.push("@derive(aws.HttpValue, Eq, Default)\n")
     } else if is_cbor(protocol) {
         traits.push("aws.Cbor")
-        out.push("@derive(Eq, Default)\n")
     } else {
         traits.push("std.Json")
-        out.push(if is_rest(protocol) { "@derive(aws.HttpValue, Eq, Default)\n" } else { "@derive(Eq, Default)\n" })
-    }
-    out.push("pub struct ${d.name} {\n")
-    out.push("    pub value: str\n")
-    out.push("}\n")
-    if !d.members.is_empty() { out.push("\n") }
-    for m in d.members {
-        out.push(doc_comment(m.doc, ""))
-        out.push("pub const ${d.name}.${m.name}: ${d.name} = ${d.name} { value: ${string_literal(m.value)} }\n")
     }
     for t in traits {
         out.push("\n")
@@ -1153,6 +1165,7 @@ priv fn render_errors(p: Plan) -> str {
         out.push("pub const ${e.name}: str = ${string_literal(e.value)}\n")
     }
     if !p.modeled.is_empty() { out.push(render_modeled(p)) }
+    for d in p.classifiers { out.push(render_classifier(p.package, d)) }
     out
 }
 
@@ -1292,7 +1305,7 @@ priv fn render_pages(p: Plan) -> str {
             out.push("    pages.done = aws.internal.${op.last_page}(mut pages.seen, mut pages.input.${op.token_field}, ${op.next_token})\n")
         } else {
             out.push("    let more: Option<bool> = ${op.truncated}\n")
-            out.push("    pages.done = more == .Some(false) || aws.internal.${op.last_page}(mut pages.seen, mut pages.input.${op.token_field}, ${op.next_token})\n")
+            out.push("    pages.done = more == .Some(false) || aws.internal.checked_last_page(more, aws.internal.${op.last_page}(mut pages.seen, mut pages.input.${op.token_field}, ${op.next_token}))?\n")
         }
         out.push("    .Some(page)\n")
         out.push("}\n")
@@ -1311,7 +1324,7 @@ priv fn render_pages(p: Plan) -> str {
 /// the expression that is the value. `n` numbers the names the statements bind.
 priv fn render_view(v: ViewDef, from: str, indent: str, mut n: u64, mut out: str) -> str {
     if v.kind == "text" { return ".Text(${from}.clone())" }
-    if v.kind == "enum" { return ".Text(${from}.value.clone())" }
+    if v.kind == "enum" { return ".Text(${from}.as_str())" }
     if v.kind == "bool" { return ".Bool(${from})" }
     if v.kind == "number" { return ".Number(${from}.to_f64())" }
     if v.kind == "double" { return ".Number(${from})" }
@@ -1454,6 +1467,7 @@ priv fn render_presign(p: Plan) -> str {
             out.push("    aws.internal.presign_rest_empty(${api}, ${how}, expires_s)?\n")
         } else {
             out.push("pub fn ${op.name}(input: ${p.package}.${op.input}, expires_s: u64) -> aws.Presigned needs { aws.Call } fails { aws.Error } {\n")
+            if !op.check_input.is_empty() { out.push("    aws.internal.require_valid_input(${p.package}.${op.check_input}(input), ${string_literal(op.wire)})?\n") }
             out.push("    aws.internal.presign_rest<${p.package}.${op.input}>(${api}, ${how}, input, expires_s)?\n")
         }
         out.push("}\n")

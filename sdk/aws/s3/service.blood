@@ -441,39 +441,39 @@ pub shareable service S3 {
 
     /// Lists the analytics configurations for the bucket. You can have up to 1,000 analytics
     /// configurations per bucket.
-    @aws.op(name: "ListBucketAnalyticsConfigurations", method: "GET", uri: "/{Bucket}?analytics&x-id=ListBucketAnalyticsConfigurations", bucket: "Bucket")
+    @aws.op(name: "ListBucketAnalyticsConfigurations", method: "GET", uri: "/{Bucket}?analytics&x-id=ListBucketAnalyticsConfigurations", bucket: "Bucket", check_output: valid_page_list_bucket_analytics_configurations)
     fn list_bucket_analytics_configurations(input: ListBucketAnalyticsConfigurationsRequest) -> ListBucketAnalyticsConfigurationsOutput fails { aws.Error } { fail aws.internal.not_provided("aws.s3.S3.list_bucket_analytics_configurations") }
 
     /// Lists the S3 Intelligent-Tiering configuration from the specified bucket.
-    @aws.op(name: "ListBucketIntelligentTieringConfigurations", method: "GET", uri: "/{Bucket}?intelligent-tiering&x-id=ListBucketIntelligentTieringConfigurations", bucket: "Bucket")
+    @aws.op(name: "ListBucketIntelligentTieringConfigurations", method: "GET", uri: "/{Bucket}?intelligent-tiering&x-id=ListBucketIntelligentTieringConfigurations", bucket: "Bucket", check_output: valid_page_list_bucket_intelligent_tiering_configurations)
     fn list_bucket_intelligent_tiering_configurations(input: ListBucketIntelligentTieringConfigurationsRequest) -> ListBucketIntelligentTieringConfigurationsOutput fails { aws.Error } { fail aws.internal.not_provided("aws.s3.S3.list_bucket_intelligent_tiering_configurations") }
 
     /// Returns a list of S3 Inventory configurations for the bucket. You can have up to 1,000
     /// inventory configurations per bucket.
-    @aws.op(name: "ListBucketInventoryConfigurations", method: "GET", uri: "/{Bucket}?inventory&x-id=ListBucketInventoryConfigurations", bucket: "Bucket")
+    @aws.op(name: "ListBucketInventoryConfigurations", method: "GET", uri: "/{Bucket}?inventory&x-id=ListBucketInventoryConfigurations", bucket: "Bucket", check_output: valid_page_list_bucket_inventory_configurations)
     fn list_bucket_inventory_configurations(input: ListBucketInventoryConfigurationsRequest) -> ListBucketInventoryConfigurationsOutput fails { aws.Error } { fail aws.internal.not_provided("aws.s3.S3.list_bucket_inventory_configurations") }
 
     /// Lists the metrics configurations for the bucket. The metrics configurations are only for the
     /// request metrics of the bucket and do not provide information on daily storage metrics. You
     /// can have up to 1,000 configurations per bucket.
-    @aws.op(name: "ListBucketMetricsConfigurations", method: "GET", uri: "/{Bucket}?metrics&x-id=ListBucketMetricsConfigurations", bucket: "Bucket")
+    @aws.op(name: "ListBucketMetricsConfigurations", method: "GET", uri: "/{Bucket}?metrics&x-id=ListBucketMetricsConfigurations", bucket: "Bucket", check_output: valid_page_list_bucket_metrics_configurations)
     fn list_bucket_metrics_configurations(input: ListBucketMetricsConfigurationsRequest) -> ListBucketMetricsConfigurationsOutput fails { aws.Error } { fail aws.internal.not_provided("aws.s3.S3.list_bucket_metrics_configurations") }
 
     /// Returns a list of all buckets owned by the authenticated sender of the request. To grant IAM
     /// permission to use this operation, you must add the s3:ListAllMyBuckets policy action.
-    @aws.op(name: "ListBuckets", method: "GET", uri: "/?x-id=ListBuckets")
+    @aws.op(name: "ListBuckets", method: "GET", uri: "/?x-id=ListBuckets", check_input: valid_list_buckets_request)
     fn list_buckets(input: ListBucketsRequest) -> ListBucketsOutput fails { aws.Error } { fail aws.internal.not_provided("aws.s3.S3.list_buckets") }
 
     /// Returns a list of all Amazon S3 directory buckets owned by the authenticated sender of the
     /// request. For more information about directory buckets, see Directory buckets in the Amazon
     /// S3 User Guide.
-    @aws.op(name: "ListDirectoryBuckets", method: "GET", uri: "/?x-id=ListDirectoryBuckets")
+    @aws.op(name: "ListDirectoryBuckets", method: "GET", uri: "/?x-id=ListDirectoryBuckets", check_input: valid_list_directory_buckets_request)
     fn list_directory_buckets(input: ListDirectoryBucketsRequest) -> ListDirectoryBucketsOutput fails { aws.Error } { fail aws.internal.not_provided("aws.s3.S3.list_directory_buckets") }
 
     /// This operation lists in-progress multipart uploads in a bucket. An in-progress multipart
     /// upload is a multipart upload that has been initiated by the CreateMultipartUpload request,
     /// but has not yet been completed or aborted.
-    @aws.op(name: "ListMultipartUploads", method: "GET", uri: "/{Bucket}?uploads", bucket: "Bucket")
+    @aws.op(name: "ListMultipartUploads", method: "GET", uri: "/{Bucket}?uploads", bucket: "Bucket", check_output: valid_page_list_multipart_uploads)
     fn list_multipart_uploads(input: ListMultipartUploadsRequest) -> ListMultipartUploadsOutput fails { aws.Error } { fail aws.internal.not_provided("aws.s3.S3.list_multipart_uploads") }
 
     /// Lists the annotations attached to an Amazon S3 object. Results are paginated, with a maximum
@@ -481,13 +481,13 @@ pub shareable service S3 {
     /// name prefix.
     ///
     /// Errors: `InvalidPrefix`, `NoSuchBucket`, `NoSuchKey`.
-    @aws.op(name: "ListObjectAnnotations", method: "GET", uri: "/{Bucket}/{Key+}?annotation&x-id=ListObjectAnnotations", bucket: "Bucket")
+    @aws.op(name: "ListObjectAnnotations", method: "GET", uri: "/{Bucket}/{Key+}?annotation&x-id=ListObjectAnnotations", bucket: "Bucket", check_input: valid_list_object_annotations_request, check_output: valid_list_object_annotations_output)
     fn list_object_annotations(input: ListObjectAnnotationsRequest) -> ListObjectAnnotationsOutput fails { aws.Error } { fail aws.internal.not_provided("aws.s3.S3.list_object_annotations") }
 
     /// Returns metadata about all versions of the objects in a bucket. You can also use request
     /// parameters as selection criteria to return metadata about a subset of all the object
     /// versions.
-    @aws.op(name: "ListObjectVersions", method: "GET", uri: "/{Bucket}?versions", bucket: "Bucket")
+    @aws.op(name: "ListObjectVersions", method: "GET", uri: "/{Bucket}?versions", bucket: "Bucket", check_output: valid_page_list_object_versions)
     fn list_object_versions(input: ListObjectVersionsRequest) -> ListObjectVersionsOutput fails { aws.Error } { fail aws.internal.not_provided("aws.s3.S3.list_object_versions") }
 
     /// Returns some or all (up to 1,000) of the objects in a bucket. You can use the request
@@ -496,7 +496,7 @@ pub shareable service S3 {
     /// contents of the response and handle it appropriately.
     ///
     /// Errors: `NoSuchBucket`.
-    @aws.op(name: "ListObjects", method: "GET", uri: "/{Bucket}", bucket: "Bucket")
+    @aws.op(name: "ListObjects", method: "GET", uri: "/{Bucket}", bucket: "Bucket", check_output: valid_page_list_objects)
     fn list_objects(input: ListObjectsRequest) -> ListObjectsOutput fails { aws.Error } { fail aws.internal.not_provided("aws.s3.S3.list_objects") }
 
     /// Returns some or all (up to 1,000) of the objects in a bucket with each request. You can use
@@ -507,11 +507,11 @@ pub shareable service S3 {
     /// get a list of your buckets, see ListBuckets.
     ///
     /// Errors: `NoSuchBucket`.
-    @aws.op(name: "ListObjectsV2", method: "GET", uri: "/{Bucket}?list-type=2", bucket: "Bucket")
+    @aws.op(name: "ListObjectsV2", method: "GET", uri: "/{Bucket}?list-type=2", bucket: "Bucket", check_output: valid_page_list_objects_v2)
     fn list_objects_v2(input: ListObjectsV2Request) -> ListObjectsV2Output fails { aws.Error } { fail aws.internal.not_provided("aws.s3.S3.list_objects_v2") }
 
     /// Lists the parts that have been uploaded for a specific multipart upload.
-    @aws.op(name: "ListParts", method: "GET", uri: "/{Bucket}/{Key+}?x-id=ListParts", bucket: "Bucket")
+    @aws.op(name: "ListParts", method: "GET", uri: "/{Bucket}/{Key+}?x-id=ListParts", bucket: "Bucket", check_output: valid_page_list_parts)
     fn list_parts(input: ListPartsRequest) -> ListPartsOutput fails { aws.Error } { fail aws.internal.not_provided("aws.s3.S3.list_parts") }
 
     /// Sets the attribute-based access control (ABAC) property of the general purpose bucket. You
@@ -810,4 +810,90 @@ pub shareable service S3 {
     /// has to be closed.
     @aws.op(name: "WriteGetObjectResponse", method: "POST", uri: "/WriteGetObjectResponse", host_prefix: "{RequestRoute}.", unsigned_payload: true)
     fn write_get_object_response_upload(input: WriteGetObjectResponseRequest, options: aws.BodyOptions) -> aws.Upload<aws.NoOutput> fails { aws.Error } { fail aws.internal.not_provided("aws.s3.S3.write_get_object_response_upload") }
+}
+
+/// Support for presigning.
+pub fn valid_list_buckets_request(x: ListBucketsRequest) -> bool {
+    if x.max_buckets is .Some(v0) {
+        if v0 < 1 || v0 > 10000 { return false }
+    }
+    true
+}
+
+/// Support for presigning.
+pub fn valid_list_directory_buckets_request(x: ListDirectoryBucketsRequest) -> bool {
+    if x.max_directory_buckets is .Some(v0) {
+        if v0 < 0 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_list_object_annotations_output(x: ListObjectAnnotationsOutput) -> bool {
+    if x.max_annotation_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+/// Support for presigning.
+pub fn valid_list_object_annotations_request(x: ListObjectAnnotationsRequest) -> bool {
+    if x.max_annotation_results is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_page_list_bucket_analytics_configurations(page: ListBucketAnalyticsConfigurationsOutput) -> bool {
+    let more: Option<bool> = page.is_truncated
+    if more != .Some(true) { return true }
+    aws.internal.has_cursor(page.next_continuation_token)
+}
+
+priv fn valid_page_list_bucket_intelligent_tiering_configurations(page: ListBucketIntelligentTieringConfigurationsOutput) -> bool {
+    let more: Option<bool> = page.is_truncated
+    if more != .Some(true) { return true }
+    aws.internal.has_cursor(page.next_continuation_token)
+}
+
+priv fn valid_page_list_bucket_inventory_configurations(page: ListBucketInventoryConfigurationsOutput) -> bool {
+    let more: Option<bool> = page.is_truncated
+    if more != .Some(true) { return true }
+    aws.internal.has_cursor(page.next_continuation_token)
+}
+
+priv fn valid_page_list_bucket_metrics_configurations(page: ListBucketMetricsConfigurationsOutput) -> bool {
+    let more: Option<bool> = page.is_truncated
+    if more != .Some(true) { return true }
+    aws.internal.has_cursor(page.next_continuation_token)
+}
+
+priv fn valid_page_list_multipart_uploads(page: ListMultipartUploadsOutput) -> bool {
+    let more: Option<bool> = page.is_truncated
+    if more != .Some(true) { return true }
+    aws.internal.has_cursor(page.next_key_marker)
+}
+
+priv fn valid_page_list_object_versions(page: ListObjectVersionsOutput) -> bool {
+    let more: Option<bool> = page.is_truncated
+    if more != .Some(true) { return true }
+    aws.internal.has_cursor(page.next_key_marker)
+}
+
+priv fn valid_page_list_objects(page: ListObjectsOutput) -> bool {
+    let more: Option<bool> = page.is_truncated
+    if more != .Some(true) { return true }
+    if page.contents is .Some(items) && !items.is_empty() && aws.internal.has_cursor(items[items.len() - 1].key) { return true }
+    aws.internal.has_cursor(page.next_marker)
+}
+
+priv fn valid_page_list_objects_v2(page: ListObjectsV2Output) -> bool {
+    let more: Option<bool> = page.is_truncated
+    if more != .Some(true) { return true }
+    aws.internal.has_cursor(page.next_continuation_token)
+}
+
+priv fn valid_page_list_parts(page: ListPartsOutput) -> bool {
+    let more: Option<bool> = page.is_truncated
+    if more != .Some(true) { return true }
+    aws.internal.has_cursor(page.next_part_number_marker)
 }

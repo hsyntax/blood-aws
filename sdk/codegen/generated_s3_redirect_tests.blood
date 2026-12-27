@@ -87,7 +87,7 @@ test "the region is read from the error document where no header names it" {
         ExpressCtl.answers([elsewhere(301, "", s3_error_document("PermanentRedirect", "<Region>ap-southeast-2</Region>"))])
         assert head_outcome("k") == "ok"
         // A 400 that says the call was signed for the wrong region.
-        ExpressCtl.answers([elsewhere(400, "", s3_error_document("AuthorizationHeaderMalformed", "<Region>us-east-2</Region>"))])
+        ExpressCtl.answers([elsewhere(400, "", s3_error_document("AuthorizationHeaderMalformed", "<Region>us-east-2</Region>")), elsewhere(200, "", "<ListBucketResult/>")])
         let _ = aws.s3.S3.list_objects_v2(aws.s3.ListObjectsV2Request { bucket: "signed-wrongly" })?
         assert express_lines() == [
             "HEAD https://my-bucket.s3.eu-west-1.amazonaws.com/k AKIDEXAMPLE/19700101/eu-west-1/s3/aws4_request",
@@ -115,7 +115,7 @@ test "an AuthorizationHeaderMalformed that names no region is the failure of the
 test "a bucket in a region that is called by its own name is found with a HeadBucket" {
     provide { std.sys.Random.Fixed, std.sys.Clock.Test, ExpressFake([]), aws.Signer.SigV4, aws.Call.Live(redirect_config()), aws.Call.S3Redirect(redirect_config()), aws.s3.S3.Live } {
         // The refusal names no region. The `HeadBucket` that asks is refused too, and names it.
-        ExpressCtl.answers([elsewhere(400, "", s3_error_document("IllegalLocationConstraintException", "")), elsewhere(301, "me-south-1", "")])
+        ExpressCtl.answers([elsewhere(400, "", s3_error_document("IllegalLocationConstraintException", "")), elsewhere(301, "me-south-1", ""), elsewhere(200, "", "<Tagging><TagSet/></Tagging>")])
         let _ = aws.s3.S3.get_object_tagging(aws.s3.GetObjectTaggingRequest { bucket: ELSEWHERE_BUCKET, key: "k" })?
         assert express_lines() == [
             "GET https://my-bucket.s3.eu-west-1.amazonaws.com/k?tagging AKIDEXAMPLE/19700101/eu-west-1/s3/aws4_request",
@@ -600,7 +600,7 @@ test "a question for the region that fails for now fails the call with its own e
         }
         // A question that fails so and names the region all the same is an answer.
         let named = elsewhere(503, "us-west-2", "<Error><Code>SlowDown</Code><Message>no</Message></Error>")
-        ExpressCtl.answers([elsewhere(301, "", permanent_redirect()), named])
+        ExpressCtl.answers([elsewhere(301, "", permanent_redirect()), named, elsewhere(200, "", "<Tagging><TagSet/></Tagging>")])
         let _ = aws.s3.S3.get_object_tagging(aws.s3.GetObjectTaggingRequest { bucket: ELSEWHERE_BUCKET, key: "k" })?
         assert express_lines()[8] == "GET https://my-bucket.s3.us-west-2.amazonaws.com/k?tagging AKIDEXAMPLE/19700101/us-west-2/s3/aws4_request"
     }

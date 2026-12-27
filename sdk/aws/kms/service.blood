@@ -71,7 +71,7 @@ pub shareable service Kms {
     /// `LimitExceededException`, `MalformedPolicyDocumentException`, `TagException`,
     /// `UnsupportedOperationException`, `XksKeyAlreadyInUseException`,
     /// `XksKeyInvalidConfigurationException`, `XksKeyNotFoundException`.
-    @aws.op(name: "CreateKey")
+    @aws.op(name: "CreateKey", check_output: valid_create_key_response)
     fn create_key(input: CreateKeyRequest) -> CreateKeyResponse fails { aws.Error } { fail aws.internal.not_provided("aws.kms.Kms.create_key") }
 
     /// Recovers the shared secret that was encapsulated with the public key of an ML-KEM KMS key.
@@ -134,7 +134,7 @@ pub shareable service Kms {
     /// Gets information about custom key stores in the account and Region.
     ///
     /// Errors: `CustomKeyStoreNotFoundException`, `InvalidMarkerException`, `KMSInternalException`.
-    @aws.op(name: "DescribeCustomKeyStores")
+    @aws.op(name: "DescribeCustomKeyStores", check_input: valid_describe_custom_key_stores_request)
     fn describe_custom_key_stores(input: DescribeCustomKeyStoresRequest) -> DescribeCustomKeyStoresResponse fails { aws.Error } { fail aws.internal.not_provided("aws.kms.Kms.describe_custom_key_stores") }
 
     /// Provides detailed information about a KMS key. You can run DescribeKey on a customer managed
@@ -142,7 +142,7 @@ pub shareable service Kms {
     ///
     /// Errors: `DependencyTimeoutException`, `InvalidArnException`, `KMSInternalException`,
     /// `NotFoundException`.
-    @aws.op(name: "DescribeKey")
+    @aws.op(name: "DescribeKey", check_output: valid_describe_key_response)
     fn describe_key(input: DescribeKeyRequest) -> DescribeKeyResponse fails { aws.Error } { fail aws.internal.not_provided("aws.kms.Kms.describe_key") }
 
     /// Sets the state of a KMS key to disabled. This change temporarily prevents use of the KMS key
@@ -185,7 +185,7 @@ pub shareable service Kms {
     /// Errors: `DependencyTimeoutException`, `DisabledException`, `InvalidArnException`,
     /// `KMSInternalException`, `KMSInvalidStateException`, `NotFoundException`,
     /// `UnsupportedOperationException`.
-    @aws.op(name: "EnableKeyRotation")
+    @aws.op(name: "EnableKeyRotation", check_input: valid_enable_key_rotation_request)
     fn enable_key_rotation(input: EnableKeyRotationRequest) fails { aws.Error } { fail aws.internal.not_provided("aws.kms.Kms.enable_key_rotation") }
 
     /// Generates a shared secret and its encapsulated (ciphertext) form using the public key of an
@@ -217,7 +217,7 @@ pub shareable service Kms {
     /// Errors: `DependencyTimeoutException`, `DisabledException`, `DryRunOperationException`,
     /// `InvalidGrantTokenException`, `InvalidKeyUsageException`, `KeyUnavailableException`,
     /// `KMSInternalException`, `KMSInvalidStateException`, `NotFoundException`.
-    @aws.op(name: "GenerateDataKey")
+    @aws.op(name: "GenerateDataKey", check_input: valid_generate_data_key_request)
     fn generate_data_key(input: GenerateDataKeyRequest) -> GenerateDataKeyResponse fails { aws.Error } { fail aws.internal.not_provided("aws.kms.Kms.generate_data_key") }
 
     /// Returns a unique asymmetric data key pair for use outside of KMS. This operation returns a
@@ -254,7 +254,7 @@ pub shareable service Kms {
     /// Errors: `DependencyTimeoutException`, `DisabledException`, `DryRunOperationException`,
     /// `InvalidGrantTokenException`, `InvalidKeyUsageException`, `KeyUnavailableException`,
     /// `KMSInternalException`, `KMSInvalidStateException`, `NotFoundException`.
-    @aws.op(name: "GenerateDataKeyWithoutPlaintext")
+    @aws.op(name: "GenerateDataKeyWithoutPlaintext", check_input: valid_generate_data_key_without_plaintext_request)
     fn generate_data_key_without_plaintext(input: GenerateDataKeyWithoutPlaintextRequest) -> GenerateDataKeyWithoutPlaintextResponse fails { aws.Error } { fail aws.internal.not_provided("aws.kms.Kms.generate_data_key_without_plaintext") }
 
     /// Generates a hash-based message authentication code (HMAC) for a message using an HMAC KMS
@@ -271,7 +271,7 @@ pub shareable service Kms {
     ///
     /// Errors: `CustomKeyStoreInvalidStateException`, `CustomKeyStoreNotFoundException`,
     /// `DependencyTimeoutException`, `KMSInternalException`, `UnsupportedOperationException`.
-    @aws.op(name: "GenerateRandom")
+    @aws.op(name: "GenerateRandom", check_input: valid_generate_random_request)
     fn generate_random(input: GenerateRandomRequest) -> GenerateRandomResponse fails { aws.Error } { fail aws.internal.not_provided("aws.kms.Kms.generate_random") }
 
     /// Returns usage information about the last successful cryptographic operation performed with a
@@ -296,7 +296,7 @@ pub shareable service Kms {
     ///
     /// Errors: `DependencyTimeoutException`, `InvalidArnException`, `KMSInternalException`,
     /// `KMSInvalidStateException`, `NotFoundException`, `UnsupportedOperationException`.
-    @aws.op(name: "GetKeyRotationStatus")
+    @aws.op(name: "GetKeyRotationStatus", check_output: valid_get_key_rotation_status_response)
     fn get_key_rotation_status(input: GetKeyRotationStatusRequest) -> GetKeyRotationStatusResponse fails { aws.Error } { fail aws.internal.not_provided("aws.kms.Kms.get_key_rotation_status") }
 
     /// Returns the public key and an import token you need to import or reimport key material for a
@@ -336,7 +336,7 @@ pub shareable service Kms {
     ///
     /// Errors: `DependencyTimeoutException`, `InvalidArnException`, `InvalidMarkerException`,
     /// `KMSInternalException`, `NotFoundException`.
-    @aws.op(name: "ListAliases")
+    @aws.op(name: "ListAliases", check_input: valid_list_aliases_request)
     fn list_aliases(input: ListAliasesRequest) -> ListAliasesResponse fails { aws.Error } { fail aws.internal.not_provided("aws.kms.Kms.list_aliases") }
 
     /// Gets a list of all grants for the specified KMS key.
@@ -344,7 +344,7 @@ pub shareable service Kms {
     /// Errors: `DependencyTimeoutException`, `InvalidArnException`, `InvalidGrantIdException`,
     /// `InvalidMarkerException`, `KMSInternalException`, `KMSInvalidStateException`,
     /// `NotFoundException`.
-    @aws.op(name: "ListGrants")
+    @aws.op(name: "ListGrants", check_input: valid_list_grants_request)
     fn list_grants(input: ListGrantsRequest) -> ListGrantsResponse fails { aws.Error } { fail aws.internal.not_provided("aws.kms.Kms.list_grants") }
 
     /// Gets the names of the key policies that are attached to a KMS key. This operation is
@@ -353,7 +353,7 @@ pub shareable service Kms {
     ///
     /// Errors: `DependencyTimeoutException`, `InvalidArnException`, `KMSInternalException`,
     /// `KMSInvalidStateException`, `NotFoundException`.
-    @aws.op(name: "ListKeyPolicies")
+    @aws.op(name: "ListKeyPolicies", check_input: valid_list_key_policies_request)
     fn list_key_policies(input: ListKeyPoliciesRequest) -> ListKeyPoliciesResponse fails { aws.Error } { fail aws.internal.not_provided("aws.kms.Kms.list_key_policies") }
 
     /// Returns information about the key materials associated with the specified KMS key. You can
@@ -362,20 +362,20 @@ pub shareable service Kms {
     ///
     /// Errors: `InvalidArnException`, `InvalidMarkerException`, `KMSInternalException`,
     /// `KMSInvalidStateException`, `NotFoundException`, `UnsupportedOperationException`.
-    @aws.op(name: "ListKeyRotations")
+    @aws.op(name: "ListKeyRotations", check_input: valid_list_key_rotations_request)
     fn list_key_rotations(input: ListKeyRotationsRequest) -> ListKeyRotationsResponse fails { aws.Error } { fail aws.internal.not_provided("aws.kms.Kms.list_key_rotations") }
 
     /// Gets a list of all KMS keys in the caller's Amazon Web Services account and Region.
     ///
     /// Errors: `DependencyTimeoutException`, `InvalidMarkerException`, `KMSInternalException`.
-    @aws.op(name: "ListKeys")
+    @aws.op(name: "ListKeys", check_input: valid_list_keys_request)
     fn list_keys(input: ListKeysRequest) -> ListKeysResponse fails { aws.Error } { fail aws.internal.not_provided("aws.kms.Kms.list_keys") }
 
     /// Returns all tags on the specified KMS key.
     ///
     /// Errors: `InvalidArnException`, `InvalidMarkerException`, `KMSInternalException`,
     /// `NotFoundException`.
-    @aws.op(name: "ListResourceTags")
+    @aws.op(name: "ListResourceTags", check_input: valid_list_resource_tags_request)
     fn list_resource_tags(input: ListResourceTagsRequest) -> ListResourceTagsResponse fails { aws.Error } { fail aws.internal.not_provided("aws.kms.Kms.list_resource_tags") }
 
     /// Returns information about all grants in the Amazon Web Services account and Region that have
@@ -383,7 +383,7 @@ pub shareable service Kms {
     ///
     /// Errors: `DependencyTimeoutException`, `InvalidArnException`, `InvalidMarkerException`,
     /// `KMSInternalException`, `NotFoundException`.
-    @aws.op(name: "ListRetirableGrants")
+    @aws.op(name: "ListRetirableGrants", check_input: valid_list_retirable_grants_request)
     fn list_retirable_grants(input: ListRetirableGrantsRequest) -> ListGrantsResponse fails { aws.Error } { fail aws.internal.not_provided("aws.kms.Kms.list_retirable_grants") }
 
     /// Attaches a key policy to the specified KMS key. You can use this operation to set only the
@@ -417,7 +417,7 @@ pub shareable service Kms {
     /// `KMSInternalException`, `KMSInvalidStateException`, `LimitExceededException`,
     /// `MalformedPolicyDocumentException`, `NotFoundException`, `TagException`,
     /// `UnsupportedOperationException`.
-    @aws.op(name: "ReplicateKey")
+    @aws.op(name: "ReplicateKey", check_output: valid_replicate_key_response)
     fn replicate_key(input: ReplicateKeyRequest) -> ReplicateKeyResponse fails { aws.Error } { fail aws.internal.not_provided("aws.kms.Kms.replicate_key") }
 
     /// Deletes a grant. Typically, you retire a grant when you no longer need its permissions. To
@@ -459,7 +459,7 @@ pub shareable service Kms {
     ///
     /// Errors: `DependencyTimeoutException`, `InvalidArnException`, `KMSInternalException`,
     /// `KMSInvalidStateException`, `NotFoundException`.
-    @aws.op(name: "ScheduleKeyDeletion")
+    @aws.op(name: "ScheduleKeyDeletion", check_input: valid_schedule_key_deletion_request, check_output: valid_schedule_key_deletion_response)
     fn schedule_key_deletion(input: ScheduleKeyDeletionRequest) -> ScheduleKeyDeletionResponse fails { aws.Error } { fail aws.internal.not_provided("aws.kms.Kms.schedule_key_deletion") }
 
     /// Creates a digital signature for a message or message digest by using the private key in an
@@ -548,4 +548,137 @@ pub shareable service Kms {
     /// `KMSInvalidMacException`, `KMSInvalidStateException`, `NotFoundException`.
     @aws.op(name: "VerifyMac")
     fn verify_mac(input: VerifyMacRequest) -> VerifyMacResponse fails { aws.Error } { fail aws.internal.not_provided("aws.kms.Kms.verify_mac") }
+}
+
+priv fn valid_create_key_response(x: CreateKeyResponse) -> bool {
+    if x.key_metadata is .Some(v0) {
+        if !valid_key_metadata(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_describe_custom_key_stores_request(x: DescribeCustomKeyStoresRequest) -> bool {
+    if x.limit is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_describe_key_response(x: DescribeKeyResponse) -> bool {
+    if x.key_metadata is .Some(v0) {
+        if !valid_key_metadata(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_enable_key_rotation_request(x: EnableKeyRotationRequest) -> bool {
+    if x.rotation_period_in_days is .Some(v0) {
+        if v0 < 90 || v0 > 2560 { return false }
+    }
+    true
+}
+
+priv fn valid_generate_data_key_request(x: GenerateDataKeyRequest) -> bool {
+    if x.number_of_bytes is .Some(v0) {
+        if v0 < 1 || v0 > 1024 { return false }
+    }
+    true
+}
+
+priv fn valid_generate_data_key_without_plaintext_request(x: GenerateDataKeyWithoutPlaintextRequest) -> bool {
+    if x.number_of_bytes is .Some(v0) {
+        if v0 < 1 || v0 > 1024 { return false }
+    }
+    true
+}
+
+priv fn valid_generate_random_request(x: GenerateRandomRequest) -> bool {
+    if x.number_of_bytes is .Some(v0) {
+        if v0 < 1 || v0 > 1024 { return false }
+    }
+    true
+}
+
+priv fn valid_get_key_rotation_status_response(x: GetKeyRotationStatusResponse) -> bool {
+    if x.rotation_period_in_days is .Some(v0) {
+        if v0 < 90 || v0 > 2560 { return false }
+    }
+    true
+}
+
+priv fn valid_key_metadata(x: KeyMetadata) -> bool {
+    if x.pending_deletion_window_in_days is .Some(v0) {
+        if v0 < 1 || v0 > 365 { return false }
+    }
+    true
+}
+
+priv fn valid_list_aliases_request(x: ListAliasesRequest) -> bool {
+    if x.limit is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_list_grants_request(x: ListGrantsRequest) -> bool {
+    if x.limit is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_list_key_policies_request(x: ListKeyPoliciesRequest) -> bool {
+    if x.limit is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_list_key_rotations_request(x: ListKeyRotationsRequest) -> bool {
+    if x.limit is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_list_keys_request(x: ListKeysRequest) -> bool {
+    if x.limit is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_list_resource_tags_request(x: ListResourceTagsRequest) -> bool {
+    if x.limit is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_list_retirable_grants_request(x: ListRetirableGrantsRequest) -> bool {
+    if x.limit is .Some(v0) {
+        if v0 < 1 || v0 > 1000 { return false }
+    }
+    true
+}
+
+priv fn valid_replicate_key_response(x: ReplicateKeyResponse) -> bool {
+    if x.replica_key_metadata is .Some(v0) {
+        if !valid_key_metadata(v0) { return false }
+    }
+    true
+}
+
+priv fn valid_schedule_key_deletion_request(x: ScheduleKeyDeletionRequest) -> bool {
+    if x.pending_window_in_days is .Some(v0) {
+        if v0 < 1 || v0 > 365 { return false }
+    }
+    true
+}
+
+priv fn valid_schedule_key_deletion_response(x: ScheduleKeyDeletionResponse) -> bool {
+    if x.pending_window_in_days is .Some(v0) {
+        if v0 < 1 || v0 > 365 { return false }
+    }
+    true
 }

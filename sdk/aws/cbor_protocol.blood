@@ -99,10 +99,10 @@ priv fn cbor_output<O: aws.Cbor>(resp: aws.HttpResponse) -> O fails { aws.Error 
 /// An operation with an input and an output structure. `host_prefix` goes in front of the
 /// endpoint's host name; most operations have none. `token` is the key of the input's
 /// idempotency token; most operations have none either.
-pub fn call_cbor<I: aws.Cbor, O: aws.Cbor>(api: aws.Api, operation: str, host_prefix: str, token: str, input: I) -> O needs { aws.Call } fails { aws.Error } {
+pub fn call_cbor<I: aws.Cbor, O: aws.Cbor>(api: aws.Api, operation: str, host_prefix: str, token: str, input: I, validate: Option<fn(O) -> bool> = .None) -> O needs { aws.Call } fails { aws.Error } {
     let body = cbor_body<I>(input, token)?
     let resp = aws.Call.send(cbor_request(api, operation, host_prefix, CBOR, true, move body))?
-    cbor_output<O>(resp)?
+    checked_output<O>(cbor_output<O>(resp)?, resp, operation, validate)?
 }
 
 /// An operation with no output.
@@ -113,9 +113,9 @@ pub fn call_cbor_unit<I: aws.Cbor>(api: aws.Api, operation: str, host_prefix: st
 }
 
 /// An operation with no input.
-pub fn call_cbor_empty<O: aws.Cbor>(api: aws.Api, operation: str, host_prefix: str) -> O needs { aws.Call } fails { aws.Error } {
+pub fn call_cbor_empty<O: aws.Cbor>(api: aws.Api, operation: str, host_prefix: str, validate: Option<fn(O) -> bool> = .None) -> O needs { aws.Call } fails { aws.Error } {
     let resp = aws.Call.send(cbor_request(api, operation, host_prefix, CBOR, false, []))?
-    cbor_output<O>(resp)?
+    checked_output<O>(cbor_output<O>(resp)?, resp, operation, validate)?
 }
 
 /// An operation with neither input nor output.

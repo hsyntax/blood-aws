@@ -79,6 +79,7 @@ priv const MOST_KEPT: u64 = MOST_AT_ONCE
 pub linear struct Upload<O> {
     /// The output `finish` gives, before it is read: nothing is in it.
     priv output: Option<O>
+    priv validate: Option<fn(O) -> bool>
     priv request: Request
     /// Not 0: the request is under way, under this number.
     priv id: u64
@@ -99,7 +100,7 @@ priv fn upload_misuse(request: Request, message: str) -> Error {
 /// caller's.
 ///
 /// `unsigned` says that the service takes a body its signature does not cover.
-pub fn Upload.begin<O>(request: Request, options: BodyOptions, unsigned: bool) -> Upload<O> needs { Call } fails { Error } {
+pub fn Upload.begin<O>(request: Request, options: BodyOptions, unsigned: bool, validate: Option<fn(O) -> bool> = .None) -> Upload<O> needs { Call } fails { Error } {
     let req = request.clone()
     if !req.body.is_empty() {
         fail upload_misuse(req, "the input holds ${req.body.len()} bytes of body, and the body of an upload is what is written to it: leave that member unset")
@@ -122,7 +123,7 @@ pub fn Upload.begin<O>(request: Request, options: BodyOptions, unsigned: bool) -
     req.headers = headers
     if !Call.uploads() {
         // The body goes whole, at the end: a signer hashes it then.
-        return Upload { output: .None, request: req, id: 0, kept: [], length, written: 0, finished: false }
+        return Upload { output: .None, validate, request: req, id: 0, kept: [], length, written: 0, finished: false }
     }
     // What the signature says of a body that is still to come. Where nothing can be said, the
     // layer that signs refuses the call; one that sends a token instead has no use for it.
@@ -134,7 +135,7 @@ pub fn Upload.begin<O>(request: Request, options: BodyOptions, unsigned: bool) -
     let begun = req.clone()
     if length is .Some(n) { begun.headers.push(Header { name: "content-length", value: "${n}" }) }
     let id = Call.begin(begun)?
-    Upload { output: .None, request: req, id, kept: [], length, written: 0, finished: false }
+    Upload { output: .None, validate, request: req, id, kept: [], length, written: 0, finished: false }
 }
 
 /// What an upload fails as when its exchange ended before its body: the error the service

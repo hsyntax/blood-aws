@@ -7,7 +7,7 @@ priv fn answer_of_describe_bulk_operation(out: aws.dynamodb.DescribeBulkOperatio
     let o0 = aws.jmespath.Members {}
     let o1 = aws.jmespath.Members {}
     if out.bulk_operation_description.bulk_operation_status is .Some(m2) {
-        o1.put("BulkOperationStatus", .Text(m2.value.clone()))
+        o1.put("BulkOperationStatus", .Text(m2.as_str()))
     }
     o0.put("BulkOperationDescription", o1.done())
     o0.done()
@@ -37,7 +37,7 @@ pub fn bulk_operation_completed(input: aws.dynamodb.DescribeBulkOperationInput, 
 priv fn answer_of_describe_contributor_insights(out: aws.dynamodb.DescribeContributorInsightsOutput) -> aws.jmespath.Value {
     let o0 = aws.jmespath.Members {}
     if out.contributor_insights_status is .Some(m1) {
-        o0.put("ContributorInsightsStatus", .Text(m1.value.clone()))
+        o0.put("ContributorInsightsStatus", .Text(m1.as_str()))
     }
     o0.done()
 }
@@ -64,7 +64,7 @@ priv fn answer_of_describe_export(out: aws.dynamodb.DescribeExportOutput) -> aws
     if out.export_description is .Some(m1) {
         let o2 = aws.jmespath.Members {}
         if m1.export_status is .Some(m3) {
-            o2.put("ExportStatus", .Text(m3.value.clone()))
+            o2.put("ExportStatus", .Text(m3.as_str()))
         }
         o0.put("ExportDescription", o2.done())
     }
@@ -92,7 +92,7 @@ priv fn answer_of_describe_import(out: aws.dynamodb.DescribeImportOutput) -> aws
     let o0 = aws.jmespath.Members {}
     let o1 = aws.jmespath.Members {}
     if out.import_table_description.import_status is .Some(m2) {
-        o1.put("ImportStatus", .Text(m2.value.clone()))
+        o1.put("ImportStatus", .Text(m2.as_str()))
     }
     o0.put("ImportTableDescription", o1.done())
     o0.done()
@@ -123,7 +123,7 @@ priv fn answer_of_describe_kinesis_streaming_destination(out: aws.dynamodb.Descr
         for v2 in m1 {
             let o3 = aws.jmespath.Members {}
             if v2.destination_status is .Some(m4) {
-                o3.put("DestinationStatus", .Text(m4.value.clone()))
+                o3.put("DestinationStatus", .Text(m4.as_str()))
             }
             l2.push(o3.done())
         }
@@ -154,7 +154,7 @@ priv fn answer_of_describe_table(out: aws.dynamodb.DescribeTableOutput) -> aws.j
     if out.table is .Some(m1) {
         let o2 = aws.jmespath.Members {}
         if m1.table_status is .Some(m3) {
-            o2.put("TableStatus", .Text(m3.value.clone()))
+            o2.put("TableStatus", .Text(m3.as_str()))
         }
         o0.put("Table", o2.done())
     }

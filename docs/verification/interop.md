@@ -7,24 +7,40 @@ directly. Each call goes through the freshly generated service's `Live` implemen
 transport capture one request and replay the recorded response. The tests use
 synthetic inputs and need no credentials.
 
-| Service | Calls exercised |
-| --- | --- |
-| DynamoDB | GetItem with nested attributes and binary values, PutItem with a failed condition |
-| EC2 | DescribeInstances with repeated filter values and a page token |
-| Lambda | ListFunctions with a page token, GetFunctionConcurrency with an ARN and a zero result |
-| S3 | PutObject, HeadObject, GetObject, DeleteObject, DeleteObjects and ListObjectsV2 across 14 recordings |
-| KMS | GenerateMac with binary input and output |
-| Secrets Manager | CreateSecret, GetSecretValue with and without a version, PutSecretValue, DescribeSecret and DeleteSecret |
-| SES | SendEmail with multiple destinations and escaped form fields |
-| SSM | GetParameter with decryption and a version selector, GetParameters with missing names and PutParameter with encryption |
-| STS | AssumeRole with escaped form values and XML credentials |
+| Service | Operations | Recordings | Covered examples |
+| --- | ---: | ---: | --- |
+| DynamoDB | 10 | 13 | Item reads and writes, conditional errors, partial batches, cursors and transaction cancellation reasons |
+| EC2 | 12 | 14 | Launches with explicit and automatic tokens, termination, network inventory and security group rules |
+| Lambda | 42 | 43 | Durable executions, capacity providers, code signing, function configuration, binary Invoke and throttling |
+| S3 | 6 | 14 | PutObject, HeadObject, GetObject, DeleteObject, DeleteObjects and ListObjectsV2 |
+| KMS | 1 | 1 | GenerateMac with binary input and output |
+| Secrets Manager | 5 | 6 | CreateSecret, GetSecretValue with and without a version, PutSecretValue, DescribeSecret and DeleteSecret |
+| SES | 1 | 1 | SendEmail with multiple destinations and escaped form fields |
+| SSM | 3 | 3 | GetParameter, GetParameters with missing names and PutParameter |
+| STS | 2 | 4 | AssumeRole and AssumeRoleWithWebIdentity, including service errors |
+
+The [inventory audit](../../tests/generated/inventory_tests.blood) checks that
+each of the 99 protocol recordings reached a request comparison in the fresh
+workspace. It checks distinct operations and recordings separately, so running
+one case twice cannot cover a missing case. When adding a Go protocol vector,
+add a generated-client test and update the inventory totals together. Ten
+recordings have HTTP error statuses. Some successful responses also contain
+errors, such as a failed object in DeleteObjects.
 
 The comparisons cover method, host, escaped path, query, content type, target,
-range, create-only condition and body. They allow JSON object reordering and
-query or form parameter reordering. Form spaces may use either `+` or `%20`.
+range, create-only condition, Lambda invocation and log headers, and body.
+They allow JSON object reordering and query or form parameter reordering. Form spaces may use either `+` or `%20`.
 The tests check selected response values and service errors, including the full
 DynamoDB item after re-encoding it. Retries and live service acceptance
-are outside these comparisons.
+are outside these comparisons. For RunInstances, a deterministic Go token
+provider supplies the same automatic token as Blood's fixed random source.
+
+## Signing
+
+A [separate suite](../../tests/generated/conformance/sigv4_interop_tests.blood)
+replays 20 Go SigV4 vectors through the Blood signer. It compares canonical
+requests, strings to sign, authorization headers, host, date, session token
+and request target. These checks use synthetic credentials and run offline.
 
 ## S3 headers
 

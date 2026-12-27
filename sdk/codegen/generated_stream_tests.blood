@@ -245,7 +245,7 @@ test "S3 get_object_stream hands the object over as it arrives, and get_object w
     let w = rest_wire(206, headers, "0123456789")
     defer rest_hang_up(move w)
     provide { RestFake(w), aws.s3.S3.Live } {
-        let object = aws.s3.S3.get_object_stream(aws.s3.GetObjectRequest { bucket: "my-bucket", key: "notes.txt", range: .Some("bytes=0-9") })?
+        let object = aws.s3.S3.get_object_stream(aws.s3.GetObjectRequest { bucket: "my-bucket", key: "notes.txt", range: .Some(aws.ByteRange.closed(0, 9)?) })?
         defer object.close()
         // What the headers say is there before the object is: the output, without its payload.
         assert object.output.content_length == .Some(10)
@@ -258,7 +258,7 @@ test "S3 get_object_stream hands the object over as it arrives, and get_object w
         assert object.next()? is .None
     }
     provide { RestFake(w), aws.s3.S3.Live } {
-        let out = aws.s3.S3.get_object(aws.s3.GetObjectRequest { bucket: "my-bucket", key: "notes.txt", range: .Some("bytes=0-9") })?
+        let out = aws.s3.S3.get_object(aws.s3.GetObjectRequest { bucket: "my-bucket", key: "notes.txt", range: .Some(aws.ByteRange.closed(0, 9)?) })?
         assert (out.body ?? aws.Blob { bytes: [] }).to_text()? == "0123456789"
         assert out.content_length == .Some(10)
     }

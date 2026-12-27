@@ -6,7 +6,7 @@ namespace aws.ssm.waiters
 priv fn answer_of_get_command_invocation(out: aws.ssm.GetCommandInvocationResult) -> aws.jmespath.Value {
     let o0 = aws.jmespath.Members {}
     if out.status is .Some(m1) {
-        o0.put("Status", .Text(m1.value.clone()))
+        o0.put("Status", .Text(m1.as_str()))
     }
     o0.done()
 }

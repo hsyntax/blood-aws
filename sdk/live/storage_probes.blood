@@ -135,7 +135,7 @@ priv fn check_storage(f: StorageFixture) needs { aws.s3.S3, aws.Call } fails { a
     if !(batch.errors ?? []).is_empty() || deleted.len() != 1 || deleted[0].key != .Some(f.key.clone()) ||
         deleted[0].version_id.is_some() || deleted[0].delete_marker == .Some(true) || deleted[0].delete_marker_version_id.is_some() { fail mismatch }
 
-    let source = "/${f.bucket}/${f.id}"
+    let source = aws.CopySource.new(f.bucket, f.id, .None)?
     let copy = aws.s3.S3.copy_object(aws.s3.CopyObjectRequest {
         bucket: f.bucket.clone(), key: f.key.clone(), copy_source: source.clone(),
         copy_source_if_match: .Some(original.clone()), if_none_match: .Some("*"),

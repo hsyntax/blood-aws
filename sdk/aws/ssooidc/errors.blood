@@ -95,3 +95,121 @@ pub fn of(e: aws.Error) -> Modeled {
         _ => .Unknown,
     }
 }
+
+pub enum CreateTokenError {
+    AccessDeniedException(aws.ssooidc.AccessDeniedException),
+    AuthorizationPendingException(aws.ssooidc.AuthorizationPendingException),
+    ExpiredTokenException(aws.ssooidc.ExpiredTokenException),
+    InternalServerException(aws.ssooidc.InternalServerException),
+    InvalidClientException(aws.ssooidc.InvalidClientException),
+    InvalidGrantException(aws.ssooidc.InvalidGrantException),
+    InvalidRequestException(aws.ssooidc.InvalidRequestException),
+    InvalidScopeException(aws.ssooidc.InvalidScopeException),
+    SlowDownException(aws.ssooidc.SlowDownException),
+    UnauthorizedClientException(aws.ssooidc.UnauthorizedClientException),
+    UnsupportedGrantTypeException(aws.ssooidc.UnsupportedGrantTypeException),
+    Other(str),
+}
+
+pub fn CreateTokenError.classify(e: aws.Error) -> Option<CreateTokenError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AccessDeniedException(detail) => .Some(.AccessDeniedException(move detail)),
+        .AuthorizationPendingException(detail) => .Some(.AuthorizationPendingException(move detail)),
+        .ExpiredTokenException(detail) => .Some(.ExpiredTokenException(move detail)),
+        .InternalServerException(detail) => .Some(.InternalServerException(move detail)),
+        .InvalidClientException(detail) => .Some(.InvalidClientException(move detail)),
+        .InvalidGrantException(detail) => .Some(.InvalidGrantException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .InvalidScopeException(detail) => .Some(.InvalidScopeException(move detail)),
+        .SlowDownException(detail) => .Some(.SlowDownException(move detail)),
+        .UnauthorizedClientException(detail) => .Some(.UnauthorizedClientException(move detail)),
+        .UnsupportedGrantTypeException(detail) => .Some(.UnsupportedGrantTypeException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum CreateTokenWithIAMError {
+    AccessDeniedException(aws.ssooidc.AccessDeniedException),
+    AuthorizationPendingException(aws.ssooidc.AuthorizationPendingException),
+    ExpiredTokenException(aws.ssooidc.ExpiredTokenException),
+    InternalServerException(aws.ssooidc.InternalServerException),
+    InvalidClientException(aws.ssooidc.InvalidClientException),
+    InvalidGrantException(aws.ssooidc.InvalidGrantException),
+    InvalidRequestException(aws.ssooidc.InvalidRequestException),
+    InvalidRequestRegionException(aws.ssooidc.InvalidRequestRegionException),
+    InvalidScopeException(aws.ssooidc.InvalidScopeException),
+    SlowDownException(aws.ssooidc.SlowDownException),
+    UnauthorizedClientException(aws.ssooidc.UnauthorizedClientException),
+    UnsupportedGrantTypeException(aws.ssooidc.UnsupportedGrantTypeException),
+    Other(str),
+}
+
+pub fn CreateTokenWithIAMError.classify(e: aws.Error) -> Option<CreateTokenWithIAMError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .AccessDeniedException(detail) => .Some(.AccessDeniedException(move detail)),
+        .AuthorizationPendingException(detail) => .Some(.AuthorizationPendingException(move detail)),
+        .ExpiredTokenException(detail) => .Some(.ExpiredTokenException(move detail)),
+        .InternalServerException(detail) => .Some(.InternalServerException(move detail)),
+        .InvalidClientException(detail) => .Some(.InvalidClientException(move detail)),
+        .InvalidGrantException(detail) => .Some(.InvalidGrantException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .InvalidRequestRegionException(detail) => .Some(.InvalidRequestRegionException(move detail)),
+        .InvalidScopeException(detail) => .Some(.InvalidScopeException(move detail)),
+        .SlowDownException(detail) => .Some(.SlowDownException(move detail)),
+        .UnauthorizedClientException(detail) => .Some(.UnauthorizedClientException(move detail)),
+        .UnsupportedGrantTypeException(detail) => .Some(.UnsupportedGrantTypeException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum RegisterClientError {
+    InternalServerException(aws.ssooidc.InternalServerException),
+    InvalidClientMetadataException(aws.ssooidc.InvalidClientMetadataException),
+    InvalidRedirectUriException(aws.ssooidc.InvalidRedirectUriException),
+    InvalidRequestException(aws.ssooidc.InvalidRequestException),
+    InvalidScopeException(aws.ssooidc.InvalidScopeException),
+    SlowDownException(aws.ssooidc.SlowDownException),
+    UnsupportedGrantTypeException(aws.ssooidc.UnsupportedGrantTypeException),
+    Other(str),
+}
+
+pub fn RegisterClientError.classify(e: aws.Error) -> Option<RegisterClientError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerException(detail) => .Some(.InternalServerException(move detail)),
+        .InvalidClientMetadataException(detail) => .Some(.InvalidClientMetadataException(move detail)),
+        .InvalidRedirectUriException(detail) => .Some(.InvalidRedirectUriException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .InvalidScopeException(detail) => .Some(.InvalidScopeException(move detail)),
+        .SlowDownException(detail) => .Some(.SlowDownException(move detail)),
+        .UnsupportedGrantTypeException(detail) => .Some(.UnsupportedGrantTypeException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}
+
+pub enum StartDeviceAuthorizationError {
+    InternalServerException(aws.ssooidc.InternalServerException),
+    InvalidClientException(aws.ssooidc.InvalidClientException),
+    InvalidRequestException(aws.ssooidc.InvalidRequestException),
+    SlowDownException(aws.ssooidc.SlowDownException),
+    UnauthorizedClientException(aws.ssooidc.UnauthorizedClientException),
+    Other(str),
+}
+
+pub fn StartDeviceAuthorizationError.classify(e: aws.Error) -> Option<StartDeviceAuthorizationError> {
+    if e.kind != .Service { return .None }
+    let decoded = of(e)
+    match move decoded {
+        .InternalServerException(detail) => .Some(.InternalServerException(move detail)),
+        .InvalidClientException(detail) => .Some(.InvalidClientException(move detail)),
+        .InvalidRequestException(detail) => .Some(.InvalidRequestException(move detail)),
+        .SlowDownException(detail) => .Some(.SlowDownException(move detail)),
+        .UnauthorizedClientException(detail) => .Some(.UnauthorizedClientException(move detail)),
+        _ => .Some(.Other(e.code.clone())),
+    }
+}

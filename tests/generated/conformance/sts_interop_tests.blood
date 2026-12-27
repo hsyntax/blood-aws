@@ -1,0 +1,56 @@
+namespace aws.conformance
+
+test "Go interop STS AssumeRole error" {
+    let c = provide { std.sys.Host } { go_vector("sts", "role_error")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.sts.Sts.Live } {
+        let result = try aws.sts.Sts.assume_role(aws.sts.AssumeRoleRequest {
+            role_arn: "arn:aws:iam::123456789012:role/example/read",
+            duration_seconds: .Some(1800),
+            role_session_name: "sample+test@example.com",
+            external_id: .Some("test+id/=42"),
+        })
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let .Err(e) = result else { fail std.NotFound {} }
+        assert e.code == go_string(c, "code")?
+        assert e.status == c.response.status
+    }
+}
+
+test "Go interop STS AssumeRoleWithWebIdentity" {
+    let c = provide { std.sys.Host } { go_vector("sts", "web")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.sts.Sts.Live } {
+        let out = aws.sts.Sts.assume_role_with_web_identity(aws.sts.AssumeRoleWithWebIdentityRequest {
+            role_arn: "arn:aws:iam::123456789012:role/example/read",
+            duration_seconds: .Some(1800),
+            role_session_name: .Some("sample+test@example.com"),
+            provider_id: .Some("www.amazon.com"),
+            web_identity_token: "synthetic+/=token&claim",
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let creds = must_have(out.credentials)?
+        assert creds.access_key_id == go_string(c, "access_key_id")?
+        assert creds.secret_access_key == go_string(c, "secret_access_key")?
+        assert creds.session_token == go_string(c, "session_token")?
+        assert creds.expiration.ns == std.time.parse_rfc3339(go_string(c, "expiration")?)?.ns
+    }
+}
+
+test "Go interop STS AssumeRoleWithWebIdentity error" {
+    let c = provide { std.sys.Host } { go_vector("sts", "web_error")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.sts.Sts.Live } {
+        let result = try aws.sts.Sts.assume_role_with_web_identity(aws.sts.AssumeRoleWithWebIdentityRequest {
+            role_arn: "arn:aws:iam::123456789012:role/example/read",
+            duration_seconds: .Some(1800),
+            role_session_name: .Some("sample+test@example.com"),
+            provider_id: .Some("www.amazon.com"),
+            web_identity_token: "synthetic+/=token&claim",
+        })
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let .Err(e) = result else { fail std.NotFound {} }
+        assert e.code == go_string(c, "code")?
+        assert e.status == c.response.status
+    }
+}

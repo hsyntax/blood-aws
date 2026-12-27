@@ -379,7 +379,7 @@ test "a shape called Unit keeps its name unless the generated Unit needs it" {
     assert !struct_names(r).contains("UnitShape")
 }
 
-test "enum constants are UPPER_SNAKE, unique, and stand for their value" {
+test "enum variants are UPPER_SNAKE, unique, and stand for their value" {
     let p = sample_plan()
     let kind = p.enums[3]
     assert kind.name == "ThingType"

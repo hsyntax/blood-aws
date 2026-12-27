@@ -61,14 +61,14 @@ test "S3 get_object reads the object from the body and the rest from the headers
         let out = aws.s3.S3.get_object(aws.s3.GetObjectRequest {
             bucket: "my-bucket",
             key: "notes.txt",
-            range: .Some("bytes=0-9"),
+            range: .Some(aws.ByteRange.closed(0, 9)?),
             version_id: .Some("3/L4kqtJlcpXroDTDmJ+rYqe"),
             if_modified_since: .Some(aws.from_epoch_seconds(1_255_369_800)),
         })?
         assert (out.body ?? aws.Blob { bytes: [] }).to_text()? == "0123456789"
         assert out.content_length == .Some(10)
         assert out.content_type == .Some("text/plain")
-        assert out.content_range == .Some("bytes 0-9/443")
+        assert out.content_range == .Some(aws.ContentRange.new(0, 9, 443)?)
         assert out.etag == .Some("\"fba9dede5f27731c9771645a39863328\"")
         assert (out.last_modified ?? std.time.Timestamp { ns: 0 }).ns == 1_255_369_800_000_000_000
         assert out.delete_marker == .Some(false)
@@ -256,7 +256,7 @@ test "an error S3 sends after answering 200 fails the call" {
         // S3 asks for the request to be sent again.
         assert e.retryable
 
-        let copied = try aws.s3.S3.copy_object(aws.s3.CopyObjectRequest { bucket: "example-bucket", key: "copy.bin", copy_source: "example-bucket/big.bin" })
+        let copied = try aws.s3.S3.copy_object(aws.s3.CopyObjectRequest { bucket: "example-bucket", key: "copy.bin", copy_source: aws.CopySource.new("example-bucket", "big.bin", .None)? })
         let .Err(c) = copied else {
             assert false
             return
@@ -265,7 +265,7 @@ test "an error S3 sends after answering 200 fails the call" {
     }
     assert rest_sent(w) == [
         "POST /big.bin?uploadId=u-1 (bucket example-bucket)",
-        "PUT /copy.bin?x-id=CopyObject [x-amz-copy-source: example-bucket/big.bin] (bucket example-bucket)",
+        "PUT /copy.bin?x-id=CopyObject [x-amz-copy-source: /example-bucket/big.bin] (bucket example-bucket)",
     ]
 }
 
@@ -281,7 +281,7 @@ test "S3 copy_object reads the document that is its one output member" {
         let out = aws.s3.S3.copy_object(aws.s3.CopyObjectRequest {
             bucket: "example-bucket",
             key: "my-second-image.jpg",
-            copy_source: "example-bucket/my-image.jpg",
+            copy_source: aws.CopySource.new("example-bucket", "my-image.jpg", .None)?,
             metadata_directive: .Some(aws.s3.MetadataDirective.COPY),
         })?
         let result = out.copy_object_result ?? aws.s3.CopyObjectResult {}
@@ -290,7 +290,7 @@ test "S3 copy_object reads the document that is its one output member" {
         assert out.version_id == .None
     }
     assert rest_sent(w) == [
-        "PUT /my-second-image.jpg?x-id=CopyObject [x-amz-copy-source: example-bucket/my-image.jpg] [x-amz-metadata-directive: COPY] (bucket example-bucket)",
+        "PUT /my-second-image.jpg?x-id=CopyObject [x-amz-copy-source: /example-bucket/my-image.jpg] [x-amz-metadata-directive: COPY] (bucket example-bucket)",
     ]
 }
 
@@ -340,11 +340,11 @@ test "S3 access control lists carry an attribute and the namespace it comes from
         assert owner.display_name == .Some("CustomersName@amazon.com")
         let grants = acl.grants ?? []
         assert grants.len() == 2
-        let first = grants[0].grantee ?? aws.s3.Grantee { r#type: aws.s3.Type { value: "" } }
+        let first = grants[0].grantee ?? aws.s3.Grantee { r#type: aws.s3.Type.Unknown("") }
         assert first.r#type == aws.s3.Type.CANONICAL_USER
         assert first.id == .Some("75aa57f09aa0c8caeab4f8c24e99d10f8e7faeebf76c078efc7c6caea54ba06a")
         assert grants[0].permission == .Some(aws.s3.Permission.FULL_CONTROL)
-        let second = grants[1].grantee ?? aws.s3.Grantee { r#type: aws.s3.Type { value: "" } }
+        let second = grants[1].grantee ?? aws.s3.Grantee { r#type: aws.s3.Type.Unknown("") }
         assert second.r#type == aws.s3.Type.GROUP
         assert second.uri == .Some("http://acs.amazonaws.com/groups/global/AllUsers")
         assert grants[1].permission == .Some(aws.s3.Permission.READ)
@@ -376,7 +376,7 @@ test "S3 get_bucket_location reads the one element that is the whole answer" {
     defer rest_hang_up(move east)
     provide { RestFake(east), aws.s3.S3.Live } {
         let out = aws.s3.S3.get_bucket_location(aws.s3.GetBucketLocationRequest { bucket: "my-bucket" })?
-        assert out.location_constraint == .Some(aws.s3.BucketLocationConstraint { value: "" })
+        assert out.location_constraint == .Some(aws.s3.BucketLocationConstraint.Unknown(""))
     }
 }
 

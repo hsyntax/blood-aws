@@ -1,0 +1,72 @@
+namespace aws.conformance
+
+// These records target the explicit Blood signer, independent of the
+// generated-client recordings and the libcurl loopback signature checks.
+@derive(std.Json)
+priv struct GoSignature {
+    name: str
+    @std.Json(rename: "service")
+    signing_name: str
+    @std.Json(rename: "region")
+    region_name: str
+    method: str
+    host: str
+    path: str
+    query: Vec<GoHeader>
+    headers: Vec<GoHeader>
+    body_hex: str
+    unix_seconds: u64
+    access_key: str
+    secret_key: str
+    session_token: str
+    expected_target: str
+    expected_host: str
+    expected_security_token: str
+    expected_amz_date: str
+    expected_authorization: str
+    expected_canonical_request: str
+    expected_string_to_sign: str
+}
+
+@derive(std.Json)
+priv struct GoSignatures { generator: str, vectors: Vec<GoSignature> }
+
+test "Go interop SigV4 canonical requests and signatures" {
+    let file = provide { std.sys.Host } { std.sys.Fs.read_text("../tests/interop/fixtures/sigv4_vectors.json")? }
+    let fixtures = std.json.decode<GoSignatures>(file)?
+    assert fixtures.generator == "aws-sdk-go-v2/aws/signer/v4" && fixtures.vectors.len() == 20
+    let seen: Set<str> = []
+    for c in fixtures.vectors {
+        assert seen.insert(c.name.clone())
+        let path = aws.rules.uri_encode(c.path).replace("%2F", "/")
+        let pairs: Vec<str> = []
+        for q in c.query {
+            pairs.push("${aws.rules.uri_encode(q.name)}=${aws.rules.uri_encode(q.value)}")
+        }
+        // Preserve input order. The signer must sort encoded keys and values.
+        let query = std.text.join(pairs, "&")
+        let target = if pairs.is_empty() { path.clone() } else { "$path?$query" }
+        let headers = go_headers(c.headers)
+        let req = aws.HttpRequest {
+            method: c.method.clone(), url: "https://${c.host}$target", headers: headers.clone(),
+            body: std.enc.hex_decode_vec(c.body_hex)?,
+            payload: aws.find_header(headers, "x-amz-content-sha256") ?? "",
+        }
+        let creds = aws.Credentials {
+            access_key_id: c.access_key.clone(), secret_access_key: c.secret_key.clone(),
+            session_token: c.session_token.clone(),
+        }
+        let now = std.time.Timestamp { ns: c.unix_seconds.to_i64() * 1_000_000_000 }
+        let (signed, trace) = aws.sigv4.sign_traced(req, creds, c.region_name, c.signing_name, now)?
+        if trace.canonical_request != c.expected_canonical_request {
+            std.test.fail_msg("Go canonical request differs for ${c.name}")
+            return
+        }
+        assert trace.string_to_sign == c.expected_string_to_sign
+        assert signed.header("authorization") == .Some(c.expected_authorization.clone())
+        assert signed.header("host") == .Some(c.expected_host.clone())
+        assert signed.header("x-amz-date") == .Some(c.expected_amz_date.clone())
+        assert (signed.header("x-amz-security-token") ?? "") == c.expected_security_token
+        assert go_url_equal(signed.url, "https://${c.expected_host}${c.expected_target}")
+    }
+}

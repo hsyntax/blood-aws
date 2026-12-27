@@ -1,0 +1,694 @@
+namespace aws.conformance
+
+test "Go interop Lambda ListTags" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "tags")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.list_tags(aws.lambda.ListTagsRequest {
+            resource: "arn:aws:lambda:us-east-2:123456789012:function:sample",
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let tags = must_have(out.tags)?
+        assert tags.get("empty")? == go_string(c, "empty")?
+        assert tags.get("team")? == go_string(c, "team")?
+    }
+}
+
+test "Go interop Lambda ListLayers" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "layers")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.list_layers(aws.lambda.ListLayersRequest {
+            compatible_architecture: .Some(.ARM64),
+            compatible_runtime: .Some(.PYTHON312),
+            marker: .Some("a+/="),
+            max_items: .Some(2),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = must_have(out.layers)?
+        assert rows.len() == 1
+        let layer = rows[0]
+        let latest = must_have(layer.latest_matching_version)?
+        assert must_have(latest.compatible_architectures)?[0].as_str() == go_string(c, "arch")?
+        assert must_have(layer.layer_name)? == go_string(c, "name")?
+        assert must_have(out.next_marker)? == go_string(c, "next")?
+        assert must_have(latest.compatible_runtimes)?[0].as_str() == go_string(c, "runtime")?
+        assert "${must_have(latest.version)?}" == go_string(c, "version")?
+    }
+}
+
+test "Go interop Lambda GetAccountSettings" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "account")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_account_settings(aws.lambda.GetAccountSettingsRequest {})?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let limits = must_have(out.account_limit)?
+        let usage = must_have(out.account_usage)?
+        assert "${must_have(usage.function_count)?}" == go_string(c, "functions")?
+        assert "${must_have(limits.concurrent_executions)?}" == go_string(c, "limit")?
+        assert "${must_have(usage.total_code_size)?}" == go_string(c, "size")?
+        assert "${must_have(limits.unreserved_concurrent_executions)?}" == go_string(c, "unreserved")?
+    }
+}
+
+test "Go interop Lambda GetFunction" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "GetFunction")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_function(aws.lambda.GetFunctionRequest {
+            function_name: "arn:aws:lambda:us-east-2:123456789012:function:sample",
+            qualifier: .Some("live"),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert must_have(must_have(out.code)?.location)? == go_string(c, "location")?
+        assert must_have(must_have(out.configuration)?.version)? == go_string(c, "version")?
+    }
+}
+
+test "Go interop Lambda GetFunctionConfiguration" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "GetFunctionConfiguration")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_function_configuration(aws.lambda.GetFunctionConfigurationRequest {
+            function_name: "arn:aws:lambda:us-east-2:123456789012:function:sample",
+            qualifier: .Some("7"),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert must_have(out.revision_id)? == go_string(c, "revision")?
+        assert must_have(out.version)? == go_string(c, "version")?
+    }
+}
+
+test "Go interop Lambda GetLayer" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "GetLayer")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_layer(aws.lambda.GetLayerRequest {
+            layer_name: "arn:aws:lambda:us-east-2:123456789012:layer:tools",
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert must_have(out.layer_name)? == go_string(c, "name")?
+        assert must_have(out.state)?.as_str() == go_string(c, "state")?
+    }
+}
+
+test "Go interop Lambda GetLayerVersion" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "version")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_layer_version(aws.lambda.GetLayerVersionRequest {
+            layer_name: "arn:aws:lambda:us-east-2:123456789012:layer:tools",
+            version_number: 9,
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let content = must_have(out.content)?
+        assert must_have(content.location)? == go_string(c, "location")?
+        assert "${must_have(content.code_size)?}" == go_string(c, "size")?
+        assert "${must_have(out.version)?}" == go_string(c, "version")?
+    }
+}
+
+test "Go interop Lambda GetLayerVersionByArn" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "version_arn")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_layer_version_by_arn(aws.lambda.GetLayerVersionByArnRequest {
+            arn: "arn:aws:lambda:us-east-2:123456789012:layer:tools:9",
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert must_have(out.layer_version_arn)? == go_string(c, "arn")?
+        assert "${must_have(out.version)?}" == go_string(c, "version")?
+    }
+}
+
+test "Go interop Lambda GetLayerVersionPolicy" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "version_policy")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_layer_version_policy(aws.lambda.GetLayerVersionPolicyRequest {
+            layer_name: "tools",
+            version_number: 9,
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert must_have(out.policy)? == go_string(c, "policy")?
+        assert must_have(out.revision_id)? == go_string(c, "revision")?
+    }
+}
+
+test "Go interop Lambda ListLayerVersions" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "versions")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.list_layer_versions(aws.lambda.ListLayerVersionsRequest {
+            compatible_architecture: .Some(.ARM64),
+            compatible_runtime: .Some(.PYTHON312),
+            layer_name: "tools",
+            marker: .Some("a+/="),
+            max_items: .Some(5),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = must_have(out.layer_versions)?
+        assert rows.len() == 1
+        let layer_version = rows[0]
+        assert must_have(out.next_marker)? == go_string(c, "next")?
+        assert "${must_have(layer_version.version)?}" == go_string(c, "version")?
+    }
+}
+
+test "Go interop Lambda GetFunctionUrlConfig" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "url")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_function_url_config(aws.lambda.GetFunctionUrlConfigRequest {
+            function_name: "arn:aws:lambda:us-east-2:123456789012:function:sample",
+            qualifier: .Some("live"),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let cors = must_have(out.cors)?
+        assert "${must_have(cors.max_age)?}" == go_string(c, "age")?
+        assert out.auth_type.as_str() == go_string(c, "auth")?
+        assert "${must_have(cors.allow_credentials)?}" == go_string(c, "credentials")?
+        assert must_have(out.invoke_mode)?.as_str() == go_string(c, "mode")?
+        assert out.function_url == go_string(c, "url")?
+    }
+}
+
+test "Go interop Lambda ListFunctionUrlConfigs" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "urls")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.list_function_url_configs(aws.lambda.ListFunctionUrlConfigsRequest {
+            function_name: "sample",
+            marker: .Some("a+/="),
+            max_items: .Some(5),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = out.function_url_configs
+        assert rows.len() == 1
+        let function_url_config = rows[0]
+        assert function_url_config.function_arn == go_string(c, "arn")?
+        assert must_have(out.next_marker)? == go_string(c, "next")?
+    }
+}
+
+test "Go interop Lambda GetCodeSigningConfig" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "GetCodeSigningConfig")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_code_signing_config(aws.lambda.GetCodeSigningConfigRequest {
+            code_signing_config_arn: "arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0",
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert must_have(out.code_signing_config.code_signing_policies.untrusted_artifact_on_deployment)?.as_str() == go_string(c, "policy")?
+        assert out.code_signing_config.allowed_publishers.signing_profile_version_arns[0] == go_string(c, "publisher")?
+    }
+}
+
+test "Go interop Lambda GetFunctionCodeSigningConfig" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "GetFunctionCodeSigningConfig")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_function_code_signing_config(aws.lambda.GetFunctionCodeSigningConfigRequest {
+            function_name: "arn:aws:lambda:us-east-2:123456789012:function:sample",
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.code_signing_config_arn == go_string(c, "arn")?
+        assert out.function_name == go_string(c, "name")?
+    }
+}
+
+test "Go interop Lambda GetFunctionRecursionConfig" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "GetFunctionRecursionConfig")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_function_recursion_config(aws.lambda.GetFunctionRecursionConfigRequest {
+            function_name: "sample",
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert must_have(out.recursive_loop)?.as_str() == go_string(c, "loop")?
+    }
+}
+
+test "Go interop Lambda GetFunctionScalingConfig" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "GetFunctionScalingConfig")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_function_scaling_config(aws.lambda.GetFunctionScalingConfigRequest {
+            function_name: "sample",
+            qualifier: "$$LATEST.PUBLISHED",
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert "${must_have(must_have(out.requested_function_scaling_config)?.max_execution_environments)?}" == go_string(c, "max")?
+        assert "${must_have(must_have(out.applied_function_scaling_config)?.min_execution_environments)?}" == go_string(c, "min")?
+    }
+}
+
+test "Go interop Lambda GetPolicy" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "GetPolicy")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_policy(aws.lambda.GetPolicyRequest {
+            function_name: "team.sample",
+            qualifier: .Some("$$LATEST"),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert must_have(out.policy)? == go_string(c, "policy")?
+        assert must_have(out.revision_id)? == go_string(c, "revision")?
+    }
+}
+
+test "Go interop Lambda GetProvisionedConcurrencyConfig" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "GetProvisionedConcurrencyConfig")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_provisioned_concurrency_config(aws.lambda.GetProvisionedConcurrencyConfigRequest {
+            function_name: "arn:aws:lambda:us-east-2:123456789012:function:sample",
+            qualifier: "live",
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert "${must_have(out.available_provisioned_concurrent_executions)?}" == go_string(c, "available")?
+        assert must_have(out.status)?.as_str() == go_string(c, "status")?
+    }
+}
+
+test "Go interop Lambda GetResourcePolicy" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "GetResourcePolicy")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_resource_policy(aws.lambda.GetResourcePolicyRequest {
+            resource_arn: "arn:aws:lambda:us-east-2:123456789012:runtime/python/3.12",
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert must_have(out.policy)? == go_string(c, "policy")?
+        assert must_have(out.revision_id)? == go_string(c, "revision")?
+    }
+}
+
+test "Go interop Lambda GetRuntimeManagementConfig" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "GetRuntimeManagementConfig")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_runtime_management_config(aws.lambda.GetRuntimeManagementConfigRequest {
+            function_name: "sample",
+            qualifier: .Some("7"),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert must_have(out.function_arn)? == go_string(c, "arn")?
+        assert must_have(out.update_runtime_on)?.as_str() == go_string(c, "update")?
+    }
+}
+
+test "Go interop Lambda ListCodeSigningConfigs" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "ListCodeSigningConfigs")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.list_code_signing_configs(aws.lambda.ListCodeSigningConfigsRequest {
+            marker: .Some("a+/="),
+            max_items: .Some(5),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = must_have(out.code_signing_configs)?
+        assert rows.len() == 1
+        let code_signing_config = rows[0]
+        assert code_signing_config.code_signing_config_arn == go_string(c, "arn")?
+        assert must_have(out.next_marker)? == go_string(c, "next")?
+    }
+}
+
+test "Go interop Lambda ListFunctionVersionsByCapacityProvider" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "ListFunctionVersionsByCapacityProvider")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.list_function_versions_by_capacity_provider(aws.lambda.ListFunctionVersionsByCapacityProviderRequest {
+            capacity_provider_name: "arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers",
+            marker: .Some("a+/="),
+            max_items: .Some(5),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = out.function_versions
+        assert rows.len() == 1
+        let function_version = rows[0]
+        assert function_version.function_arn == go_string(c, "arn")?
+        assert must_have(out.next_marker)? == go_string(c, "next")?
+        assert function_version.state.as_str() == go_string(c, "state")?
+    }
+}
+
+test "Go interop Lambda ListFunctionsByCodeSigningConfig" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "ListFunctionsByCodeSigningConfig")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.list_functions_by_code_signing_config(aws.lambda.ListFunctionsByCodeSigningConfigRequest {
+            code_signing_config_arn: "arn:aws:lambda:us-east-2:123456789012:code-signing-config:csc-0123456789abcdef0",
+            marker: .Some("a+/="),
+            max_items: .Some(5),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = must_have(out.function_arns)?
+        assert rows.len() == 1
+        let function_arn = rows[0]
+        assert function_arn == go_string(c, "arn")?
+        assert must_have(out.next_marker)? == go_string(c, "next")?
+    }
+}
+
+test "Go interop Lambda ListProvisionedConcurrencyConfigs" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "ListProvisionedConcurrencyConfigs")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.list_provisioned_concurrency_configs(aws.lambda.ListProvisionedConcurrencyConfigsRequest {
+            function_name: "sample",
+            marker: .Some("a+/="),
+            max_items: .Some(5),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = must_have(out.provisioned_concurrency_configs)?
+        assert rows.len() == 1
+        let config = rows[0]
+        assert must_have(out.next_marker)? == go_string(c, "next")?
+        assert must_have(config.status)?.as_str() == go_string(c, "status")?
+    }
+}
+
+test "Go interop Lambda GetFunctionEventInvokeConfig" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "GetFunctionEventInvokeConfig")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_function_event_invoke_config(aws.lambda.GetFunctionEventInvokeConfigRequest {
+            function_name: "sample",
+            qualifier: .Some("live"),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert "${must_have(out.last_modified)?.ns}" == go_string(c, "ns")?
+        assert "${must_have(out.maximum_retry_attempts)?}" == go_string(c, "retries")?
+    }
+}
+
+test "Go interop Lambda ListFunctionEventInvokeConfigs" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "ListFunctionEventInvokeConfigs")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.list_function_event_invoke_configs(aws.lambda.ListFunctionEventInvokeConfigsRequest {
+            function_name: "sample",
+            marker: .Some("a+/="),
+            max_items: .Some(5),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = must_have(out.function_event_invoke_configs)?
+        assert rows.len() == 1
+        let config = rows[0]
+        assert must_have(out.next_marker)? == go_string(c, "next")?
+        assert "${must_have(config.last_modified)?.ns}" == go_string(c, "ns")?
+    }
+}
+
+test "Go interop Lambda GetAlias" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "GetAlias")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_alias(aws.lambda.GetAliasRequest {
+            function_name: "sample",
+            name: "beta",
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert must_have(out.function_version)? == go_string(c, "version")?
+        assert "${must_have(must_have(out.routing_config)?.additional_version_weights)?.get("9")?}" == go_string(c, "weight")?
+    }
+}
+
+test "Go interop Lambda ListAliases" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "ListAliases")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.list_aliases(aws.lambda.ListAliasesRequest {
+            function_name: "sample",
+            function_version: .Some("8"),
+            marker: .Some("a+/="),
+            max_items: .Some(5),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = must_have(out.aliases)?
+        assert rows.len() == 1
+        let alias = rows[0]
+        assert must_have(alias.name)? == go_string(c, "name")?
+        assert must_have(out.next_marker)? == go_string(c, "next")?
+    }
+}
+
+test "Go interop Lambda GetDurableExecution" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "GetDurableExecution")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_durable_execution(aws.lambda.GetDurableExecutionRequest {
+            durable_execution_arn: "arn:aws:lambda:us-east-2:123456789012:function:sample:7/durable-execution/checkout/run-42",
+            include_execution_data: .Some(false),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.durable_execution_arn == go_string(c, "arn")?
+        assert "${must_have(out.execution_data_included)?}" == go_string(c, "data")?
+        assert "${out.start_timestamp.ns}" == go_string(c, "ns")?
+        assert out.status.as_str() == go_string(c, "status")?
+    }
+}
+
+test "Go interop Lambda GetDurableExecutionState" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "GetDurableExecutionState")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_durable_execution_state(aws.lambda.GetDurableExecutionStateRequest {
+            durable_execution_arn: "arn:aws:lambda:us-east-2:123456789012:function:sample:7/durable-execution/checkout/run-42",
+            checkpoint_token: "YSsvPQ==",
+            marker: .Some("a+/="),
+            max_items: .Some(5),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = out.operations
+        assert rows.len() == 1
+        let operation = rows[0]
+        let details = must_have(operation.step_details)?
+        assert "${must_have(details.attempt)?}" == go_string(c, "attempt")?
+        assert operation.id == go_string(c, "id")?
+        assert must_have(out.next_marker)? == go_string(c, "next")?
+        assert must_have(details.result)? == go_string(c, "result")?
+        assert operation.status.as_str() == go_string(c, "status")?
+    }
+}
+
+test "Go interop Lambda ListDurableExecutionsByFunction" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "ListDurableExecutionsByFunction")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.list_durable_executions_by_function(aws.lambda.ListDurableExecutionsByFunctionRequest {
+            function_name: "sample",
+            qualifier: .Some("7"),
+            durable_execution_name: .Some("checkout"),
+            statuses: .Some([.RUNNING, .SUCCEEDED]),
+            started_after: .Some(std.time.Timestamp { ns: 1699999900125000000 }),
+            started_before: .Some(std.time.Timestamp { ns: 1700000100000000000 }),
+            reverse_order: .Some(false),
+            marker: .Some("a+/="),
+            max_items: .Some(5),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = must_have(out.durable_executions)?
+        assert rows.len() == 1
+        let durable_execution = rows[0]
+        assert durable_execution.function_arn == go_string(c, "function")?
+        assert durable_execution.durable_execution_name == go_string(c, "name")?
+        assert must_have(out.next_marker)? == go_string(c, "next")?
+    }
+}
+
+test "Go interop Lambda GetDurableExecutionHistory" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "GetDurableExecutionHistory")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_durable_execution_history(aws.lambda.GetDurableExecutionHistoryRequest {
+            durable_execution_arn: "arn:aws:lambda:us-east-2:123456789012:function:sample:7/durable-execution/checkout/run-42",
+            include_execution_data: .Some(true),
+            max_items: .Some(5),
+            marker: .Some("a+/="),
+            reverse_order: .Some(true),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = out.events
+        assert rows.len() == 1
+        let event = rows[0]
+        assert "${must_have(event.event_id)?}" == go_string(c, "id")?
+        assert must_have(out.next_marker)? == go_string(c, "next")?
+        assert must_have(must_have(event.execution_started_details)?.input.payload)? == go_string(c, "payload")?
+        assert must_have(event.event_type)?.as_str() == go_string(c, "type")?
+    }
+}
+
+test "Go interop Lambda ListVersionsByFunction" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "ListVersionsByFunction")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.list_versions_by_function(aws.lambda.ListVersionsByFunctionRequest {
+            function_name: "arn:aws:lambda:us-east-2:123456789012:function:sample",
+            marker: .Some("a+/="),
+            max_items: .Some(5),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = must_have(out.versions)?
+        assert rows.len() == 1
+        let version = rows[0]
+        assert "${must_have(version.accelerator_config)?.accelerator_memory_size}" == go_string(c, "memory")?
+        assert must_have(out.next_marker)? == go_string(c, "next")?
+        assert "${must_have(version.code_size)?}" == go_string(c, "size")?
+        assert must_have(version.version)? == go_string(c, "version")?
+    }
+}
+
+test "Go interop Lambda GetCapacityProvider" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "GetCapacityProvider")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_capacity_provider(aws.lambda.GetCapacityProviderRequest {
+            capacity_provider_name: "arn:aws:lambda:us-east-2:123456789012:capacity-provider:workers",
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.capacity_provider.capacity_provider_arn == go_string(c, "arn")?
+        assert out.capacity_provider.vpc_config.subnet_ids[0] == go_string(c, "subnet")?
+        assert must_have(must_have(out.capacity_provider.propagate_tags)?.explicit_tags)?.get("team")? == go_string(c, "team")?
+    }
+}
+
+test "Go interop Lambda ListCapacityProviders" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "ListCapacityProviders")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.list_capacity_providers(aws.lambda.ListCapacityProvidersRequest {
+            state: .Some(.ACTIVE),
+            marker: .Some("a+/="),
+            max_items: .Some(5),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = out.capacity_providers
+        assert rows.len() == 1
+        let capacity_provider = rows[0]
+        assert must_have(out.next_marker)? == go_string(c, "next")?
+        assert capacity_provider.permissions_config.capacity_provider_operator_role_arn == go_string(c, "role")?
+        assert capacity_provider.state.as_str() == go_string(c, "state")?
+    }
+}
+
+test "Go interop Lambda GetDurableExecutionJob" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "GetDurableExecutionJob")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_durable_execution_job(aws.lambda.GetDurableExecutionJobRequest {
+            function_name: "sample",
+            job_id: "job-42",
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let details = must_have(out.stop_durable_executions_by_function_details)?
+        assert "${must_have(details.approximate_executions_to_stop_count)?}" == go_string(c, "count")?
+        assert "${must_have(details.dry_run)?}" == go_string(c, "dry")?
+        assert out.job_id == go_string(c, "id")?
+        assert "${out.start_timestamp.ns}" == go_string(c, "ns")?
+        assert must_have(details.execution_statuses)?[1].as_str() == go_string(c, "second")?
+        assert out.job_type.as_str() == go_string(c, "type")?
+    }
+}
+
+test "Go interop Lambda ListDurableExecutionJobs" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "ListDurableExecutionJobs")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.list_durable_execution_jobs(aws.lambda.ListDurableExecutionJobsRequest {
+            function_name: "sample",
+            qualifier: .Some("7"),
+            job_statuses: .Some([.COMPLETED, .FAILED]),
+            job_type: .Some(.STOP_DURABLE_EXECUTIONS_BY_FUNCTION),
+            dry_run: .Some(false),
+            marker: .Some("a+/="),
+            max_items: .Some(5),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = out.jobs
+        assert rows.len() == 1
+        let job = rows[0]
+        assert "${must_have(job.dry_run)?}" == go_string(c, "dry")?
+        assert job.job_id == go_string(c, "id")?
+        assert must_have(out.next_marker)? == go_string(c, "next")?
+        assert job.job_status.as_str() == go_string(c, "status")?
+    }
+}
+
+test "Go interop Lambda GetEventSourceMapping" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "GetEventSourceMapping")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_event_source_mapping(aws.lambda.GetEventSourceMappingRequest {
+            uuid: "00112233-4455-6677-8899-aabbccddeeff",
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let source = must_have(out.self_managed_event_source)?
+        assert must_have(source.endpoints)?.get("FUTURE")?[0] == go_string(c, "future")?
+        assert must_have(source.endpoints)?.get("KAFKA_BOOTSTRAP_SERVERS")?[0] == go_string(c, "kafka")?
+        assert must_have(out.uuid)? == go_string(c, "uuid")?
+    }
+}
+
+test "Go interop Lambda ListEventSourceMappings" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "ListEventSourceMappings")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.list_event_source_mappings(aws.lambda.ListEventSourceMappingsRequest {
+            event_source_arn: .Some("arn:aws:kinesis:us-east-2:123456789012:stream/events"),
+            function_name: .Some("team.sample"),
+            marker: .Some("a+/="),
+            max_items: .Some(5),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = must_have(out.event_source_mappings)?
+        assert rows.len() == 1
+        let event_source_mapping = rows[0]
+        assert "${must_have(event_source_mapping.maximum_record_age_in_seconds)?}" == go_string(c, "age")?
+        assert must_have(event_source_mapping.event_source_arn)? == go_string(c, "arn")?
+        assert must_have(out.next_marker)? == go_string(c, "next")?
+        assert "${must_have(event_source_mapping.maximum_retry_attempts)?}" == go_string(c, "retries")?
+    }
+}
+
+test "Go interop Lambda Invoke" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "invoke")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.invoke(aws.lambda.InvocationRequest {
+            function_name: "sample",
+            invocation_type: .Some(.REQUEST_RESPONSE),
+            log_type: .Some(.TAIL),
+            payload: .Some(aws.Blob { bytes: [0, 255, 1] }),
+            qualifier: .Some("v1"),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert must_have(out.function_error)? == go_string(c, "function_error")?
+        assert must_have(out.log_result)? == go_string(c, "log")?
+        assert std.enc.hex_str(must_have(out.payload)?.bytes) == go_string(c, "payload")?
+        assert "${must_have(out.status_code)?}" == go_string(c, "status")?
+        assert must_have(out.executed_version)? == go_string(c, "version")?
+    }
+}
+
+test "Go interop Lambda Invoke error" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "invoke_error")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let result = try aws.lambda.Lambda.invoke(aws.lambda.InvocationRequest {
+            function_name: "sample",
+            invocation_type: .Some(.REQUEST_RESPONSE),
+            log_type: .Some(.TAIL),
+            payload: .Some(aws.Blob { bytes: [0, 255, 1] }),
+            qualifier: .Some("v1"),
+        })
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let .Err(e) = result else { fail std.NotFound {} }
+        assert e.code == go_string(c, "code")?
+        assert e.status == c.response.status
+        assert e.message == go_string(c, "message")?
+    }
+}

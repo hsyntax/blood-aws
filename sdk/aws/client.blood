@@ -69,6 +69,9 @@ pub trait api {}
 /// `SourceRegion` and `DestinationRegion` are members the service takes, as `CopySnapshot` of
 /// Amazon EC2 has them; without it `SourceRegion` is a member only the client reads.
 ///
+/// `check_input` and `check_output` name predicates on the typed input and output.
+/// The client checks before sending and after decoding, while response metadata is available.
+///
 /// `http2: true` on an operation of an awsJson service that answers with events says that
 /// the service sends them over HTTP/2 only, so the call asks for it:
 /// `@aws.op(name: "SubscribeToShard", http2: true)`.
@@ -116,6 +119,7 @@ pub trait op {}
     outputs: ["fn {T}.api", "layer {T}.Live"],
     uses: [
         aws.api, aws.op, aws.Api, aws.Call, aws.RestOp, aws.PresignedCopy, aws.internal.addressed, aws.internal.with_auth,
+        aws.internal.require_valid_input, aws.internal.output_check,
         aws.internal.call_json, aws.internal.call_json_unit,
         aws.internal.call_json_empty, aws.internal.call_json_bare,
         aws.internal.call_rest, aws.internal.call_rest_unit,
@@ -246,6 +250,8 @@ priv fn build_client(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
     let presigned_copy = std.meta.declared_use(s, "aws.PresignedCopy")?
     let addressed = std.meta.declared_use(s, "aws.internal.addressed")?
     let with_auth = std.meta.declared_use(s, "aws.internal.with_auth")?
+    let require_valid = std.meta.declared_use(s, "aws.internal.require_valid_input")?
+    let output_check = std.meta.declared_use(s, "aws.internal.output_check")?
     let call_json = std.meta.declared_use(s, "aws.internal.call_json")?
     let call_json_unit = std.meta.declared_use(s, "aws.internal.call_json_unit")?
     let call_json_empty = std.meta.declared_use(s, "aws.internal.call_json_empty")?
@@ -341,11 +347,16 @@ priv fn build_client(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
         let presigned_url = ""
         let sends_regions = false
         let op_auth = ""
+        let check_input: Option<std.meta.Def> = .None
+        let check_output: Option<std.meta.Def> = .None
         let params_fn: Option<std.meta.Def> = .None
         for a in op.attrs {
             if a.by.id != op_attr.id { continue }
             for arg in a.args {
-                if arg.key == "endpoint_params" {
+                if arg.key == "check_input" || arg.key == "check_output" {
+                    let std.meta.AttrValue.Fn { def } = arg.value else { fail refused(op_name, "`${arg.key}` must name a function") }
+                    if arg.key == "check_input" { check_input = .Some(def) } else { check_output = .Some(def) }
+                } else if arg.key == "endpoint_params" {
                     match arg.value {
                         std.meta.AttrValue.Fn { def } => { params_fn = .Some(def) },
                         _ => fail refused(op_name, "`endpoint_params` must name a function from the input to the parameters, without quotes"),
@@ -428,6 +439,14 @@ priv fn build_client(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
         if events_of is .Some(_) && query {
             fail refused(op_name, "`aws.Events` needs a REST, an awsJson or an rpcv2Cbor service: ${protocol} has no event streams")
         }
+        let validation: Option<std.meta.Expr> = .None
+        if check_output is .Some(check) {
+            if returns_unit { fail refused(op_name, "`check_output` needs an output") }
+            let ty = bytes_of ?? (upload_of ?? out_ty)
+            let predicate = std.meta.push_expr(mut b, .Def { target: check })
+            let wrapped: std.meta.Expr = quote { $output_check::<$(ty)>($predicate) }
+            validation = .Some(wrapped)
+        }
         let body: std.meta.Expr = if rest {
             if (texts.get_cloned("method") ?? "").is_empty() || (texts.get_cloned("uri") ?? "").is_empty() {
                 fail refused(op_name, "an operation of a ${protocol} service needs `@aws.op(method: \"...\", uri: \"...\")`")
@@ -446,12 +465,20 @@ priv fn build_client(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
                 let in_ty = op.sig.params[0].ty
                 let input = std.meta.param(mut b, 0)
                 let options = std.meta.param(mut b, 1)
-                quote { $call_rest_upload::<$(in_ty), $(stored)>($api_call, $how, $input, $options)? }
+                if validation is .Some(valid) {
+                    quote { $call_rest_upload::<$(in_ty), $(stored)>($api_call, $how, $input, $options, $valid)? }
+                } else {
+                    quote { $call_rest_upload::<$(in_ty), $(stored)>($api_call, $how, $input, $options)? }
+                }
             } else if op.sig.params.len() == 1 {
                 let in_ty = op.sig.params[0].ty
                 let input = std.meta.param(mut b, 0)
                 if bytes_of is .Some(whole) {
-                    quote { $call_rest_stream::<$(in_ty), $(whole)>($api_call, $how, $input)? }
+                    if validation is .Some(valid) {
+                        quote { $call_rest_stream::<$(in_ty), $(whole)>($api_call, $how, $input, $valid)? }
+                    } else {
+                        quote { $call_rest_stream::<$(in_ty), $(whole)>($api_call, $how, $input)? }
+                    }
                 } else if events_of is .Some((rest_of, event)) {
                     quote { $call_rest_events::<$(in_ty), $(rest_of), $(event)>($api_call, $how, $input)? }
                 } else if duplex_of is .Some((said, rest_of, event)) {
@@ -459,12 +486,20 @@ priv fn build_client(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
                 } else if returns_unit {
                     quote { $call_rest_unit::<$(in_ty)>($api_call, $how, $input)? }
                 } else {
-                    quote { $call_rest::<$(in_ty), $(out_ty)>($api_call, $how, $input)? }
+                    if validation is .Some(valid) {
+                        quote { $call_rest::<$(in_ty), $(out_ty)>($api_call, $how, $input, $valid)? }
+                    } else {
+                        quote { $call_rest::<$(in_ty), $(out_ty)>($api_call, $how, $input)? }
+                    }
                 }
             } else if returns_unit {
                 quote { $call_rest_bare($api_call, $how)? }
             } else {
-                quote { $call_rest_empty::<$(out_ty)>($api_call, $how)? }
+                if validation is .Some(valid) {
+                    quote { $call_rest_empty::<$(out_ty)>($api_call, $how, $valid)? }
+                } else {
+                    quote { $call_rest_empty::<$(out_ty)>($api_call, $how)? }
+                }
             }
         } else {
             for key in ["checksum_algorithm", "checksum_mode", "checksum_answers"] {
@@ -502,17 +537,36 @@ priv fn build_client(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
                         std.meta.FieldInit { name: "sends_regions", value: regions_lit },
                     ]
                     let copy: std.meta.Expr = quote { $presigned_copy { ..$copy_inits } }
-                    quote { $call_query_presigned::<$(in_ty), $(out_ty)>($api_call, $wire_lit, $prefix_lit, $token_lit, $copy, $input)? }
+                    if validation is .Some(valid) {
+                        quote { $call_query_presigned::<$(in_ty), $(out_ty)>($api_call, $wire_lit, $prefix_lit, $token_lit, $copy, $input, $valid)? }
+                    } else {
+                        quote { $call_query_presigned::<$(in_ty), $(out_ty)>($api_call, $wire_lit, $prefix_lit, $token_lit, $copy, $input)? }
+                    }
                 } else if returns_unit {
                     quote { $with_input::<$(in_ty)>($api_call, $wire_lit, $prefix_lit, $token_lit, $input)? }
                 } else {
-                    quote { $with_both::<$(in_ty), $(out_ty)>($api_call, $wire_lit, $prefix_lit, $token_lit, $input)? }
+                    if validation is .Some(valid) {
+                        quote { $with_both::<$(in_ty), $(out_ty)>($api_call, $wire_lit, $prefix_lit, $token_lit, $input, $valid)? }
+                    } else {
+                        quote { $with_both::<$(in_ty), $(out_ty)>($api_call, $wire_lit, $prefix_lit, $token_lit, $input)? }
+                    }
                 }
             } else if returns_unit {
                 quote { $with_neither($api_call, $wire_lit, $prefix_lit)? }
             } else {
-                quote { $with_output::<$(out_ty)>($api_call, $wire_lit, $prefix_lit)? }
+                if validation is .Some(valid) {
+                    quote { $with_output::<$(out_ty)>($api_call, $wire_lit, $prefix_lit, $valid)? }
+                } else {
+                    quote { $with_output::<$(out_ty)>($api_call, $wire_lit, $prefix_lit)? }
+                }
             }
+        }
+        if check_input is .Some(check) {
+            if op.sig.params.is_empty() { fail refused(op_name, "`check_input` needs an input") }
+            let input = std.meta.param(mut b, 0)
+            let name_lit = std.meta.str_lit(mut b, wire)
+            let guard: std.meta.Expr = quote { $require_valid($check($input), $name_lit)? }
+            body = std.meta.block_tail(mut b, [guard], body)
         }
         fns.push(std.meta.ImplFn { name: op_name, overflow: .Default, body })
     }

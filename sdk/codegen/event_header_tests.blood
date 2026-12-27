@@ -295,9 +295,9 @@ impl aws.EventUnion for Parts {
                 offset: aws.internal.event_header<i64>(message, "Offset")?,
                 digest: aws.internal.event_header<aws.Blob>(message, "Digest")?,
                 at: aws.internal.Wire.plain(aws.internal.event_header<aws.internal.WireTime>(message, "At")?),
-                mode: match aws.internal.event_header<str>(message, "Mode")? { .Some(value) => .Some(Mode { value }), .None => .None },
+                mode: match aws.internal.event_header<str>(message, "Mode")? { .Some(value) => .Some(Mode.from_str(value)), .None => .None },
                 seq: aws.internal.event_header_req<i64>(message, "Seq")?,
-                kind: Mode { value: aws.internal.event_header_req<str>(message, "Kind")? },
+                kind: Mode.from_str(aws.internal.event_header_req<str>(message, "Kind")?),
             })),
             "meta" => .Some(.Meta({
                 let e = aws.internal.event_json<Meta>(message.payload)?
@@ -332,9 +332,9 @@ impl aws.EventInput for Parts {
                 aws.internal.sent_header_opt<i64>(mut message, "Offset", e.offset)
                 aws.internal.sent_header_opt<aws.Blob>(mut message, "Digest", e.digest)
                 aws.internal.sent_header_opt<aws.internal.WireTime>(mut message, "At", aws.internal.Wire.of(e.at))
-                if e.mode is .Some(set) { aws.internal.sent_header<str>(mut message, "Mode", set.value) }
+                if e.mode is .Some(set) { aws.internal.sent_header<str>(mut message, "Mode", set.as_str()) }
                 aws.internal.sent_header<i64>(mut message, "Seq", e.seq)
-                aws.internal.sent_header<str>(mut message, "Kind", e.kind.value)
+                aws.internal.sent_header<str>(mut message, "Kind", e.kind.as_str())
                 message
             },
             .Meta(e) => {
