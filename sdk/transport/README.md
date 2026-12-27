@@ -26,15 +26,12 @@ with the explicit Blood signer. That development signer uses unaudited
 `std.crypto` and supports presigning and S3 Express session authentication.
 The libcurl signer does not implement those features or switch to it automatically.
 
-Install a libcurl build with AWS SigV4 support. Versions before 8.10
-[sort complete header lines](https://github.com/curl/curl/blob/curl-8_9_0/lib/http_aws_sigv4.c#L251)
-instead of [sorting header names](https://github.com/curl/curl/blob/curl-8_10_0/lib/http_aws_sigv4.c#L281).
-When one name prefixes another in a way that would change the order,
-the transport returns `CurlHeaderOrder` before sending. Examples include
-conditional S3 copies and SSE-KMS requests with a key ID. Upgrade libcurl
-to keep these fields and sign them together. Before libcurl 8.14, the
-transport passes the [escaped path](https://github.com/curl/curl/pull/17129)
-to the non-S3 signer separately from the original wire target.
+Install libcurl 8.14.0 or newer with AWS SigV4 support and its development
+headers. CI and Boiler build against libcurl 8.21.0. The transport sends
+the original URL and all signing headers directly to libcurl, including
+S3 copy conditions and SSE-KMS key IDs. If a dynamically linked application
+loads an older library, signed requests fail with `UnsupportedCurl` before
+dispatch.
 
 ## Pooling and limits
 

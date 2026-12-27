@@ -5,7 +5,7 @@ pub shareable extern service Raw {
     priv fn open() -> u64 = "blood_aws_open";
     priv fn close(handle: u64) = "blood_aws_close";
     priv fn body(handle: u64, mut out: [u8]) = "blood_aws_body";
-    priv fn perform(handle: u64, url: std.ffi.CStr, target: std.ffi.CStr, method: std.ffi.CStr,
+    priv fn perform(handle: u64, url: std.ffi.CStr, method: std.ffi.CStr,
         scope: std.ffi.CStr, key: std.ffi.CStr, secret: [u8], fields: [u8], payload: [u8],
         ca_bundle: std.ffi.CStr, connect_ms: u64, timeout_ms: u64, limit: u64, mut headers: [u8],
         mut header_len: u64, mut body_len: u64, mut status: u64) -> u64 = "blood_aws_perform";
@@ -135,13 +135,12 @@ priv fn exchange(pool: Mutex<Vec<u64>>, req: aws.HttpRequest, options: Options, 
     let header_len = 0u64
     let body_len = 0u64
     let status = 0u64
-    let (url, wire_target) = signing_target(req, Raw.version_num())
     let scope = if unsigned(req) { "" } else { "aws:amz:${req.signing_region}:${req.signing_name}" }
     if std.tasks.scope_cancelled() {
         fail aws.Error { kind: .Transport, code: aws.error.CANCELLED, message: "AWS call cancelled" }
     }
     let rc = provide { std.mem.Arena } {
-        Raw.perform(handle, cstr(url)?, cstr(wire_target)?, cstr(req.method)?,
+        Raw.perform(handle, cstr(req.url)?, cstr(req.method)?,
             cstr(scope)?, cstr(creds.access_key_id)?, secret.view_of(),
             fields.view_of(), req.body.view_of(), cstr(options.ca_bundle)?,
             options.connect_timeout_ms, left, response_limit(options, req),

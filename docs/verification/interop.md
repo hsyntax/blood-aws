@@ -54,5 +54,5 @@ SSE-KMS and SHA-256. A corrupted body of the same length must fail validation.
 
 The [libcurl signing tests](../../sdk/transport/loopback_tests.blood)
 use the same peer to check session credentials on STS, Lambda and S3,
-including escaped paths and copy conditions. The [transport guide](../../sdk/transport/README.md)
-describes the header combinations refused on older libcurl versions.
+including escaped paths. The peer checks that S3 copy conditions and the
+SSE-KMS key ID are present together and covered by the signature.

@@ -23,11 +23,11 @@ priv fn exercise_peer(mut peer: std.sys.IoChild, mode: str)
     provide { aws.CredentialsProvider.Static(synthetic) } {
         if mode == "curl" {
             provide { SigV4, Signed(options) } {
-                peer_calls(cfg, endpoint, host, Raw.version_num() < 0x080a00)?
+                peer_calls(cfg, endpoint, host)?
             }
         } else {
             provide { aws.Signer.SigV4, Configured(options) } {
-                peer_calls(cfg, endpoint, host, false)?
+                peer_calls(cfg, endpoint, host)?
             }
         }
     }
@@ -41,7 +41,7 @@ priv fn exercise_peer(mut peer: std.sys.IoChild, mode: str)
     }
 }
 
-priv fn peer_calls(cfg: aws.Config, endpoint: str, host: str, old_curl: bool)
+priv fn peer_calls(cfg: aws.Config, endpoint: str, host: str)
     needs { aws.Signer, aws.Transport, std.sys.Clock, std.sys.Random } fails { aws.Error } {
     provide { aws.Call.Live(cfg), aws.sts.Sts.Live, aws.lambda.Lambda.Live, aws.s3.S3.Live } {
         let who = aws.sts.Sts.get_caller_identity(aws.sts.GetCallerIdentityRequest {})?
@@ -56,13 +56,9 @@ priv fn peer_calls(cfg: aws.Config, endpoint: str, host: str, old_curl: bool)
         assert concurrency.reserved_concurrent_executions == .Some(4)
         let source = aws.s3.CopyObjectRequest {
             bucket: "bucket", key: "copy", copy_source: "/bucket/a",
+            server_side_encryption: .Some(aws.s3.ServerSideEncryption.AWS_KMS),
+            ssekms_key_id: .Some("alias/demo"),
             copy_source_if_match: .Some("\"v1\""), if_none_match: .Some("*"),
-        }
-        if old_curl {
-            assert (try aws.s3.S3.copy_object(source)) is .Err(aws.Error { code: "CurlHeaderOrder", .. })
-            // A different, unconditional test case. The SDK must never
-            // remove a condition from the caller's original request.
-            source.copy_source_if_match = .None
         }
         let copy = aws.s3.S3.copy_object(source)?
         assert (copy.copy_object_result ?? aws.s3.CopyObjectResult {}).etag == .Some("\"v2\"")
@@ -83,7 +79,6 @@ priv fn run_peer(mode: str)
     let cmd = std.sys.command("python3")
     std.sys.arg(mut cmd, "sdk/transport/loopback.py")
     if mode == "s3" { std.sys.arg(mut cmd, aws.VERSION) }
-    if mode == "curl" && Raw.version_num() < 0x080a00 { std.sys.arg(mut cmd, "--legacy-curl") }
     cmd.timeout_ns = 30_000_000_000
     let peer = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
         stdin: .Pipe, stdout: .Capture, stderr: .Inherit,

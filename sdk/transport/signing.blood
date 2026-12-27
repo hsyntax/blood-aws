@@ -43,28 +43,8 @@ priv fn check_credentials(creds: aws.Credentials) fails { aws.Error } {
     }
 }
 
-// Older curl releases sign the literal escaped path. Non-S3 signatures
-// escape it a second time. Keep the original HTTP request target on the wire.
-priv fn signing_target(req: aws.HttpRequest, version: u64) -> (str, str) {
-    if version >= 0x080e00 || req.signing_name.is_empty() || aws.sigv4.signs_like_s3(req.signing_name) || !req.url.contains("%") {
-        return (req.url.clone(), "")
-    }
-    let index = std.text.find_from(req.url, "/", 8) ?? return (req.url.clone(), "")
-    let target = req.url[index..req.url.len()].clone()
-    let end = target.find("?") ?? target.len()
-    let path = target[0..end].clone()
-    if !path.contains("%") { return (req.url.clone(), "") }
-    let url = req.url[0..index].clone()
-    url.push(path.replace("%", "%25"))
-    url.push(target[end..target.len()].clone())
-    (url, target)
-}
-
-// Through 8.9 curl sorted "name:value" strings, so a hyphenated
-// extension of a header sorted before the header itself. Never silently
-// drop an S3 precondition or switch signing engines to work around that.
-priv fn check_signed_headers(req: aws.HttpRequest, version: u64) fails { aws.Error } {
-    let names: Vec<str> = []
+priv fn check_signed_headers(req: aws.HttpRequest) fails { aws.Error } {
+    let names: Set<str> = []
     for h in req.headers {
         let name = std.text.ascii_lower_str(h.name)
         match name {
@@ -72,19 +52,7 @@ priv fn check_signed_headers(req: aws.HttpRequest, version: u64) fails { aws.Err
             "x-amz-s3session-token" | "x-amz-region-set" => fail invalid("conflicting authentication header"),
             _ => (),
         }
-        names.push(name)
-    }
-    names.sort()
-    for i in 1..names.len() {
-        let short = names[i - 1]
-        let long = names[i]
-        if long == short { fail invalid("duplicate header on curl signed request") }
-        if version < 0x080a00 && long.starts_with(short) && long.byte(short.len()) < ':' {
-            fail aws.Error {
-                kind: .Config, code: "CurlHeaderOrder",
-                message: "signing this combination of headers requires libcurl 8.10.0 or later",
-            }
-        }
+        if !names.insert(name) { fail invalid("duplicate header on curl signed request") }
     }
 }
 
@@ -119,9 +87,12 @@ pub layer Signed(options: Options): aws.Transport needs { Raw, aws.CredentialsPr
         let started = std.sys.Clock.now()
         validate(req)?
         if unsigned(req) { return exchange(pool, req, options, unsigned_credentials(req)?, 0)? }
+        if Raw.version_num() < 0x080e00 {
+            fail aws.Error { kind: .Config, code: "UnsupportedCurl", message: "SigV4 signing requires libcurl 8.14.0 or newer" }
+        }
         check_scope(req.signing_region, req.signing_name)?
         if !req.payload.is_empty() { fail invalid("curl signing requires a buffered payload") }
-        check_signed_headers(req, Raw.version_num())?
+        check_signed_headers(req)?
         let creds = aws.CredentialsProvider.credentials()?
         defer std.text.zeroize(mut creds.secret_access_key)
         defer std.text.zeroize(mut creds.session_token)

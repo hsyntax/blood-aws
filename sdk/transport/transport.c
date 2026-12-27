@@ -1,6 +1,9 @@
 // libcurl's variadic options and streaming callbacks stay on this side of the ABI.
 // Blood leases each handle exclusively. Reset clears request pointers but retains connections.
 #include <curl/curl.h>
+#if LIBCURL_VERSION_NUM < 0x080e00
+#error "aws.curl requires libcurl 8.14.0 or newer"
+#endif
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,7 +55,7 @@ void blood_aws_body(uint64_t id, unsigned char *out, size_t len) {
 
 #define SET(k, v) do { rc = curl_easy_setopt(h->easy, CURLOPT_##k, (v)); if (rc) goto done; } while (0)
 
-uint64_t blood_aws_perform(uint64_t id, const char *url, const char *wire_target, const char *method,
+uint64_t blood_aws_perform(uint64_t id, const char *url, const char *method,
     const char *scope, const char *key, const char *secret, size_t secret_len,
     const char *fields, size_t fields_len, const unsigned char *body, size_t len,
     const char *ca_bundle, uint64_t connect_ms, uint64_t timeout_ms, uint64_t limit, unsigned char *headers, size_t cap,
@@ -85,7 +88,6 @@ uint64_t blood_aws_perform(uint64_t id, const char *url, const char *wire_target
         goto done;
     }
     SET(CURLU, target);
-    if (*wire_target) SET(REQUEST_TARGET, wire_target);
     SET(NOPROXY, "*");
     if (*ca_bundle) SET(CAINFO, ca_bundle);
     SET(HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1);

@@ -10,7 +10,7 @@ to build this checkout.
 
 ## Start here
 
-Install Blood 0.0.24, Clang 18, libcurl development headers, Python 3 and OpenSSL.
+Install Blood 0.0.24, Clang 18, libcurl 8.14.0+ with development headers, Python 3 and OpenSSL.
 From the repository root run
 
 ```sh
@@ -36,9 +36,9 @@ For a consumer outside this repository, use the same Git revision for all
 packages. See the [tested manifest](tests/install-generated.sh) for paths,
 capabilities and FFI grants. The [pooled curl transport](sdk/transport/README.md)
 accepts buffered HTTPS requests. The examples use `aws.curl.SigV4` with
-`aws.curl.Signed` to sign ordinary requests in libcurl. Use libcurl 8.10
-or later for S3 operations that combine certain headers. Duplex calls,
-HTTP/2-only requests and SigV4A are unsupported. The separate Blood signer
+`aws.curl.Signed` to sign ordinary requests in libcurl. CI and Boiler
+build against libcurl 8.21.0. Duplex calls, HTTP/2-only requests and SigV4A
+are unsupported. The separate Blood signer
 supports presigning and S3 Express sessions. It uses unaudited `std.crypto`
 and is intended for development and testing.
 

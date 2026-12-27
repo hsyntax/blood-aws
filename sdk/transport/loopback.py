@@ -86,11 +86,11 @@ class Peer(BaseHTTPRequestHandler):
             assert self.headers["If-None-Match"] == "*"
             assert self.headers["x-amz-copy-source"] == "/bucket/a"
             assert "x-amz-copy-source" in fields
-            if state.version == "--legacy-curl":
-                assert "x-amz-copy-source-if-match" not in self.headers
-            else:
-                assert self.headers["x-amz-copy-source-if-match"] == '"v1"'
-                assert "x-amz-copy-source-if-match" in fields
+            assert self.headers["x-amz-copy-source-if-match"] == '"v1"'
+            assert self.headers["x-amz-server-side-encryption"] == "aws:kms"
+            assert self.headers["x-amz-server-side-encryption-aws-kms-key-id"] == "alias/demo"
+            assert {"x-amz-copy-source-if-match", "x-amz-server-side-encryption",
+                    "x-amz-server-side-encryption-aws-kms-key-id"} <= set(fields)
             reply = b'<CopyObjectResult><ETag>"v2"</ETag></CopyObjectResult>'
         elif state.calls == 4:
             assert self.command == "PUT" and self.path == "/bucket/a/../b%20c", self.path
@@ -229,7 +229,5 @@ if __name__ == "__main__":
         raise RuntimeError("loopback assertions must be enabled")
     if len(sys.argv) == 1:
         serve(Peer, "")
-    elif sys.argv[1] == "--legacy-curl":
-        serve(Peer, sys.argv[1])
     else:
         serve(HeaderPeer, sys.argv[1])

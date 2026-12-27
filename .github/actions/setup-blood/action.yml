@@ -7,7 +7,32 @@ runs:
       shell: bash
       run: |
         sudo apt-get update -qq
-        sudo apt-get install -y --no-install-recommends clang-18 libcurl4-openssl-dev openssl python3
+        sudo apt-get install -y --no-install-recommends clang-18 build-essential libssl-dev pkg-config xz-utils openssl python3
+    - name: Cache the pinned libcurl build
+      id: curl
+      uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+      with:
+        path: ${{ runner.temp }}/blood-curl
+        key: curl-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('.github/actions/setup-blood/build-curl.sh') }}
+    - name: Build libcurl 8.21.0
+      if: steps.curl.outputs.cache-hit != 'true'
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/build-curl.sh" "$RUNNER_TEMP/blood-curl"
+    - name: Verify the headers and linked libcurl used by Blood
+      shell: bash
+      run: |
+        prefix="$RUNNER_TEMP/blood-curl"
+        sudo install -Dm644 -t /usr/local/include/curl "$prefix"/include/curl/*.h
+        echo "INPUT ( $prefix/lib/libcurl.a AS_NEEDED ( -lssl -lcrypto ) )" > "$RUNNER_TEMP/blood-curl.ld"
+        sudo install -m 0644 "$RUNNER_TEMP/blood-curl.ld" /usr/lib/x86_64-linux-gnu/libcurl.so
+        clang-18 -x c - -lcurl -o "$RUNNER_TEMP/check-curl" <<'EOF'
+        #include <curl/curl.h>
+        int main(void) {
+          return LIBCURL_VERSION_NUM != 0x081500 ||
+            curl_version_info(CURLVERSION_FIRST)->version_num != LIBCURL_VERSION_NUM;
+        }
+        EOF
+        "$RUNNER_TEMP/check-curl"
     - name: Install Blood 0.0.24
       working-directory: ${{ runner.temp }}
       shell: bash

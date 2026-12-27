@@ -4,10 +4,10 @@ test "curl signing refuses ambiguous AWS authentication and injected credentials
     let req = aws.HttpRequest { method: "GET", url: "https://example.invalid/" }
     for name in ["Authorization", "x-amz-Date", "x-amz-Content-Sha256", "X-AmZ-Security-Token"] {
         req.headers = [aws.Header { name: name.clone(), value: "malicious" }]
-        assert (try check_signed_headers(req, 0x080a00)).is_err()
+        assert (try check_signed_headers(req)).is_err()
     }
     req.headers = [aws.Header { name: "x-amz-meta-A", value: "a" }, aws.Header { name: "X-AMZ-META-a", value: "b" }]
-    assert (try check_signed_headers(req, 0x080a00)).is_err()
+    assert (try check_signed_headers(req)).is_err()
     for value in ["", "us-east-1:sts", "us-east-1\nHost: bad"] {
         assert (try check_scope(value, "sts")).is_err()
         assert (try check_scope("us-east-1", value)).is_err()
@@ -21,29 +21,8 @@ test "curl signing refuses ambiguous AWS authentication and injected credentials
     }
 }
 
-test "curl 8.10 sorted prefix headers fix applies to signed S3 encryption and conditional copy" {
-    let req = aws.HttpRequest { method: "PUT", url: "https://example.invalid/" }
-    for name in ["x-amz-copy-source", "x-amz-server-side-encryption"] {
-        let suffix = if name == "x-amz-copy-source" { "if-match" } else { "aws-kms-key-id" }
-        req.headers = [
-            aws.Header { name: "${name}-${suffix}", value: "a" },
-            aws.Header { name: std.text.ascii_upper_str(name), value: "b" },
-        ]
-        assert (try check_signed_headers(req, 0x080901)) is .Err(aws.Error { code: "CurlHeaderOrder", .. })
-        check_signed_headers(req, 0x080a00)?
-    }
-}
-
-test "curl escapes only the path for pre-8.14 non-S3 signers" {
-    let req = aws.HttpRequest {
-        method: "GET", url: "https://example.invalid/a%2Fb?x=%24LATEST", signing_name: "lambda",
-    }
-    let (url, target) = signing_target(req, 0x080d00)
-    assert url == "https://example.invalid/a%252Fb?x=%24LATEST"
-    assert target == "/a%2Fb?x=%24LATEST"
-    assert signing_target(req, 0x080e00) == (req.url.clone(), "")
-    req.signing_name = "s3"
-    assert signing_target(req, 0x080d00) == (req.url.clone(), "")
+test "loaded libcurl supports canonical SigV4 paths and header ordering" {
+    provide { Raw } { assert Raw.version_num() >= 0x080e00 }
 }
 
 priv layer SlowCredentials: aws.CredentialsProvider needs { std.sys.Clock } {
