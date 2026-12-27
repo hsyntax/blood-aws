@@ -6,8 +6,8 @@ pub enum UploadAnswer {
     Whole(aws.s3.PutObjectOutput)
     /// In parts: the answer to the `CompleteMultipartUpload`.
     Multipart(aws.s3.CompleteMultipartUploadOutput)
-    /// In parts, and the answer to the `CompleteMultipartUpload` never came, or said that the
-    /// upload is no longer there. This is the answer to the `HeadObject` that then found the
+    /// In parts, and the answer to `CompleteMultipartUpload` was lost, was malformed or said
+    /// the upload is no longer there. This is the answer to the `HeadObject` that then found the
     /// object stored, with the size and the checksum of the whole body that was sent.
     Found(aws.s3.HeadObjectOutput)
 }
@@ -69,10 +69,12 @@ priv fn Feed.take(mut feed: Feed, most: u64, next: u64 -> Result<Vec<u8>, aws.Er
             }
             if n - feed.given < want { want = n - feed.given }
         }
+        if std.tasks.scope_cancelled() { fail cancelled("the upload") }
         let piece = match next(want) {
             .Ok(bytes) => bytes,
             .Err(e) => fail e,
         }
+        if std.tasks.scope_cancelled() { fail cancelled("the upload") }
         if piece.is_empty() {
             if feed.length is .Some(n) {
                 fail ends_early(feed.given, n)
@@ -145,7 +147,7 @@ priv fn send_parts(parts: std.sync.Channel<Part>, results: std.sync.Channel<Part
         let got = try parts.recv()
         let .Ok(part) = got else { break }
         let Part { number, bytes } = part
-        let outcome: PartOutcome = if stop.load(.Acquire) {
+        let outcome: PartOutcome = if stop.load(.Acquire) || std.tasks.scope_cancelled() {
             .Skipped
         } else {
             let sent = try aws.s3.S3.upload_part(aws.s3.UploadPartRequest { body: .Some(aws.Blob { bytes }), part_number: number.to_i32(), ..request.clone() })
@@ -364,7 +366,7 @@ priv fn in_parts(
     let requests = multipart_requests(input, plan)?
     let created = aws.s3.S3.create_multipart_upload(requests.create)?
     let upload_id = created.upload_id ?? ""
-    if upload_id.is_empty() {
+    if upload_id.trim().is_empty() {
         fail aws.Error { kind: .Serialization, code: aws.error.NO_UPLOAD_ID, message: "Amazon S3 answered CreateMultipartUpload without an upload id" }
     }
     let part = requests.part.clone()
@@ -386,10 +388,10 @@ priv fn in_parts(
 /// Whether the failure `e` of a `CompleteMultipartUpload` leaves open what became of the
 /// upload. `NoSuchUpload` does: it is what S3 answers when the request is sent again after an
 /// answer that was lost, to an upload it completed the first time. And so does a request
-/// that got no answer, unless it is the cancellation of the scope, which nothing is sent
-/// after.
+/// that got no answer, or got an unreadable answer after S3 could have committed.
 priv fn outcome_unknown(e: aws.Error) -> bool {
-    no_such_upload(e) || (e.kind == .Transport && !e.failed_as(aws.error.CANCELLED))
+    no_such_upload(e) || (e.kind == .Transport && !e.failed_as(aws.error.CANCELLED)) ||
+        (e.kind == .Serialization && e.code == aws.error.MALFORMED_RESPONSE)
 }
 
 /// `e`, the failure of a completion that leaves open what became of the upload, with a
@@ -417,6 +419,9 @@ priv fn found_after(
     checksum: str,
     parts: u64,
 ) -> Uploaded needs { aws.s3.S3 } fails { aws.Error } {
+    if std.tasks.scope_cancelled() {
+        fail may_have_completed(e, look.key, "the upload was cancelled before the object could be checked")
+    }
     if !plan.full_object || checksum.is_empty() {
         fail may_have_completed(e, look.key, "the upload stated no checksum of the whole body to know the object by")
     }
@@ -448,6 +453,7 @@ priv fn complete(
     mut feed: Feed,
     next: u64 -> Result<Vec<u8>, aws.Error>,
 ) -> Uploaded needs { aws.s3.S3, std.tasks.Tasks } fails { aws.Error } {
+    if std.tasks.scope_cancelled() { fail cancelled("the upload") }
     // A task for each part that can be under way at once: no more than the body has parts.
     let senders = if feed.length is .Some(n) && n / part_size < concurrency { n / part_size + (if n % part_size == 0 { 0 } else { 1 }) } else { concurrency }
     let sent = upload_parts(limits, part, plan, part_size, concurrency, senders, mut feed, next)?
@@ -470,14 +476,21 @@ priv fn complete(
     }
     let count = sent.parts.len()
     completing.multipart_upload = .Some(aws.s3.CompletedMultipartUpload { parts: .Some(sent.parts) })
+    if std.tasks.scope_cancelled() { fail cancelled("the upload") }
     let completed = try aws.s3.S3.complete_multipart_upload(completing)
-    match completed {
-        .Ok(done) => Uploaded { etag: done.etag.clone(), version_id: done.version_id.clone(), size: sent.size, parts: count, answer: .Multipart(done) },
+    let failure = match completed {
+        .Ok(done) => {
+            if !(done.etag ?? "").trim().is_empty() {
+                return Uploaded { etag: done.etag.clone(), version_id: done.version_id.clone(), size: sent.size, parts: count, answer: .Multipart(done) }
+            }
+            aws.Error { kind: .Serialization, code: aws.error.NO_ETAG, message: "Amazon S3 answered CompleteMultipartUpload without an ETag" }
+        },
         .Err(e) => {
             if !outcome_unknown(e) { fail e }
-            found_after(e, look, plan, sent.size, sent.checksum, count)?
+            e
         },
     }
+    found_after(failure, look, plan, sent.size, sent.checksum, count)?
 }
 
 priv fn in_one(input: aws.s3.PutObjectRequest, move body: Vec<u8>) -> Uploaded needs { aws.s3.S3 } fails { aws.Error } {
@@ -503,6 +516,7 @@ priv fn upload_within(
         fail refuse(aws.error.INVALID_REQUEST, "the request holds a body, and the body of an upload is what its source gives: leave that member unset")
     }
     let said = stated_length(input, length)?
+    if std.tasks.scope_cancelled() { fail cancelled("the upload") }
     let feed = Feed { length: said }
     if said is .Some(n) {
         // An empty body has no part to send, so it is one request whatever the threshold.
@@ -584,8 +598,8 @@ priv fn upload_within(
 ///
 /// A `CompleteMultipartUpload` that fails does not always say what became of the upload: S3
 /// may have completed it and the answer got lost, and the request that a retry layer then
-/// sends again is answered `NoSuchUpload`. So after `NoSuchUpload`, and after a completion
-/// that got no answer at all (a `Transport` failure), a `HeadObject` looks at the object.
+/// sends again is answered `NoSuchUpload`. After this error, a lost response, or an unreadable
+/// response or one without an ETag, a `HeadObject` looks at the object unless cancelled.
 /// Where it has the size of the body and S3 states the checksum of the whole object that the
 /// upload stated, the upload is stored, and `upload` succeeds with `UploadAnswer.Found`.
 /// Where it has not, the failure is the one of the completion. An upload that stated no

@@ -284,7 +284,8 @@ priv fn with_object_checksum(mut complete: aws.s3.CompleteMultipartUploadRequest
 /// What the completion says of one part: its number, the ETag S3 answered the part with, and
 /// the checksum of `algorithm` that it answered with, where it did.
 priv fn completed_part(number: u64, algorithm: str, stored: aws.s3.UploadPartOutput) -> aws.s3.CompletedPart fails { aws.Error } {
-    let .Some(etag) = stored.etag else {
+    let etag = stored.etag ?? ""
+    if etag.trim().is_empty() {
         fail aws.Error { kind: .Serialization, code: aws.error.NO_ETAG, message: "Amazon S3 answered UploadPart for part ${number} without an ETag, and the upload cannot be completed without it" }
     }
     let part = aws.s3.CompletedPart { etag: .Some(etag.clone()), part_number: .Some(number.to_i32()) }
@@ -318,8 +319,8 @@ priv struct Reads {
 ///   `expected_bucket_owner`: the `HeadObject` and every `GetObject`.
 /// - `if_match`, `if_none_match`, `if_modified_since` and `if_unmodified_since`: the
 ///   `HeadObject`, which fails as a `GetObject` would where the object is not the one asked
-///   for. Every `GetObject` then matches the ETag the `HeadObject` answered with, and carries
-///   no other condition: the object that passed is the one that is read.
+///   for. Each `GetObject` then names the version and matches the ETag from `HeadObject`
+///   where available. An immutable version alone also pins the object.
 /// - The six `response_*`, which name headers for S3 to answer with: both, so that the
 ///   `HeadObject` answers what a `GetObject` would.
 /// - `checksum_mode`: the `HeadObject`, which is asked for the checksum of the object where

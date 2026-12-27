@@ -248,7 +248,7 @@ test "an answer no download can go on from fails it" {
         assert e.message == "the bytes 0 to 3 of `big` were asked for, which are 4, and 10 came"
         assert pieces == 0
     }
-    provide { std.tasks.Tasks = std.tasks.PoolTasks, FakeWorld(Spec { no_e_tag: true, ..object(10) }), FakeS3() } {
+    provide { std.tasks.Tasks = std.tasks.PoolTasks, FakeWorld(Spec { no_e_tag: true, version_id: .None, ..object(10) }), FakeS3() } {
         assert failure_of(try download_bytes(from("big"), ranged(4, 1))).code == "NoETag"
         assert Fake.seen().events == ["head"]
     }
@@ -262,7 +262,7 @@ test "an answer no download can go on from fails it" {
 }
 
 test "a download is of the whole object, with what the request says of how to read it" {
-    provide { std.tasks.Tasks = std.tasks.PoolTasks, FakeWorld(object(10)), FakeS3() } {
+    provide { std.tasks.Tasks = std.tasks.PoolTasks, FakeWorld(Spec { version_id: .Some("ver-7"), ..object(10) }), FakeS3() } {
         let part = aws.s3.GetObjectRequest { bucket: "bucket", key: "k", range: .Some("bytes=0-3") }
         assert failure_of(try download_bytes(part, ranged(4, 1))).message.contains("the request names a `range`")
         let numbered = aws.s3.GetObjectRequest { bucket: "bucket", key: "k", part_number: .Some(1) }
@@ -346,7 +346,7 @@ test "a range whose turn comes after another failed is not asked for" {
         }
         std.sync.Channel.close(ranges)
         let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
-        read_ranges(ranges, results, stop, from("big"), "\"v0\"")
+        read_ranges(ranges, results, stop, aws.s3.GetObjectRequest { if_match: .Some("\"v0\""), ..from("big") }, 12)
         assert stop.load(.Acquire)
         assert Fake.seen().events == ["get bytes=0-3"]
         let outcomes: Vec<str> = []

@@ -347,6 +347,14 @@ priv fn net_object(body: str) -> aws.HttpResponse {
     aws.HttpResponse { status: 200, headers: [aws.Header { name: "ETag", value: "\"v1\"" }], body: std.bytes.of_str(body) }
 }
 
+priv fn net_range(body: str, span: str) -> aws.HttpResponse {
+    let resp = net_object(body)
+    resp.status = 206
+    resp.headers.push(aws.Header { name: "Content-Length", value: "${body.len()}" })
+    resp.headers.push(aws.Header { name: "Content-Range", value: "bytes $span/10" })
+    resp
+}
+
 test "a download that does not verify asks for no checksum itself, and the client asks until the configuration says otherwise" {
     let unverified = DownloadOptions { range_size: 16, concurrency: 1, verify: false }
     provide {
@@ -390,7 +398,7 @@ test "a download that does not verify asks for no checksum itself, and the clien
         std.sys.Clock.Test,
         aws.CredentialsProvider.Static(net_creds()),
         aws.Signer.SigV4,
-        Net([net_head(10), net_object("abcde"), net_object("fghij")]),
+        Net([net_head(10), net_range("abcde", "0-4"), net_range("fghij", "5-9")]),
         aws.Call.Live(as_it_comes()),
         aws.s3.S3.Live,
     } {

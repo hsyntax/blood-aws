@@ -33,6 +33,7 @@ priv struct Spec {
     ignores_range: bool = false
     /// `HeadObject` answers without an ETag.
     no_e_tag: bool = false
+    version_id: Option<str> = .Some("v-seen")
     /// The length `HeadObject` states, where it is not that of `object`.
     stated_length: Option<i64> = .None
 }
@@ -223,7 +224,7 @@ priv layer FakeWorld(spec: Spec): Fake {
         let head = aws.s3.HeadObjectOutput {
             content_length: .Some(spec.stated_length ?? spec.object.len().to_i64()),
             content_type: .Some("text/plain"),
-            version_id: .Some("v-seen"),
+            version_id: spec.version_id.clone(),
         }
         if !spec.no_e_tag { head.etag = .Some(spec.etag.clone()) }
         // As S3, the fake states a checksum only where it is asked for one.

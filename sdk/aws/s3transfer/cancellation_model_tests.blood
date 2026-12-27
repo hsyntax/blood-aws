@@ -1,0 +1,150 @@
+namespace aws.s3transfer
+
+// A one-worker transfer makes the effects totally ordered. Cancel the outer
+// scope at each boundary, including inside a worker and inside the source or
+// sink. Record even calls that succeed despite cancellation.
+priv shareable service Boundary {
+    fn reached(event: str)
+    fn events() -> Vec<str>
+    fn await_stop() -> bool
+    fn acknowledge()
+}
+
+priv layer Interrupt(stop: u64): Boundary {
+    let request: std.sync.WaitFlag = std.sync.WaitFlag.new()
+    let ack: std.sync.WaitFlag = std.sync.WaitFlag.new()
+    defer std.sync.WaitFlag.close(move request)
+    defer std.sync.WaitFlag.close(move ack)
+    let log: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+
+    fn reached(event: str) {
+        let count = log.with { mut events =>
+            events.push(event.clone())
+            events.len()
+        }
+        if count == stop {
+            request.notify_all()
+            let _ = ack.wait_timeout(5_000_000_000)
+        }
+    }
+
+    fn await_stop() -> bool { request.wait_timeout(5_000_000_000) }
+    fn acknowledge() { ack.notify_all() }
+    fn events() -> Vec<str> { log.with { mut events => events.clone() } }
+}
+
+priv layer InterruptS3(): aws.s3.S3 needs { Fake, Boundary } {
+    fn put_object(input: aws.s3.PutObjectRequest) -> aws.s3.PutObjectOutput fails { aws.Error } {
+        Boundary.reached("put")
+        Fake.put_object(input)?
+    }
+
+    fn create_multipart_upload(input: aws.s3.CreateMultipartUploadRequest) -> aws.s3.CreateMultipartUploadOutput fails { aws.Error } {
+        Boundary.reached("create")
+        Fake.create_multipart_upload(input)?
+    }
+
+    fn upload_part(input: aws.s3.UploadPartRequest) -> aws.s3.UploadPartOutput fails { aws.Error } {
+        Boundary.reached("part ${input.part_number}")
+        Fake.upload_part(input)?
+    }
+
+    fn complete_multipart_upload(input: aws.s3.CompleteMultipartUploadRequest) -> aws.s3.CompleteMultipartUploadOutput fails { aws.Error } {
+        Boundary.reached("complete")
+        Fake.complete_multipart_upload(input)?
+    }
+
+    fn abort_multipart_upload(input: aws.s3.AbortMultipartUploadRequest) -> aws.s3.AbortMultipartUploadOutput fails { aws.Error } {
+        Boundary.reached("abort")
+        Fake.abort_multipart_upload(input)?
+    }
+
+    fn head_object(input: aws.s3.HeadObjectRequest) -> aws.s3.HeadObjectOutput fails { aws.Error } {
+        Boundary.reached("head")
+        Fake.head_object(input)?
+    }
+
+    fn get_object(input: aws.s3.GetObjectRequest) -> aws.s3.GetObjectOutput fails { aws.Error } {
+        Boundary.reached("get")
+        Fake.get_object(input)?
+    }
+}
+
+priv fn interrupted_transfer(kind: str) needs { std.tasks.Tasks, aws.s3.S3, Boundary } fails { aws.Error } {
+    if kind == "whole download" || kind == "ranges" {
+        let size: u64 = if kind == "ranges" { 1 } else { 2 }
+        let _ = download(from("key"), ranged(size, 1), { _ =>
+            Boundary.reached("write")
+            .Ok(())
+        })?
+    } else {
+        let body = letters(2)
+        let at: u64 = 0
+        let length: Option<u64> = if kind == "unsized" { .None } else { .Some(2) }
+        let options = small(if kind == "single" { 3 } else { 1 }, 1)
+        let _ = upload_within(tiny(), to("key"), options, length, { _ =>
+            Boundary.reached("read")
+            give(body, mut at, 1)
+        })?
+    }
+}
+
+priv fn check_interrupt(kind: str, stop: u64, interrupt: bool, expected: Vec<str>, done: bool, cleanup: str) -> bool
+    needs { std.tasks.Tasks, Fake, Boundary, aws.s3.S3 } {
+    scope {
+        let token = std.tasks.scope_token()
+        if stop == 0 { token.cancel() }
+        let canceller = fork {
+            if interrupt && Boundary.await_stop() {
+                token.cancel()
+                Boundary.acknowledge()
+            }
+        }
+        let outcome = try interrupted_transfer(kind)
+        let _ = std.tasks.Task.join<(), std.tasks.NoError>(move canceller)
+        let e = failure_of(outcome)
+        let correct = if done {
+            outcome.is_ok()
+        } else {
+            let lost = kind == "lost completion" && expected.contains("complete")
+            e.kind == .Transport && e.code == (if lost { "Timeout" } else { "Cancelled" }) &&
+                e.message.contains("may have completed") == lost &&
+                e.message.contains("u-1") == !cleanup.is_empty() &&
+                e.message.contains("AccessDenied") == !cleanup.is_empty()
+        }
+        correct && std.tasks.scope_cancelled() == (interrupt || stop == 0) &&
+            Boundary.events() == expected && !Fake.seen().abort_saw_cancellation
+    }
+}
+
+test "model: cancellation stops transfer effects except for a shielded multipart abort" {
+    provide { std.tasks.PoolTasks } {
+        let cases: Vec<(str, Vec<str>)> = [
+            ("whole download", ["head", "get", "write"]),
+            ("ranges", ["head", "get", "write", "get", "write"]),
+            ("single", ["read", "read", "put"]),
+            ("multipart", ["create", "read", "part 1", "read", "part 2", "complete"]),
+            ("lost completion", ["create", "read", "part 1", "read", "part 2", "complete", "head"]),
+            ("unsized", ["read", "create", "part 1", "read", "part 2", "read", "complete"]),
+        ]
+        for (kind, effects) in cases {
+            // Include a run with no cancellation. A successful final write,
+            // PutObject or completion wins a cancellation during that call.
+            for stop in 0..=effects.len() + 1 {
+                let done = stop >= effects.len()
+                let expected = effects.slice(0, std.num.min(stop, effects.len()))
+                let abort = !done && expected.contains("create")
+                if abort { expected.push("abort") }
+                for cleanup in ["", "AccessDenied"] {
+                    if !abort && !cleanup.is_empty() { continue }
+                    let completion = if kind == "lost completion" { "Timeout" } else { "" }
+                    let spec = Spec { fail_complete: completion, fail_abort: cleanup.clone(), ..object(2) }
+                    let interrupt = stop > 0 && stop <= effects.len()
+                    provide { FakeWorld(spec), Interrupt(stop), InterruptS3() } {
+                        assert check_interrupt(kind, stop, interrupt, expected, done, cleanup)
+                    }
+                }
+            }
+        }
+    }
+}
