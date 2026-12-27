@@ -15,15 +15,20 @@ one refresh. For example, in an application that depends on `aws.sts`, the scope
 provide { std.sys.Host, aws.curl.Raw, aws.curl.Live, aws.curl.MetadataLive } {
     let config = aws.Config.from_env()?
     let env = aws.credentials.capture_credential_env()
-    provide {
-        aws.credentials.CredentialEnv.Fixed(env),
-        aws.credentials.DefaultCredentials,
-        aws.Signer.SigV4, aws.Call.Live(config), aws.sts.Sts.Live,
-    } {
-        aws.sts.Sts.get_caller_identity(aws.sts.GetCallerIdentityRequest {})?
+    provide { aws.credentials.CredentialEnv.Fixed(env), aws.credentials.DefaultCredentials } {
+        provide {
+            aws.curl.SigV4, aws.curl.Signed(aws.curl.Options {}),
+            aws.Call.Live(config), aws.sts.Sts.Live,
+        } {
+            aws.sts.Sts.get_caller_identity(aws.sts.GetCallerIdentityRequest {})?
+        }
     }
 }
 ```
+
+The outer transport handles the unsigned Identity Center exchanges. The
+inner [libcurl signer](../transport/README.md) resolves credentials from
+that outer scope. This keeps a refresh from depending on its own result.
 
 ## Credential selection
 

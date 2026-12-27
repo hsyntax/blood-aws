@@ -39,7 +39,9 @@ def signature(method, target, headers, body, service, region, access, secret, to
         path = quote(path, safe="/")
     payload = headers.get("x-amz-content-sha256", digest(body))
     assert payload == digest(body), (payload, digest(body))
-    message = "\n".join([method, path, "&".join(sorted(query.split("&"))), canonical, names, payload])
+    pairs = query.split("&") if query else []
+    canonical_query = "&".join(sorted(key if "=" in key else key + "=" for key in pairs))
+    message = "\n".join([method, path, canonical_query, canonical, names, payload])
     to_sign = "\n".join([ALGORITHM, stamp, scope, digest(message.encode())])
     key = ("AWS4" + secret).encode()
     for part in scope.split("/"):
@@ -73,32 +75,45 @@ class Peer(BaseHTTPRequestHandler):
             verify(self, body, "lambda")
             reply = b'{"Functions":[],"NextMarker":"next"}'
         elif state.calls == 2:
+            expected = "/2019-09-30/functions/arn%3Aaws%3Alambda%3Aus-east-1%3A123456789012%3Afunction%3Ahandler/concurrency"
+            assert self.command == "GET" and self.path == expected, self.path
+            verify(self, body, "lambda")
+            reply = b'{"ReservedConcurrentExecutions":4}'
+        elif state.calls == 3:
             assert self.command == "PUT" and self.path == "/bucket/copy?x-id=CopyObject", self.path
             fields = verify(self, body, "s3")
             assert not body
             assert self.headers["If-None-Match"] == "*"
             assert self.headers["x-amz-copy-source"] == "/bucket/a"
-            assert self.headers["x-amz-copy-source-if-match"] == '"v1"'
-            assert {"x-amz-copy-source", "x-amz-copy-source-if-match"} <= set(fields)
+            assert "x-amz-copy-source" in fields
+            if state.version == "--legacy-curl":
+                assert "x-amz-copy-source-if-match" not in self.headers
+            else:
+                assert self.headers["x-amz-copy-source-if-match"] == '"v1"'
+                assert "x-amz-copy-source-if-match" in fields
             reply = b'<CopyObjectResult><ETag>"v2"</ETag></CopyObjectResult>'
-        elif state.calls == 3:
+        elif state.calls == 4:
             assert self.command == "PUT" and self.path == "/bucket/a/../b%20c", self.path
             verify(self, body, "s3")
             assert body == bytes([0, 1, 127, 255]) and "Content-Type" not in self.headers
             status, reply = 307, b""
-        elif state.calls == 4:
+        elif state.calls == 5:
+            assert self.command == "GET" and self.path == "/bucket?location", self.path
+            verify(self, body, "s3")
+            reply = b"<LocationConstraint>eu-west-1</LocationConstraint>"
+        elif state.calls == 6:
             assert self.path == "/limit"
             assert not self.headers.get("Authorization")
             reply = b"1234"
         else:
-            assert state.calls == 5 and self.path == "/timeout"
+            assert state.calls == 7 and self.path == "/timeout"
             state.calls += 1
             # Wait for the request deadline without scheduling a timer of our own.
             self.connection.settimeout(5)
             self.rfile.read(1)
             self.close_connection = True
             return
-        if state.calls < 4:
+        if state.calls < 6:
             state.peers.add(self.client_address)
         state.calls += 1
         self.send_response(status)
@@ -198,14 +213,14 @@ def serve(handler, version):
                 assert [c["operation"] for c in server.cases] == [
                     "PutObject", "HeadObject", "GetObject", "DeleteObject",
                 ]
-                server.version = version
+            server.version = version
             server.calls = 0
             server.peers = set()
             threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
             print(server.server_port, ca, flush=True)
             sys.stdin.buffer.read()
             server.shutdown()
-            assert server.calls == (4 if handler is HeaderPeer else 6), server.calls
+            assert server.calls == (4 if handler is HeaderPeer else 8), server.calls
             assert len(server.peers) == 1, server.peers
 
 
@@ -214,5 +229,7 @@ if __name__ == "__main__":
         raise RuntimeError("loopback assertions must be enabled")
     if len(sys.argv) == 1:
         serve(Peer, "")
+    elif sys.argv[1] == "--legacy-curl":
+        serve(Peer, sys.argv[1])
     else:
         serve(HeaderPeer, sys.argv[1])

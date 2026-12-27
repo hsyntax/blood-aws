@@ -1,0 +1,131 @@
+namespace aws.curl
+
+// SigV4 marks which credentials scope libcurl must use. Resolve credentials
+// inside Signed.send, never put a secret key in a request or a recorded header.
+pub layer SigV4: aws.Signer needs { aws.CredentialsProvider } {
+    fn sign(req: aws.HttpRequest, signing_region: str, signing_name: str) -> aws.HttpRequest fails { aws.Error } {
+        check_scope(signing_region, signing_name)?
+        if !req.payload.is_empty() { fail invalid("curl signing requires a buffered payload") }
+        let prepared = req.clone()
+        prepared.signing_region = signing_region.clone()
+        prepared.signing_name = signing_name.clone()
+        prepared
+    }
+
+    fn account_id() -> str fails { aws.Error } {
+        aws.CredentialsProvider.credentials()?.account_id
+    }
+
+    fn key_id() -> str fails { aws.Error } {
+        aws.CredentialsProvider.credentials()?.access_key_id
+    }
+}
+
+priv fn check_scope(region_name: str, service_name: str) fails { aws.Error } {
+    for value in [region_name.clone(), service_name.clone()] {
+        if value.is_empty() || value.len() > 63 { fail invalid("invalid curl signing scope") }
+        for c in value.chars() {
+            if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' { continue }
+            fail invalid("invalid curl signing scope")
+        }
+    }
+}
+
+priv fn has_control(s: str) -> bool {
+    for c in s.chars() { if c < 32 || c == 127 { return true } }
+    false
+}
+
+priv fn check_credentials(creds: aws.Credentials) fails { aws.Error } {
+    if creds.access_key_id.is_empty() || creds.secret_access_key.is_empty() ||
+        has_control(creds.access_key_id) || has_control(creds.secret_access_key) || has_control(creds.session_token) {
+        fail aws.Error { kind: .Credentials, code: aws.error.INVALID_CREDENTIALS, message: "invalid curl signing credentials" }
+    }
+}
+
+// Older curl releases sign the literal escaped path. Non-S3 signatures
+// escape it a second time. Keep the original HTTP request target on the wire.
+priv fn signing_target(req: aws.HttpRequest, version: u64) -> (str, str) {
+    if version >= 0x080e00 || req.signing_name.is_empty() || aws.sigv4.signs_like_s3(req.signing_name) || !req.url.contains("%") {
+        return (req.url.clone(), "")
+    }
+    let index = std.text.find_from(req.url, "/", 8) ?? return (req.url.clone(), "")
+    let target = req.url[index..req.url.len()].clone()
+    let end = target.find("?") ?? target.len()
+    let path = target[0..end].clone()
+    if !path.contains("%") { return (req.url.clone(), "") }
+    let url = req.url[0..index].clone()
+    url.push(path.replace("%", "%25"))
+    url.push(target[end..target.len()].clone())
+    (url, target)
+}
+
+// Through 8.9 curl sorted "name:value" strings, so a hyphenated
+// extension of a header sorted before the header itself. Never silently
+// drop an S3 precondition or switch signing engines to work around that.
+priv fn check_signed_headers(req: aws.HttpRequest, version: u64) fails { aws.Error } {
+    let names: Vec<str> = []
+    for h in req.headers {
+        let name = std.text.ascii_lower_str(h.name)
+        match name {
+            "authorization" | "x-amz-security-token" | "x-amz-date" | "x-amz-content-sha256" |
+            "x-amz-s3session-token" | "x-amz-region-set" => fail invalid("conflicting authentication header"),
+            _ => (),
+        }
+        names.push(name)
+    }
+    names.sort()
+    for i in 1..names.len() {
+        let short = names[i - 1]
+        let long = names[i]
+        if long == short { fail invalid("duplicate header on curl signed request") }
+        if version < 0x080a00 && long.starts_with(short) && long.byte(short.len()) < ':' {
+            fail aws.Error {
+                kind: .Config, code: "CurlHeaderOrder",
+                message: "signing this combination of headers requires libcurl 8.10.0 or later",
+            }
+        }
+    }
+}
+
+priv fn unsigned(req: aws.HttpRequest) -> bool {
+    req.signing_name.is_empty() && req.signing_region.is_empty()
+}
+
+priv fn unsigned_credentials(req: aws.HttpRequest) -> aws.Credentials fails { aws.Error } {
+    if !unsigned(req) { fail invalid("curl.SigV4 requires curl.Signed") }
+    aws.Credentials { access_key_id: "", secret_access_key: "" }
+}
+
+priv fn timeout(options: Options, req: aws.HttpRequest, spent: u64) -> u64 fails { aws.Error } {
+    if options.request_timeout_ms == 0 || options.request_timeout_ms > 2_147_483_647 {
+        fail invalid("request timeout must be a positive 32-bit integer")
+    }
+    let limit = if req.timeout_ms > 0 { std.num.min(options.request_timeout_ms, req.timeout_ms) } else { options.request_timeout_ms }
+    let elapsed = spent / 1_000_000
+    if elapsed >= limit {
+        fail aws.Error { kind: .Transport, code: aws.error.TIMEOUT, message: "request timed out during credential lookup" }
+    }
+    limit - elapsed
+}
+
+/// Provide alongside curl.SigV4. AWS unsigned requests (SSO, web identity)
+/// never ask for credentials. Signed calls use a fresh lookup on each try.
+pub layer Signed(options: Options): aws.Transport needs { Raw, aws.CredentialsProvider, std.sys.Clock } {
+    let pool: Mutex<Vec<u64>> = new_pool()
+    defer shutdown(move pool)
+
+    fn send(req: aws.HttpRequest) -> aws.HttpResponse fails { aws.Error } {
+        let started = std.sys.Clock.now()
+        validate(req)?
+        if unsigned(req) { return exchange(pool, req, options, unsigned_credentials(req)?, 0)? }
+        check_scope(req.signing_region, req.signing_name)?
+        if !req.payload.is_empty() { fail invalid("curl signing requires a buffered payload") }
+        check_signed_headers(req, Raw.version_num())?
+        let creds = aws.CredentialsProvider.credentials()?
+        defer std.text.zeroize(mut creds.secret_access_key)
+        defer std.text.zeroize(mut creds.session_token)
+        check_credentials(creds)?
+        exchange(pool, req, options, creds, std.sys.Clock.now() - started)?
+    }
+}

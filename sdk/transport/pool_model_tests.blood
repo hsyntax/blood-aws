@@ -133,7 +133,7 @@ test "curl pool recycles a real handle when exchange fails before performing I/O
         defer shutdown(move pool)
         for _ in 0..2 {
             let req = aws.HttpRequest { url: "https://example.invalid/", method: "GET" }
-            let result = try exchange(pool, req, Options { ca_bundle: "invalid\u{0}" })
+            let result = try exchange(pool, req, Options { ca_bundle: "invalid\u{0}" }, unsigned_credentials(req)?, 0)
             assert result is .Err(aws.Error { kind: .Config, .. })
             let count = Mutex.with(pool) { mut idle => idle.len() }
             assert count == 1

@@ -1,11 +1,12 @@
 namespace aws.curl
 
 pub shareable extern service Raw {
+    priv fn version_num() -> u64 = "blood_aws_curl_version";
     priv fn open() -> u64 = "blood_aws_open";
     priv fn close(handle: u64) = "blood_aws_close";
     priv fn body(handle: u64, mut out: [u8]) = "blood_aws_body";
-    priv fn perform(handle: u64, url: std.ffi.CStr, method: std.ffi.CStr,
-        fields: [u8], payload: [u8],
+    priv fn perform(handle: u64, url: std.ffi.CStr, target: std.ffi.CStr, method: std.ffi.CStr,
+        scope: std.ffi.CStr, key: std.ffi.CStr, secret: [u8], fields: [u8], payload: [u8],
         ca_bundle: std.ffi.CStr, connect_ms: u64, timeout_ms: u64, limit: u64, mut headers: [u8],
         mut header_len: u64, mut body_len: u64, mut status: u64) -> u64 = "blood_aws_perform";
 }
@@ -48,6 +49,10 @@ priv fn validate(req: aws.HttpRequest) fails { aws.Error } {
     if !req.url.starts_with("https://") || req.url.contains("\u{0}") || req.url.contains("\r") || req.url.contains("\n") {
         fail invalid("HTTPS URL required")
     }
+    let end = std.text.find_from(req.url, "/", 8) ?? req.url.len()
+    if req.url[8..end].clone().contains("@") || req.url.contains("#") {
+        fail invalid("user information and fragments are not allowed in HTTPS URLs")
+    }
     match req.method {
         "GET" | "HEAD" | "POST" | "PUT" | "DELETE" | "PATCH" | "OPTIONS" => (),
         _ => fail invalid("unsupported HTTP method"),
@@ -80,28 +85,46 @@ priv fn parse_headers(raw: str) -> Vec<aws.Header> fails { aws.Error } {
 pub struct Options {
     pub connect_timeout_ms: u64 = 10_000
     pub request_timeout_ms: u64 = 30_000
-    pub max_response_bytes: u64 = 16_777_216
+    /// Absolute ceiling for an individual request's limit. In the absence
+    /// of a request limit, the transport uses 16 MiB or this cap if lower.
+    pub max_response_bytes: u64 = 2_147_483_647
     /// Empty selects the platform default. Hostname verification is always on.
     pub ca_bundle: str = ""
 }
 
-priv fn exchange(pool: Mutex<Vec<u64>>, req: aws.HttpRequest, options: Options)
+priv fn response_limit(options: Options, req: aws.HttpRequest) -> u64 {
+    let requested = if req.max_response_bytes == 0 { 16_777_216 } else { req.max_response_bytes }
+    std.num.min(requested, options.max_response_bytes)
+}
+
+priv fn exchange(pool: Mutex<Vec<u64>>, req: aws.HttpRequest, options: Options, creds: aws.Credentials, spent: u64)
     -> aws.HttpResponse needs { Raw } fails { aws.Error } {
     if options.connect_timeout_ms == 0 || options.connect_timeout_ms > 2_147_483_647
-        || options.request_timeout_ms == 0 || options.request_timeout_ms > 2_147_483_647
         || options.max_response_bytes == 0 || options.max_response_bytes > 2_147_483_647 {
         fail invalid("timeouts and response limit must be positive 32-bit integers")
     }
+    let left = timeout(options, req, spent)?
     let idle = take_idle(pool)
     let handle = if idle == 0 { Raw.open() } else { idle }
     if handle == 0 { fail aws.Error { kind: .Transport, code: "CurlInit", message: "libcurl initialization failed" } }
     defer recycle(pool, handle)
+    // The secret only crosses the FFI boundary in a temporary NUL-terminated
+    // buffer that can be cleared explicitly after libcurl is done.
+    let secret = std.bytes.Bytes.new()
+    defer secret.zeroize()
+    secret.push_str(creds.secret_access_key)
+    secret.push_byte(0)
     let fields = std.bytes.Bytes.new()
     defer fields.zeroize()
     for h in req.headers {
         fields.push_str(h.name)
         if h.value.is_empty() { fields.push_str(";") }
         else { fields.push_str(": "); fields.push_str(h.value) }
+        fields.push_byte(0)
+    }
+    if !creds.session_token.is_empty() {
+        fields.push_str("x-amz-security-token: ")
+        fields.push_str(creds.session_token)
         fields.push_byte(0)
     }
     if req.header("content-type").is_none() {
@@ -112,10 +135,16 @@ priv fn exchange(pool: Mutex<Vec<u64>>, req: aws.HttpRequest, options: Options)
     let header_len = 0u64
     let body_len = 0u64
     let status = 0u64
+    let (url, wire_target) = signing_target(req, Raw.version_num())
+    let scope = if unsigned(req) { "" } else { "aws:amz:${req.signing_region}:${req.signing_name}" }
+    if std.tasks.scope_cancelled() {
+        fail aws.Error { kind: .Transport, code: aws.error.CANCELLED, message: "AWS call cancelled" }
+    }
     let rc = provide { std.mem.Arena } {
-        Raw.perform(handle, cstr(req.url)?, cstr(req.method)?,
+        Raw.perform(handle, cstr(url)?, cstr(wire_target)?, cstr(req.method)?,
+            cstr(scope)?, cstr(creds.access_key_id)?, secret.view_of(),
             fields.view_of(), req.body.view_of(), cstr(options.ca_bundle)?,
-            options.connect_timeout_ms, options.request_timeout_ms, options.max_response_bytes,
+            options.connect_timeout_ms, left, response_limit(options, req),
             mut heads.slice_mut(0, 65536), mut header_len, mut body_len, mut status)
     }
     if rc != 0 {
@@ -134,7 +163,7 @@ priv fn exchange(pool: Mutex<Vec<u64>>, req: aws.HttpRequest, options: Options)
     aws.HttpResponse { status: status.to_u16(), headers: parse_headers(raw)?, body: std.bytes.Bytes.into_vec(move body) }
 }
 
-/// Buffered HTTPS only. The Blood signer has already signed this exact request.
+/// Buffered HTTPS for unsigned or previously signed requests.
 /// A layer keeps up to eight idle handles without holding a lock during I/O.
 pub layer Configured(options: Options): aws.Transport needs { Raw } {
     let pool: Mutex<Vec<u64>> = new_pool()
@@ -142,7 +171,7 @@ pub layer Configured(options: Options): aws.Transport needs { Raw } {
 
     fn send(req: aws.HttpRequest) -> aws.HttpResponse fails { aws.Error } {
         validate(req)?
-        exchange(pool, req, options)?
+        exchange(pool, req, options, unsigned_credentials(req)?, 0)?
     }
 }
 
@@ -153,6 +182,6 @@ pub layer Live: aws.Transport needs { Raw } {
 
     fn send(req: aws.HttpRequest) -> aws.HttpResponse fails { aws.Error } {
         validate(req)?
-        exchange(pool, req, Options {})?
+        exchange(pool, req, Options {}, unsigned_credentials(req)?, 0)?
     }
 }

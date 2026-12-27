@@ -19,16 +19,19 @@ provide { std.sys.Host, aws.curl.Raw, aws.curl.Live, aws.curl.MetadataLive } {
         role_arn: "arn:aws:iam::123456789012:role/Example",
         role_session_name: "worker",
     }
-    provide {
-        aws.credentials.CredentialEnv.Fixed(env), aws.credentials.DefaultCredentials,
-        aws.Signer.SigV4, aws.Call.Live(base), aws.sts.Sts.Live,
-        aws.roles.AssumeRole(role),
-    } {
+    provide { aws.credentials.CredentialEnv.Fixed(env), aws.credentials.DefaultCredentials } {
         provide {
-            aws.credentials.CachedCredentials, aws.Signer.SigV4,
-            aws.Call.Live(base), aws.lambda.Lambda.Live,
+            aws.curl.SigV4, aws.curl.Signed(aws.curl.Options {}),
+            aws.Call.Live(base), aws.sts.Sts.Live, aws.roles.AssumeRole(role),
         } {
-            aws.lambda.Lambda.list_functions(aws.lambda.ListFunctionsRequest {})?
+            provide { aws.credentials.CachedCredentials } {
+                provide {
+                    aws.curl.SigV4, aws.curl.Signed(aws.curl.Options {}),
+                    aws.Call.Live(base), aws.lambda.Lambda.Live,
+                } {
+                    aws.lambda.Lambda.list_functions(aws.lambda.ListFunctionsRequest {})?
+                }
+            }
         }
     }
 }
