@@ -86,6 +86,9 @@ priv const STS_LEGACY_REGIONS: [str; 16] = [
 
 /// Client settings shared by every service.
 pub struct Config {
+    /// Buffered calls retry reviewed operations under one time budget.
+    /// An explicit Call.Retry layer owns its own policy instead.
+    pub retry_policy: RetryPolicy = RetryPolicy {}
     /// For example `eu-west-1`.
     pub region_name: str
     /// Replaces the computed endpoint, e.g. `https://localhost:9297` for a local emulator.

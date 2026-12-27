@@ -305,6 +305,18 @@ priv fn op_call(p: Plan, op: OpDef) -> str {
     "aws.internal.call_${family}${shape}${types}(${api}, ${string_literal(op.wire)}, ${string_literal(op.host_prefix)}${token}${input})?"
 }
 
+// Only error names from the model may be exposed for APIs whose service
+// messages can echo caller secrets. Use wire values, including Query aliases.
+priv fn protected_codes(p: Plan) -> str {
+    match p.sdk_id {
+        "STS" | "SSM" | "Secrets Manager" | "KMS" | "SES" => (),
+        _ => return "",
+    }
+    let codes: Vec<str> = []
+    for e in p.errors { codes.push(e.value.clone()) }
+    std.text.join(codes, " ")
+}
+
 /// `fn {Service}.api` and `layer {Service}.Live`, as `@derive(aws.Client)` writes them.
 priv fn render_client(p: Plan) -> str {
     let out = "\n"
@@ -313,6 +325,8 @@ priv fn render_client(p: Plan) -> str {
     let rules = if p.endpoint_rules.is_empty() { "" } else { ", endpoint_rules: ${p.package}.endpoint_rules()" }
     if p.auth != "sigv4" { rules.push(", auth: ${string_literal(p.auth)}") }
     if !p.headers.is_empty() { rules.push(", headers: ${string_literal(p.headers)}") }
+    let codes = protected_codes(p)
+    if !codes.is_empty() { rules.push(", protected_errors: ${string_literal(codes)}") }
     if !p.replayable.is_empty() { rules.push(", replayable: ${string_literal(p.replayable)}") }
     if !p.retryable.is_empty() { rules.push(", retryable: ${string_literal(p.retryable)}") }
     if !p.throttling.is_empty() { rules.push(", throttling: ${string_literal(p.throttling)}") }
@@ -354,6 +368,8 @@ priv fn render_service_as(p: Plan, derived: bool) -> str {
         api.push(", version: ${string_literal(p.version)}")
         if !p.xml_namespace.is_empty() { api.push(", xml_namespace: ${string_literal(p.xml_namespace)}") }
         if !p.headers.is_empty() { api.push(", headers: ${string_literal(p.headers)}") }
+        let codes = protected_codes(p)
+        if !codes.is_empty() { api.push(", protected_errors: ${string_literal(codes)}") }
         if !p.replayable.is_empty() { api.push(", replayable: ${string_literal(p.replayable)}") }
         if !p.retryable.is_empty() { api.push(", retryable: ${string_literal(p.retryable)}") }
         if !p.throttling.is_empty() { api.push(", throttling: ${string_literal(p.throttling)}") }

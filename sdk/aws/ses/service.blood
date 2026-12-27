@@ -5,7 +5,7 @@ namespace aws.ses
 /// API, version 2010-12-01. This document is best used in conjunction with the Amazon SES Developer
 /// Guide.
 @derive(aws.Client)
-@aws.api(sdk_id: "SES", endpoint_prefix: "email", signing_name: "ses", protocol: "awsQuery", version: "2010-12-01", endpoint_rules: aws.ses.endpoint_rules)
+@aws.api(sdk_id: "SES", endpoint_prefix: "email", signing_name: "ses", protocol: "awsQuery", version: "2010-12-01", protected_errors: "AccountSendingPausedException AlreadyExists CannotDelete ConfigurationSetAlreadyExists ConfigurationSetDoesNotExist ConfigurationSetSendingPausedException CustomVerificationEmailInvalidContent CustomVerificationEmailTemplateAlreadyExists CustomVerificationEmailTemplateDoesNotExist EventDestinationAlreadyExists EventDestinationDoesNotExist FromEmailAddressNotVerified InvalidCloudWatchDestination InvalidConfigurationSet InvalidDeliveryOptions InvalidFirehoseDestination InvalidLambdaFunction InvalidPolicy InvalidRenderingParameter InvalidS3Configuration InvalidSNSDestination InvalidSnsTopic InvalidTemplate InvalidTrackingOptions LimitExceeded MailFromDomainNotVerifiedException MessageRejected MissingRenderingAttribute ProductionAccessNotGranted RuleDoesNotExist RuleSetDoesNotExist TemplateDoesNotExist TrackingOptionsAlreadyExistsException TrackingOptionsDoesNotExistException", endpoint_rules: aws.ses.endpoint_rules)
 pub shareable service Ses {
     /// Creates a receipt rule set by cloning an existing one. All receipt rules and configurations
     /// are copied to the new receipt rule set and are completely independent of the source rule

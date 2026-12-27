@@ -178,7 +178,7 @@ priv const API_KEYS: [str; 5] = ["sdk_id", "endpoint_prefix", "signing_name", "p
 /// marks so, and `discovery`, `discovered` and `discoverable`, the operation that says where
 /// the operations with a discovered endpoint go, those operations, and the ones that can go
 /// there.
-priv const API_OPTIONAL_KEYS: [str; 9] = ["replayable", "target_prefix", "xml_namespace", "headers", "retryable", "throttling", "discovery", "discovered", "discoverable"]
+priv const API_OPTIONAL_KEYS: [str; 10] = ["protected_errors", "replayable", "target_prefix", "xml_namespace", "headers", "retryable", "throttling", "discovery", "discovered", "discoverable"]
 
 /// The `@aws.api(...)` key that names the function returning the endpoint rule set of the
 /// service: `endpoint_rules: aws.sqs.endpoint_rules`. What it returns becomes

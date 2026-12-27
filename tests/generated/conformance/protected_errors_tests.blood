@@ -1,0 +1,10 @@
+namespace aws.conformance
+
+test "fresh clients retain modeled error codes in the protected service allowlists" {
+    assert aws.internal.marked(aws.kms.Kms.api().protected_errors, "DisabledException")
+    assert aws.internal.marked(aws.sts.Sts.api().protected_errors, "InvalidIdentityToken")
+    assert aws.internal.marked(aws.ssm.Ssm.api().protected_errors, "ParameterNotFound")
+    assert aws.internal.marked(aws.secretsmanager.SecretsManager.api().protected_errors, "ResourceNotFoundException")
+    assert aws.internal.marked(aws.ses.Ses.api().protected_errors, "MessageRejected")
+    assert aws.dynamodb.DynamoDb.api().protected_errors.is_empty()
+}

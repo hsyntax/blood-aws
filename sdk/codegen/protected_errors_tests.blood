@@ -1,0 +1,72 @@
+namespace aws.codegen
+
+@derive(Copy)
+priv struct ErrorPolicyModel {}
+
+@derive(Eq, Hash)
+priv struct ErrorCase { fields: Vec<str> = [] }
+
+impl verify.Named<str> for ErrorPolicyModel {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+impl verify.Model<ErrorCase, str> for ErrorPolicyModel {
+    fn init(_m: Self, mut out: Vec<ErrorCase>) { out.push(ErrorCase {}) }
+    fn actions(_m: Self, state: ErrorCase, mut out: Vec<str>) {
+        let choices: Vec<str> = match state.fields.len() {
+            0 => ["KMS", "SES", "STS", "Secrets Manager", "SSM", "DynamoDB"],
+            1 => ["derived", "explicit"],
+            2 => ["Known", "InputFragment", "ThrottlingException"],
+            _ => [],
+        }
+        for a in choices { out.push(a.clone()) }
+    }
+    fn step(_m: Self, state: ErrorCase, a: str) -> Option<ErrorCase> {
+        let next = state.clone()
+        next.fields.push(a.clone())
+        .Some(move next)
+    }
+}
+
+test "model: protected clients expose modeled wire codes without reflected error data" {
+    let graph = verify.spec<ErrorPolicyModel, ErrorCase, str>(ErrorPolicyModel {}).explore(.{ name: "protected errors" })
+    let checked = 0u64
+    for i in 0..graph.states_len() {
+        let state = graph.get_cloned(i) ?? continue
+        let fields = state.fields
+        if fields.len() != 3 { continue }
+        let id = fields[0]
+        let code = fields[2]
+        let p = sample_plan()
+        p.sdk_id = id.clone()
+        p.errors = [ConstDef { name: "KNOWN_EXCEPTION", value: "Known", doc: "" }]
+        let protected = id != "DynamoDB"
+        let source = render_service_as(p, fields[1] == "derived")
+        assert source.contains("protected_errors: \"Known\"") == protected
+        let xml = id == "SES" || id == "STS"
+        let api = aws.Api {
+            sdk_id: id.clone(), endpoint_prefix: "test", signing_name: "test", version: "1",
+            protocol: if xml { "awsQuery" } else { "awsJson1_1" },
+            protected_errors: protected_codes(p),
+        }
+        let body = if xml {
+            "<ErrorResponse><Error><Code>$code</Code><Message>InputFragment</Message></Error></ErrorResponse>"
+        } else {
+            "{\"__type\":\"$code\",\"message\":\"InputFragment\"}"
+        }
+        let err = aws.internal.error_for(api, aws.HttpResponse {
+            status: 400, body: std.bytes.of_str(body),
+            headers: [aws.Header { name: "x-amzn-requestid", value: "InputFragment" }],
+        })
+        assert err.status == 400 && err.retryable == (code == "ThrottlingException")
+        if protected {
+            assert err.code == (if code == "InputFragment" { "Unknown" } else { code.clone() })
+            assert !err.describe().contains("InputFragment")
+            assert err.request_id.is_empty() && err.headers.is_empty() && err.body.is_empty()
+        } else {
+            assert err.code == code && err.message == "InputFragment" && !err.body.is_empty()
+        }
+        checked += 1
+    }
+    assert checked == 36
+}

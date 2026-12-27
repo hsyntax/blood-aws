@@ -45,7 +45,7 @@ test "S3 put_object sends the object as the body and its bucket apart from the p
 }
 
 test "S3 get_object reads the object from the body and the rest from the headers" {
-    let w = rest_wire(200, [
+    let w = rest_wire(206, [
         aws.Header { name: "Last-Modified", value: "Mon, 12 Oct 2009 17:50:00 GMT" },
         aws.Header { name: "ETag", value: "\"fba9dede5f27731c9771645a39863328\"" },
         aws.Header { name: "Content-Length", value: "10" },

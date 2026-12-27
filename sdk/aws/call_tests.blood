@@ -360,7 +360,7 @@ test "an error the model marks as retryable is sent again, whatever its status a
 
     // The error says so itself.
     provide { Taped([marked_conflict()]), std.sys.Random.Fixed, std.sys.Clock.Test, Call.Live(eu()), Marked.Live } {
-        assert marked_write() == "WriteConflictException retryable=true sent=1"
+        assert marked_write() == "WriteConflictException retryable=true sent=3"
     }
     provide { std.sys.Clock.Test, Taped([marked_conflict(), marked_conflict(), marked_done()]), std.sys.Random.Fixed, Call.Live(eu()), Call.Retry.Simple(RetryPolicy { max_attempts: 3 }), Marked.Live } {
         assert marked_write() == "ok sent=3"

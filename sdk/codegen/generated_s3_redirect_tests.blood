@@ -451,7 +451,10 @@ priv fn went_to(from: u64) -> Vec<str> needs { ExpressCtl } {
 }
 
 test "a region is remembered only once Amazon S3 has answered the call there" {
-    provide { std.sys.Random.Fixed, std.sys.Clock.Test, ExpressFake([]), aws.Signer.SigV4, aws.Call.Live(redirect_config()), aws.Call.S3Redirect(redirect_config()), aws.s3.S3.Live } {
+    // Observe the first failure directly, before the standard retry policy can recover.
+    let once = redirect_config()
+    once.retry_policy.max_attempts = 1
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test, ExpressFake([]), aws.Signer.SigV4, aws.Call.Live(once), aws.Call.S3Redirect(redirect_config()), aws.s3.S3.Live } {
         // No answer in the region that was named, or an answer that there is no such bucket
         // there, or one that sends the call on: the caller gets it, and the next call starts
         // where the settings say.
@@ -494,7 +497,10 @@ priv fn learn_us_west_2(bucket: str) needs { aws.s3.S3, ExpressCtl } fails { aws
 }
 
 test "a remembered region that is found wrong is dropped, and costs one request" {
-    provide { std.sys.Random.Fixed, std.sys.Clock.Test, ExpressFake([]), aws.Signer.SigV4, aws.Call.Live(redirect_config()), aws.Call.S3Redirect(redirect_config()), aws.s3.S3.Live } {
+    // Observe the first failure directly, before the standard retry policy can recover.
+    let once = redirect_config()
+    once.retry_policy.max_attempts = 1
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test, ExpressFake([]), aws.Signer.SigV4, aws.Call.Live(once), aws.Call.S3Redirect(redirect_config()), aws.s3.S3.Live } {
         // No answer there: the call fails with that, and is not sent elsewhere. The next call
         // starts where the settings say, and learns again.
         learn_us_west_2("bucket-a")?
@@ -580,7 +586,10 @@ test "a question for the region that fails for now fails the call with its own e
     let slow_down = express_error(503, "SlowDown")
     // Without a retry layer: the error of the `HeadBucket`, which says that another try can
     // succeed, and not the 301, which says that none can.
-    provide { std.sys.Random.Fixed, std.sys.Clock.Test, ExpressFake([]), aws.Signer.SigV4, aws.Call.Live(redirect_config()), aws.Call.S3Redirect(redirect_config()), aws.s3.S3.Live } {
+    // Observe the first failure directly, before the standard retry policy can recover.
+    let once = redirect_config()
+    once.retry_policy.max_attempts = 1
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test, ExpressFake([]), aws.Signer.SigV4, aws.Call.Live(once), aws.Call.S3Redirect(redirect_config()), aws.s3.S3.Live } {
         for (question, code) in [(slow_down.clone(), "SlowDown"), (express_error(500, "InternalError"), "InternalError"), (no_answer(), "ConnectionError")] {
             let from = ExpressCtl.sent().len()
             ExpressCtl.answers([elsewhere(301, "", permanent_redirect()), question.clone()])

@@ -436,8 +436,8 @@ test "two retry layers, one above the other, send each of the two headers once" 
             assert names == ["Amz-Sdk-Request", "x-kept", "amz-sdk-invocation-id"]
             tries.push(r.headers[0].value.clone())
         }
-        // What is sent is what the layer next to the wire says: its tries, of its call.
-        assert tries == ["attempt=1; max=2", "attempt=2; max=2", "attempt=1; max=2"]
+        // The outer layer owns one budget. The inner one cannot reset attempts.
+        assert tries == ["attempt=1; max=5", "attempt=2; max=5", "attempt=3; max=5"]
         assert sent[0].headers[2].value.len() == 36 && sent[0].headers[2].value == sent[1].headers[2].value
         // The caller's request is not touched.
         assert call.headers[0].value == "attempt=9; max=9"

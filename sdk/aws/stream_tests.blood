@@ -280,7 +280,8 @@ test "an error response that comes open is closed, and fails as the error it is"
     provide { std.sys.Random.Fixed, Reeled(503, "", 3, 0), std.sys.Clock.Test, Call.Live(there()) } {
         let out = try Call.send(fetch(true))
         assert out is .Err(e) && e.kind == .Service && e.status == 503
-        assert ReelCtl.closed() == [REEL]
+        // Each attempt owns one open response. Close all three.
+        assert ReelCtl.closed() == [REEL, REEL, REEL]
     }
 }
 

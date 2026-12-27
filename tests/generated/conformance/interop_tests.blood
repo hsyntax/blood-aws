@@ -77,6 +77,7 @@ priv fn go_config(c: GoCase) -> aws.Config {
     aws.Config {
         region_name: c.region_name.clone(),
         endpoint_url: if host.starts_with("127.0.0.1:") { "http://$host" } else { "" },
+        retry_policy: aws.RetryPolicy { max_attempts: 1 },
         request_checksums: .WhenRequired,
         response_checksums: .WhenRequired,
     }

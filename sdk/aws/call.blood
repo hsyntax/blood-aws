@@ -62,6 +62,8 @@ pub struct Api {
     /// Space-separated operation names explicitly reviewed for replay. A
     /// retryable error alone never permits a second send. See Request.can_replay.
     pub replayable: str = ""
+    /// Modeled error codes that may leave a protected service boundary.
+    pub protected_errors: str = ""
     /// Those of them the model marks as throttling (`throttling: true`), written the same
     /// way: `aws.Call.Retry.Adaptive` slows down for them.
     pub throttling: str = ""
@@ -101,6 +103,10 @@ pub const AUTH_NONE: str = "none"
 /// package hand things to `Call.Live`: a program passes them on with the request and neither
 /// reads nor writes them.
 pub struct Request {
+    /// Support. An outer retry layer owns the attempts when this deadline is set.
+    pub deadline_ns: u64 = 0
+    /// Buffered response limit, in bytes. Zero selects the service or transport default.
+    pub max_response_bytes: u64 = 0
     /// The service the call is for: what `{Service}.api()` returns.
     pub api: Api
     /// The operation's name in the model: `SendMessage`.
@@ -774,6 +780,10 @@ priv fn authenticated(config: Config, target: Target, req: Request, streamed: bo
     // its to keep.
     signed.streamed = streamed
     signed.http2 = req.http2
+    signed.max_response_bytes = req.max_response_bytes
+    if req.max_response_bytes == 0 && req.api.sdk_id == "S3" && req.operation == "GetObject" {
+        signed.max_response_bytes = 64 * 1024 * 1024
+    }
     signed
 }
 
@@ -1015,6 +1025,43 @@ priv fn last_chunk_of(ended: Option<Trailer>) -> Option<Vec<u8>> {
     .Some(std.bytes.of_str("0\r\n${trailer.name}:${trailer.running.value()}\r\n\r\n"))
 }
 
+/// Override the response cap in a scope around one or more generated calls.
+pub layer Call.ResponseLimit(bytes: u64): Call needs { Call } {
+    fn send(req: Request) -> HttpResponse fails { Error } {
+        if bytes == 0 || bytes > 2_147_483_647 {
+            fail Error { kind: .Config, code: "InvalidResponseLimit", message: "expected a positive signed 32-bit response limit" }
+        }
+        let limited = req.clone()
+        limited.max_response_bytes = bytes
+        Call.send(limited)?
+    }
+    ..
+}
+
+priv fn live_attempt(rule_sets: std.sync.Mutex<aws.rules.Cache>, config: Config, req: Request, deadline: u64)
+    -> HttpResponse needs { Signer, Transport, std.sys.Clock } fails { Error } {
+    let _ = budget_left(deadline)?
+    // A response is asked for as it arrives only of a transport that reads and closes one.
+    let streamed = req.streamed && Transport.streams()
+    // A copy from another region is sent with the presigned URL of itself.
+    let whole = with_copy_url(rule_sets, config, req)?
+    whole.payload = ""
+    add_checksums(config, mut whole)?
+    let signed = authenticated(config, target_for(rule_sets, config, whole)?, whole, streamed)?
+    signed.timeout_ms = budget_left(deadline)?
+    let resp = Transport.send(signed)?
+    if resp.status >= 200 && resp.status < 300 {
+        // Bytes that are not the ones the service sent fail this try, for a retry layer to
+        // send again.
+        aws.checksum.check(req.checksum_answers, req.path, resp)?
+        return resp
+    }
+    // An error comes whole. A transport that hands one over open all the same is not left
+    // holding it: nobody would read the rest.
+    if resp.stream != 0 { Transport.close(resp.stream) }
+    fail aws.internal.error_for(req.api, move resp)
+}
+
 /// Resolves the endpoint, signs and sends. Its idempotency tokens are version 4 UUIDs made
 /// from `std.sys.Random`.
 ///
@@ -1060,25 +1107,10 @@ pub layer Call.Live(config: Config): Call needs { Signer, Transport, std.sys.Ran
     // The checksums of the calls that are begun and end with one, by the number of the call.
     let trailers: std.sync.Mutex<Vec<Trailer>> = new_trailers()
 
+    let retries: std.sync.Mutex<RetryState> = live_retries(config)
+
     fn send(req: Request) -> HttpResponse fails { Error } {
-        // A response is asked for as it arrives only of a transport that reads and closes one.
-        let streamed = req.streamed && Transport.streams()
-        // A copy from another region is sent with the presigned URL of itself.
-        let whole = with_copy_url(rule_sets, config, req)?
-        whole.payload = ""
-        add_checksums(config, mut whole)?
-        let signed = authenticated(config, target_for(rule_sets, config, whole)?, whole, streamed)?
-        let resp = Transport.send(signed)?
-        if resp.status >= 200 && resp.status < 300 {
-            // Bytes that are not the ones the service sent fail this try, for a retry layer to
-            // send again.
-            aws.checksum.check(req.checksum_answers, req.path, resp)?
-            return resp
-        }
-        // An error comes whole. A transport that hands one over open all the same is not left
-        // holding it: nobody would read the rest.
-        if resp.stream != 0 { Transport.close(resp.stream) }
-        fail aws.internal.error_for(req.api, move resp)
+        send_live(rule_sets, retries, config, req)?
     }
 
     fn token() -> str fails { Error } {

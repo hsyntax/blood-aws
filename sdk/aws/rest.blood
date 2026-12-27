@@ -770,6 +770,7 @@ priv fn no_such_checksum(op: aws.RestOp, algorithm: str) -> aws.Error {
 
 /// `rest_request` for a body that is where `body` says.
 priv fn request_of(api: aws.Api, op: aws.RestOp, parts: aws.HttpParts, body: BodyIs) -> aws.Request fails { aws.Error } {
+    check_rest_input(api, op, parts)?
     let pattern = op.uri.clone()
     let fixed = ""
     if (try op.uri.find("?")).ok() is .Some(mark) {
@@ -899,7 +900,7 @@ pub fn call_rest<I: aws.RestInput, O: aws.RestOutput>(api: aws.Api, op: aws.Rest
     // An answer that states a checksum of its body is read only if the body has it:
     // `aws.Call.Live` looks, beneath the layers that send a call again.
     req.checksum_answers = op.checksum_answers.clone()
-    decoded<O>(aws.Call.send(req)?)?
+    decoded<O>(checked_rest_response(req)?)?
 }
 
 /// An operation with no output.
@@ -984,5 +985,5 @@ priv fn streamed<O: aws.RestOutput>(move resp: aws.HttpResponse, answers: str, p
 pub fn call_rest_stream<I: aws.RestInput, O: aws.RestOutput>(api: aws.Api, op: aws.RestOp, input: I) -> aws.Streamed<O> needs { aws.Call } fails { aws.Error } {
     let req = rest_request(api, op, bound<I>(api, input)?)?
     req.streamed = aws.Call.streams()
-    streamed<O>(aws.Call.send(req)?, op.checksum_answers, req.path)?
+    streamed<O>(checked_rest_response(req)?, op.checksum_answers, req.path)?
 }

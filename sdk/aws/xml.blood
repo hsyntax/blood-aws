@@ -100,6 +100,7 @@ priv struct Open {
 /// What has been read of a document: the elements still open, outermost first, and the root
 /// once it is complete.
 priv struct Tree {
+    scope: str = ""
     open: Vec<Open> = []
     root: Option<Node> = .None
 }
@@ -308,6 +309,26 @@ priv fn read_attr(doc: str, at: u64, mut attrs: Vec<Attr>) -> u64 fails { Bad } 
     after
 }
 
+// Resolve a prefix against the current tag and its open ancestors. Prefix
+// rebinding on an earlier sibling must not affect a later credential field.
+// An empty name keeps a foreign element visible as an unrecognized child,
+// but prevents a local-name match in the generated decoder.
+priv fn scope_tag(tree: Tree, mut node: Node, doc: str, from: u64, local: u64) fails { Bad } {
+    if tree.scope.is_empty() { return }
+    let key = if local == from { "xmlns" } else { "xmlns:${doc[from..local - 1]}" }
+    let depth = tree.open.len()
+    for d in 0..=depth {
+        let attrs = if d == 0 { node.attrs.view_of() } else { tree.open[depth - d].node.attrs.view_of() }
+        for a in attrs {
+            if a.name == key {
+                if a.value != tree.scope { node.name = "" }
+                return
+            }
+        }
+    }
+    if local != from { fail Bad { at: from, reason: "unbound XML prefix" } }
+}
+
 /// Reads the start tag or empty-element tag whose `<` is at `lt`.
 priv fn read_start_tag(doc: str, lt: u64, mut tree: Tree) -> u64 fails { Bad } {
     let n = doc.len()
@@ -325,10 +346,12 @@ priv fn read_start_tag(doc: str, lt: u64, mut tree: Tree) -> u64 fails { Bad } {
         let next = skip_space(doc, at, n)
         if next >= n { fail Bad { at: lt, reason: "a tag is not closed" } }
         if doc.byte(next) == '>' {
+            scope_tag(tree, mut node, doc, lt + 1, local)?
             tree.open.push(Open { node, name_from: lt + 1, name_to })
             return next + 1
         }
         if doc.matches_at(next, "/>") {
+            scope_tag(tree, mut node, doc, lt + 1, local)?
             attach(mut tree, move node)
             return next + 2
         }
@@ -361,13 +384,19 @@ priv fn read_end_tag(doc: str, lt: u64, mut tree: Tree) -> u64 fails { Bad } {
 /// this reader chooses not to take: a `<!DOCTYPE`, elements nested deeper than 128, more than
 /// 256 attributes on one element, a NUL character.
 pub fn parse(bytes: [u8]) -> Node fails { Bad } {
+    parse_scoped(bytes, "")?
+}
+
+/// Parse as above, masking elements in foreign namespaces. Unqualified
+/// responses are accepted for services and local peers that omit xmlns.
+pub fn parse_scoped(bytes: [u8], scope: str) -> Node fails { Bad } {
     let doc = try { std.bytes.to_str(bytes)? } catch {
         std.Malformed { at } => fail Bad { at, reason: "invalid UTF-8" },
     }
     let n = doc.len()
     let nul = std.bytes.find_byte(doc, 0, n, 0)
     if nul < n { fail Bad { at: nul, reason: "a NUL character" } }
-    let tree = Tree {}
+    let tree = Tree { scope: scope.clone() }
     let at: u64 = if doc.starts_with("\u{FEFF}") { 3 } else { 0 }
     loop {
         let depth = tree.open.len()

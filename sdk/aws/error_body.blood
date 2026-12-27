@@ -27,6 +27,7 @@ pub fn service_error(code: str, message: str, request_id: str, move resp: aws.Ht
         status,
         request_id: request_id.clone(),
         retryable: throttled(status, code) || transient(status, code),
+        retry_after_ms: std.num.min(asked_ms(headers), 86_400_000),
         headers,
         body: error_body(move body),
     }

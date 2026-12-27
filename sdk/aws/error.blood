@@ -38,6 +38,8 @@ pub fn ErrorKind.name(k: ErrorKind) -> str {
 /// `code` is the service's error code with its namespace stripped (`QueueDoesNotExist`,
 /// `ResourceNotFoundException`) or a client-side code (`Timeout`, `NoCredentials`). `is`
 /// asks for the first, `failed_as` for the second.
+/// Protected services replace unknown codes and messages with fixed text
+/// and omit request IDs, raw headers and bodies from service errors.
 pub struct Error {
     /// Where the call went wrong. `.Service` is an error response of the service; every
     /// other kind is a failure made on this side.
@@ -57,6 +59,9 @@ pub struct Error {
     pub request_id: str = ""
     /// Whether sending the same request again can succeed.
     pub retryable: bool = false
+    /// Numeric service delay in milliseconds, capped at a day. Zero means
+    /// no additional delay. This survives redaction of the original headers.
+    pub retry_after_ms: u64 = 0
     /// The headers of the service's error response. Empty for an error made on this side.
     pub headers: Vec<Header> = []
     /// The body of the service's error response, or the payload of the message that ended a

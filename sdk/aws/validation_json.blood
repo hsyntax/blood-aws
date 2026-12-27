@@ -1,0 +1,328 @@
+namespace aws.internal
+
+// These invariants relate multiple fields or the reply to the exact request
+// (including an automatically assigned token). Both generated client forms
+// use the same protocol helpers. Never include caller data in a diagnostic.
+priv enum ReplyCheck {
+    None
+    Transaction { count: u64 }
+    Mac { algorithm: str, size: u64 }
+    Secret { name: str, version: str, stages: Vec<str> }
+    Parameter { count: u64 }
+}
+
+priv fn string_field(node: std.json.DocNode, field: str) -> str {
+    let .Some(value) = node.get(field) else { return "" }
+    value.as_str() ?? ""
+}
+
+priv fn bounded(s: str, min: u64, max: u64) -> bool {
+    let n = 0u64
+    for _ in s.chars() {
+        n += 1
+        if n > max { return false }
+    }
+    n >= min
+}
+
+priv fn distinct_stages(node: std.json.DocNode, bad: aws.Error) -> Vec<str> fails { aws.Error } {
+    let .Some(values) = node.get("VersionStages") else { return [] }
+    stage_labels(values, bad)?
+}
+
+priv fn stage_labels(values: std.json.DocNode, bad: aws.Error) -> Vec<str> fails { aws.Error } {
+    let stages: Vec<str> = []
+    if !values.is_array() || values.len() == 0 || values.len() > 20 { fail bad.clone() }
+    let it = values.elems()
+    while it.next(values) is .Some(value) {
+        let label = value.as_str() ?? fail bad.clone()
+        if !bounded(label, 1, 256) || stages.contains(label) { fail bad.clone() }
+        stages.push(label.clone())
+    }
+    stages
+}
+
+priv fn valid_versions(node: std.json.DocNode) -> bool {
+    let .Some(versions) = node.get("VersionIdsToStages") else { return true }
+    if !versions.is_object() { return false }
+    let it = versions.fields()
+    let ids: Set<str> = []
+    let labels: Set<str> = []
+    while it.next(versions) is .Some(entry) {
+        let id = entry.key_str()
+        if !bounded(id, 32, 64) || !ids.insert(id.clone()) { return false }
+        let stages = stage_labels(entry.value, unsendable("invalid version labels")) ?? return false
+        for stage in stages {
+            if !labels.insert(stage.clone()) { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_secret_value(node: std.json.DocNode) -> bool {
+    let binary = node.get("SecretBinary").is_some()
+    let text = node.get("SecretString").is_some()
+    if text == binary { return false }
+    if text {
+        let value = string_field(node, "SecretString")
+        defer std.text.zeroize(mut value)
+        return bounded(value, 1, 65536)
+    }
+    let value = string_field(node, "SecretBinary")
+    defer std.text.zeroize(mut value)
+    if value.is_empty() || value.len() > 87384 { return false }
+    let bytes = std.bytes.of_str(value)
+    defer bytes.zeroize()
+    let decoded = std.enc.base64_decode_vec_with(bytes, .Standard, .Strict) ?? return false
+    defer decoded.zeroize()
+    decoded.len() > 0 && decoded.len() <= 65536
+}
+
+priv fn secret_request(op: str, node: std.json.DocNode) -> ReplyCheck fails { aws.Error } {
+    let bad = unsendable("invalid Secrets Manager identifier, version, stages or value")
+    let creating = op == "CreateSecret"
+    let name = string_field(node, "Name")
+    if creating {
+        if !bounded(name, 1, 256) { fail bad }
+    } else if !bounded(string_field(node, "SecretId"), 1, 2048) { fail bad }
+    if op == "DeleteSecret" { return .None }
+    if op == "DescribeSecret" { return .Secret { name, version: "", stages: [] } }
+    if op == "GetSecretValue" {
+        let version = string_field(node, "VersionId")
+        if node.get("VersionId").is_some() && !bounded(version, 32, 64) { fail bad }
+        let stages: Vec<str> = []
+        if node.get("VersionStage").is_some() {
+            let label = string_field(node, "VersionStage")
+            if !bounded(label, 1, 256) { fail bad }
+            stages.push(label.clone())
+        }
+        return .Secret { name, version, stages }
+    }
+    let token = string_field(node, "ClientRequestToken")
+    if !bounded(token, 32, 64) { fail bad }
+    let binary = node.get("SecretBinary").is_some()
+    let text = node.get("SecretString").is_some()
+    // A secret can be created before it has a version.
+    if !text && !binary {
+        if !creating { fail bad }
+        return .Secret { name, version: "", stages: [] }
+    }
+    if !valid_secret_value(node) { fail bad }
+    .Secret { name, version: token, stages: distinct_stages(node, bad)? }
+}
+
+priv fn dynamo_expressions(node: std.json.DocNode) fails { aws.Error } {
+    for field in ["ConditionExpression", "ProjectionExpression", "UpdateExpression", "FilterExpression",
+        "KeyConditionExpression", "IndexName"] {
+        if node.get(field) is .Some(value) && (value.as_str() ?? "").trim().is_empty() {
+            fail unsendable("DynamoDB $field must not be blank")
+        }
+    }
+}
+
+priv fn dynamo_request(op: str, node: std.json.DocNode) -> ReplyCheck fails { aws.Error } {
+    dynamo_expressions(node)?
+    if op == "BatchGetItem" || op == "BatchWriteItem" {
+        let read = op == "BatchGetItem"
+        let limit = if read { 100u64 } else { 25u64 }
+        let bad = unsendable("DynamoDB $op requires 1 to $limit entries across all tables")
+        let tables = node.get("RequestItems") ?? fail bad
+        let entries = tables.fields()
+        let count = 0u64
+        while entries.next(tables) is .Some(table) {
+            if table.key_str().is_empty() { fail bad }
+            let rows = if read {
+                dynamo_expressions(table.value)?
+                table.value.get("Keys") ?? fail bad
+            } else { table.value }
+            if !rows.is_array() || rows.len() == 0 || rows.len() + count > limit { fail bad }
+            let items = rows.elems()
+            while items.next(rows) is .Some(item) {
+                if item.len() == 0 || (!read && item.len() != 1) { fail bad }
+                count += 1
+            }
+        }
+        if count == 0 { fail bad }
+    }
+    if op != "TransactGetItems" && op != "TransactWriteItems" { return .None }
+    let bad = unsendable("DynamoDB requires 1 to 100 transaction entries with one action each")
+    let items = node.get("TransactItems") ?? fail bad
+    if items.len() == 0 || items.len() > 100 { fail bad }
+    let it = items.elems()
+    while it.next(items) is .Some(item) {
+        if item.len() != 1 { fail bad }
+        let fields = item.fields()
+        while fields.next(item) is .Some(field) { dynamo_expressions(field.value)? }
+    }
+    if op == "TransactGetItems" { .Transaction { count: items.len() } } else { .None }
+}
+
+priv fn parameter_request(op: str, node: std.json.DocNode) -> ReplyCheck fails { aws.Error } {
+    let bad = unsendable("invalid SSM parameter name, key or value")
+    if op == "GetParameters" {
+        let names = node.get("Names") ?? fail bad
+        if names.len() == 0 || names.len() > 10 { fail bad }
+        let it = names.elems()
+        while it.next(names) is .Some(name) {
+            if !bounded(name.as_str() ?? "", 1, 2048) { fail bad }
+        }
+        return .Parameter { count: names.len() }
+    }
+    if !bounded(string_field(node, "Name"), 1, 2048) { fail bad }
+    if op == "PutParameter" {
+        let value = string_field(node, "Value")
+        defer std.text.zeroize(mut value)
+        if value.is_empty() { fail bad }
+        if node.get("KeyId").is_some() {
+            let key = string_field(node, "KeyId")
+            if string_field(node, "Type") != "SecureString" || key.is_empty() || key.len() > 256 { fail bad }
+            for c in key.chars() {
+                if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { continue }
+                if c != ':' && c != '/' && c != '_' && c != '-' { fail bad }
+            }
+        }
+    }
+    .Parameter { count: 1 }
+}
+
+priv fn mac_request(node: std.json.DocNode) -> ReplyCheck fails { aws.Error } {
+    let bad = unsendable("invalid KMS key, algorithm or message size")
+    let algorithm = string_field(node, "MacAlgorithm")
+    let size = match algorithm {
+        "HMAC_SHA_224" => 28u64,
+        "HMAC_SHA_256" => 32u64,
+        "HMAC_SHA_384" => 48u64,
+        "HMAC_SHA_512" => 64u64,
+        _ => fail bad,
+    }
+    if !bounded(string_field(node, "KeyId"), 1, 2048) { fail bad }
+    let message = string_field(node, "Message")
+    defer std.text.zeroize(mut message)
+    if message.is_empty() || message.len() > 5464 { fail bad }
+    let bytes = std.bytes.of_str(message)
+    defer bytes.zeroize()
+    let decoded = std.enc.base64_decode_vec_with(bytes, .Standard, .Strict) ?? fail bad
+    defer decoded.zeroize()
+    if decoded.len() > 4096 { fail bad }
+    .Mac { algorithm, size }
+}
+
+priv fn json_contract(req: aws.Request) -> ReplyCheck fails { aws.Error } {
+    let op = req.operation
+    let service = req.api.sdk_id
+    let check = match service {
+        "DynamoDB" => match op {
+            "PutItem" | "DeleteItem" | "GetItem" | "UpdateItem" | "Query" | "Scan" |
+            "BatchGetItem" | "BatchWriteItem" | "TransactGetItems" | "TransactWriteItems" => true,
+            _ => false,
+        },
+        "Secrets Manager" => op == "CreateSecret" || op == "PutSecretValue" || op == "GetSecretValue" ||
+            op == "DescribeSecret" || op == "DeleteSecret",
+        "SSM" => op == "GetParameters" || op == "GetParameter" || op == "PutParameter",
+        "KMS" => op == "GenerateMac",
+        _ => false,
+    }
+    if !check { return .None }
+    let doc = std.json.Doc.parse_bytes(req.body) ?? fail unsendable("invalid AWS JSON request")
+    match service {
+        "DynamoDB" => dynamo_request(op, doc.root())?,
+        "Secrets Manager" => secret_request(op, doc.root())?,
+        "SSM" => parameter_request(op, doc.root())?,
+        _ => mac_request(doc.root())?,
+    }
+}
+
+priv fn parameter_version(node: std.json.DocNode) -> bool {
+    let .Some(version) = node.get("Version") else { return false }
+    (version.as_i64() ?? 0) > 0
+}
+
+priv fn valid_parameter(node: std.json.DocNode) -> bool {
+    let value = string_field(node, "Value")
+    defer std.text.zeroize(mut value)
+    if value.is_empty() || !parameter_version(node) || !bounded(string_field(node, "Name"), 1, 2048) { return false }
+    match string_field(node, "Type") {
+        "String" | "StringList" | "SecureString" => true,
+        _ => false,
+    }
+}
+
+priv fn parameter_response(op: str, count: u64, node: std.json.DocNode, bad: aws.Error) fails { aws.Error } {
+    if op == "PutParameter" {
+        if !parameter_version(node) { fail bad.clone() }
+        if node.get("Tier").is_some() {
+            match string_field(node, "Tier") {
+                "Standard" | "Advanced" | "Intelligent-Tiering" => (),
+                _ => fail bad.clone(),
+            }
+        }
+    } else if op == "GetParameter" {
+        if !valid_parameter(node.get("Parameter") ?? fail bad.clone()) { fail bad.clone() }
+    } else {
+        let seen = 0u64
+        if node.get("Parameters") is .Some(values) {
+            if !values.is_array() || values.len() > count { fail bad.clone() }
+            let it = values.elems()
+            while it.next(values) is .Some(item) {
+                if !valid_parameter(item) { fail bad.clone() }
+                seen += 1
+            }
+        }
+        if node.get("InvalidParameters") is .Some(names) {
+            if !names.is_array() || names.len() + seen > count { fail bad.clone() }
+            let it = names.elems()
+            while it.next(names) is .Some(name) {
+                if !bounded(name.as_str() ?? "", 1, 2048) { fail bad.clone() }
+                seen += 1
+            }
+        }
+        if seen == 0 { fail bad.clone() }
+    }
+}
+
+priv fn check_json_reply(check: ReplyCheck, op: str, resp: aws.HttpResponse) fails { aws.Error } {
+    if check is .None { return }
+    let bad = invalid_reply(resp, op)
+    let doc = std.json.Doc.parse_bytes(resp.body) ?? fail bad
+    let node = doc.root()
+    let names: Set<str> = []
+    let it = node.fields()
+    while it.next(node) is .Some(field) {
+        if !names.insert(field.key_str()) { fail bad }
+    }
+    match check {
+        .None => (),
+        .Transaction { count } => {
+            let replies = node.get("Responses") ?? fail bad
+            if !replies.is_array() || replies.len() != count { fail bad }
+        },
+        .Parameter { count } => parameter_response(op, count, node, bad)?,
+        .Secret { name, version, stages } => {
+            if !bounded(string_field(node, "ARN"), 20, 2048) { fail bad }
+            let actual_name = string_field(node, "Name")
+            if (op != "GetSecretValue" || node.get("Name").is_some()) && !bounded(actual_name, 1, 256) { fail bad }
+            if !name.is_empty() && actual_name != name { fail bad }
+            if op == "DescribeSecret" && !valid_versions(node) { fail bad }
+            let id = string_field(node, "VersionId")
+            if !version.is_empty() && id != version { fail bad }
+            if op == "GetSecretValue" {
+                if !bounded(id, 32, 64) || !valid_secret_value(node) { fail bad }
+            }
+            let actual = distinct_stages(node, bad)?
+            for stage in stages {
+                if !actual.contains(stage) { fail bad }
+            }
+        },
+        .Mac { algorithm, size } => {
+            if !bounded(string_field(node, "KeyId"), 1, 2048) || string_field(node, "MacAlgorithm") != algorithm { fail bad }
+            let encoded = string_field(node, "Mac")
+            if encoded.len() != ((size + 2) / 3) * 4 { fail bad }
+            defer std.text.zeroize(mut encoded)
+            let bytes = std.bytes.of_str(encoded)
+            defer bytes.zeroize()
+            let mac = std.enc.base64_decode_vec_with(bytes, .Standard, .Strict) ?? fail bad
+            defer mac.zeroize()
+            if mac.len() != size || std.enc.base64_str(mac, .Standard) != encoded { fail bad }
+        },
+    }
+}

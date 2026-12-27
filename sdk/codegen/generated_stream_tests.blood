@@ -241,7 +241,8 @@ test "S3 get_object_stream hands the object over as it arrives, and get_object w
         aws.Header { name: "Content-Type", value: "text/plain" },
         aws.Header { name: "x-amz-meta-author", value: "me" },
     ]
-    let w = rest_wire(200, headers, "0123456789")
+    headers.push(aws.Header { name: "Content-Range", value: "bytes 0-9/443" })
+    let w = rest_wire(206, headers, "0123456789")
     defer rest_hang_up(move w)
     provide { RestFake(w), aws.s3.S3.Live } {
         let object = aws.s3.S3.get_object_stream(aws.s3.GetObjectRequest { bucket: "my-bucket", key: "notes.txt", range: .Some("bytes=0-9") })?

@@ -548,7 +548,9 @@ priv fn dynamodb_batch(config: aws.Config, account: str, tables: Vec<str>) -> st
     defer net_hang_up(move w)
     let items: Map<str, aws.dynamodb.KeysAndAttributes> = Map.new()
     for table in tables {
-        items.insert(table.clone(), aws.dynamodb.KeysAndAttributes { keys: [] })
+        let key: Map<str, aws.dynamodb.AttributeValue> = []
+        key.insert("id", .S("demo"))
+        items.insert(table.clone(), aws.dynamodb.KeysAndAttributes { keys: [key] })
     }
     let failure = provide { OwnedNetFake(w, account), aws.Call.Live(config), aws.dynamodb.DynamoDb.Live } {
         failure_of<aws.dynamodb.BatchGetItemOutput>(try aws.dynamodb.DynamoDb.batch_get_item(aws.dynamodb.BatchGetItemInput { request_items: items }))

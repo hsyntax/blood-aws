@@ -746,8 +746,10 @@ test "a whole answer whose bytes are not the ones is asked for again by a retry 
         assert e.code == "ChecksumMismatch" && e.retryable
         assert SumCtl.sent().len() == 3
     }
-    // Without a retry layer the first failure is the call's.
-    provide { std.sys.Random.Fixed, std.sys.Clock.Test, CredentialsProvider.Static(sum_creds()), Signer.SigV4, SumTwice(damaged, right), Call.Live(sum_config()), Sums.Live } {
+    // A single-attempt policy disables the default retries.
+    let once = sum_config()
+    once.retry_policy.max_attempts = 1
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test, CredentialsProvider.Static(sum_creds()), Signer.SigV4, SumTwice(damaged, right), Call.Live(once), Sums.Live } {
         let .Some(e) = (try Sums.get(SumGet { key: "a" })).err() else { fail std.NotFound {} }
         assert e.code == "ChecksumMismatch"
         assert SumCtl.sent().len() == 1

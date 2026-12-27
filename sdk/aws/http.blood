@@ -12,6 +12,13 @@ pub struct Header {
 
 /// An HTTP request with an absolute `url` and a whole in-memory body.
 pub struct HttpRequest {
+    /// For a transport that signs at dispatch. No credentials travel in these fields.
+    pub signing_region: str = ""
+    pub signing_name: str = ""
+    /// Remaining time for this attempt. Zero leaves the transport timeout in force.
+    pub timeout_ms: u64 = 0
+    /// Per-request buffered response limit. Zero uses the transport default.
+    pub max_response_bytes: u64 = 0
     /// The HTTP method: `GET`, `POST`.
     pub method: str
     /// The absolute URL, with its query string, percent-encoded:

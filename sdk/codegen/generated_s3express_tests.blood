@@ -518,7 +518,10 @@ priv fn express_error(status: u16, code: str) -> Result<aws.HttpResponse, aws.Er
 }
 
 test "a session the bucket refuses is dropped, and the next call asks for a new one" {
-    provide { std.sys.Random.Fixed, std.sys.Clock.Test, ExpressFake([]), aws.Signer.SigV4, aws.Call.Live(express_config()), aws.Call.S3Express(express_config()), aws.s3.S3.Live } {
+    // Observe the first failure directly, before the standard retry policy can recover.
+    let once = express_config()
+    once.retry_policy.max_attempts = 1
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test, ExpressFake([]), aws.Signer.SigV4, aws.Call.Live(once), aws.Call.S3Express(express_config()), aws.s3.S3.Live } {
         express_head(EXPRESS_BUCKET, "a")?
         let asked: u64 = 1
         // What says that the session is no good: the codes Amazon S3 documents for a token,

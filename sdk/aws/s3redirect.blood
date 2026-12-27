@@ -288,7 +288,7 @@ priv fn bucket_question_failed(req: Request, e: Error) -> Error {
 priv fn bucket_region_asked(req: Request) -> Option<str> needs { Call } fails { Error } {
     let api = req.api.clone()
     api.endpoint_params = []
-    let question = Request { api, operation: "HeadBucket", method: "HEAD", path: "/", headers: [], body: [], bucket: req.bucket.clone() }
+    let question = Request { api, deadline_ns: req.deadline_ns, operation: "HeadBucket", method: "HEAD", path: "/", headers: [], body: [], bucket: req.bucket.clone() }
     match try Call.send(question) {
         .Ok(resp) => resp.header(BUCKET_REGION_HEADER),
         .Err(e) => {

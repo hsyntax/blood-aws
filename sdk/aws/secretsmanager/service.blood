@@ -4,7 +4,7 @@ namespace aws.secretsmanager
 /// Amazon Web Services Secrets Manager provides a service to enable you to store, manage, and
 /// retrieve, secrets.
 @derive(aws.Client)
-@aws.api(sdk_id: "Secrets Manager", endpoint_prefix: "secretsmanager", signing_name: "secretsmanager", protocol: "awsJson1_1", target_prefix: "secretsmanager", version: "2017-10-17", replayable: "DescribeSecret GetSecretValue", endpoint_rules: aws.secretsmanager.endpoint_rules)
+@aws.api(sdk_id: "Secrets Manager", endpoint_prefix: "secretsmanager", signing_name: "secretsmanager", protocol: "awsJson1_1", target_prefix: "secretsmanager", version: "2017-10-17", protected_errors: "DecryptionFailure EncryptionFailure InternalServiceError InvalidNextTokenException InvalidParameterException InvalidRequestException LimitExceededException MalformedPolicyDocumentException PreconditionNotMetException PublicPolicyException ResourceExistsException ResourceNotFoundException", replayable: "DescribeSecret GetSecretValue", endpoint_rules: aws.secretsmanager.endpoint_rules)
 pub shareable service SecretsManager {
     /// Links a primary secret in your account to a replica secret in a different Amazon Web
     /// Services account and starts replication to this replica. The replica secret must already

@@ -32,7 +32,17 @@ priv fn query_input<I: aws.Query>(api: aws.Api, operation: str, host_prefix: str
     if !w.refused().is_empty() { fail unsendable(w.refused()) }
     let supplied = token == "ClientToken" && !(w.value(token) ?? "").is_empty()
     if !token.is_empty() && !w.has(token) { w.pair(token, aws.Call.token()?) }
-    let req = query_request(api, operation, host_prefix, std.bytes.of_str(w.finish()))
+    let sensitive = matches_protected_service(api.sdk_id)
+    if api.sdk_id == "SES" && operation == "SendEmail" && !valid_email(w) {
+        fail unsendable("invalid SES sender, recipients or message")
+    }
+    let form = w.finish()
+    defer { if sensitive { std.text.zeroize(mut form) } }
+    if api.sdk_id == "EC2" && (operation == "AuthorizeSecurityGroupIngress" ||
+        operation == "RevokeSecurityGroupIngress" || operation == "UpdateSecurityGroupRuleDescriptionsIngress") {
+        if !valid_ingress(form) { fail unsendable("invalid EC2 ingress group, source or port range") }
+    }
+    let req = query_request(api, operation, host_prefix, std.bytes.of_str(form))
     req.supplied_token = supplied
     req
 }
@@ -41,8 +51,9 @@ priv fn query_input<I: aws.Query>(api: aws.Api, operation: str, host_prefix: str
 /// the root of the document, in awsQuery the `<{Operation}Result>` inside the root. An
 /// answer without that element, or without a body, says no member at all.
 priv fn query_output<O: aws.Xml>(api: aws.Api, operation: str, resp: aws.HttpResponse) -> O fails { aws.Error } {
-    if blank(resp.body) { return get_xml_inner<O>(aws.xml.Node { name: "" })? }
-    let root = xml_document(resp)?
+    let scope = checked_query_namespace(api, operation)
+    if scope.is_empty() && blank(resp.body) { return get_xml_inner<O>(aws.xml.Node { name: "" })? }
+    let root = if scope.is_empty() { xml_document(resp)? } else { checked_query_root(resp, operation, scope)? }
     if api.protocol == "ec2Query" { return get_xml_inner<O>(root)? }
     let wanted = "${operation}Result"
     for child in root.children {
@@ -63,7 +74,10 @@ priv fn query_decoded<O: aws.Xml>(api: aws.Api, operation: str, resp: aws.HttpRe
 /// idempotency token; most operations have none either.
 pub fn call_query<I: aws.Query, O: aws.Xml>(api: aws.Api, operation: str, host_prefix: str, token: str, input: I) -> O needs { aws.Call } fails { aws.Error } {
     let req = query_input<I>(api, operation, host_prefix, token, input)?
+    let sensitive = matches_protected_service(api.sdk_id)
+    defer { if sensitive { req.body.zeroize() } }
     let resp = aws.Call.send(req)?
+    defer { if sensitive { resp.body.zeroize() } }
     query_decoded<O>(api, operation, resp)?
 }
 
@@ -106,7 +120,10 @@ pub fn call_query_presigned<I: aws.Query, O: aws.Xml>(api: aws.Api, operation: s
     let source = w.value("SourceRegion") ?? ""
     if !copy.sends_regions { w.remove("SourceRegion") }
     let stated = w.has(copy.url_member)
-    let req = query_request(api, operation, host_prefix, std.bytes.of_str(w.finish()))
+    let form = w.finish()
+    defer std.text.zeroize(mut form)
+    let req = query_request(api, operation, host_prefix, std.bytes.of_str(form))
+    defer req.body.zeroize()
     if !source.is_empty() && !stated {
         req.copy = .Some(aws.PresignedCopy { url_member: copy.url_member.clone(), sends_regions: copy.sends_regions, source_region: source })
     }

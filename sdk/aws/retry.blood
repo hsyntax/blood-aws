@@ -18,6 +18,8 @@ pub const RETRY_PAYBACK: u64 = 1
 /// The defaults are those of the AWS SDKs' standard strategy.
 @derive(Copy)
 pub struct RetryPolicy {
+    /// One deadline across signing, dispatch, backoff and retries of a buffered call.
+    pub timeout_ms: u64 = 30_000
     /// Total tries, the first included.
     pub max_attempts: u32 = 3
     /// The bound the pause before the first retry is drawn under; it doubles with every
@@ -169,6 +171,10 @@ priv struct RetryState {
     scopes: Vec<RetryScope>
 }
 
+priv fn live_retries(config: Config) -> std.sync.Mutex<RetryState> {
+    new_retry_state(config.retry_policy)
+}
+
 priv fn new_retry_state(policy: RetryPolicy) -> std.sync.Mutex<RetryState> {
     std.sync.Mutex.new(RetryState { quota: policy.quota, scopes: [] })
 }
@@ -236,11 +242,8 @@ priv fn mark_attempt(mut req: Request, invocation: str, attempt: u32, max_attemp
 /// Waits until the rate limiter of the scope `at` has a token for one try, and takes it. The
 /// wait is slept in slices, each the time one token takes at the rate of that moment and never
 /// more than `max_delay_ms`, and the bucket is asked again after each: a rate that has grown
-/// back shortens the wait. How long a try waits in all is not bounded: while a service
-/// throttles, tries go out at the rate it bears, and the tries of the tasks that wait at once
-/// go out one after the other. Sending past the limit after some time would put back the load
-/// the limit is there to take away.
-priv fn limiter_wait(state: std.sync.Mutex<RetryState>, at: u64, max_delay_ms: u64) needs { std.sys.Clock } {
+/// back shortens the wait. A caller whose deadline expires never acquires a token.
+priv fn limiter_wait(state: std.sync.Mutex<RetryState>, at: u64, max_delay_ms: u64, deadline: u64) needs { std.sys.Clock } fails { Error } {
     loop {
         let now = seconds(std.sys.Clock.now())
         let wait = state.with { mut s => limiter_acquire(mut s.scopes[at].limiter, now) }
@@ -248,7 +251,7 @@ priv fn limiter_wait(state: std.sync.Mutex<RetryState>, at: u64, max_delay_ms: u
         // the call. No token was taken, so none is owed.
         if wait <= 0.0 || std.tasks.scope_cancelled() { break }
         // Nothing is held while a task sleeps.
-        std.sys.Clock.sleep(std.time.millis(limiter_slice_ms(wait, max_delay_ms).to_i64()))
+        wait_for_retry(deadline, limiter_slice_ms(wait, max_delay_ms))?
     }
 }
 
@@ -268,16 +271,75 @@ pub fn Request.can_replay(req: Request) -> bool {
     false
 }
 
+priv fn retry_deadline(policy: RetryPolicy) -> u64 needs { std.sys.Clock } fails { Error } {
+    if policy.timeout_ms == 0 || policy.timeout_ms > 2_147_483_647 || policy.max_attempts == 0 {
+        fail Error { kind: .Config, code: "InvalidRetryPolicy", message: "expected positive attempts and a positive signed 32-bit timeout in milliseconds" }
+    }
+    let now = std.sys.Clock.now()
+    let duration = policy.timeout_ms * 1_000_000
+    if duration > std.u64.MAX - now { std.u64.MAX } else { now + duration }
+}
+
+priv fn budget_left(deadline: u64) -> u64 needs { std.sys.Clock } fails { Error } {
+    if std.tasks.scope_cancelled() {
+        fail Error { kind: .Transport, code: aws.error.CANCELLED, message: "AWS call cancelled" }
+    }
+    let now = std.sys.Clock.now()
+    if now >= deadline {
+        fail Error { kind: .Transport, code: aws.error.TIMEOUT, message: "AWS call deadline exceeded" }
+    }
+    // Round up fractional milliseconds. A zero timeout would disable curl's limit.
+    1 + (deadline - now - 1) / 1_000_000
+}
+
+priv fn wait_for_retry(deadline: u64, pause: u64) needs { std.sys.Clock } fails { Error } {
+    if pause >= budget_left(deadline)? {
+        fail Error { kind: .Transport, code: aws.error.TIMEOUT, message: "AWS call deadline leaves no time for another attempt" }
+    }
+    if pause > 0 { std.sys.Clock.sleep(std.time.millis(pause.to_i64())) }
+}
+
+priv fn send_live(rule_sets: std.sync.Mutex<aws.rules.Cache>, retries: std.sync.Mutex<RetryState>, config: Config, req: Request)
+    -> HttpResponse needs { Signer, Transport, std.sys.Clock, std.sys.Random } fails { Error } {
+    if req.deadline_ns != 0 {
+        return live_attempt(rule_sets, config, req, req.deadline_ns)?
+    }
+    let policy = config.retry_policy
+    let deadline = retry_deadline(policy)?
+    if !req.can_replay() || policy.max_attempts == 1 {
+        return live_attempt(rule_sets, config, req, deadline)?
+    }
+    let started = seconds(std.sys.Clock.now())
+    let at = retries.with { mut state => state.scope(req.api.sdk_id, started) }
+    loop (attempt: u32 = 1, owed: u64 = RETRY_PAYBACK) {
+        let result = try live_attempt(rule_sets, config, req, deadline)
+        let failure = aws.internal.failure_of(req, result)
+        if !failure.failed {
+            retries.with { mut state => state.give(at, owed) }
+            break aws.internal.outcome(move result)?
+        }
+        if !failure.retryable || attempt >= policy.max_attempts { break aws.internal.outcome(move result)? }
+        let cost = if failure.transport { RETRY_COST_TRANSPORT } else { RETRY_COST }
+        let .Some(taken) = retries.with { mut state => state.take(at, cost) } else { break aws.internal.outcome(move result)? }
+        wait_for_retry(deadline, policy.pause_ms(attempt - 1, entropy(), failure.asked_ms))?
+        continue(attempt + 1, taken)
+    }
+}
+
 /// Sends `req` as the policy says. `adaptive` adds the rate limiter.
 priv fn send_with(state: std.sync.Mutex<RetryState>, policy: RetryPolicy, adaptive: bool, req: Request) -> HttpResponse needs { Call, std.sys.Clock, std.sys.Random } fails { Error } {
+    if req.deadline_ns != 0 { return Call.send(req)? }
+    let deadline = retry_deadline(policy)?
     let started = seconds(std.sys.Clock.now())
     let at = state.with { mut s => s.scope(req.api.sdk_id, started) }
     let invocation = (try std.Uuid.v4()).ok().map { move id => id.text() } ?? ""
     // One copy of the request, body included, for all the tries: only its two headers change.
     let trying = req.clone()
+    trying.deadline_ns = deadline
     // `owed` is what a success gives back to the quota: what the last retry took.
     loop (attempt: u32 = 1, owed: u64 = RETRY_PAYBACK) {
-        if adaptive { limiter_wait(state, at, policy.max_delay_ms) }
+        if adaptive { limiter_wait(state, at, policy.max_delay_ms, deadline)? }
+        let _ = budget_left(deadline)?
         mark_attempt(mut trying, invocation, attempt, policy.max_attempts)
         let result = try Call.send(trying)
         let failure = aws.internal.failure_of(req, result)
@@ -295,7 +357,7 @@ priv fn send_with(state: std.sync.Mutex<RetryState>, policy: RetryPolicy, adapti
         // An empty quota: many calls failed lately, and one more try would add to the load.
         let .Some(taken) = state.with { mut s => s.take(at, cost) } else { break aws.internal.outcome(move result)? }
         let pause = policy.pause_ms(attempt - 1, entropy(), failure.asked_ms)
-        std.sys.Clock.sleep(std.time.millis(pause.to_i64()))
+        wait_for_retry(deadline, pause)?
         continue(attempt + 1, taken)
     }
 }
@@ -369,12 +431,17 @@ pub layer Call.Retry.Adaptive(policy: RetryPolicy): Call needs { Call, std.sys.C
 /// between its calls, and for a test that counts sleeps.
 pub layer Call.Retry.Simple(policy: RetryPolicy): Call needs { Call, std.sys.Clock } {
     fn send(req: Request) -> HttpResponse fails { Error } {
+        if req.deadline_ns != 0 { return Call.send(req)? }
+        let trying = req.clone()
+        let deadline = retry_deadline(policy)?
+        trying.deadline_ns = deadline
         loop (attempt: u32 = 1) {
-            let result = try Call.send(req)
+            let _ = budget_left(deadline)?
+            let result = try Call.send(trying)
             let failure = aws.internal.failure_of(req, result)
             if !failure.retryable || attempt >= policy.max_attempts || !req.can_replay() { break aws.internal.outcome(move result)? }
             let pause = policy.simple_delay_ms(attempt, std.sys.Clock.now())
-            std.sys.Clock.sleep(std.time.millis(pause.to_i64()))
+            wait_for_retry(deadline, pause)?
             continue(attempt + 1)
         }
     }
@@ -415,7 +482,7 @@ priv fn failure_in(api: aws.Api, e: aws.Error) -> Failure {
         retryable: e.retryable,
         throttling: throttling(api, e),
         transport: e.kind == .Transport || e.code == "RequestTimeout" || e.code == "RequestTimeoutException",
-        asked_ms: asked_ms(e.headers),
+        asked_ms: if e.retry_after_ms > 0 { e.retry_after_ms } else { asked_ms(e.headers) },
     }
 }
 

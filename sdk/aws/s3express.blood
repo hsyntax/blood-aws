@@ -245,7 +245,7 @@ priv struct Opened {
 priv fn create_session(req: Request, asked: Moment) -> Opened needs { Call } fails { Error } {
     let api = req.api.clone()
     api.endpoint_params = []
-    let question = Request { api, operation: "CreateSession", method: "GET", path: "/?session", headers: [], body: [], bucket: req.bucket.clone() }
+    let question = Request { api, deadline_ns: req.deadline_ns, operation: "CreateSession", method: "GET", path: "/?session", headers: [], body: [], bucket: req.bucket.clone() }
     let answered = try Call.send(question)
     let resp = match answered {
         .Ok(resp) => resp,

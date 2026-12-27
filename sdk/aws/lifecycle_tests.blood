@@ -20,7 +20,7 @@ impl verify.Model<LifecycleTrace, str> for LifecycleModel {
             _ if m.cursor => [],
             0 => ["GetItem", "PutItem", "NewOperation", "DryRun", "Event", "explicit", "automatic"],
             1 => ["timeout", "server", "validation"],
-            2 => ["standard", "adaptive", "simple"],
+            2 => ["standard", "adaptive", "simple", "default"],
             _ => [],
         }
         for answer in choices { out.push(answer.clone()) }
@@ -95,6 +95,20 @@ test "model: every retry strategy requires a reviewed request and a retryable er
         }
         let safe = a[0] == "GetItem" || a[0] == "DryRun" || a[0] == "explicit"
         for limit in [1u32, 2u32] {
+            let repeat = limit > 1 && safe && a[1] != "validation"
+            if a[2] == "default" {
+                let cfg = eu()
+                cfg.retry_policy.max_attempts = limit
+                provide { std.sys.Clock.Test, RtDice(0), Taped([first.clone(), rt_ok()]), Call.Live(cfg) } {
+                    let answer = try Call.send(req)
+                    let sent = TapeCtl.sent()
+                    assert sent.len() == (if repeat { 2 } else { 1 })
+                    assert answer.is_ok() == repeat
+                    for attempt in sent { assert attempt.body == req.body }
+                }
+                cases += 1
+                continue
+            }
             provide { std.sys.Clock.Test, RtDice(0), RtScripted([first.clone(), rt_ok()]) } {
                 let policy = RetryPolicy { max_attempts: limit }
                 let answer = match a[2] {
@@ -102,7 +116,6 @@ test "model: every retry strategy requires a reviewed request and a retryable er
                     "standard" => provide { Call.Retry(policy) } { try Call.send(req) },
                     _ => provide { Call.Retry.Simple(policy) } { try Call.send(req) },
                 }
-                let repeat = limit > 1 && safe && a[1] != "validation"
                 let sent = RtCtl.sent()
                 assert sent.len() == (if repeat { 2 } else { 1 })
                 assert answer.is_ok() == repeat
@@ -111,5 +124,5 @@ test "model: every retry strategy requires a reviewed request and a retryable er
             }
         }
     }
-    assert cases == 126
+    assert cases == 168
 }
