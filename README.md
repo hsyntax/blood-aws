@@ -5,7 +5,7 @@
 A typed AWS SDK for Blood 0.0.24. The root workspace now uses a Smithy
 protocol generator for **1,475 operations** across the eleven
 [pinned models](models/models.lock). The generated API is a breaking change.
-For this beta, pin all SDK dependencies to `v0.5.0-beta.1` and run
+For this beta, pin all SDK dependencies to `v0.5.0-beta.2` and run
 `blood pkg lock` in your project. If upgrading from v0.4.0, update the
 [package paths](sdk/README.md) and use the [inventory example](sdk/probe/main.blood)
 to adapt your client setup.

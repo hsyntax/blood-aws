@@ -1,6 +1,6 @@
 Package {
     name: "aws.roles"
-    version: "0.5.0-beta.1"
+    version: "0.5.0-beta.2"
     deps: [
         Dep { name: "aws", caps: [.Clock, .Env, .Random] }
         Dep { name: "aws.sts", caps: [.Clock, .Env, .Random] }

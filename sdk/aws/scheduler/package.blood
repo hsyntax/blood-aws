@@ -3,7 +3,7 @@
 /// model.
 Package {
     name: "aws.scheduler"
-    version: "0.5.0-beta.1"
+    version: "0.5.0-beta.2"
     caps: [.Clock, .Env, .Random]
     deps: [Dep { name: "aws", caps: [.Clock, .Env, .Random] }]
 }
