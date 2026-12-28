@@ -6,7 +6,7 @@ Run these commands from the directory containing your application's
 `package.blood`. Blood fetches the packages directly from the public GitHub
 repository. Use the same release for every package.
 
-Use [Blood 0.0.24](verification.md) with its matching standard library.
+Use [Blood 0.0.26](verification.md) with its matching standard library.
 These instructions install **v0.4.0**. See the
 [migration guide](client-api.md#upgrading-from-v030) for changes since v0.3.0.
 
@@ -35,8 +35,10 @@ blood pkg add "$sdk" --path aws/lambda
 blood pkg add "$sdk" --path aws/sts
 ```
 
-For `dynamodb.TransactionsLive()` and the batch retry helpers, append `--caps Clock,Random` to the
-DynamoDB command. S3, EC2 and STS pull in the XML parser automatically.
+For a full `blood check`, append `--caps Clock` to the S3 command for the
+presigner and `--caps Clock,Random` to the DynamoDB command for transactions
+and batch retries. A full check includes these helpers even if your application
+doesn't call them. S3, EC2 and STS pull in the XML parser automatically.
 
 For Secrets Manager, KMS and SES, add the dependencies you need to
 `package.blood`. Secrets Manager uses

@@ -32,7 +32,7 @@ this check to keep its XML payload consistent with the regional endpoint.
 
 ## Upgrading from v0.3.0
 
-Use Blood 0.0.24 with its matching standard library. Pin all SDK dependencies to
+Use Blood 0.0.26 with its matching standard library. Pin all SDK dependencies to
 `github:hsyntax/blood-aws@v0.4.0`, update the [capability grants](installation.md#2-add-a-backend),
 run `blood pkg lock` and rebuild.
 
