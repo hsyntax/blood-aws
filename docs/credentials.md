@@ -155,7 +155,8 @@ provide { std.sys.Host, aws.curl.Raw } {
 }
 ```
 
-For the experimental backend omit `aws.curl.Raw` and use `aws.native.Backend`.
+For the experimental backend replace `aws.curl.Raw` with `tls.Unaudited`
+and use `aws.native.Backend`.
 Use synthetic credentials for native testing. Its cryptography and TLS are
 unaudited. A refreshing provider rejects fixed MFA codes. Use
 `sts.Client.assume_role` directly for a one-time exchange or implement

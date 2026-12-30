@@ -32,9 +32,10 @@ this check to keep its XML payload consistent with the regional endpoint.
 
 ## Upgrading from v0.3.0
 
-Use Blood 0.0.26 with its matching standard library. Pin all SDK dependencies to
-`github:hsyntax/blood-aws@v0.4.0`, update the [capability grants](installation.md#2-add-a-backend),
-run `blood pkg lock` and rebuild.
+Use Blood 0.0.27 with its matching standard library. For curl and mock, pin all SDK
+dependencies to `github:hsyntax/blood-aws@v0.4.0`. For native, follow the
+[backend instructions](installation.md#2-add-a-backend) to select a compatible
+revision and provide TLS. Update the capability grants, run `blood pkg lock` and rebuild.
 
 - Add `Fs` to `aws.runtime` and `aws.curl` for live clients. The `aws.native`
   grant already includes it. Mock-only consumers need no new permissions.

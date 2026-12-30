@@ -6,8 +6,9 @@ Run these commands from the directory containing your application's
 `package.blood`. Blood fetches the packages directly from the public GitHub
 repository. Use the same release for every package.
 
-Use [Blood 0.0.26](verification.md) with its matching standard library.
-These instructions install **v0.4.0**. See the
+Use [Blood 0.0.27](verification.md) with its matching standard library.
+These instructions install **v0.4.0** for curl and mock. The experimental
+native backend requires a newer SDK revision on Blood 0.0.27. See the
 [migration guide](client-api.md#upgrading-from-v030) for changes since v0.3.0.
 
 Both live backends require filesystem access to read AWS profiles and renew
@@ -96,25 +97,29 @@ blood pkg add "$sdk" --name aws.mock --path aws/mock --test
 <details>
 <summary>Experimental pure Blood backend (unaudited, for testing only)</summary>
 
-Use `aws.runtime` and `aws.native` together. Add the following entries to
-`deps` in `package.blood` in place of the curl installation commands.
+Blood 0.0.27 requires an explicit TLS provider. Until the next SDK release,
+use the full commit SHA of a checkout with this migration for `<revision>`.
+Use the same `rev` in place of `tag: "v0.4.0"` for every SDK dependency,
+including core and service clients. Add these entries to `deps` in
+`package.blood` in place of the curl installation commands.
 
 ```blood
-Dep { name: "aws.runtime", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.4.0", path: "aws/runtime" },
+Dep { name: "tls", source: .Blood, caps: [.Fs] }
+Dep { name: "aws.runtime", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", rev: "<revision>", path: "aws/runtime" },
     caps: [.Env, .Clock, .Fs, .Random, .Scheduler] }
-Dep { name: "aws.native", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", tag: "v0.4.0", path: "aws/native" },
+Dep { name: "aws.native", source: .Git { url: "https://github.com/hsyntax/blood-aws.git", rev: "<revision>", path: "aws/native" },
     caps: [.Env, .Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
 ```
 
 Merge these grants into `workspace.blood` at the workspace root, or into
-`package.blood` for a standalone package.
+`package.blood` for a standalone package. Remove the old grant for
+`["aws.native", "http", "tls"]` because `tls` is now a direct dependency.
 
 ```blood
 grants: [
-    Grant { via: ["aws.native", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-    Grant { via: ["aws.native", "http", "schedule"], caps: [.Clock] }
-    Grant { via: ["aws.native", "http", "tls"], caps: [.Fs] }
-    Grant { via: ["aws.native", "http", "tls.io"], caps: [.Fs, .Net] }
+    Grant { source: .Blood, via: ["aws.native", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    Grant { source: .Blood, via: ["aws.native", "http", "schedule"], caps: [.Clock] }
+    Grant { source: .Blood, via: ["aws.native", "http", "tls.io"], caps: [.Fs, .Net] }
 ]
 ```
 
@@ -176,8 +181,9 @@ pub fn main() fails { aws.Error } {
 ### Native
 
 For disposable tests only, replace `aws.curl.Backend` with
-`aws.native.Backend` in the curl entry point and remove `aws.curl.Raw` and
-the FFI permission. Blood TLS and cryptography are pre-alpha and unaudited.
+`aws.native.Backend`, replace `aws.curl.Raw` with `tls.Unaudited` at the
+entry point and remove the FFI permission. Blood TLS and cryptography are
+pre-alpha and unaudited.
 
 See the complete [curl](../examples/curl/main.blood), [mock](../examples/mock/main.blood)
 and [native](../examples/native/main.blood) examples with their

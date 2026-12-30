@@ -1,7 +1,7 @@
 namespace nativedemo
 
 pub fn main() fails { aws.Error } {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         if std.sys.Env.var("SDK_TEST_PORT").is_some() {
             let cfg = sample.loopback()?
             let creds = sample.synthetic()
