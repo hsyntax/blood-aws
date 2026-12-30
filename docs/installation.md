@@ -6,9 +6,9 @@ Run these commands from the directory containing your application's
 `package.blood`. Blood fetches the packages directly from the public GitHub
 repository. Use the same release for every package.
 
-Use [Blood 0.0.27](verification.md) with its matching standard library.
+Use [Blood 0.0.28](verification.md) with its matching standard library.
 These instructions install **v0.4.0** for curl and mock. The experimental
-native backend requires a newer SDK revision on Blood 0.0.27. See the
+native backend requires a newer SDK revision on Blood 0.0.28. See the
 [migration guide](client-api.md#upgrading-from-v030) for changes since v0.3.0.
 
 Both live backends require filesystem access to read AWS profiles and renew
@@ -97,7 +97,7 @@ blood pkg add "$sdk" --name aws.mock --path aws/mock --test
 <details>
 <summary>Experimental pure Blood backend (unaudited, for testing only)</summary>
 
-Blood 0.0.27 requires an explicit TLS provider. Until the next SDK release,
+The native client needs an explicit TLS provider. Until the next SDK release,
 use the full commit SHA of a checkout with this migration for `<revision>`.
 Use the same `rev` in place of `tag: "v0.4.0"` for every SDK dependency,
 including core and service clients. Add these entries to `deps` in

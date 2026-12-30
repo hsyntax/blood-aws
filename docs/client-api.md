@@ -32,7 +32,7 @@ this check to keep its XML payload consistent with the regional endpoint.
 
 ## Upgrading from v0.3.0
 
-Use Blood 0.0.27 with its matching standard library. For curl and mock, pin all SDK
+Use Blood 0.0.28 with its matching standard library. For curl and mock, pin all SDK
 dependencies to `github:hsyntax/blood-aws@v0.4.0`. For native, follow the
 [backend instructions](installation.md#2-add-a-backend) to select a compatible
 revision and provide TLS. Update the capability grants, run `blood pkg lock` and rebuild.
