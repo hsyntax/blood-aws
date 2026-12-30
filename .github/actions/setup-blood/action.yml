@@ -8,12 +8,12 @@ runs:
       run: |
         sudo apt-get update -qq
         sudo apt-get install -y --no-install-recommends clang-18 libcurl4-openssl-dev
-    - name: Install Blood 0.0.26
+    - name: Install Blood 0.0.27
       working-directory: ${{ runner.temp }}
       shell: bash
       run: |
-        curl -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz -o blood.tar.gz
-        echo '48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6  blood.tar.gz' | sha256sum -c -
+        curl -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.27/blood-0.0.27-linux-x86_64.tar.gz -o blood.tar.gz
+        echo 'cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a  blood.tar.gz' | sha256sum -c -
         mkdir compiler
         tar -xzf blood.tar.gz -C compiler
         echo "$RUNNER_TEMP/compiler" >> "$GITHUB_PATH"

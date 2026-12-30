@@ -58,6 +58,7 @@ for backend in mock curl native; do
         cd "$root/$backend"
         init_consumer
         runtime=""
+        tls_dep=""
         if [ "$backend" != mock ]; then
             runtime="Dep { name: \"aws.runtime\", source: .Git { $sdk, path: \"aws/runtime\" }, caps: $runtime_caps }"
         fi
@@ -65,12 +66,12 @@ for backend in mock curl native; do
             mock) extra=''; grants='';;
             curl) extra=", caps: $runtime_caps, allow_ffi: true"; grants='';;
             native)
+                tls_dep='Dep { name: "tls", source: .Blood, caps: [.Fs] }'
                 extra=', caps: [.Env, .Clock, .Fs, .Net, .Process, .Random, .Scheduler]'
                 grants='
-        Grant { via: ["aws.native", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Grant { via: ["aws.native", "http", "schedule"], caps: [.Clock] }
-        Grant { via: ["aws.native", "http", "tls"], caps: [.Fs] }
-        Grant { via: ["aws.native", "http", "tls.io"], caps: [.Fs, .Net] }';;
+        Grant { source: .Blood, via: ["aws.native", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { source: .Blood, via: ["aws.native", "http", "schedule"], caps: [.Clock] }
+        Grant { source: .Blood, via: ["aws.native", "http", "tls.io"], caps: [.Fs, .Net] }';;
         esac
         dynamodb_caps=""
         if [ "$backend" = mock ]; then
@@ -84,6 +85,7 @@ Package {
     deps: [
         Dep { name: "aws", source: .Git { $sdk, path: "aws/core" } }
         $runtime
+        $tls_dep
         Dep { name: "kms", source: .Git { $sdk, path: "aws/kms" } }
         Dep { name: "secretsmanager", source: .Git { $sdk, path: "aws/secretsmanager" }, caps: [.Random] }
         Dep { name: "ssm", source: .Git { $sdk, path: "aws/ssm" } }
@@ -137,11 +139,10 @@ pub fn main() fails { aws.Error } {
 }
 APP
         else
-            raw=""
-            if [ "$backend" = curl ]; then raw=", aws.curl.Raw"; fi
+            if [ "$backend" = curl ]; then layer=aws.curl.Raw; else layer=tls.Unaudited; fi
             cat >>main.blood <<APP
 pub fn main() fails { aws.Error } {
-    provide { std.sys.Host$raw } {
+    provide { std.sys.Host, $layer } {
         let cfg = aws.runtime.from_env()?
         let env = aws.runtime.capture_credential_env()
         provide { aws.runtime.Settings.Fixed(cfg, env), aws.$backend.Backend } { example()? }

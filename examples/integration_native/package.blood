@@ -6,6 +6,7 @@ Package {
         Dep { name: "aws" }
         Dep { name: "aws.runtime", caps: [.Env, .Clock, .Fs, .Random, .Scheduler] }
         Dep { name: "aws.native", caps: [.Env, .Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
 }
