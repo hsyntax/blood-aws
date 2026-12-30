@@ -19,7 +19,7 @@
 Sign in once with `aws sso login`. The SDK reads the selected profile, obtains
 role credentials and renews eligible sessions without invoking the CLI.
 
-Use [Blood 0.0.27](docs/verification.md). When upgrading, add the `Fs` capability
+Use [Blood 0.0.28](docs/verification.md). When upgrading, add the `Fs` capability
 to `aws.runtime` and `aws.curl`. See the [migration guide](docs/client-api.md#upgrading-from-v030)
 for changes to custom transports.
 
