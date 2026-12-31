@@ -8,7 +8,8 @@ unset BLOOD_DB
 if [[ ${1:-} == --release ]]; then
     version=$(sed -n 's/.*version: "\([^"]*\)".*/\1/p' sdk/aws/package.blood)
     git tag --points-at HEAD | grep -Fx "v$version"
-    source="url: \"https://github.com/hsyntax/blood-aws.git\", tag: \"v$version\""
+    url="https://github.com/hsyntax/blood-aws.git"
+    source="url: \"$url\", tag: \"v$version\""
     example=sdk/probe/main.blood
 else
     if [[ -n ${BLOOD_TEST_COMPILER:-} ]]; then
@@ -22,7 +23,8 @@ else
     cp workspace.blood "$work/repo/workspace.blood"
     git -C "$work/repo" add .
     git -C "$work/repo" -c user.name=fixture -c user.email=fixture@example.invalid commit -qm fixture
-    source="url: \"file://$work/repo\", rev: \"$(git -C "$work/repo" rev-parse HEAD)\""
+    url="file://$work/repo"
+    source="url: \"$url\", rev: \"$(git -C "$work/repo" rev-parse HEAD)\""
     example=sdk/probe/main.blood
 fi
 mkdir "$work/consumer"
@@ -41,8 +43,8 @@ Package {
         Dep { name: "aws.ec2", source: .Git { $source, path: "sdk/aws/ec2" }, caps: [.Clock, .Env, .Random] }
     ]
     grants: [
-        Grant { via: ["aws.credentials", "aws.sso"], caps: [.Clock, .Env, .Random] }
-        Grant { via: ["aws.credentials", "aws.ssooidc"], caps: [.Clock, .Env, .Random] }
+        Grant { via: ["aws.credentials", "aws.sso"], source: .Git { url: "$url", path: "sdk/aws/sso" }, caps: [.Clock, .Env, .Random] }
+        Grant { via: ["aws.credentials", "aws.ssooidc"], source: .Git { url: "$url", path: "sdk/aws/ssooidc" }, caps: [.Clock, .Env, .Random] }
     ]
 }
 MANIFEST
@@ -64,8 +66,8 @@ Package {
         Dep { name: "aws.roles", source: .Git { $source, path: "sdk/roles" }, caps: [.Clock, .Env, .Random, .Fs, .Scheduler] }
     ]
     grants: [
-        Grant { via: ["aws.credentials", "aws.sso"], caps: [.Clock, .Env, .Random] }
-        Grant { via: ["aws.credentials", "aws.ssooidc"], caps: [.Clock, .Env, .Random] }
+        Grant { via: ["aws.credentials", "aws.sso"], source: .Git { url: "$url", path: "sdk/aws/sso" }, caps: [.Clock, .Env, .Random] }
+        Grant { via: ["aws.credentials", "aws.ssooidc"], source: .Git { url: "$url", path: "sdk/aws/ssooidc" }, caps: [.Clock, .Env, .Random] }
     ]
 }
 MANIFEST

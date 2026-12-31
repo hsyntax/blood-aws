@@ -103,7 +103,7 @@ priv const NEW_MANIFEST: str = "Package {
     name: \"app\"
     version: \"0.1.0\"
     entry: \"app.main\"
-    toolchain: \"0.0.24\"
+    toolchain: \"0.0.28\"
     deps: [Dep { name: \"aws\", source: .Git { url: \"https://github.com/guizmaii-opensource/blood-aws.git\", tag: \"v1.0.0\", path: \"aws\" }, caps: [.Clock, .Env, .Random] }]
 }
 "
@@ -452,8 +452,8 @@ test "a run says what it changed" {
 }
 
 test "blood check is started without the mark of the blood that ran the generator" {
-    let vars: Vec<(str, str)> = [("PATH", "/usr/bin"), ("BLOOD_TOOLCHAIN_ACTIVE", "1"), ("HTTPS_PROXY", "http://proxy:3128"), ("BLOOD_TOOLCHAIN", "0.0.24")]
-    assert check_environment(vars) == ["PATH=/usr/bin", "HTTPS_PROXY=http://proxy:3128", "BLOOD_TOOLCHAIN=0.0.24"]
+    let vars: Vec<(str, str)> = [("PATH", "/usr/bin"), ("BLOOD_TOOLCHAIN_ACTIVE", "1"), ("HTTPS_PROXY", "http://proxy:3128"), ("BLOOD_TOOLCHAIN", "0.0.28")]
+    assert check_environment(vars) == ["PATH=/usr/bin", "HTTPS_PROXY=http://proxy:3128", "BLOOD_TOOLCHAIN=0.0.28"]
 }
 
 test "a path is taken from the project unless it is absolute" {

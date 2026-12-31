@@ -1,6 +1,6 @@
 # Generated SDK verification
 
-From the repository root with Blood 0.0.24 and libcurl development headers,
+From the repository root with Blood 0.0.28 and libcurl development headers,
 run the offline checks with the following commands.
 
 ```sh

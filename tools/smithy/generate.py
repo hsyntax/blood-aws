@@ -16,7 +16,7 @@ MODELS = ROOT / "models"
 
 def render(work, pins):
     subprocess.run(["git", "init", "-q"], cwd=work, check=True)
-    (work / "workspace.blood").write_text('Workspace { members: ["aws", "codegen"], toolchain: "0.0.24" }\n')
+    (work / "workspace.blood").write_text('Workspace { members: ["aws", "codegen"], toolchain: "0.0.28" }\n')
     for package in ("aws", "codegen"):
         (work / package).mkdir()
         for source in (SDK / package).glob("*.blood"):

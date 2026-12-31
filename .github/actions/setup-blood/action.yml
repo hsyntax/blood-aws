@@ -33,12 +33,12 @@ runs:
         }
         EOF
         "$RUNNER_TEMP/check-curl"
-    - name: Install Blood 0.0.24
+    - name: Install Blood 0.0.28
       working-directory: ${{ runner.temp }}
       shell: bash
       run: |
-        curl -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.24/blood-0.0.24-linux-x86_64.tar.gz -o blood.tar.gz
-        echo 'e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94  blood.tar.gz' | sha256sum -c -
+        curl -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-linux-x86_64.tar.gz -o blood.tar.gz
+        echo '6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  blood.tar.gz' | sha256sum -c -
         mkdir compiler
         tar -xzf blood.tar.gz -C compiler
         echo "$RUNNER_TEMP/compiler" >> "$GITHUB_PATH"

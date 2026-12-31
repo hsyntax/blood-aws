@@ -14,6 +14,8 @@ Package {
         Dep { name: "aws.secretsmanager", caps: [.Clock, .Env, .Random] }
         Dep { name: "aws.ses", caps: [.Clock, .Env, .Random] }
         Dep { name: "aws.ssm", caps: [.Clock, .Env, .Random] }
+        Dep { name: "aws.sso", caps: [.Clock, .Env, .Random] }
+        Dep { name: "aws.ssooidc", caps: [.Clock, .Env, .Random] }
         Dep { name: "aws.sts", caps: [.Clock, .Env, .Random] }
     ]
 }

@@ -23,7 +23,7 @@ cp sdk/aws/*.blood regenerated/aws/
 rm regenerated/aws/*_tests.blood
 cp -R sdk/conformance regenerated/
 cp "$here"/generated/conformance/*.blood regenerated/conformance/
-echo 'Workspace { members: ["aws", "aws/*", "conformance"], toolchain: "0.0.24" }' > regenerated/workspace.blood
+echo 'Workspace { members: ["aws", "aws/*", "conformance"], toolchain: "0.0.28" }' > regenerated/workspace.blood
 
 # These two tests need the temporary workspace and access to generator internals.
 cp "$here"/generated/*_tests.blood sdk/codegen/
