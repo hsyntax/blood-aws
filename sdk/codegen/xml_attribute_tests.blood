@@ -1,0 +1,66 @@
+namespace aws.codegen
+
+@derive(Copy)
+priv struct RootAttributeModel {}
+
+@derive(Eq, Hash)
+priv struct RootAttributeCase { steps: Vec<str> = [] }
+
+impl verify.Named<str> for RootAttributeModel {
+    fn action_name(_m: Self, action: str) -> str { action.clone() }
+}
+
+impl verify.Model<RootAttributeCase, str> for RootAttributeModel {
+    fn init(_m: Self, mut out: Vec<RootAttributeCase>) { out.push(RootAttributeCase {}) }
+    fn actions(_m: Self, state: RootAttributeCase, mut out: Vec<str>) {
+        let values: Vec<str> = match state.steps.len() {
+            0 => ["input", "output"],
+            1 => ["Mark", "tag"],
+            2 => ["required", "optional"],
+            3 => ["smithy.api#String", "smithy.api#Boolean", "smithy.api#Integer", "smithy.api#Timestamp", "com.example#Words", "com.example#Label"],
+            _ => [],
+        }
+        for v in values { out.push(v.clone()) }
+    }
+    fn step(_m: Self, s: RootAttributeCase, a: str) -> Option<RootAttributeCase> {
+        let next = s.clone()
+        next.steps.push(a.clone())
+        .Some(move next)
+    }
+}
+
+test "model: synthesized XML root attributes use scalar codecs in both directions" {
+    let graph = verify.spec<RootAttributeModel, RootAttributeCase, str>(RootAttributeModel {})
+        .explore(.{ name: "XML body attributes" })
+    let emitted = 0u64
+    let skipped = 0u64
+    for i in 0..graph.states_len() {
+        let state = graph.get_cloned(i) ?? continue
+        let steps = state.steps
+        if steps.len() != 4 { continue }
+        let required = steps[2] == "required"
+        let member = r#""Mark":{"target":"TARGET","traits":{"smithy.api#xmlAttribute":{}NAMEFLAG}}"#
+            .replace("TARGET", steps[3])
+            .replace("NAME", if steps[1] == "tag" { r##","smithy.api#xmlName":"tag""## } else { "" })
+            .replace("FLAG", if required { r##","smithy.api#required":{}"## } else { "" })
+        let text = xml_with(r#""Mark": {"target": "smithy.api#String", "traits": {"smithy.api#xmlAttribute": {}}}"#, member)
+        if steps[0] == "output" {
+            text = text.replace(r#""input": {"target": "com.example#PutMarkRequest"},
+            "output": {"target": "smithy.api#Unit"}"#, r#""input":{"target":"smithy.api#Unit"},"output":{"target":"com.example#PutMarkRequest"}"#)
+        }
+        let p = plan(load_model(text)?, "attributes.json")?
+        let op = the_op(p, "PutMark")
+        if steps[3] == "com.example#Words" || steps[3] == "com.example#Label" {
+            assert op.skipped.contains("its ${steps[0]} member `Mark` is an XML attribute, but not a simple value")
+            skipped += 1
+        } else {
+            assert op.wire == "PutMark" && op.skipped.is_empty()
+            let field = the_field(p, "PutMarkRequest", steps[1])
+            assert field.xml_attribute && field.required == required
+            assert the_struct(p, "PutMarkRequest").is_input == (steps[0] == "input")
+            assert render_types(p).contains("@aws.Http(body: \"${steps[1]}\", attribute: true")
+            emitted += 1
+        }
+    }
+    assert emitted == 32 && skipped == 16
+}

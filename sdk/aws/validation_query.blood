@@ -1,0 +1,243 @@
+namespace aws.internal
+
+// Inspect the parsed tree before binding. A first-value lookup must not
+// silently turn duplicate or nested acknowledgements into success.
+priv fn unique_child(node: aws.xml.Node, key: str) -> Option<u64> {
+    let found: Option<u64> = .None
+    for i in 0..node.children.len() {
+        if node.children[i].name != key { continue }
+        if found.is_some() { return .None }
+        found = .Some(i)
+    }
+    found
+}
+
+priv fn exact_text(node: aws.xml.Node, key: str) -> Option<str> {
+    let i = unique_child(node, key) ?? return .None
+    let field = node.children[i]
+    if !field.children.is_empty() || field.text.trim().is_empty() { return .None }
+    .Some(field.text.clone())
+}
+
+priv fn ec2_ports(rule: aws.xml.Node, protocol: str) -> bool {
+    let bounds: Vec<i64> = []
+    for field in ["fromPort", "toPort"] {
+        if !rule.has_child(field) { continue }
+        let number = exact_text(rule, field) ?? return false
+        let n = std.num.parse_i64(number) ?? return false
+        if n < -1 || n > 65535 { return false }
+        bounds.push(n)
+    }
+    valid_ports(protocol, bounds)
+}
+
+priv fn valid_ports(protocol: str, bounds: Vec<i64>) -> bool {
+    match protocol {
+        "tcp" | "udp" | "6" | "17" => bounds.len() == 2 && bounds[0] >= 0 && bounds[0] <= bounds[1],
+        "icmp" | "icmpv6" | "1" | "58" => {
+            if bounds.is_empty() && (protocol == "icmpv6" || protocol == "58") { return true }
+            bounds.len() == 2 && bounds[0] <= 255 && bounds[1] <= 255 && (bounds[0] != -1 || bounds[1] == -1)
+        },
+        _ => true,
+    }
+}
+
+priv fn ec2_cidr(text: str, v6: bool) -> bool {
+    let parts = text.split("/")
+    if parts.len() != 2 { return false }
+    let n = decimal_offset(parts[1]) ?? return false
+    if v6 { n <= 128 && (try std.sys.Ipv6Addr.parse(parts[0])).is_ok() }
+    else { n <= 32 && (try std.sys.Ipv4Addr.parse(parts[0])).is_ok() }
+}
+
+priv fn ec2_permission(rule: aws.xml.Node) -> bool {
+    if rule.name != "item" || !rule.text.trim().is_empty() { return false }
+    let protocol = exact_text(rule, "ipProtocol") ?? return false
+    if !ec2_ports(rule, protocol) { return false }
+    let seen: Set<str> = []
+    let sources = 0u64
+    for part in rule.children {
+        if !seen.insert(part.name.clone()) { return false }
+        let field = match part.name {
+            "ipProtocol" | "fromPort" | "toPort" => continue,
+            "ipRanges" => "cidrIp",
+            "ipv6Ranges" => "cidrIpv6",
+            "groups" => "groupId",
+            "prefixListIds" => "prefixListId",
+            _ => return false,
+        }
+        if !part.text.trim().is_empty() { return false }
+        for item in part.children {
+            if item.name != "item" || !item.text.trim().is_empty() { return false }
+            let source = exact_text(item, field) ?? return false
+            if field == "cidrIp" && !ec2_cidr(source, false) { return false }
+            if field == "cidrIpv6" && !ec2_cidr(source, true) { return false }
+            sources += 1
+        }
+    }
+    sources > 0
+}
+
+priv fn ec2_groups(root: aws.xml.Node) -> bool {
+    let i = unique_child(root, "securityGroupInfo") ?? return false
+    let rows = root.children[i]
+    if !rows.text.trim().is_empty() { return false }
+    for group in rows.children {
+        if group.name != "item" || exact_text(group, "groupId").is_none() { return false }
+        let p = unique_child(group, "ipPermissions") ?? return false
+        let permissions = group.children[p]
+        if !permissions.text.trim().is_empty() { return false }
+        for rule in permissions.children {
+            if !ec2_permission(rule) { return false }
+        }
+    }
+    true
+}
+
+priv fn ingress_ack(action: str, root: aws.xml.Node) -> bool {
+    if exact_text(root, "return") != .Some("true") { return false }
+    if action == "RevokeSecurityGroupIngress" && root.has_child("unknownIpPermissionSet") {
+        let i = unique_child(root, "unknownIpPermissionSet") ?? return false
+        let unmatched = root.children[i]
+        if !unmatched.children.is_empty() || !unmatched.text.trim().is_empty() { return false }
+    }
+    true
+}
+
+priv fn checked_query_namespace(api: aws.Api, op: str) -> str {
+    match api.sdk_id {
+        "EC2" => match op {
+            "AuthorizeSecurityGroupIngress" | "UpdateSecurityGroupRuleDescriptionsIngress" |
+            "RevokeSecurityGroupIngress" | "DescribeSecurityGroups" => "http://ec2.amazonaws.com/doc/${api.version}",
+            _ => "",
+        },
+        "SES" if op == "SendEmail" => "http://ses.amazonaws.com/doc/${api.version}/",
+        "STS" if op == "AssumeRole" || op == "AssumeRoleWithWebIdentity" => "https://sts.amazonaws.com/doc/${api.version}/",
+        _ => "",
+    }
+}
+
+priv fn checked_query_root(resp: aws.HttpResponse, op: str, scope: str) -> aws.xml.Node fails { aws.Error } {
+    let bad = invalid_reply(resp, op)
+    let root = aws.xml.parse_scoped(resp.body, scope) ?? fail bad
+    // EC2 issues both spellings. Keep a single namespace for the entire reply.
+    if root.name.is_empty() && scope.starts_with("http://ec2.amazonaws.com/doc/") {
+        root = aws.xml.parse_scoped(resp.body, "$scope/") ?? fail bad
+    }
+    if root.name != "${op}Response" { fail bad }
+    match op {
+        "DescribeSecurityGroups" => if !ec2_groups(root) { fail bad },
+        "SendEmail" | "AssumeRole" | "AssumeRoleWithWebIdentity" => {
+            let r = unique_child(root, "${op}Result") ?? fail bad
+            let result = root.children[r]
+            if op == "SendEmail" {
+                if exact_text(result, "MessageId").is_none() { fail bad }
+            } else {
+                let c = unique_child(result, "Credentials") ?? fail bad
+                for key in ["AccessKeyId", "SecretAccessKey", "SessionToken", "Expiration"] {
+                    if exact_text(result.children[c], key).is_none() { fail bad }
+                }
+            }
+        },
+        _ => if !ingress_ack(op, root) { fail bad },
+    }
+    root
+}
+
+priv fn valid_mailbox(address: str) -> bool {
+    if !address.contains("@") || address.starts_with("@") || address.ends_with("@") { return false }
+    for c in address.chars() { if c < 32 || c >= 127 { return false } }
+    true
+}
+
+priv fn valid_email(w: aws.query.Writer) -> bool {
+    if !valid_mailbox(w.value("Source") ?? "") { return false }
+    let count = 0u64
+    for list in ["ToAddresses", "CcAddresses", "BccAddresses"] {
+        for i in 1..=51 {
+            let address = w.value("Destination.$list.member.$i") ?? break
+            if !valid_mailbox(address) { return false }
+            count += 1
+            if count > 50 { return false }
+        }
+    }
+    if count == 0 || (!w.has("Message.Body.Text.Data") && !w.has("Message.Body.Html.Data")) { return false }
+    for part in ["Subject", "Body.Text", "Body.Html"] {
+        if w.value("Message.$part.Charset") is .Some(charset) {
+            if charset.is_empty() { return false }
+            for c in charset.chars() {
+                if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { continue }
+                if c != '-' && c != '_' && c != '.' { return false }
+            }
+        }
+        let .Some(data) = w.value("Message.$part.Data") else {
+            if part == "Subject" { return false }
+            continue
+        }
+        defer std.text.zeroize(mut data)
+        if data.is_empty() || data.len() > 10 * 1024 * 1024 { return false }
+        for c in data.chars() {
+            if part != "Subject" && (c == '\r' || c == '\n' || c == '\t') { continue }
+            if c < 32 || c == 127 { return false }
+        }
+    }
+    true
+}
+
+// EC2 query serialization keeps all fields of each permission contiguous.
+// Check a whole permission at a time. Allow rule IDs and the single-source
+// forms in addition to the list of permissions.
+priv struct IngressInput {
+    index: str = ""
+    protocol: str = ""
+    ports: Vec<i64> = []
+    source: bool = false
+}
+
+priv fn complete_rule(rule: IngressInput) -> bool {
+    rule.source && !rule.protocol.is_empty() && valid_ports(rule.protocol, rule.ports)
+}
+
+priv fn valid_ingress(form: str) -> bool {
+    let group = false
+    let alternative = false
+    let rule = IngressInput {}
+    for pair in form.split("&") {
+        let parts = pair.split("=")
+        if parts.len() != 2 { return false }
+        let key = parts[0]
+        let value = ""
+        if (try std.url.decode_segment(parts[1], mut value)).is_err() { return false }
+        if key == "GroupId" || key == "GroupName" { group = !value.trim().is_empty() }
+        if key == "SourceSecurityGroupName" || key.starts_with("SecurityGroupRuleId.") ||
+            (key.starts_with("SecurityGroupRuleDescription.") && key.ends_with(".SecurityGroupRuleId")) {
+            alternative = !value.trim().is_empty()
+        }
+        if key == "CidrIp" { alternative = ec2_cidr(value, false) }
+        if !key.starts_with("IpPermissions.") { continue }
+        let path = key.split(".")
+        let index = path[1]
+        if index != rule.index {
+            if !rule.index.is_empty() && !complete_rule(rule) { return false }
+            rule = IngressInput { index: index.clone() }
+        }
+        match path[path.len() - 1] {
+            "IpProtocol" => rule.protocol = value.clone(),
+            "FromPort" | "ToPort" => {
+                let port = std.num.parse_i64(value) ?? return false
+                if port < -1 || port > 65535 { return false }
+                rule.ports.push(port)
+            },
+            "CidrIp" | "CidrIpv6" => {
+                if !ec2_cidr(value, key.ends_with(".CidrIpv6")) { return false }
+                rule.source = true
+            },
+            "GroupId" | "GroupName" | "PrefixListId" => {
+                if value.trim().is_empty() { return false }
+                rule.source = true
+            },
+            _ => (),
+        }
+    }
+    group && (if rule.index.is_empty() { alternative } else { complete_rule(rule) })
+}

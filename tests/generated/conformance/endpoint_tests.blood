@@ -1,0 +1,18 @@
+namespace aws.conformance
+
+test "audit: run the pinned endpoint cases on models and regenerated clients" {
+    provide { std.sys.Host } {
+        let tally = Tally {}
+        for item in std.sys.Fs.list("../models")? {
+            if !item.name.ends_with(".json") { continue }
+            let service = item.name.replace(".json", "")
+            run_model(service, "../models/${item.name}", ".", mut tally)?
+        }
+        if tally.failed > 0 { std.test.fail_msg(std.text.join(tally.lines, "\n")); return }
+        std.sys.Stdio.eprintln("endpoints: ${tally.models} models, ${tally.packages} clients, ${tally.cases} cases, ${tally.inputs} inputs, ${tally.operations} operations")
+        assert tally.models == 11 && tally.packages == 11
+        assert tally.cases == 1309 && tally.inputs == 411
+        assert tally.operations == 1475 && tally.reached == tally.models
+        assert tally.unexpected == 0 && tally.package_cases == tally.cases
+    }
+}

@@ -1,0 +1,100 @@
+namespace aws.codegen
+
+@derive(Copy)
+priv struct EnumModel {}
+
+@derive(Eq, Hash)
+priv struct EnumPath { steps: Vec<str> = [] }
+
+impl verify.Named<str> for EnumModel {
+    fn action_name(_m: Self, action: str) -> str { action.clone() }
+}
+
+impl verify.Model<EnumPath, str> for EnumModel {
+    fn init(_m: Self, mut out: Vec<EnumPath>) { out.push(EnumPath {}) }
+    fn actions(_m: Self, s: EnumPath, mut out: Vec<str>) {
+        let choices: Vec<str> = match s.steps.len() {
+            0 => ["awsJson1_0", "awsJson1_1", "restJson1", "restXml", "awsQuery", "ec2Query", "rpcv2Cbor"],
+            1 => ["request", "response", "both"],
+            2 => ["known", "unknown", "case", "empty"],
+            _ => [],
+        }
+        for a in choices { out.push(a.clone()) }
+    }
+    fn step(_m: Self, s: EnumPath, a: str) -> Option<EnumPath> {
+        let next = s.clone()
+        next.steps.push(a.clone())
+        .Some(move next)
+    }
+}
+
+test "model: native enum codecs preserve modeled spellings and future values across protocols" {
+    let graph = verify.spec<EnumModel, EnumPath, str>(EnumModel {}).explore(.{ name: "enum codecs" })
+    let checked = 0u64
+    for i in 0..graph.states_len() {
+        let s = graph.get_cloned(i) ?? continue
+        if s.steps.len() != 3 { continue }
+        let protocol = s.steps[0]
+        let request = s.steps[1] != "response"
+        let response = s.steps[1] != "request"
+        let kind = EnumDef {
+            name: "Kind", doc: "", query: request, xml: response,
+            members: [ConstDef { name: "WINDOWS", value: "Windows", doc: "" }],
+        }
+        let code = render_enum(kind, protocol)
+        let query = protocol == "awsQuery" || protocol == "ec2Query"
+        assert code.contains("impl aws.Query for Kind") == (query && request)
+        assert code.contains("impl aws.Xml for Kind") == (query && response || protocol == "restXml")
+        assert code.contains("impl aws.HttpValue for Kind") == (protocol == "restJson1" || protocol == "restXml")
+        assert code.contains("impl aws.Cbor for Kind") == (protocol == "rpcv2Cbor")
+        assert code.contains("impl std.Json for Kind") == (protocol == "restJson1" || protocol.starts_with("awsJson"))
+        assert code.contains("\"Windows\" => .WINDOWS,") && code.contains(".WINDOWS => \"Windows\",")
+        assert code.contains("_ => .Unknown(value.clone()),") && code.contains(".Unknown(value) => value.clone(),")
+        let wire = match s.steps[2] {
+            "known" => "Windows",
+            "unknown" => "Windows future",
+            "case" => "windows",
+            _ => "",
+        }
+        let parsed = aws.ec2.PlatformValues.from_str(wire)
+        if s.steps[2] == "known" { assert parsed is .WINDOWS } else { assert parsed == .Unknown(wire.clone()) }
+        assert parsed.as_str() == wire
+        checked += 1
+    }
+    assert checked == 84
+}
+
+test "property: native enum round trips preserve unknown JSON and HTTP values" (seed: u64) {
+    let t: std.Tape = std.tape.fresh(seed)
+    let parts: Vec<str> = ["", "S", "B", "N", "future", "Ω", "a b", "A/B", "x&y", "a\\b", "a\"b"]
+    let text = ""
+    for _i in 0..(1 + t.pick(6)) { text.push(parts[t.pick(parts.len())]) }
+    let encoded = std.json.encode(text)
+    let parsed = std.json.decode<aws.dynamodb.ScalarAttributeType>(encoded)?
+    match parsed {
+        .S => assert text == "S",
+        .N => assert text == "N",
+        .B => assert text == "B",
+        .Unknown(v) => {
+            assert v == text && v != "S" && v != "N" && v != "B"
+        },
+    }
+    assert std.json.encode(parsed) == encoded
+    let wire = "future-$text"
+    let received = aws.internal.get_inner<aws.s3.StorageClass>([wire.clone()], .Header)?
+    assert received == .Unknown(wire.clone())
+    let headers: Vec<str> = []
+    aws.internal.put_inner<aws.s3.StorageClass>(received, .Header, mut headers)
+    assert headers == [wire]
+}
+
+test "enum planning distinguishes empty and missing strings and rejects ambiguous spellings" {
+    let wire = r##""smithy.api#enumValue": "standard""##
+    let text = sample_with(wire, r##""smithy.api#enumValue": """##)
+    let p = plan(load_model(text)?, "empty.json")?
+    let empty = the_enum(p, "ThingType")
+    assert empty.members[0].value == ""
+    assert empty.members[4].value == "Bare"
+    let duplicate = sample_with(wire, r##""smithy.api#enumValue": "Bare""##)
+    assert plan_error(duplicate).contains("multiple enum members with the wire value \"Bare\"")
+}

@@ -1,0 +1,245 @@
+namespace aws.conformance
+
+test "Go interop EC2 RunInstances launch with token" {
+    let c = provide { std.sys.Host } { go_vector("ec2", "launch_with_token")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ec2.Ec2.Live } {
+        let out = aws.ec2.Ec2.run_instances(aws.ec2.RunInstancesRequest {
+            min_count: .Some(1), max_count: .Some(1),
+            launch_template: .Some(aws.ec2.LaunchTemplateSpecification {
+                launch_template_id: .Some("lt-abc"), version: .Some("$$Latest"),
+            }),
+            network_interfaces: .Some([aws.ec2.InstanceNetworkInterfaceSpecification {
+                associate_public_ip_address: .Some(false), device_index: .Some(0),
+                groups: .Some(["sg-1", "sg-2"]), subnet_id: .Some("subnet-1"),
+            }]),
+            client_token: .Some("stable+/="),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = must_have(out.instances)?
+        assert rows.len() == 1
+        let instance = rows[0]
+        assert must_have(instance.instance_id)? == go_string(c, "id")?
+    }
+}
+
+test "Go interop EC2 RunInstances launch without token" {
+    let c = provide { std.sys.Host } { go_vector("ec2", "launch_without_token")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ec2.Ec2.Live } {
+        let out = aws.ec2.Ec2.run_instances(aws.ec2.RunInstancesRequest {
+            min_count: .Some(1), max_count: .Some(1),
+            launch_template: .Some(aws.ec2.LaunchTemplateSpecification {
+                launch_template_id: .Some("lt-abc"), version: .Some("$$Latest"),
+            }),
+            network_interfaces: .Some([aws.ec2.InstanceNetworkInterfaceSpecification {
+                associate_public_ip_address: .Some(false), device_index: .Some(0),
+                groups: .Some(["sg-1", "sg-2"]), subnet_id: .Some("subnet-1"),
+            }]),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = must_have(out.instances)?
+        assert rows.len() == 1
+        let instance = rows[0]
+        assert must_have(instance.instance_id)? == go_string(c, "id")?
+    }
+}
+
+test "Go interop EC2 TerminateInstances" {
+    let c = provide { std.sys.Host } { go_vector("ec2", "terminate")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ec2.Ec2.Live } {
+        let out = aws.ec2.Ec2.terminate_instances(aws.ec2.TerminateInstancesRequest {
+            instance_ids: .Some(["i-456"]),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = must_have(out.terminating_instances)?
+        assert rows.len() == 1
+        let change = rows[0]
+        assert must_have(change.instance_id)? == go_string(c, "id")?
+        assert must_have(must_have(change.current_state)?.name)?.as_str() == go_string(c, "state")?
+    }
+}
+
+test "Go interop EC2 TerminateInstances error" {
+    let c = provide { std.sys.Host } { go_vector("ec2", "terminate_error")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ec2.Ec2.Live } {
+        let result = try aws.ec2.Ec2.terminate_instances(aws.ec2.TerminateInstancesRequest {
+            instance_ids: .Some(["i-456"]),
+        })
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let .Err(e) = result else { fail std.NotFound {} }
+        assert e.code == go_string(c, "code")?
+        assert e.status == c.response.status
+        assert e.message == go_string(c, "message")?
+    }
+}
+
+test "Go interop EC2 DescribeVpcs" {
+    let c = provide { std.sys.Host } { go_vector("ec2", "vpcs")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ec2.Ec2.Live } {
+        let out = aws.ec2.Ec2.describe_vpcs(aws.ec2.DescribeVpcsRequest {
+            dry_run: .Some(false), max_results: .Some(10), next_token: .Some("old+/="),
+            filters: .Some([aws.ec2.Filter { name: .Some("tag:Name"), values: .Some(["one & two", "three+"]) }]),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = must_have(out.vpcs)?
+        assert rows.len() == 1
+        let vpc = rows[0]
+        assert must_have(vpc.cidr_block)? == go_string(c, "cidr")?
+        assert "${must_have(vpc.is_default)?}" == go_string(c, "default")?
+        assert must_have(vpc.vpc_id)? == go_string(c, "id")?
+        assert must_have(must_have(vpc.tags)?[0].value)? == go_string(c, "name")?
+        assert must_have(out.next_token)? == go_string(c, "next")?
+    }
+}
+
+test "Go interop EC2 DescribeSubnets" {
+    let c = provide { std.sys.Host } { go_vector("ec2", "subnets")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ec2.Ec2.Live } {
+        let out = aws.ec2.Ec2.describe_subnets(aws.ec2.DescribeSubnetsRequest {
+            subnet_ids: .Some(["subnet-1", "subnet-2"]),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = must_have(out.subnets)?
+        assert rows.len() == 1
+        let subnet = rows[0]
+        assert "${must_have(subnet.available_ip_address_count)?}" == go_string(c, "count")?
+        assert must_have(subnet.subnet_id)? == go_string(c, "id")?
+        assert "${must_have(subnet.map_public_ip_on_launch)?}" == go_string(c, "public")?
+        assert must_have(subnet.vpc_id)? == go_string(c, "vpc")?
+    }
+}
+
+test "Go interop EC2 DescribeNetworkInterfaces" {
+    let c = provide { std.sys.Host } { go_vector("ec2", "interfaces")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ec2.Ec2.Live } {
+        let out = aws.ec2.Ec2.describe_network_interfaces(aws.ec2.DescribeNetworkInterfacesRequest {
+            network_interface_ids: .Some(["eni-1"]), include_managed_resources: .Some(true),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = must_have(out.network_interfaces)?
+        assert rows.len() == 1
+        let eni = rows[0]
+        assert must_have(must_have(eni.groups)?[0].group_id)? == go_string(c, "group")?
+        assert must_have(eni.network_interface_id)? == go_string(c, "id")?
+        assert must_have(must_have(eni.attachment)?.instance_id)? == go_string(c, "instance")?
+        assert must_have(must_have(eni.private_ip_addresses)?[0].private_ip_address)? == go_string(c, "private")?
+        assert must_have(must_have(eni.association)?.public_ip)? == go_string(c, "public")?
+    }
+}
+
+test "Go interop EC2 DescribeRouteTables" {
+    let c = provide { std.sys.Host } { go_vector("ec2", "routes")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ec2.Ec2.Live } {
+        let out = aws.ec2.Ec2.describe_route_tables(aws.ec2.DescribeRouteTablesRequest {
+            route_table_ids: .Some(["rtb-1"]),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = must_have(out.route_tables)?
+        assert rows.len() == 1
+        let route_table = rows[0]
+        let routes = must_have(route_table.routes)?
+        assert must_have(routes[0].destination_ipv6_cidr_block)? == go_string(c, "destination")?
+        assert must_have(routes[0].gateway_id)? == go_string(c, "gateway")?
+        assert must_have(route_table.route_table_id)? == go_string(c, "id")?
+        assert "${must_have(must_have(route_table.associations)?[0].main)?}" == go_string(c, "main")?
+        assert must_have(routes[0].state)?.as_str() == go_string(c, "state")?
+    }
+}
+
+test "Go interop EC2 DescribeVolumes" {
+    let c = provide { std.sys.Host } { go_vector("ec2", "volumes")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ec2.Ec2.Live } {
+        let out = aws.ec2.Ec2.describe_volumes(aws.ec2.DescribeVolumesRequest {
+            volume_ids: .Some(["vol-1"]), include_managed_resources: .Some(false),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = must_have(out.volumes)?
+        assert rows.len() == 1
+        let volume = rows[0]
+        let attachments = must_have(volume.attachments)?
+        assert must_have(attachments[0].state)?.as_str() == go_string(c, "attachment")?
+        assert must_have(attachments[0].device)? == go_string(c, "device")?
+        assert must_have(volume.volume_id)? == go_string(c, "id")?
+        assert must_have(attachments[0].instance_id)? == go_string(c, "instance")?
+        assert "${must_have(volume.size)?}" == go_string(c, "size")?
+        assert must_have(volume.state)?.as_str() == go_string(c, "state")?
+    }
+}
+
+test "Go interop EC2 DescribeSecurityGroups" {
+    let c = provide { std.sys.Host } { go_vector("ec2", "groups")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ec2.Ec2.Live } {
+        let out = aws.ec2.Ec2.describe_security_groups(aws.ec2.DescribeSecurityGroupsRequest {
+            group_ids: .Some(["sg-123"]),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let rows = must_have(out.security_groups)?
+        assert rows.len() == 1
+        let security_group = rows[0]
+        let permissions = must_have(security_group.ip_permissions)?
+        assert must_have(must_have(permissions[0].ip_ranges)?[0].cidr_ip)? == go_string(c, "cidr")?
+        assert must_have(must_have(permissions[0].ip_ranges)?[0].description)? == go_string(c, "description")?
+        assert must_have(security_group.group_id)? == go_string(c, "group")?
+        assert must_have(must_have(permissions[0].ipv6_ranges)?[0].cidr_ipv6)? == go_string(c, "ipv6")?
+        assert must_have(must_have(permissions[0].user_id_group_pairs)?[0].group_id)? == go_string(c, "pair")?
+        assert must_have(must_have(permissions[0].prefix_list_ids)?[0].prefix_list_id)? == go_string(c, "prefix")?
+    }
+}
+
+test "Go interop EC2 AuthorizeSecurityGroupIngress" {
+    let c = provide { std.sys.Host } { go_vector("ec2", "authorize")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ec2.Ec2.Live } {
+        let out = aws.ec2.Ec2.authorize_security_group_ingress(aws.ec2.AuthorizeSecurityGroupIngressRequest {
+            group_id: .Some("sg-123"),
+            ip_permissions: .Some([aws.ec2.IpPermission {
+                from_port: .Some(22), to_port: .Some(22), ip_protocol: .Some("tcp"),
+                ip_ranges: .Some([aws.ec2.IpRange {
+                    cidr_ip: .Some("192.0.2.1/32"), description: .Some("boiler-123"),
+                }]),
+            }]),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.r#return == .Some(true)
+    }
+}
+
+test "Go interop EC2 UpdateSecurityGroupRuleDescriptionsIngress" {
+    let c = provide { std.sys.Host } { go_vector("ec2", "renew")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ec2.Ec2.Live } {
+        let out = aws.ec2.Ec2.update_security_group_rule_descriptions_ingress(aws.ec2.UpdateSecurityGroupRuleDescriptionsIngressRequest {
+            group_id: .Some("sg-123"),
+            ip_permissions: .Some([aws.ec2.IpPermission {
+                from_port: .Some(22), to_port: .Some(22), ip_protocol: .Some("tcp"),
+                ip_ranges: .Some([aws.ec2.IpRange {
+                    cidr_ip: .Some("192.0.2.1/32"), description: .Some("boiler-123"),
+                }]),
+            }]),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.r#return == .Some(true)
+    }
+}
+
+test "Go interop EC2 RevokeSecurityGroupIngress" {
+    let c = provide { std.sys.Host } { go_vector("ec2", "revoke")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ec2.Ec2.Live } {
+        let out = aws.ec2.Ec2.revoke_security_group_ingress(aws.ec2.RevokeSecurityGroupIngressRequest {
+            group_id: .Some("sg-123"), cidr_ip: .Some("192.0.2.1/32"),
+            from_port: .Some(22), to_port: .Some(22), ip_protocol: .Some("tcp"),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.r#return == .Some(true)
+    }
+}

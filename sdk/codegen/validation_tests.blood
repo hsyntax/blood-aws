@@ -1,0 +1,59 @@
+namespace aws.codegen
+
+priv const RANGED_MODEL: str = r##"{
+    "smithy":"2.0",
+    "shapes":{
+        "demo#Ranges":{"type":"service","version":"2024-01-01",
+            "traits":{"aws.api#service":{"sdkId":"Ranges"},"aws.auth#sigv4":{"name":"ranges"},"aws.protocols#awsJson1_0":{}},
+            "operations":[{"target":"demo#Fetch"}]},
+        "demo#Fetch":{"type":"operation","input":{"target":"demo#Input"},"output":{"target":"demo#Output"}},
+        "demo#Input":{"type":"structure","members":{
+            "Size":{"target":"demo#Limit","traits":{"smithy.api#required":{}}},
+            "Count":{"target":"demo#Limit","traits":{"smithy.api#range":{"min":-1,"max":12}}}
+        }},
+        "demo#Limit":{"type":"long","traits":{"smithy.api#range":{"min":0,"max":9007199254740993}}},
+        "demo#Output":{"type":"structure","members":{
+            "Items":{"target":"demo#Rows"},
+            "Other":{"target":"smithy.api#Long"}
+        }},
+        "demo#Rows":{"type":"list","member":{"target":"demo#Row"},"traits":{"smithy.api#sparse":{}}},
+        "demo#Row":{"type":"structure","members":{"Scores":{"target":"demo#Scores"},"Next":{"target":"demo#Row"}}},
+        "demo#Scores":{"type":"map","key":{"target":"smithy.api#String"},
+            "value":{"target":"smithy.api#Double","traits":{"smithy.api#range":{"max":0.875}}}}
+    }
+}"##
+
+test "shape, member and element ranges reach derived and written clients without rounding longs" {
+    let p = plan(load_model(RANGED_MODEL)?, "ranges.json")?
+    let derived = render_service_as(p, true)
+    assert derived.contains("check_input: valid_input, check_output: valid_output")
+    assert derived.contains("if x.size < 0 || x.size > 9007199254740993")
+    assert derived.contains("if x.count is .Some(v0)")
+    assert derived.contains("if v0 < -1 || v0 > 12")
+    assert derived.contains("if !std.f64.is_finite(v1) || v1 > 0.875")
+    assert derived.contains("if !valid_row(v2)")
+    assert derived.contains("if !valid_row(v0.view())")
+    assert !derived.contains("x.other")
+    let written = render_service_as(p, false)
+    assert written.contains("aws.internal.require_valid_input(valid_input(input), \"Fetch\")?")
+    assert written.contains("input, .Some(valid_output))?")
+}
+
+test "invalid range bounds never enter generated source" {
+    let text = RANGED_MODEL.replace("9007199254740993", "\"1 || true\"")
+    assert plan_error(text).contains("invalid range bound")
+    let too_big = RANGED_MODEL.replace("9007199254740993", "9223372036854775808")
+    assert plan_error(too_big).contains("invalid range bound")
+}
+
+test "truncation checks use a nested flag and structured cursor only when the model supplies both" {
+    let text = PAGED_MODEL.replace(r#""NextMarker": {"target": "smithy.api#String"}"#,
+        r#""IsTruncated": {"target": "smithy.api#Boolean"}, "NextMarker": {"target": "smithy.api#String"}"#)
+        .replace(r#""LastKey": {"target": "com.example#Key"}"#,
+        r#""IsTruncated": {"target": "smithy.api#Boolean"}, "LastKey": {"target": "com.example#Key"}"#)
+    let p = plan(load_model(text)?, "pages.json")?
+    let service = render_service(p)
+    assert service.contains("aws.internal.has_cursor(if page.result is .Some(inner0) { inner0.next_marker.clone() } else { .None })")
+    assert service.contains("aws.internal.has_cursor_of(page.last_key)")
+    assert !service.contains("valid_page_list_things")
+}

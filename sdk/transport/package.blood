@@ -1,0 +1,23 @@
+Package {
+    name: "aws.curl"
+    version: "0.5.0-beta.2"
+    caps: [.Clock, .Env, .Random]
+    deps: [
+        Dep { name: "aws", caps: [.Clock, .Env, .Random] }
+    ]
+    test_caps: [.Fs, .Process]
+    test_deps: [
+        Dep { name: "verify", source: .Blood }
+        Dep { name: "aws.sts", caps: [.Clock, .Env, .Random] }
+        Dep { name: "aws.lambda", caps: [.Clock, .Env, .Random] }
+        Dep { name: "aws.s3", caps: [.Clock, .Env, .Random] }
+    ]
+    ffi: Ffi {
+        symbols: ["blood_aws_curl_version", "blood_aws_open", "blood_aws_close", "blood_aws_perform", "blood_aws_body"]
+        common: Link {
+            c_sources: ["transport.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra"]
+            libs: ["curl"]
+        }
+    }
+}

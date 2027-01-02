@@ -1,0 +1,44 @@
+namespace aws
+
+@derive(aws.RestInput, Default)
+@aws.Http(format: "xml", root: "XmlListsRequest")
+priv struct NestedListsRequest {
+    @aws.Http(body: "nestedStringList", list: "member")
+    pub nested_string_list: Option<Vec<Vec<str>>> = .None
+}
+
+@derive(aws.RestOutput, Default)
+@aws.Http(format: "xml")
+priv struct NestedListsResponse {
+    @aws.Http(body: "nestedStringList", list: "member")
+    pub nested_string_list: Option<Vec<Vec<str>>> = .None
+}
+
+@derive(aws.Client)
+@aws.api(sdk_id: "RestXml", endpoint_prefix: "restxml", signing_name: "restxml", protocol: "restXml", version: "2020-01-01")
+priv service NestedLists {
+    @aws.op(name: "XmlLists", method: "PUT", uri: "/XmlLists")
+    fn xml_lists(input: NestedListsRequest) -> NestedListsResponse fails { Error }
+}
+
+test "property: REST XML nested lists round trip ragged rows, empty lists and escaped text" (seed: u64) {
+    let tape: std.Tape = std.tape.fresh(seed)
+    let values = ["", "one", "a & b", "λ", "<x>", " spaces "]
+    let rows: Vec<Vec<str>> = []
+    for _ in 0..tape.pick(8) {
+        let row: Vec<str> = []
+        for _ in 0..tape.pick(6) {
+            row.push(values[tape.pick(values.len())].clone())
+        }
+        rows.push(move row)
+    }
+    let wire = provide { Answering(xml_answer("<XmlListsResponse/>")), NestedLists.Live } {
+        let out = NestedLists.xml_lists(NestedListsRequest { nested_string_list: .Some(rows.clone()) })?
+        assert out.nested_string_list is .None
+        sent_body().replace("XmlListsRequest", "XmlListsResponse")
+    }
+    provide { Answering(xml_answer(wire)), NestedLists.Live } {
+        let out = NestedLists.xml_lists(NestedListsRequest {})?
+        assert out.nested_string_list == .Some(rows.clone())
+    }
+}

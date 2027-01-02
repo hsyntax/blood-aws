@@ -1,0 +1,108 @@
+namespace aws.curl
+
+// The peer advertises a random loopback port and a fresh trust root on
+// its stdout pipe. Closing stdin asks it to validate the trace and exit.
+priv fn exercise_peer(mut peer: std.sys.IoChild, mode: str)
+    needs { Raw, std.sys.Random, std.sys.Clock, std.sys.Fs } fails { aws.Error } {
+    let ready = std.bytes.Bytes.new()
+    while ready.len() == 0 || ready.view_of()[ready.len() - 1] != 10 {
+        let n = peer.read_stdout_within(mut ready, 10_000_000_000) ?? fail invalid("HTTPS peer unavailable")
+        if n == 0 || ready.len() > 4096 { fail invalid("HTTPS peer failed to start") }
+    }
+    let line = ready.to_str() ?? fail invalid("invalid peer greeting")
+    let i = line.find(" ") ?? fail invalid("invalid peer greeting")
+    let host = "127.0.0.1:${line[0..i]}"
+    let endpoint = "https://$host"
+    let ca = line[(i + 1)..line.len()].trim()
+    if mode == "s3" { return exercise_s3_headers(endpoint, ca)? }
+    let cfg = aws.Config { region_name: "us-east-1", endpoint_url: endpoint.clone() }
+    let synthetic = aws.Credentials {
+        access_key_id: "TESTONLY", secret_access_key: "test-secret", session_token: "test-token",
+    }
+    let options = Options { ca_bundle: ca.clone() }
+    provide { aws.CredentialsProvider.Static(synthetic) } {
+        if mode == "curl" {
+            provide { SigV4, Signed(options) } {
+                peer_calls(cfg, endpoint, host)?
+            }
+        } else {
+            provide { aws.Signer.SigV4, Configured(options) } {
+                peer_calls(cfg, endpoint, host)?
+            }
+        }
+    }
+    provide { Configured(options) } {
+        let req = aws.HttpRequest { method: "GET", url: "$endpoint/limit", max_response_bytes: 3 }
+        let result = try aws.Transport.send(req)
+        assert result is .Err(aws.Error { code: "ResponseTooLarge", retryable: false, .. })
+        let slow = aws.HttpRequest { method: "GET", url: "$endpoint/timeout", timeout_ms: 500 }
+        let waited = try aws.Transport.send(slow)
+        assert waited is .Err(aws.Error { code: "Timeout", retryable: true, .. })
+    }
+}
+
+priv fn peer_calls(cfg: aws.Config, endpoint: str, host: str)
+    needs { aws.Signer, aws.Transport, std.sys.Clock, std.sys.Random } fails { aws.Error } {
+    provide { aws.Call.Live(cfg), aws.sts.Sts.Live, aws.lambda.Lambda.Live, aws.s3.S3.Live } {
+        let who = aws.sts.Sts.get_caller_identity(aws.sts.GetCallerIdentityRequest {})?
+        assert who.account == .Some("123456789012")
+        let page = aws.lambda.Lambda.list_functions(aws.lambda.ListFunctionsRequest {
+            marker: .Some("a/b+c"), max_items: .Some(1),
+        })?
+        assert page.next_marker == .Some("next")
+        let concurrency = aws.lambda.Lambda.get_function_concurrency(aws.lambda.GetFunctionConcurrencyRequest {
+            function_name: "arn:aws:lambda:us-east-1:123456789012:function:handler",
+        })?
+        assert concurrency.reserved_concurrent_executions == .Some(4)
+        let source = aws.s3.CopyObjectRequest {
+            bucket: "bucket", key: "copy", copy_source: aws.CopySource.new("bucket", "a", .None)?,
+            server_side_encryption: .Some(aws.s3.ServerSideEncryption.AWS_KMS),
+            ssekms_key_id: .Some("alias/demo"),
+            copy_source_if_match: .Some("\"v1\""), if_none_match: .Some("*"),
+        }
+        let copy = aws.s3.S3.copy_object(source)?
+        assert (copy.copy_object_result ?? aws.s3.CopyObjectResult {}).etag == .Some("\"v2\"")
+        let req = aws.HttpRequest {
+            method: "PUT", url: "$endpoint/bucket/a/../b%20c",
+            headers: [aws.Header { name: "host", value: host.clone() }],
+            body: [0, 1, 127, 255],
+        }
+        let signed = aws.Signer.sign(req, "us-east-1", "s3")?
+        assert aws.Transport.send(signed)?.status == 307
+        let location = aws.s3.S3.get_bucket_location(aws.s3.GetBucketLocationRequest { bucket: "bucket" })?
+        assert location.location_constraint is .Some(location_name) && location_name.as_str() == "eu-west-1"
+    }
+}
+
+priv fn run_peer(mode: str)
+    needs { Raw, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, aws.Error } {
+    let cmd = std.sys.command("python3")
+    std.sys.arg(mut cmd, "sdk/transport/loopback.py")
+    if mode == "s3" { std.sys.arg(mut cmd, aws.VERSION) }
+    cmd.timeout_ns = 30_000_000_000
+    let peer = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Pipe, stdout: .Capture, stderr: .Inherit,
+        own_group: true, reset_sigpipe: true, detached: false,
+    })?
+    let result = try exercise_peer(mut peer, mode)
+    let status = std.sys.IoChild.close_exit(move peer)?
+    if result is .Err(err) { fail err }
+    assert status is .Code { code: 0 }
+}
+
+test "loopback: signed STS, Lambda and S3 reuse one TLS connection and respect redirect and response limits" {
+    provide { std.sys.Host, Raw } { run_peer("blood")? }
+}
+
+test "loopback: S3 signed requests and raw response headers match four Go SDK recordings over HTTPS" {
+    provide { std.sys.Host, Raw } {
+        provide { std.sys.Clock.Test } {
+            std.sys.Clock.Test.advance(std.time.seconds(1_700_000_000))
+            run_peer("s3")?
+        }
+    }
+}
+
+test "loopback: libcurl signs generated STS, escaped Lambda and S3 with a session token" {
+    provide { std.sys.Host, Raw } { run_peer("curl")? }
+}

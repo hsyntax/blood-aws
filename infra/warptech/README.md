@@ -60,8 +60,7 @@ From the repository root, build before resolving test credentials. Run the
 probes locally. Keep credentials out of the remote build environment.
 
 ```sh
-BLOOD_REMOTE=always make build
-python3 tests/live.py --region us-west-1 --profile blood-aws-test
+python3 tests/generated_inventory.py --live
 ```
 
 For a separately authorized billable run, use the wrapper to supply the
@@ -70,7 +69,7 @@ Running the generic integration launcher without the namespace will fail
 the role's authorization checks. Never retry it as an administrator.
 
 ```sh
-BLOOD_REMOTE=always make integration-build
+BOILER_REMOTE=always make integration-build
 python3 infra/warptech/test_role.py integration --create-disposable-resources
 ```
 

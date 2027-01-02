@@ -1,0 +1,159 @@
+namespace aws.codegen
+
+test "property: DynamoDB page limits are inclusive and invalid inputs never reach the wire" (seed: u64) {
+    let cases: Vec<i32> = [std.i32.MIN, 0, 1, 100, 101, std.i32.MAX, (seed % 150).to_i32() - 25]
+    let w = turns([said(200, "{}")])
+    defer turns_over(move w)
+    let expected = 0u64
+    provide { TurnFake(w), aws.dynamodb.DynamoDb.Live } {
+        for n in cases {
+            let result = try aws.dynamodb.DynamoDb.list_tables(aws.dynamodb.ListTablesInput { limit: .Some(n) })
+            if n >= 1 && n <= 100 {
+                assert result.is_ok()
+                expected += 1
+            } else {
+                assert result is .Err(e) && e.kind == .Config && e.code == aws.error.INVALID_REQUEST
+            }
+        }
+        let _ = aws.dynamodb.DynamoDb.list_tables(aws.dynamodb.ListTablesInput {})?
+    }
+    assert turns_sent(w).len() == expected + 1
+}
+
+test "property: Scan and Query accept absent and nonnegative counts and reject negative counts" (seed: u64) {
+    let n = (seed % 2147483647).to_i32()
+    for field in ["Count", "ScannedCount"] {
+        for value in ["", "0", "${n}", "-${n + 1}", "-2147483648"] {
+            let body = if value.is_empty() { "{}" } else { "{\"${field}\":${value}}" }
+            let w = turns([said(200, body)])
+            defer turns_over(move w)
+            provide { TurnFake(w), aws.dynamodb.DynamoDb.Live } {
+                let scan = try aws.dynamodb.DynamoDb.scan(aws.dynamodb.ScanInput { table_name: "jobs" })
+                let query = try aws.dynamodb.DynamoDb.query(aws.dynamodb.QueryInput { table_name: "jobs" })
+                if value.starts_with("-") {
+                    assert scan is .Err(e) && e.code == aws.error.MALFORMED_RESPONSE && e.status == 200 && e.request_id == "req-1"
+                    assert query is .Err(e) && e.kind == .Serialization && e.code == aws.error.MALFORMED_RESPONSE
+                } else {
+                    assert scan.is_ok() && query.is_ok()
+                }
+            }
+        }
+    }
+}
+
+test "Lambda validates map values in requests and list members in responses" {
+    let w = turns([
+        said(200, r#"{"Functions":[{},{"Timeout":0}]}"#),
+        said(200, r#"{"Functions":[{},{"Timeout":1,"MemorySize":128}]}"#),
+    ])
+    defer turns_over(move w)
+    provide { TurnFake(w), aws.lambda.Lambda.Live } {
+        let bad_weights: Vec<f64> = [-0.1, 1.1, std.f64.NAN]
+        for weight in bad_weights {
+            let weights: Map<str, f64> = []
+            weights.insert("2", weight)
+            let result = try aws.lambda.Lambda.create_alias(aws.lambda.CreateAliasRequest {
+                function_name: "jobs", name: "current", function_version: "1",
+                routing_config: .Some(aws.lambda.AliasRoutingConfiguration { additional_version_weights: .Some(weights) }),
+            })
+            assert result is .Err(e) && e.code == aws.error.INVALID_REQUEST
+        }
+        let malformed = try aws.lambda.Lambda.list_functions(aws.lambda.ListFunctionsRequest {})
+        assert malformed is .Err(e) && e.code == aws.error.MALFORMED_RESPONSE && e.request_id == "req-1"
+        let valid = aws.lambda.Lambda.list_functions(aws.lambda.ListFunctionsRequest {})?
+        assert (valid.functions ?? []).len() == 2
+    }
+    assert turns_sent(w).len() == 2
+}
+
+@derive(Copy)
+priv struct TruncationModel {}
+
+@derive(Eq, Hash)
+priv struct PageFields { fields: Vec<str> = [] }
+
+impl verify.Named<str> for TruncationModel {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+impl verify.Model<PageFields, str> for TruncationModel {
+    fn init(_m: Self, mut out: Vec<PageFields>) { out.push(PageFields {}) }
+    fn actions(_m: Self, s: PageFields, mut out: Vec<str>) {
+        let choices: Vec<str> = match s.fields.len() {
+            0 => ["true", "false", "absent"],
+            1 => ["absent", "", "token"],
+            _ => [],
+        }
+        for c in choices { out.push(c.clone()) }
+    }
+    fn step(_m: Self, s: PageFields, a: str) -> Option<PageFields> {
+        let next = s.clone()
+        next.fields.push(a.clone())
+        .Some(next)
+    }
+}
+
+test "model: S3 checks truncated responses on direct calls and leaves a refused page retryable" {
+    let graph = verify.spec<TruncationModel, PageFields, str>(TruncationModel {}).explore(.{ name: "S3 page" })
+    let cases = 0u64
+    for i in 0..graph.states_len() {
+        let s = graph.get_cloned(i) ?? continue
+        if s.fields.len() != 2 { continue }
+        cases += 1
+        let flag = s.fields[0]
+        let cursor = s.fields[1]
+        let tags = ""
+        if flag != "absent" { tags.push("<IsTruncated>${flag}</IsTruncated>") }
+        if cursor != "absent" { tags.push("<NextContinuationToken>${cursor}</NextContinuationToken>") }
+        let w = turns([listing("", tags), listing("", tags), listing("", "")])
+        defer turns_over(move w)
+        provide { TurnFake(w), aws.s3.S3.Live } {
+            let input = aws.s3.ListObjectsV2Request { bucket: "my-bucket" }
+            let direct = try aws.s3.S3.list_objects_v2(input)
+            let pages = aws.Pages.new(input)
+            let step = try aws.s3.pages.list_objects_v2(mut pages)
+            if flag == "true" && cursor != "token" {
+                assert direct is .Err(e) && e.code == aws.error.MALFORMED_RESPONSE && e.request_id == "req-1"
+                assert step is .Err(e) && e.kind == .Serialization && e.status == 200
+                assert !pages.done && pages.seen.is_empty() && pages.input.continuation_token.is_none()
+                assert aws.s3.pages.list_objects_v2(mut pages)? is .Some(_) && pages.done
+            } else {
+                assert direct.is_ok() && step.is_ok()
+                assert pages.done == (flag == "false" || cursor != "token")
+            }
+        }
+    }
+    assert cases == 9
+}
+
+test "S3 ListObjects may continue from the last object key and ListParts needs its marker" {
+    let w = turns([
+        listing("<Contents><Key>tail</Key></Contents>", "<IsTruncated>true</IsTruncated>"),
+        listing("", "<IsTruncated>true</IsTruncated>"),
+        parts_listed("", "0", "", "true"),
+    ])
+    defer turns_over(move w)
+    provide { TurnFake(w), aws.s3.S3.Live } {
+        let input = aws.s3.ListObjectsRequest { bucket: "my-bucket" }
+        let _ = aws.s3.S3.list_objects(input)?
+        let bad = try aws.s3.S3.list_objects(input)
+        assert bad is .Err(e) && e.code == aws.error.MALFORMED_RESPONSE
+        let parts = try aws.s3.S3.list_parts(aws.s3.ListPartsRequest { bucket: "b", key: "k", upload_id: "u" })
+        assert parts is .Err(e) && e.code == aws.error.MALFORMED_RESPONSE
+    }
+}
+
+test "a truncated S3 page must advance even when a caller supplies the initial token" {
+    let token = "<IsTruncated>true</IsTruncated><NextContinuationToken>a</NextContinuationToken>"
+    let w = turns([listing("", token), listing("", "<IsTruncated>false</IsTruncated>")])
+    defer turns_over(move w)
+    provide { TurnFake(w), aws.s3.S3.Live } {
+        let pages = aws.Pages.new(aws.s3.ListObjectsV2Request { bucket: "b", continuation_token: .Some("a") })
+        let failed = try aws.s3.pages.list_objects_v2(mut pages)
+        assert failed is .Err(e) && e.code == aws.error.MALFORMED_RESPONSE
+        assert !pages.done && pages.seen.is_empty() && pages.input.continuation_token == .Some("a")
+        assert aws.s3.pages.list_objects_v2(mut pages)? is .Some(_) && pages.done
+    }
+    let calls = turns_sent(w)
+    assert calls.len() == 2 && calls[0] == calls[1]
+}

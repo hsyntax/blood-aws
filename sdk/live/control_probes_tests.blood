@@ -1,0 +1,187 @@
+namespace awsprobe
+
+priv const TEST_KEY: str = "arn:aws:kms:us-west-1:123456789012:key/01234567-0123-4123-8123-0123456789ab"
+priv const TEST_GROUP: str = "sg-0123456789abcdef0"
+
+priv fn fixture_env() -> std.sys.EnvMap fails { std.Malformed } {
+    std.sys.EnvMap.empty().set("AWS_REGION", "us-west-1")?
+        .set("SDK_FIXTURE_GROUP_ID", TEST_GROUP)?
+        .set("SDK_FIXTURE_SES_SOURCE", "test@example.com")?
+        .set("SDK_FIXTURE_KMS_KEY_ARN", TEST_KEY)?
+}
+
+test "control probe requires a valid fixture before contacting AWS" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+        std.sys.Env.Test.set("AWS_REGION", "us-west-1")
+        std.sys.Env.Test.set("SDK_FIXTURE_KMS_KEY_ARN", TEST_KEY.replace("us-west-1", "us-east-1"))
+        std.sys.Env.Test.set("SDK_FIXTURE_SES_SOURCE", "sender@example.com,other@example.com")
+        std.sys.Env.Test.set("SDK_FIXTURE_GROUP_ID", "sg-existing")
+        for phase in ["ingress", "ses", "kms", "wrong"] {
+            assert (try control_probe(phase, RUN, ACCOUNT)) is .Err(aws.Error { code: "InvalidFixture", .. })
+        }
+        assert (try control_probe("secretsmanager", "existing", ACCOUNT)) is .Err(aws.Error { code: "InvalidFixture", .. })
+        assert Recorder.requests().is_empty()
+    }
+}
+
+test "control probe sends to the SES simulator and forwards only the synthetic MAC" {
+    let encoded = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    let mac = "{\"KeyId\":\"$TEST_KEY\",\"MacAlgorithm\":\"HMAC_SHA_256\",\"Mac\":\"$encoded\"}"
+    let mail = "<SendEmailResponse><SendEmailResult><MessageId>ok</MessageId></SendEmailResult></SendEmailResponse>"
+    provide { std.sys.Stdio.Capture, std.sys.Env.Fixed(fixture_env()?), std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([
+        answer(200, mail), answer(200, mac), answer(200, mac.replace(TEST_KEY, "other")),
+    ]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+        control_probe("ses", RUN, ACCOUNT)?
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        control_probe("kms", RUN, ACCOUNT)?
+        assert (try control_probe("kms", RUN, ACCOUNT)) is .Err(aws.Error { code: "InvalidFixture", .. })
+        assert std.sys.Stdio.Capture.stdout_text()? == "$encoded\n"
+        let sent = Recorder.requests()
+        let email = std.text.from_utf8(sent[0].body)?
+        assert email.contains("Destination.ToAddresses.member.1=success%40simulator.amazonses.com&")
+        assert !email.contains("member.2=") && email.contains("Source=test%40example.com&")
+        assert std.text.from_utf8(sent[1].body)?.contains("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+        assert sent.len() == 3
+    }
+}
+
+test "control probe pins both secret versions and never updates after a lost create" {
+    let name = "blood-aws-it-$RUN"
+    let arn = "arn:aws:secretsmanager:us-west-1:$ACCOUNT:secret:$name-Abc123"
+    let identity = "\"ARN\":\"$arn\",\"Name\":\"$name\""
+    let current = "\"VersionStages\":[\"AWSCURRENT\"]"
+    let created = "{$identity,\"VersionId\":\"$RUN\"}"
+    let initial = "{$identity,\"VersionIdsToStages\":{\"$RUN\":[\"AWSCURRENT\"]}}"
+    let saved = "{$identity,\"SecretString\":\"$name π\",\"VersionId\":\"$RUN\",$current}"
+    let updated = "{$identity,\"VersionId\":\"$RUN-next\",$current}"
+    let after = "{$identity,\"VersionIdsToStages\":{\"$RUN\":[\"AWSPREVIOUS\"],\"$RUN-next\":[\"AWSCURRENT\"]}}"
+    let previous = saved.replace("AWSCURRENT", "AWSPREVIOUS")
+    let latest = "{$identity,\"SecretString\":\"$name π next\",\"VersionId\":\"$RUN-next\",$current}"
+    let missing = answer(400, r#"{"__type":"ResourceNotFoundException"}"#)
+    let lost: Result<aws.HttpResponse, aws.Error> = .Err(aws.Error { kind: .Transport, code: "ConnectionError", message: "lost" })
+    for fault in ["none", "lost create", "lost put", "wrong updated ARN", "extra version", "wrong previous", "wrong latest"] {
+        let script: Vec<Result<aws.HttpResponse, aws.Error>> = [missing.clone(), answer(200, created), answer(200, initial), answer(200, saved)]
+        if fault == "lost create" {
+            script[1] = lost.clone()
+        } else {
+            script.push(if fault == "lost put" { lost.clone() } else if fault == "wrong updated ARN" {
+                answer(200, updated.replace("Abc123", "Xyz789"))
+            } else { answer(200, updated) })
+            script.push(if fault == "extra version" {
+                answer(200,
+                    after.replace(":[\"AWSPREVIOUS\"]", ":[\"AWSPREVIOUS\"],\"$RUN-extra\":[\"foreign\"]")
+                )
+            } else { answer(200, after) })
+            script.push(if fault == "wrong previous" { answer(200, previous.replace("π", "other")) } else { answer(200, previous) })
+            script.push(if fault == "wrong latest" { answer(200, latest.replace("π", "other")) } else { answer(200, latest) })
+        }
+        script.push(answer(200, "{}"))
+        provide { std.sys.Stdio.Capture, std.sys.Env.Fixed(fixture_env()?), std.sys.Clock.Test, std.sys.Random.Fixed, Scripted(script), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+            let result = try control_probe("secretsmanager", RUN, ACCOUNT)
+            let sent = Recorder.requests()
+            let expected: u64 = match fault {
+                "none" => 9,
+                "lost create" | "lost put" | "wrong updated ARN" => 5,
+                "extra version" => 6,
+                "wrong previous" => 7,
+                _ => 8,
+            }
+            assert sent.len() == expected
+            assert std.text.from_utf8(sent[3].body)? == "{\"SecretId\":\"$arn\",\"VersionId\":\"$RUN\",\"VersionStage\":\"AWSCURRENT\"}"
+            if fault == "none" || fault == "lost create" {
+                assert std.text.from_utf8(sent[expected - 1].body)? == "{\"SecretId\":\"$arn\",\"ForceDeleteWithoutRecovery\":true}"
+            }
+            if fault != "lost create" {
+                assert std.text.from_utf8(sent[4].body)?.contains("\"SecretId\":\"$arn\"")
+            }
+            if fault == "none" { assert result.is_ok() }
+            else if fault.starts_with("lost") { assert result is .Err(aws.Error { kind: .Transport, message: "lost", .. }) }
+            else { assert result is .Err(aws.Error { code: "InvalidFixture", .. }) }
+            assert std.sys.Stdio.Capture.stdout_text()? == ""
+        }
+    }
+    for other in [initial.replace(ACCOUNT, "111111111111"), initial.replace("Abc123", "Xyz789"),
+        initial.replace("AWSCURRENT", "AWSPREVIOUS"), initial.replace("VersionIdsToStages", "Other"),
+        initial.replace("\"Name\"", "\"DeletedDate\":1,\"Name\"")] {
+        provide { std.sys.Stdio.Capture, std.sys.Env.Fixed(fixture_env()?), std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([
+            missing.clone(), answer(200, created), answer(200, other),
+        ]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+            assert (try control_probe("secretsmanager", RUN, ACCOUNT)) is .Err(aws.Error { code: "InvalidFixture", .. })
+            assert Recorder.requests().len() == 3
+        }
+    }
+    provide { std.sys.Stdio.Capture, std.sys.Env.Fixed(fixture_env()?), std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([answer(200, initial)]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+        assert (try control_probe("secretsmanager", RUN, ACCOUNT)) is .Err(aws.Error { code: "InvalidFixture", .. })
+        assert Recorder.requests().len() == 1
+    }
+    provide { std.sys.Stdio.Capture, std.sys.Env.Fixed(fixture_env()?), std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([
+        missing, answer(400, r#"{"__type":"ResourceExistsException"}"#),
+    ]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+        assert (try control_probe("secretsmanager", RUN, ACCOUNT)) is .Err(aws.Error { kind: .Service, code: "ResourceExistsException", .. })
+        assert Recorder.requests().len() == 2
+    }
+}
+
+priv fn ingress_reply(description: str) -> Result<aws.HttpResponse, aws.Error> {
+    let xml = "<DescribeSecurityGroupsResponse><securityGroupInfo><item><groupId>$TEST_GROUP</groupId><ipPermissions>"
+    if !description.is_empty() {
+        xml.push("<item><ipProtocol>tcp</ipProtocol><fromPort>65535</fromPort><toPort>65535</toPort>")
+        xml.push("<ipRanges><item><cidrIp>192.0.2.1/32</cidrIp><description>$description</description></item></ipRanges></item>")
+    }
+    xml.push("</ipPermissions></item></securityGroupInfo></DescribeSecurityGroupsResponse>")
+    answer(200, xml)
+}
+
+priv fn ingress_ack(action: str) -> Result<aws.HttpResponse, aws.Error> {
+    answer(200, "<${action}Response><return>true</return></${action}Response>")
+}
+
+test "control probe checks duplicate ingress, description renewal and confirmed revocation" {
+    let name = "blood-aws-it-$RUN"
+    let duplicate = "<Response><Errors><Error><Code>InvalidPermission.Duplicate</Code></Error></Errors></Response>"
+    provide { std.sys.Stdio.Capture, std.sys.Env.Fixed(fixture_env()?), std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([
+        ingress_reply(""), ingress_ack("AuthorizeSecurityGroupIngress"), ingress_reply(name), answer(400, duplicate),
+        ingress_ack("UpdateSecurityGroupRuleDescriptionsIngress"), ingress_reply("$name-updated"),
+        ingress_ack("RevokeSecurityGroupIngress"), ingress_reply(""),
+    ]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+        control_probe("ingress", RUN, ACCOUNT)?
+        let sent = Recorder.requests()
+        assert sent.len() == 8 && sent[1].body == sent[3].body
+        assert std.text.from_utf8(sent[4].body)?.contains("Description=$name-updated")
+        assert std.text.from_utf8(sent[6].body)?.contains("Action=RevokeSecurityGroupIngress&")
+    }
+}
+
+test "control probe reconciles ambiguous ingress without touching a foreign rule" {
+    let name = "blood-aws-it-$RUN"
+    for observed in ["foreign", name] {
+        provide { std.sys.Stdio.Capture, std.sys.Env.Fixed(fixture_env()?), std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([
+            ingress_reply(""), .Err(aws.Error { kind: .Transport, code: "ConnectionError", message: "lost" }), ingress_reply(observed),
+            ingress_ack("RevokeSecurityGroupIngress"), ingress_reply(""),
+        ]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+            let result = try control_probe("ingress", RUN, ACCOUNT)
+            let sent = Recorder.requests()
+            if observed == "foreign" {
+                assert result is .Err(aws.Error { code: "InvalidFixture", .. }) && sent.len() == 3
+            } else {
+                assert result is .Err(aws.Error { kind: .Transport, .. }) && sent.len() == 5
+                assert std.text.from_utf8(sent[3].body)?.contains("Action=RevokeSecurityGroupIngress&")
+            }
+        }
+    }
+    provide { std.sys.Stdio.Capture, std.sys.Env.Fixed(fixture_env()?), std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([ingress_reply("other")]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+        assert (try control_probe("ingress", RUN, ACCOUNT)) is .Err(aws.Error { code: "InvalidFixture", .. })
+        assert Recorder.requests().len() == 1
+    }
+}
+
+test "SES simulator rejection is reported without leaking the sender or response" {
+    let env = fixture_env()?
+    let body = "<ErrorResponse><Error><Code>MessageRejected</Code><Message>test@example.com</Message></Error></ErrorResponse>"
+    provide { std.sys.Stdio.Capture, std.sys.Env.Fixed(move env),
+        std.sys.Clock.Test, std.sys.Random.Fixed, Scripted([answer(400, body)]), aws.Call.Live(aws.Config { region_name: "us-west-1" }) } {
+        assert (try control_probe("ses", RUN, ACCOUNT)) is .Err(aws.Error { kind: .Service, status: 400, code: "MessageRejected", .. })
+        assert std.sys.Stdio.Capture.stderr_text()? == "SES MessageRejected\n"
+        assert Recorder.requests().len() == 1
+    }
+}

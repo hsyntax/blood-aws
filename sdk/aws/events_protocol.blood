@@ -1,0 +1,387 @@
+/// The operations that answer with events (`application/vnd.amazon.eventstream`). Generated
+/// code calls the `call_*_events` functions, and the `impl aws.EventUnion` the generator writes
+/// for a stream calls the `event_*` ones, as the `impl aws.EventInput` it writes for a stream
+/// that is sent calls the `sent_*` ones; nothing here is meant to be called by hand.
+namespace aws.internal
+
+priv const EVENT_STREAM: str = "application/vnd.amazon.eventstream"
+
+priv fn bad_event(message: str) -> aws.Error {
+    aws.Error { kind: .Serialization, code: aws.error.MALFORMED_EVENT, message: message.clone() }
+}
+
+/// A structure that is the payload of an event of a JSON protocol. A payload with nothing in
+/// it is a structure with no member set.
+pub fn event_json<T: std.Json>(payload: [u8]) -> T fails { aws.Error } {
+    try {
+        if blank(payload) { std.json.decode<T>("{}")? } else { std.json.decode_bytes<T>(payload)? }
+    } catch {
+        std.json.Bad { at, expected, .. } => fail bad_event("its payload is not the JSON the model describes: expected ${expected} at byte ${at}"),
+    }
+}
+
+/// A structure that is the payload of an event of the rpcv2Cbor protocol.
+pub fn event_cbor<T: aws.Cbor>(payload: [u8]) -> T fails { aws.Error } {
+    let value = aws.cbor.Value.Map { entries: [] }
+    if !payload.is_empty() {
+        value = try { aws.cbor.decode(payload)? } catch {
+            aws.cbor.Bad { at, reason } => fail bad_event("its payload is not CBOR: ${reason} at byte ${at}"),
+        }
+    }
+    try { T.from_cbor(value)? } catch {
+        aws.Error { message, .. } => fail bad_event("its payload is not the CBOR the model describes: ${message}"),
+    }
+}
+
+/// A structure that is the payload of an event of the restXml protocol, whatever its root
+/// element is called.
+pub fn event_xml<T: aws.Xml + std.Default>(payload: [u8]) -> T fails { aws.Error } {
+    if blank(payload) { return std.Default.default() }
+    let root = try { aws.xml.parse(payload)? } catch {
+        aws.xml.Bad { at, reason } => fail bad_event("its payload is not XML: ${reason} at byte ${at}"),
+    }
+    try { get_xml_inner<T>(root)? } catch {
+        aws.Error { message, .. } => fail bad_event("its payload is not the XML the model describes: ${message}"),
+    }
+}
+
+/// The payload of an event a program sends that is a structure, in JSON.
+pub fn sent_json<T: std.Json>(value: T) -> Vec<u8> fails { aws.Error } {
+    std.bytes.of_str(json_text<T>(value)?)
+}
+
+/// The same for a member that may be unset: a structure with no member set, as `event_json`
+/// reads it back.
+pub fn sent_json_opt<T: std.Json>(value: Option<T>) -> Vec<u8> fails { aws.Error } {
+    if value is .Some(set) { return sent_json<T>(set)? }
+    std.bytes.of_str("{}")
+}
+
+/// The payload of an event a program sends that is bytes: the bytes.
+pub fn sent_blob(value: aws.Blob) -> Vec<u8> {
+    value.bytes.clone()
+}
+
+/// The same for a member that may be unset, which sends nothing.
+pub fn sent_blob_opt(value: Option<aws.Blob>) -> Vec<u8> {
+    if value is .Some(set) { return set.bytes.clone() }
+    []
+}
+
+/// The payload of an event a program sends that is a text: its UTF-8.
+pub fn sent_text(value: str) -> Vec<u8> {
+    std.bytes.of_str(value)
+}
+
+/// The same for a member that may be unset, which sends nothing.
+pub fn sent_text_opt(value: Option<str>) -> Vec<u8> {
+    if value is .Some(set) { return std.bytes.of_str(set) }
+    []
+}
+
+/// The header of an event that carries the instant `ns`, in nanoseconds since 1970: its
+/// milliseconds, the one before for an instant between two.
+pub fn header_of_ns(ns: i64) -> aws.eventstream.Value {
+    let millis = ns / 1_000_000
+    if ns % 1_000_000 < 0 { millis -= 1 }
+    aws.eventstream.Value.Timestamp { millis }
+}
+
+/// The instant a header carries, in nanoseconds since 1970; `.None` for a header that is no
+/// timestamp. One the nanoseconds have no room for is the nearest end of their range.
+pub fn ns_of_header(value: aws.eventstream.Value) -> Option<i64> {
+    let aws.eventstream.Value.Timestamp { millis } = value else { return .None }
+    if millis > std.i64.MAX / 1_000_000 { return .Some(std.i64.MAX) }
+    if millis < std.i64.MIN / 1_000_000 { return .Some(std.i64.MIN) }
+    .Some(millis * 1_000_000)
+}
+
+/// Adds the member `name` of an event to the headers of its message `m`
+/// (`smithy.api#eventHeader`).
+pub fn sent_header<T: aws.EventHeader>(mut m: aws.eventstream.Message, name: str, value: T) {
+    m.headers.push(aws.eventstream.Header { name: name.clone(), value: aws.EventHeader.to_header<T>(value) })
+}
+
+/// The same for a member that may be unset, which sends no header.
+pub fn sent_header_opt<T: aws.EventHeader>(mut m: aws.eventstream.Message, name: str, value: Option<T>) {
+    if value is .Some(set) { sent_header<T>(mut m, name, set) }
+}
+
+/// The member `name` of an event, read from the headers of its message: `.None` when the
+/// message has no such header. A header of another type than the member's is a message the
+/// model does not describe, and fails as `MalformedEvent`.
+pub fn event_header<T: aws.EventHeader>(m: aws.eventstream.Message, name: str) -> Option<T> fails { aws.Error } {
+    for h in m.headers {
+        if h.name != name { continue }
+        let .Some(value) = aws.EventHeader.from_header<T>(h.value) else {
+            fail bad_event("its header `${name}` is ${header_kind(h.value)}, not ${aws.EventHeader.header_type<T>()}")
+        }
+        return .Some(value)
+    }
+    .None
+}
+
+/// The same for a member the event has without an `Option`: a message without the header
+/// leaves the zero value of its type, as a payload without a required member does.
+pub fn event_header_req<T: aws.EventHeader + std.Default>(m: aws.eventstream.Message, name: str) -> T fails { aws.Error } {
+    match event_header<T>(m, name)? {
+        .Some(value) => value,
+        .None => std.Default.default(),
+    }
+}
+
+priv fn header_kind(value: aws.eventstream.Value) -> str {
+    match value {
+        aws.eventstream.Value.Bool { .. } => "a boolean",
+        aws.eventstream.Value.Byte { .. } => "a byte",
+        aws.eventstream.Value.Short { .. } => "a short",
+        aws.eventstream.Value.Int { .. } => "an integer",
+        aws.eventstream.Value.Long { .. } => "a long",
+        aws.eventstream.Value.Bytes { .. } => "bytes",
+        aws.eventstream.Value.Text { .. } => "a text",
+        aws.eventstream.Value.Timestamp { .. } => "a timestamp",
+        aws.eventstream.Value.Uuid { .. } => "a UUID",
+    }
+}
+
+/// The payload of an event a program sends whose members share it with headers: the event in
+/// JSON without the members `headers`, called by their keys there, which travel as headers.
+pub fn sent_json_without<T: std.Json>(value: T, headers: Vec<str>) -> Vec<u8> fails { aws.Error } {
+    let whole = std.bytes.of_str(json_text<T>(value)?)
+    let out = "{"
+    let kept = try {
+        let at: u64 = 0
+        let first = true
+        json_open(whole, mut at, 0)?
+        loop {
+            let .Some(key) = json_key(whole, mut at, mut first)? else { break }
+            let from = std.json.skip_ws(whole, at)
+            json_skip(whole, mut at, 0)?
+            if headers.contains(key) { continue }
+            if out.len() > 1 { out.push(",") }
+            out.push(std.json.encode(key))
+            out.push(":")
+            out.push(std.text.from_utf8_lossy(whole[from..at]))
+        }
+    }
+    if kept is .Err(_) { fail unsendable("the event is not written as a JSON object: its members cannot be told from its headers") }
+    out.push("}")
+    std.bytes.of_str(out)
+}
+
+/// `e`, the failure of a read, as the failure of a read of the response whose request was
+/// `request_id`: a failure that names a request already keeps the one it names.
+pub fn in_request(e: aws.Error, request_id: str) -> aws.Error {
+    let out = e.clone()
+    if out.request_id.is_empty() { out.request_id = request_id.clone() }
+    out
+}
+
+/// The failure to read the event called `name`, said with that name.
+pub fn event_unread(name: str, e: aws.Error, request_id: str) -> aws.Error {
+    aws.Error { kind: e.kind, code: e.code.clone(), message: "event `${name}`: ${e.message}", status: e.status, request_id: request_id.clone() }
+}
+
+/// The message of an error whose structure is `payload`, in the body format of `protocol`.
+priv fn exception_message(protocol: str, payload: [u8]) -> str {
+    if protocol == "rpcv2Cbor" {
+        let read = try aws.cbor.decode(payload)
+        return match read {
+            .Ok(body) => {
+                let message = cbor_text(body, "message")
+                if message.is_empty() { cbor_text(body, "Message") } else { message }
+            },
+            .Err(_) => "",
+        }
+    }
+    if protocol == "restXml" || protocol == "awsQuery" || protocol == "ec2Query" {
+        let read = try aws.xml.parse(payload)
+        return match read {
+            .Ok(root) => {
+                let message = error_text(root, "Message")
+                if message.is_empty() { root.child_text("message") ?? "" } else { message }
+            },
+            .Err(_) => "",
+        }
+    }
+    let c = std.json.Cursor.new(payload)
+    let message = body_str(c, "message")
+    if message.is_empty() { message = body_str(c, "Message") }
+    if message.is_empty() { message = body_str(c, "errorMessage") }
+    message
+}
+
+/// The failure a stream ends with when the service sends one of the errors of the model in it
+/// (`:message-type: exception`): `code` is the code of that error, and `payload` its structure.
+/// No status goes with it: the response that carries the stream began as a success. `modeled`
+/// is the status the model gives the error, 0 where it gives none: the failure is one another
+/// try can get past when that status says so, as it would had the error been the response.
+pub fn event_exception(protocol: str, code: str, modeled: u16, payload: [u8], request_id: str) -> aws.Error {
+    let name = if code.is_empty() { aws.error.UNKNOWN_ERROR } else { code.clone() }
+    aws.Error {
+        kind: .Service,
+        code: name.clone(),
+        message: exception_message(protocol, payload),
+        request_id: request_id.clone(),
+        retryable: throttled(modeled, name) || transient(modeled, name),
+        // The payload is the structure of the error: `error.of` reads its members from it.
+        body: error_body_of(payload),
+    }
+}
+
+/// The failure a stream ends with when the service sends an error the model does not have
+/// (`:message-type: error`), which says its code and its message in headers.
+pub fn event_error(code: str, message: str, request_id: str) -> aws.Error {
+    let name = if code.is_empty() { aws.error.UNKNOWN_ERROR } else { code.clone() }
+    aws.Error {
+        kind: .Service,
+        code: name.clone(),
+        message: message.clone(),
+        request_id: request_id.clone(),
+        retryable: throttled(0, name) || transient(0, name),
+    }
+}
+
+/// What the stream of an RPC protocol begins with. These protocols have no headers to say the
+/// rest of the output in, so the service sends it as a first message, `initial-response`; one
+/// whose output has nothing to say may send none.
+priv struct Opening {
+    /// The payload of the initial response; empty when the service sent none.
+    output: Vec<u8>
+    /// The first message when it is something else, and so still to hand over.
+    first: Option<aws.eventstream.Message>
+}
+
+priv fn opening(mut messages: aws.eventstream.Reader) -> Opening needs { aws.Call } fails { aws.Error } {
+    let .Some(first) = messages.next()? else { return Opening { output: [], first: .None } }
+    let initial = (first.text(":message-type") ?? "event") == "event" && (first.text(":event-type") ?? "") == "initial-response"
+    if !initial { return Opening { output: [], first: .Some(first) } }
+    Opening { output: first.payload.clone(), first: .None }
+}
+
+/// The failure to learn the output of a call whose response `status` and `request_id` name. A
+/// response that cannot be read has the status it came with. A connection that broke or went
+/// quiet under it is no answer of the service: it keeps the status it has, which is none.
+priv fn in_response(e: aws.Error, status: u16, request_id: str) -> aws.Error {
+    let out = e.clone()
+    if e.kind != .Transport { out.status = status }
+    out.request_id = request_id.clone()
+    out
+}
+
+/// An awsJson operation that answers with events. The output is what the first message says of
+/// it, so the call returns once that message is there.
+pub fn call_json_events<I: std.Json, O: std.Json, E: aws.EventUnion>(api: aws.Api, operation: str, host_prefix: str, token: str, input: I) -> aws.Events<O, E> needs { aws.Call } fails { aws.Error } {
+    json_events<I, O, E>(api, operation, host_prefix, token, input, false)?
+}
+
+/// The same over HTTP/2, for a service that sends its event streams over nothing else, as
+/// Amazon Kinesis does for `SubscribeToShard` (`eventStreamHttp: ["h2"]`).
+pub fn call_json_events_h2<I: std.Json, O: std.Json, E: aws.EventUnion>(api: aws.Api, operation: str, host_prefix: str, token: str, input: I) -> aws.Events<O, E> needs { aws.Call } fails { aws.Error } {
+    json_events<I, O, E>(api, operation, host_prefix, token, input, true)?
+}
+
+priv fn json_events<I: std.Json, O: std.Json, E: aws.EventUnion>(api: aws.Api, operation: str, host_prefix: str, token: str, input: I, http2: bool) -> aws.Events<O, E> needs { aws.Call } fails { aws.Error } {
+    let body = json_body<I>(input, token)?
+    let req = json_request(api, operation, host_prefix, move body)
+    req.http2 = http2
+    req.streamed = aws.Call.streams()
+    let resp = aws.Call.send(req)?
+    let status = resp.status
+    let id = request_id(resp)
+    let messages = aws.eventstream.Reader.new(aws.Body.new(move resp))
+    match try opening(mut messages) {
+        .Err(e) => {
+            messages.close()
+            fail in_response(e, status, id)
+        },
+        .Ok(found) => {
+            let Opening { output: said, first } = found
+            match try event_json<O>(said) {
+                .Err(e) => {
+                    messages.close()
+                    fail in_response(event_unread("initial-response", e, id), status, id)
+                },
+                .Ok(output) => aws.Events.from_messages<O, E>(move output, move messages, move first, api.protocol, id),
+            }
+        },
+    }
+}
+
+/// An rpcv2Cbor operation that answers with events, which it asks for by their media type.
+pub fn call_cbor_events<I: aws.Cbor, O: aws.Cbor, E: aws.EventUnion>(api: aws.Api, operation: str, host_prefix: str, token: str, input: I) -> aws.Events<O, E> needs { aws.Call } fails { aws.Error } {
+    let body = cbor_body<I>(input, token)?
+    let req = cbor_request(api, operation, host_prefix, EVENT_STREAM, true, move body)
+    req.streamed = aws.Call.streams()
+    let resp = aws.Call.send(req)?
+    let status = resp.status
+    let id = request_id(resp)
+    let spoken = speaks_cbor(resp)
+    let messages = aws.eventstream.Reader.new(aws.Body.new(move resp))
+    if !spoken {
+        // An answer that is not one of the protocol is not read: a proxy or a wrong endpoint wrote it.
+        messages.close()
+        fail aws.Error {
+            kind: .Serialization,
+            code: aws.error.MALFORMED_RESPONSE,
+            message: "the response is not one of the rpcv2Cbor protocol: it has no `smithy-protocol: rpc-v2-cbor` header",
+            status,
+            request_id: id,
+        }
+    }
+    match try opening(mut messages) {
+        .Err(e) => {
+            messages.close()
+            fail in_response(e, status, id)
+        },
+        .Ok(found) => {
+            let Opening { output: said, first } = found
+            match try event_cbor<O>(said) {
+                .Err(e) => {
+                    messages.close()
+                    fail in_response(event_unread("initial-response", e, id), status, id)
+                },
+                .Ok(output) => aws.Events.from_messages<O, E>(move output, move messages, move first, api.protocol, id),
+            }
+        },
+    }
+}
+
+/// A REST operation that answers with events. The rest of its output is in the status and the
+/// headers of the response, so the call returns as soon as those are there.
+pub fn call_rest_events<I: aws.RestInput, O: aws.RestOutput, E: aws.EventUnion>(api: aws.Api, op: aws.RestOp, input: I) -> aws.Events<O, E> needs { aws.Call } fails { aws.Error } {
+    let req = rest_request(api, op, bound<I>(api, input)?)?
+    req.streamed = aws.Call.streams()
+    let resp = aws.Call.send(req)?
+    events_of_response<O, E>(move resp, api.protocol)?
+}
+
+/// The answer a REST operation gives in events, from its response: the output the status and
+/// the headers say, and the events of the body. A response whose head cannot be read is
+/// closed before this fails.
+pub fn events_of_response<O: aws.RestOutput, E>(move resp: aws.HttpResponse, protocol: str) -> aws.Events<O, E> needs { aws.Call } fails { aws.Error } {
+    let head = aws.HttpResponse { status: resp.status, headers: resp.headers.clone(), stream: HEAD_ONLY }
+    let id = request_id(resp)
+    let messages = aws.eventstream.Reader.new(aws.Body.new(move resp))
+    match try decoded<O>(head) {
+        .Err(e) => {
+            messages.close()
+            fail e
+        },
+        .Ok(output) => aws.Events.from_messages<O, E>(move output, move messages, .None, protocol, id),
+    }
+}
+
+/// A REST operation that sends events and is answered with events. The rest of its input is
+/// in the path and the headers of the request, which goes out at once; the events follow.
+pub fn call_rest_duplex<I: aws.RestInput, V, O, E>(api: aws.Api, op: aws.RestOp, input: I) -> aws.Duplex<V, O, E> needs { aws.Call } fails { aws.Error } {
+    let unhashed = aws.RestOp { name: op.name.clone(), method: op.method.clone(), uri: op.uri.clone(), host_prefix: op.host_prefix.clone(), bucket: op.bucket.clone(), checksum: false, unsigned_payload: op.unsigned_payload }
+    let req = rest_request(api, unhashed, bound<I>(api, input)?)?
+    let headers: Vec<aws.Header> = []
+    for h in req.headers {
+        if !std.text.eq_ignore_ascii_case(h.name, "content-type") { headers.push(h.clone()) }
+    }
+    headers.push(aws.Header { name: "content-type", value: EVENT_STREAM })
+    req.headers = headers
+    aws.Duplex.begin<V, O, E>(req)?
+}

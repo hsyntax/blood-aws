@@ -1,0 +1,19 @@
+namespace aws.credentials
+
+priv layer MetadataSource(source: RoleSource): CredentialSource needs { aws.Metadata } {
+    fn load() -> ExpiringCredentials fails { aws.Error } {
+        let unavailable = credential_error("metadata request failed")
+        if source is .Ecs(path) {
+            let body = aws.Metadata.ecs(path) ?? fail unavailable
+            defer std.text.zeroize(mut body)
+            return parse_role_credentials_json(body, source)?
+        }
+        let token = aws.Metadata.token() ?? fail unavailable
+        defer std.text.zeroize(mut token)
+        if token.is_empty() || !is_valid_secret_header_value(token) { fail unavailable }
+        let role = parse_imds_role_name(aws.Metadata.role(token) ?? fail unavailable)?
+        let body = aws.Metadata.credentials(token, role) ?? fail unavailable
+        defer std.text.zeroize(mut body)
+        parse_role_credentials_json(body, source)?
+    }
+}

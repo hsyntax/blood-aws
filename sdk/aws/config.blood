@@ -1,0 +1,406 @@
+namespace aws
+
+/// Whether a call goes to the endpoint of the caller's own account where a service has such
+/// endpoints, as DynamoDB has (`https://{account}.ddb.{region}.amazonaws.com`): the
+/// `account_id_endpoint_mode` of the AWS SDKs.
+@derive(Copy, Eq)
+pub enum AccountIdEndpointMode {
+    /// To the account's endpoint when the account is known, from the credentials
+    /// (`Credentials.account_id`) or from the ARN a call names its resource by; else to the
+    /// regional one. What the SDKs do unless told otherwise.
+    Preferred
+    /// The account of the credentials is not asked for, and the rules of the service are
+    /// told that the endpoints of an account are off. For DynamoDB that is the regional
+    /// endpoint. What the rules of a service do with it is theirs: Kinesis still sends a call
+    /// that names its stream by an ARN to the endpoint of the account in the ARN.
+    Disabled
+    /// To the account's endpoint, and a call whose account is not known is refused before
+    /// anything is sent, as `NoEndpoint`.
+    Required
+}
+
+/// The word the endpoint rules know the mode by.
+pub fn AccountIdEndpointMode.text(mode: AccountIdEndpointMode) -> str {
+    match mode {
+        .Preferred => "preferred",
+        .Disabled => "disabled",
+        .Required => "required",
+    }
+}
+
+/// Which calls go to an address their service's discovery operation returns
+/// (`DescribeEndpoints`) and not to the endpoint of its rules: the
+/// `endpoint_discovery_enabled` of the AWS SDKs. `aws.Call.Discovery` is the layer that asks,
+/// and the only reader of this but for `Call.Live`, which refuses what `.Disabled` refuses:
+/// without that layer nothing is discovered, whatever this says.
+@derive(Copy, Eq)
+pub enum EndpointDiscovery {
+    /// Those of the operations the regional endpoint does not handle (`Api.discovered`: the
+    /// operations of Amazon Timestream), and no other. What the SDKs do unless told otherwise.
+    Auto
+    /// Those too of the operations that the regional endpoint handles and that can go to a
+    /// discovered address as well (`Api.discoverable`: most operations of Amazon DynamoDB).
+    /// Each service is asked `DescribeEndpoints` once for every caller and again when its
+    /// answer is too old, so its credentials must be allowed to ask.
+    Enabled
+    /// None. A call of an operation the regional endpoint does not handle is refused before
+    /// anything is sent, as `EndpointDiscoveryRequired`, unless `Config.endpoint_url` is set.
+    Disabled
+}
+
+/// Where Amazon S3 is told the bucket of a call: the `addressing_style` of the AWS SDKs.
+@derive(Copy, Eq)
+pub enum S3AddressingStyle {
+    /// In the host name (`bucket.s3.eu-west-1.amazonaws.com`) where the name of the bucket can
+    /// be part of one, else in the path; and with `Config.endpoint_url` always in the path,
+    /// since an emulator or a proxy seldom answers under `bucket.its-host`.
+    Auto
+    /// In the path (`s3.eu-west-1.amazonaws.com/bucket`), wherever the call goes.
+    Path
+    /// In the host name where the name of the bucket can be part of one, with
+    /// `Config.endpoint_url` too (`bucket.its-host`): for a store that answers under the names
+    /// of its buckets. An address that is a number, such as `127.0.0.1`, has the bucket in the
+    /// path all the same: the rules of S3 put no name in front of one.
+    Virtual
+}
+
+/// Whether a service that once had one endpoint for every region is called there or in the
+/// region of the settings: the `regional` and `legacy` of the AWS SDKs.
+@derive(Copy, Eq)
+pub enum RegionalEndpoints {
+    /// The endpoint of the region.
+    Regional
+    /// The one endpoint of old, `s3.amazonaws.com` or `sts.amazonaws.com`, where the region
+    /// is one that was served from it.
+    Legacy
+}
+
+/// The regions the AWS Security Token Service served from `sts.amazonaws.com` before it had
+/// regional endpoints: where `RegionalEndpoints.Legacy` sends a call there, as in botocore
+/// (`LEGACY_GLOBAL_STS_REGIONS`).
+priv const STS_LEGACY_REGIONS: [str; 16] = [
+    "ap-northeast-1", "ap-south-1", "ap-southeast-1", "ap-southeast-2", "aws-global", "ca-central-1",
+    "eu-central-1", "eu-north-1", "eu-west-1", "eu-west-2", "eu-west-3", "sa-east-1",
+    "us-east-1", "us-east-2", "us-west-1", "us-west-2",
+]
+
+/// Client settings shared by every service.
+pub struct Config {
+    /// Buffered calls retry reviewed operations under one time budget.
+    /// An explicit Call.Retry layer owns its own policy instead.
+    pub retry_policy: RetryPolicy = RetryPolicy {}
+    /// For example `eu-west-1`.
+    pub region_name: str
+    /// Replaces the computed endpoint, e.g. `https://localhost:9297` for a local emulator.
+    pub endpoint_url: str = ""
+    /// Service overrides keyed by SDK ID in environment spelling, e.g. SECRETS_MANAGER.
+    /// Each takes precedence over endpoint_url for that service alone.
+    pub service_endpoints: Vec<(str, str)> = []
+    /// Appended to the `user-agent` header.
+    pub app_id: str = ""
+    /// Call the FIPS 140 endpoints. A service that has none in the region refuses the call
+    /// before anything is sent, and so does a service written by hand without endpoint rules.
+    pub use_fips: bool = false
+    /// Call the endpoints that answer over IPv6 as well as IPv4. Refused like `use_fips` where
+    /// there is none.
+    pub use_dual_stack: bool = false
+    /// Whether the services that have an endpoint for each account are called there:
+    /// see `AccountIdEndpointMode`. Without effect with `endpoint_url`.
+    pub account_id_endpoint_mode: AccountIdEndpointMode = .Preferred
+    /// Which calls `aws.Call.Discovery` sends to an address their service's discovery
+    /// operation returns: see `EndpointDiscovery`. Without effect with `endpoint_url`. Where
+    /// a call goes to a discovered address it does not go to the endpoint of the caller's
+    /// account (`account_id_endpoint_mode`): the address stands in for it, as in the AWS SDKs.
+    pub endpoint_discovery: EndpointDiscovery = .Auto
+    /// Which requests are given a checksum of their body that the caller did not ask for.
+    /// `.WhenSupported`: every request of an operation that takes one, a CRC32. It travels in
+    /// the header `x-amz-checksum-crc32` where the body is at hand, and behind a body that is
+    /// written piece by piece, as a trailer, where that body goes over TLS and its signature
+    /// does not cover it (see `aws.Call.Live`). `.WhenRequired`: none, for a store that speaks
+    /// the protocol of Amazon S3 and refuses such a header or such a body. An operation that
+    /// refuses a request without a checksum is sent a CRC32 either way, as the AWS SDKs send
+    /// it, and a caller who names an algorithm is given the checksum of that one.
+    pub request_checksums: Checksums = .WhenSupported
+    /// Which answers are asked to state a checksum of their body, which the body is then
+    /// checked against. `.WhenSupported`: those of every operation that can be asked.
+    /// `.WhenRequired`: only where the input asks (`checksum_mode`). A request for a range of
+    /// bytes (a `Range` header) is not made to ask either way. An answer that states a checksum
+    /// is checked either way, unless it is a range of an object (`aws.checksum.to_check`): this
+    /// is about asking for one.
+    pub response_checksums: Checksums = .WhenSupported
+    /// The regions a Signature Version 4A holds in, with commas between them
+    /// (`us-east-1,us-west-2`), or `*` for all of them: the `sigv4a_signing_region_set` of the
+    /// AWS SDKs. Empty, which is the default, an endpoint that is signed so is signed for the
+    /// regions its rules name, which is every region for the endpoints of today's models.
+    pub sigv4a_signing_region_set: str = ""
+    /// Sign the calls to a directory bucket of S3 Express One Zone with the credentials of
+    /// the caller, as every other call is signed, and not with those of a session of the
+    /// bucket: the `s3_disable_express_session_auth` of the AWS SDKs. `aws.Call.S3Express`
+    /// then asks for no session.
+    pub s3_disable_express_session_auth: bool = false
+    /// Call Amazon S3 at its Transfer Acceleration endpoint
+    /// (`bucket.s3-accelerate.amazonaws.com`), for a bucket that has acceleration turned on:
+    /// the `use_accelerate_endpoint` of the AWS SDKs. The bucket is then in the host name
+    /// whatever `s3_addressing_style` says, and the rules of S3 refuse what acceleration does
+    /// not go with before anything is sent: `endpoint_url`, `use_fips`, a bucket whose name
+    /// cannot be part of a host name. A call that names no bucket goes to the regional
+    /// endpoint. The AWS SDKs read this from a configuration file only, and `from_env` leaves
+    /// it off.
+    pub s3_accelerate: bool = false
+    /// Whether the bucket of an Amazon S3 call is in the host name or in the path: see
+    /// `S3AddressingStyle`. A bucket that is named by an ARN, as an access point is, is never
+    /// in the path. The AWS SDKs read this from a configuration file only, and `from_env`
+    /// leaves it at `.Auto`.
+    pub s3_addressing_style: S3AddressingStyle = .Auto
+    /// Whether a call that names its bucket or access point by an ARN goes to the region of
+    /// the ARN where that is not `region_name`: the `s3_use_arn_region` of the AWS SDKs. On, it
+    /// goes there and is signed for that region; off, such a call is refused before anything
+    /// is sent, as `NoEndpoint`. Unset, which is the default, it is on for Amazon S3 and off
+    /// for Amazon S3 Control, as in the AWS SDKs; set, it holds for both.
+    pub s3_use_arn_region: Option<bool> = .None
+    /// Refuse a call that names a Multi-Region Access Point, as `NoEndpoint`, before anything
+    /// is sent: the `s3_disable_multiregion_access_points` of the AWS SDKs. Such a call can
+    /// be served from any region, which a program that must stay in one may not want.
+    pub s3_disable_multiregion_access_points: bool = false
+    /// Where Amazon S3 is called under `region_name: "us-east-1"`: at
+    /// `s3.us-east-1.amazonaws.com`, or with `.Legacy` at `s3.amazonaws.com`, the
+    /// `s3_us_east_1_regional_endpoint` of the AWS SDKs. Either is signed for `us-east-1`.
+    /// The default here is `.Regional`, as in the newer AWS SDKs and as this client has
+    /// always called it; the AWS SDK for Python and the AWS CLI default to `legacy`. Without
+    /// effect in every other region, and with `use_fips` or `use_dual_stack`.
+    pub s3_us_east_1_regional_endpoint: RegionalEndpoints = .Regional
+    /// Where the AWS Security Token Service is called: in the region of the settings, or with
+    /// `.Legacy` at `sts.amazonaws.com`, signed for `us-east-1`, from the regions that were
+    /// served there once (the commercial regions of before 2019): the `sts_regional_endpoints`
+    /// of the AWS SDKs, whose default is `regional` too.
+    pub sts_regional_endpoints: RegionalEndpoints = .Regional
+}
+
+/// Adds the built-ins of the endpoint rules that the settings of single services decide, for
+/// a call whose bucket is `bucket` (empty where it has none): those of Amazon S3, of Amazon
+/// S3 Control and of the AWS Security Token Service, with the values the AWS SDKs give them
+/// (botocore: `compute_endpoint_resolver_builtin_defaults`). The rules of another service bind
+/// none of them.
+priv fn service_built_ins(config: Config, bucket: str, mut built_ins: Vec<aws.rules.Param>) {
+    let custom = !config.endpoint_url.is_empty()
+    // The bucket is in the path with an address of the settings' own, where an emulator or a
+    // proxy seldom answers under `bucket.its-host`, unless the settings say otherwise. An ARN
+    // is never in the path, and acceleration is a host name of the bucket's.
+    let in_path = if config.s3_accelerate || bucket.starts_with("arn:") {
+        false
+    } else if custom {
+        config.s3_addressing_style != .Virtual
+    } else {
+        config.s3_addressing_style == .Path
+    }
+    built_ins.push(flag_param("AWS::S3::ForcePathStyle", in_path))
+    built_ins.push(flag_param("AWS::S3::Accelerate", config.s3_accelerate))
+    built_ins.push(flag_param("AWS::S3::UseArnRegion", config.s3_use_arn_region ?? true))
+    built_ins.push(flag_param("AWS::S3Control::UseArnRegion", config.s3_use_arn_region ?? false))
+    built_ins.push(flag_param("AWS::S3::DisableMultiRegionAccessPoints", config.s3_disable_multiregion_access_points))
+    built_ins.push(flag_param("AWS::S3::UseGlobalEndpoint", config.s3_us_east_1_regional_endpoint == .Legacy && config.region_name == "us-east-1"))
+    let sts_legacy = false
+    if config.sts_regional_endpoints == .Legacy {
+        for served in STS_LEGACY_REGIONS {
+            if served == config.region_name { sts_legacy = true }
+        }
+    }
+    built_ins.push(flag_param("AWS::STS::UseGlobalEndpoint", sts_legacy))
+}
+
+/// When a checksum travels that nobody asked for: the two settings the AWS SDKs have had
+/// since 2025, of which the first is their default.
+@derive(Copy, Eq)
+pub enum Checksums {
+    /// Wherever the operation can carry one: a request body gets a checksum where the
+    /// operation takes one, and an answer is asked for its checksum where the operation can
+    /// state one. The default.
+    WhenSupported
+    /// Only where the service refuses a request without one, or the caller asked for it.
+    WhenRequired
+}
+
+/// What the environment variable `name` says of checksums: `when_supported` or
+/// `when_required`, in upper or lower case; `when_supported` when it is not set. Anything else
+/// is refused, as the AWS SDKs refuse it: a word that is misspelt would otherwise turn on what
+/// it was written to turn off.
+priv fn env_checksums(name: str) -> Checksums needs { std.sys.Env } fails { Error } {
+    let written = std.sys.Env.var_non_empty(name) ?? "when_supported"
+    let word = std.text.ascii_lower_str(written)
+    if word == "when_supported" { return .WhenSupported }
+    if word == "when_required" { return .WhenRequired }
+    fail Error { kind: .Config, code: aws.error.INVALID_CHECKSUM_SETTING, message: "${name} is `${written}`, and it can be `when_supported` or `when_required`" }
+}
+
+/// Whether the environment variable `name` says `true`, in upper or lower case.
+priv fn env_flag(name: str) -> bool needs { std.sys.Env } {
+    std.text.ascii_lower_str(std.sys.Env.var_non_empty(name) ?? "") == "true"
+}
+
+/// `AWS_ACCOUNT_ID_ENDPOINT_MODE`: `preferred`, `disabled` or `required`, in upper or lower
+/// case; `preferred` when it is not set.
+priv fn env_account_mode() -> AccountIdEndpointMode needs { std.sys.Env } fails { Error } {
+    let written = std.sys.Env.var_non_empty("AWS_ACCOUNT_ID_ENDPOINT_MODE") ?? "preferred"
+    let word = std.text.ascii_lower_str(written)
+    if word == "preferred" { return .Preferred }
+    if word == "disabled" { return .Disabled }
+    if word == "required" { return .Required }
+    fail Error { kind: .Config, code: aws.error.INVALID_ACCOUNT_ID_ENDPOINT_MODE, message: "AWS_ACCOUNT_ID_ENDPOINT_MODE is `${written}`, and it can be `preferred`, `disabled` or `required`" }
+}
+
+/// `AWS_ENDPOINT_DISCOVERY_ENABLED`: `true`, `false` or `auto`, in upper or lower case, with
+/// or without blanks around the word, as botocore reads it (`.lower().strip()`); `auto` when
+/// it is not set. Anything else is refused, as botocore refuses it.
+priv fn env_discovery() -> EndpointDiscovery needs { std.sys.Env } fails { Error } {
+    let written = std.sys.Env.var_non_empty("AWS_ENDPOINT_DISCOVERY_ENABLED") ?? "auto"
+    let word = std.text.ascii_lower_str(written).trim()
+    if word == "auto" { return .Auto }
+    if word == "true" { return .Enabled }
+    if word == "false" { return .Disabled }
+    fail Error { kind: .Config, code: aws.error.INVALID_ENDPOINT_DISCOVERY, message: "AWS_ENDPOINT_DISCOVERY_ENABLED is `${written}`, and it can be `true`, `false` or `auto`" }
+}
+
+/// Support. Whether `set` can be the regions of a Signature Version 4A: `*`, or region names
+/// with commas between them. It goes into a header that is signed, so nothing else is let in.
+pub fn region_set_ok(set: str) -> bool {
+    if set.is_empty() || set.len() > 1024 { return false }
+    for name in set.split(",") {
+        if name != "*" && !region_ok(name) { return false }
+    }
+    true
+}
+
+/// What the environment variable `name` says of regional endpoints: `regional` or `legacy`,
+/// in lower case; `regional` when it is not set. Anything else is refused, as botocore
+/// refuses it.
+priv fn env_regional(name: str) -> RegionalEndpoints needs { std.sys.Env } fails { Error } {
+    let written = std.sys.Env.var_non_empty(name) ?? "regional"
+    if written == "regional" { return .Regional }
+    if written == "legacy" { return .Legacy }
+    fail Error { kind: .Config, code: aws.error.INVALID_REGIONAL_ENDPOINTS, message: "${name} is `${written}`, and it can be `regional` or `legacy`" }
+}
+
+/// What the environment variable `name` says of a switch that has a default of its own:
+/// nothing when it is not set, else whether it says `true`, in upper or lower case.
+priv fn env_flag_opt(name: str) -> Option<bool> needs { std.sys.Env } {
+    let .Some(written) = std.sys.Env.var_non_empty(name) else { return .None }
+    .Some(std.text.ascii_lower_str(written) == "true")
+}
+
+/// `AWS_SIGV4A_SIGNING_REGION_SET`: empty when it is not set.
+priv fn env_region_set() -> str needs { std.sys.Env } fails { Error } {
+    let written = std.sys.Env.var_non_empty("AWS_SIGV4A_SIGNING_REGION_SET") ?? ""
+    if !written.is_empty() && !region_set_ok(written) {
+        fail Error { kind: .Config, code: aws.error.INVALID_REGION, message: "AWS_SIGV4A_SIGNING_REGION_SET is `${written}`, and it can be `*` or region names with commas between them" }
+    }
+    written
+}
+
+priv fn service_endpoints_from_env() -> Vec<(str, str)> needs { std.sys.Env } fails { Error } {
+    let endpoints: Vec<(str, str)> = []
+    let prefix = "AWS_ENDPOINT_URL_"
+    for (key, raw) in std.sys.Env.vars() {
+        if !key.starts_with(prefix) || key.len() == prefix.len() || raw.is_empty() { continue }
+        // Do not include an untrusted URL (possibly containing secrets) in diagnostics.
+        let invalid = Error { kind: .Config, code: aws.error.INVALID_ENDPOINT, message: "invalid endpoint origin in $key" }
+        let url = std.url.parse_view(raw) ?? fail invalid
+        if url.host.is_empty() || raw.contains("@") || raw.contains("%") || url.path != "/" ||
+            url.query.is_some() || url.fragment.is_some() || url.port == .Some(0) ||
+            !(url.scheme == "https" || (url.scheme == "http" && (url.host == "localhost" || url.host == "127.0.0.1" || url.host == "[::1]"))) {
+            fail invalid
+        }
+        let origin = std.text.trim_matches(raw, "/")
+        if origin.ends_with(":") { fail invalid }
+        endpoints.push((key[prefix.len()..].clone(), origin))
+    }
+    endpoints
+}
+
+priv fn Config.override_for(config: Config, api: Api) -> Option<str> {
+    if config.service_endpoints.is_empty() { return .None }
+    let key = std.text.replace(std.text.ascii_upper_str(api.sdk_id), " ", "_")
+    for (service, url) in config.service_endpoints {
+        if service == key { return .Some(url.clone()) }
+    }
+    .None
+}
+
+priv fn has_override(config: Config, api: Api) -> bool {
+    !config.endpoint_url.is_empty() || config.override_for(api).is_some()
+}
+
+// Select before resolving rules, discovery, account endpoints or presigning.
+// A config shared by several clients must never mutate across requests.
+priv fn settings_for_service(config: Config, api: Api) -> Config {
+    let scoped = config.clone()
+    if config.override_for(api) is .Some(url) { scoped.endpoint_url = url }
+    scoped.service_endpoints = []
+    scoped
+}
+
+/// `AWS_REGION`, else `AWS_DEFAULT_REGION`, plus the optional `AWS_ENDPOINT_URL`,
+/// `AWS_ENDPOINT_URL_<SERVICE>`, `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS`,
+/// `AWS_USE_FIPS_ENDPOINT`, `AWS_USE_DUALSTACK_ENDPOINT`, `AWS_ACCOUNT_ID_ENDPOINT_MODE`,
+/// `AWS_ENDPOINT_DISCOVERY_ENABLED`, `AWS_REQUEST_CHECKSUM_CALCULATION`, `AWS_RESPONSE_CHECKSUM_VALIDATION`,
+/// `AWS_SIGV4A_SIGNING_REGION_SET`, `AWS_S3_DISABLE_EXPRESS_SESSION_AUTH`,
+/// `AWS_S3_USE_ARN_REGION`, `AWS_S3_DISABLE_MULTIREGION_ACCESS_POINTS`,
+/// `AWS_S3_US_EAST_1_REGIONAL_ENDPOINT` and `AWS_STS_REGIONAL_ENDPOINTS`: the variables of
+/// the AWS SDKs. `s3_accelerate` and `s3_addressing_style` have none there, and are set in
+/// the `Config` itself.
+pub fn Config.from_env() -> Config needs { std.sys.Env } fails { Error } {
+    let name = std.sys.Env.var_non_empty("AWS_REGION") ?? (std.sys.Env.var_non_empty("AWS_DEFAULT_REGION") ?? "")
+    if name.is_empty() {
+        fail Error { kind: .Config, code: aws.error.NO_REGION, message: "set AWS_REGION or AWS_DEFAULT_REGION" }
+    }
+    let ignore_urls = env_flag("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS")
+    Config {
+        region_name: name,
+        service_endpoints: if ignore_urls { [] } else { service_endpoints_from_env()? },
+        endpoint_url: if ignore_urls { "" } else { std.sys.Env.var_non_empty("AWS_ENDPOINT_URL") ?? "" },
+        use_fips: env_flag("AWS_USE_FIPS_ENDPOINT"),
+        use_dual_stack: env_flag("AWS_USE_DUALSTACK_ENDPOINT"),
+        account_id_endpoint_mode: env_account_mode()?,
+        endpoint_discovery: env_discovery()?,
+        request_checksums: env_checksums("AWS_REQUEST_CHECKSUM_CALCULATION")?,
+        response_checksums: env_checksums("AWS_RESPONSE_CHECKSUM_VALIDATION")?,
+        sigv4a_signing_region_set: env_region_set()?,
+        s3_disable_express_session_auth: env_flag("AWS_S3_DISABLE_EXPRESS_SESSION_AUTH"),
+        s3_use_arn_region: env_flag_opt("AWS_S3_USE_ARN_REGION"),
+        s3_disable_multiregion_access_points: env_flag("AWS_S3_DISABLE_MULTIREGION_ACCESS_POINTS"),
+        s3_us_east_1_regional_endpoint: env_regional("AWS_S3_US_EAST_1_REGIONAL_ENDPOINT")?,
+        sts_regional_endpoints: env_regional("AWS_STS_REGIONAL_ENDPOINTS")?,
+    }
+}
+
+/// Support. The DNS suffix of the partition a region belongs to.
+pub fn dns_suffix(region_name: str) -> str {
+    aws.rules.partition_of(region_name).dns_suffix
+}
+
+/// Support. Whether `name` can be written into a host name.
+pub fn region_ok(name: str) -> bool {
+    if name.is_empty() || name.len() > 32 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'
+        if !ok { return false }
+    }
+    true
+}
+
+/// Support. Where a service with `endpoint_prefix` lives when nothing more is known about it:
+/// `endpoint_url` when set, else the regional endpoint `https://{prefix}.{region}.{suffix}`.
+///
+/// This is the regional pattern only, for an `aws.Api` written by hand. A generated client
+/// carries the endpoint rule set of its model (`Api.endpoint_rules`), and `Config.target`
+/// evaluates that instead: global services, FIPS and dual-stack endpoints, hosts that follow
+/// no pattern.
+pub fn Config.endpoint(config: Config, endpoint_prefix: str) -> str fails { Error } {
+    if !config.endpoint_url.is_empty() {
+        return std.text.trim_matches(config.endpoint_url, "/")
+    }
+    if !region_ok(config.region_name) {
+        fail Error { kind: .Config, code: aws.error.INVALID_REGION, message: "`${config.region_name}` is not a region name" }
+    }
+    "https://${endpoint_prefix}.${config.region_name}.${dns_suffix(config.region_name)}"
+}

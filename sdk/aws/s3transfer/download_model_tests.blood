@@ -1,0 +1,131 @@
+namespace aws.s3transfer
+
+// Start with valid replies and substitute one fault at any GET. Inject at
+// the typed client so the transfer's checks run even without a REST decoder.
+priv layer DownloadFault(size: u64, at: u64, fault: str): aws.s3.S3 needs { Fake } {
+    fn head_object(input: aws.s3.HeadObjectRequest) -> aws.s3.HeadObjectOutput fails { aws.Error } {
+        Fake.head_object(input)?
+    }
+
+    fn get_object(input: aws.s3.GetObjectRequest) -> aws.s3.GetObjectOutput fails { aws.Error } {
+        let reply = Fake.get_object(input)?
+        if Fake.seen().gets.len() != at { return reply }
+        match fault {
+            "lost" => fail failing("Timeout"),
+            "precondition" => fail refused(412, "PreconditionFailed"),
+            "etag" => reply.etag = .Some("\"v2\""),
+            "version" => reply.version_id = .Some("v2"),
+            "truncated" => reply.body = .None,
+            "missing" => reply.content_range = .None,
+            "shifted" => {
+                let (first, last) = range_of(input.range)?
+                let start = if first == 0 { 1 } else { first - 1 }
+                reply.content_range = .Some(aws.ContentRange.new(start, start + (last - first), size)?)
+            },
+            "resized" => {
+                let (first, last) = range_of(input.range)?
+                reply.content_range = .Some(aws.ContentRange.new(first, last, size + 1)?)
+            },
+            _ => (),
+        }
+        reply
+    }
+}
+
+// With one worker the next GET cannot start before the sink accepts this
+// piece. Every failure must leave exactly the prefix before the faulty GET.
+priv fn check_prefix(size: u64, chunk: u64, pin: str, at: u64, fault: str) needs { std.tasks.Tasks } {
+    let input = from("key")
+    if pin == "explicit" { input.version_id = .Some("v1") }
+    let version: Option<str> = match pin {
+        "null" => .Some("null"),
+        "version" | "both" => .Some("v1"),
+        _ => .None,
+    }
+    let pinned = if pin == "explicit" { input.version_id.clone() } else { version.clone() }
+    let no_tag = pin == "version" || pin == "explicit"
+    let spec = Spec { object: letters(size), version_id: version, no_e_tag: no_tag }
+    provide { FakeWorld(spec), DownloadFault(size, at, fault) } {
+        let accepted: Vec<u8> = []
+        let attempts: u64 = 0
+        let outcome = try download(input, ranged(chunk, 1), { piece =>
+            attempts += 1
+            if fault == "sink" && attempts == at { return .Err(failing("SinkRefused")) }
+            accepted.push_bytes(piece)
+            .Ok(())
+        })
+        let seen = Fake.seen()
+        assert seen.heads.len() == 1 && seen.heads[0].version_id == input.version_id
+        assert seen.gets.len() == at && seen.under_way == 0
+        for i in 0..at {
+            let get = seen.gets[i]
+            assert get.bucket == input.bucket && get.key == input.key
+            assert get.version_id == pinned
+            if no_tag { assert get.if_match.is_none() } else { assert get.if_match == .Some("\"v1\"") }
+            if size <= chunk {
+                assert get.range.is_none()
+            } else {
+                let first = i * chunk
+                let last = std.num.min(size, first + chunk) - 1
+                assert get.range == (try aws.ByteRange.closed(first, last)).ok()
+            }
+        }
+        if fault == "ok" {
+            assert outcome is .Ok(done) && done.size == size && done.requests == at
+            assert attempts == at && accepted == letters(size)
+        } else {
+            let e = failure_of(outcome)
+            let expected = match fault {
+                "lost" => "Timeout",
+                "sink" => "SinkRefused",
+                "precondition" => "PreconditionFailed",
+                "etag" | "version" => "MalformedResponse",
+                _ => "RangeMismatch",
+            }
+            assert e.code == expected
+            if fault == "precondition" { assert e.status == 412 }
+            assert attempts == (if fault == "sink" { at } else { at - 1 })
+            assert accepted == letters((at - 1) * chunk)
+        }
+    }
+}
+
+test "model: whole and ranged downloads deliver exactly the pinned prefix" {
+    provide { std.tasks.PoolTasks } {
+        for pin in ["etag", "null", "version", "explicit", "both"] {
+            for size in 0..=5 {
+                for chunk in 1..=3 {
+                    let count = (size + chunk - 1) / chunk
+                    check_prefix(size, chunk, pin, count, "ok")
+                    for i in 0..count {
+                        for fault in ["lost", "sink", "precondition", "etag", "version", "truncated", "missing", "shifted", "resized"] {
+                            if (fault == "etag" || fault == "precondition") && (pin == "version" || pin == "explicit") { continue }
+                            if fault == "version" && pin == "etag" { continue }
+                            if (fault == "missing" || fault == "shifted" || fault == "resized") && size <= chunk { continue }
+                            check_prefix(size, chunk, pin, i + 1, fault)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "model: an unprotected or contradictory HEAD starts no GET" {
+    for version in ["", "null", "  "] {
+        for tag in ["", " ", "*", " * "] {
+            let spec = Spec { object: letters(2), version_id: .Some(version.clone()), etag: tag.clone() }
+            provide { std.tasks.PoolTasks, FakeWorld(spec), FakeS3() } {
+                assert failure_of(try download_bytes(from("key"), ranged(1, 1))).code == "NoETag"
+                assert Fake.seen().events == ["head"]
+            }
+        }
+    }
+    for size in 0..=2 {
+        provide { std.tasks.PoolTasks, FakeWorld(object(size)), FakeS3() } {
+            let request = aws.s3.GetObjectRequest { version_id: .Some("other"), ..from("key") }
+            assert failure_of(try download_bytes(request, ranged(1, 1))).code == "MalformedResponse"
+            assert Fake.seen().events == ["head"]
+        }
+    }
+}

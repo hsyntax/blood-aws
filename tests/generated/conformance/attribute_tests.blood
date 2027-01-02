@@ -1,0 +1,40 @@
+// From Smithy's document-xml-attributes.smithy. See rest.md for attribution.
+namespace aws.conformance
+
+priv layer XmlAuditCall(expected: str, path: str, xml: str): aws.Call {
+    fn send(req: aws.Request) -> aws.HttpResponse fails { aws.Error } {
+        assert req.method == "PUT" && req.path == path
+        assert aws.find_header(req.headers, "Content-Type") == .Some("application/xml")
+        assert std.text.from_utf8_lossy(req.body) == expected
+        aws.HttpResponse {
+            status: 200,
+            headers: [aws.Header { name: "Content-Type", value: "application/xml" }],
+            body: std.bytes.of_str(xml),
+        }
+    }
+    fn token() -> str fails { aws.Error } { "unused" }
+}
+
+test "Smithy XmlAttributes and XmlAttributesWithEscaping on generated input and output" {
+    let cases = [
+        ("test", "test"),
+        ("<test&mock>", "&lt;test&amp;mock&gt;"),
+        ("", ""),
+    ]
+    for pair in cases {
+        let expected = "<XmlAttributesRequest test=\"${pair.1}\"><foo>hi</foo></XmlAttributesRequest>"
+        let xml = "<XmlAttributesResponse test=\"${pair.1}\"><foo>hi</foo></XmlAttributesResponse>"
+        provide { XmlAuditCall(expected, "/XmlAttributes", xml), aws.restxml.RestXml.Live } {
+            let out = aws.restxml.RestXml.xml_attributes(aws.restxml.XmlAttributesRequest {
+                foo: .Some("hi"), attr: .Some(pair.0.clone()),
+            })?
+            assert out.attr == .Some(pair.0.clone()) && out.foo == .Some("hi")
+        }
+    }
+    let expected = "<XmlAttributesRequest><foo>hi</foo></XmlAttributesRequest>"
+    let xml = "<XmlAttributesResponse><foo>hi</foo><test>not an attribute</test></XmlAttributesResponse>"
+    provide { XmlAuditCall(expected, "/XmlAttributes", xml), aws.restxml.RestXml.Live } {
+        let out = aws.restxml.RestXml.xml_attributes(aws.restxml.XmlAttributesRequest { foo: .Some("hi") })?
+        assert out.attr == .None && out.foo == .Some("hi")
+    }
+}

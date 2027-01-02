@@ -1,0 +1,174 @@
+namespace aws.codegen
+
+test "operation classifier retains typed DynamoDB error members" {
+    let err = aws.Error {
+        kind: .Service, code: "ConditionalCheckFailedException", status: 400, message: "stale",
+        body: std.bytes.of_str(r#"{"Item":{"pk":{"S":"old"}}}"#),
+    }
+    let .Some(.ConditionalCheckFailedException(detail)) = aws.dynamodb.error.PutItemError.classify(err) else {
+        std.test.fail_msg("expected a classified condition failure")
+        return
+    }
+    assert detail.message == .Some("stale")
+    let .Some(item) = detail.item else { std.test.fail_msg("lost returned item"); return }
+    assert (try item.get("pk")) is .Ok(.S("old"))
+    assert aws.dynamodb.error.GetItemError.classify(err) is .Some(.Other("ConditionalCheckFailedException"))
+}
+
+test "operation classifier preserves EC2 codes in their declared operations" {
+    let err = aws.Error { kind: .Service, code: "InvalidInstanceID.NotFound", status: 400, message: "" }
+    assert aws.ec2.error.DescribeInstancesError.classify(err) is .Some(.InvalidInstanceIDNotFound)
+    assert aws.ec2.error.RunInstancesError.classify(err) is .Some(.Other("InvalidInstanceID.NotFound"))
+    err.kind = .Transport
+    assert aws.ec2.error.DescribeInstancesError.classify(err).is_none()
+}
+
+@derive(Copy)
+priv struct ClassifierModel { generation: bool = false }
+
+@derive(Eq, Hash)
+priv struct ClassifierState { choices: Vec<str> = [] }
+
+impl verify.Named<str> for ClassifierModel {
+    fn action_name(_m: Self, action: str) -> str { action.clone() }
+}
+
+impl verify.Model<ClassifierState, str> for ClassifierModel {
+    fn init(_m: Self, mut out: Vec<ClassifierState>) { out.push(ClassifierState {}) }
+
+    fn actions(m: Self, s: ClassifierState, mut out: Vec<str>) {
+        let choices: Vec<str> = match s.choices.len() {
+            0 if m.generation => ["DescribeInstances", "TerminateInstances", "RunInstances",
+                "DescribeSecurityGroups", "AuthorizeSecurityGroupIngress", "RevokeSecurityGroupIngress",
+                "UpdateSecurityGroupRuleDescriptionsIngress", "FutureOperation"],
+            1 if m.generation => ["exact", "wrong service", "wrong namespace"],
+            _ if m.generation => [],
+            0 => ["PutItem", "GetItem", "DescribeInstances", "RunInstances"],
+            1 => ["ConditionalCheckFailedException", "ResourceNotFoundException", "InvalidInstanceID.NotFound",
+                  "RequestLimitExceeded", "Future.Unknown"],
+            2 => ["local", "service"],
+            _ => [],
+        }
+        for action in choices { out.push(action.clone()) }
+    }
+
+    fn step(_m: Self, s: ClassifierState, action: str) -> Option<ClassifierState> {
+        let next = s.clone()
+        next.choices.push(action.clone())
+        .Some(move next)
+    }
+}
+
+test "model: operation classifiers distinguish local failures, declared and future service codes" {
+    let graph = verify.spec<ClassifierModel, ClassifierState, str>(ClassifierModel {})
+        .explore(.{ name: "operation classifiers" })
+    let checked = 0u64
+    for i in 0..graph.states_len() {
+        let state = graph.get_cloned(i) ?? continue
+        if state.choices.len() != 3 { continue }
+        let op = state.choices[0]
+        let code = state.choices[1]
+        let local = state.choices[2] == "local"
+        let err = aws.Error { kind: if local { .Transport } else { .Service }, code: code.clone(), message: "" }
+        let result = match op {
+            "PutItem" => match aws.dynamodb.error.PutItemError.classify(err) {
+                .None => "local", .Some(.Other(c)) => "other:$c",
+                .Some(.ConditionalCheckFailedException(_)) => "conditional",
+                .Some(.ResourceNotFoundException(_)) => "missing", .Some(.RequestLimitExceeded(_)) => "limit", _ => "unexpected",
+            },
+            "GetItem" => match aws.dynamodb.error.GetItemError.classify(err) {
+                .None => "local", .Some(.Other(c)) => "other:$c",
+                .Some(.ResourceNotFoundException(_)) => "missing", .Some(.RequestLimitExceeded(_)) => "limit", _ => "unexpected",
+            },
+            "DescribeInstances" => match aws.ec2.error.DescribeInstancesError.classify(err) {
+                .None => "local", .Some(.Other(c)) => "other:$c",
+                .Some(.InvalidInstanceIDNotFound) => "invalid", .Some(.RequestLimitExceeded) => "limit", _ => "unexpected",
+            },
+            _ => match aws.ec2.error.RunInstancesError.classify(err) {
+                .None => "local", .Some(.Other(c)) => "other:$c",
+                .Some(.RequestLimitExceeded) => "limit", _ => "unexpected",
+            },
+        }
+        let ddb = op == "PutItem" || op == "GetItem"
+        let expected = if local { "local" }
+            else if code == "ConditionalCheckFailedException" && op == "PutItem" { "conditional" }
+            else if code == "ResourceNotFoundException" && ddb { "missing" }
+            else if code == "InvalidInstanceID.NotFound" && op == "DescribeInstances" { "invalid" }
+            else if code == "RequestLimitExceeded" { "limit" }
+            else { "other:$code" }
+        assert result == expected
+        checked += 1
+    }
+    assert checked == 40
+}
+
+test "property: operation classifier names avoid collisions and modeled payloads win over supplemental codes" (seed: u64) {
+    let tape = std.tape.fresh(seed)
+    let old = "Old${tape.pick(100)}"
+    let codes: Vec<str> = ["Self", "Other", "OtherMember", "Bad-Key", "Bad.Key", old.clone()]
+    let op = the_op(sample_plan(), "GetThing")
+    op.errors.clear()
+    while !codes.is_empty() { op.errors.push(codes.remove(tape.pick(codes.len()))?) }
+    op.supplemental = [old.clone(), "New"]
+    let shapes: Vec<ModeledDef> = [ModeledDef { code: old.clone(), variant: "Other", ty: "Payload" }]
+    let second = op.clone()
+    second.wire = "Get_Thing"
+    let defs = operation_errors([op, second], shapes)
+    assert defs.len() == 2 && defs[0].name != defs[1].name
+    for d in defs {
+        assert d.cases.len() == 7
+        let variants: Set<str> = ["Other", "Self"]
+        let seen: Set<str> = []
+        for c in d.cases {
+            assert variants.insert(c.variant.clone())
+            assert seen.insert(c.code.clone())
+            assert (c.ty == "Payload") == (c.code == old)
+        }
+        assert seen.contains(old)
+        assert render_classifier("aws.example", d).contains(".Other(detail) => .Some(.")
+    }
+}
+
+test "model: operation classifier generation scopes all 44 EC2 mappings to exact Smithy IDs" {
+    let graph = verify.spec<ClassifierModel, ClassifierState, str>(ClassifierModel { generation: true })
+        .explore(.{ name: "EC2 error coverage" })
+    let checked = 0u64
+    let mappings = 0u64
+    // A neutral sdkId avoids requiring unrelated EC2 snapshot operations in this tiny model.
+    // Only the Smithy service and operation IDs select the supplemental errors.
+    let template = r##"{
+        "smithy":"2.0",
+        "shapes":{
+            "com.amazonaws.ec2#SERVICE":{"type":"service","version":"1",
+                "traits":{"aws.api#service":{"sdkId":"Demo","endpointPrefix":"ec2"},"aws.auth#sigv4":{"name":"ec2"},"aws.protocols#ec2Query":{}},
+                "operations":[{"target":"OP_ID"}]},
+            "OP_ID":{"type":"operation","input":{"target":"smithy.api#Unit"},"output":{"target":"smithy.api#Unit"}}
+        }
+    }"##
+    for i in 0..graph.states_len() {
+        let state = graph.get_cloned(i) ?? continue
+        if state.choices.len() != 2 { continue }
+        let op = state.choices[0]
+        let change = state.choices[1]
+        let service = if change == "wrong service" { "Fake" } else { "AmazonEC2" }
+        let id = if change == "wrong namespace" { "foreign#$op" } else { "com.amazonaws.ec2#$op" }
+        let source = template.replace("SERVICE", service).replace("OP_ID", id)
+        let p = match plan_text(source) { .Ok(generated) => generated, .Err(reason) => { std.test.fail_msg(reason); return } }
+        let rendered = errors_file(p)
+        let covered = change == "exact" && op != "FutureOperation"
+        assert rendered.contains("pub enum ${op}Error") == covered
+        if covered {
+            assert p.classifiers.len() == 1
+            assert rendered.contains("InvalidParameterValue") && rendered.contains("UnauthorizedOperation")
+            mappings += p.classifiers[0].cases.len()
+        } else {
+            assert p.classifiers.is_empty()
+        }
+        checked += 1
+    }
+    assert checked == 24 && mappings == 44
+}
+
+test "operation classifier uses the modeled variant for a Query wire alias" {
+    assert errors_file(query_plan()).contains(".EntryExists(detail) => .Some(.EntryExists(move detail))")
+}

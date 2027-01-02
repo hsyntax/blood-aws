@@ -1,73 +1,59 @@
 .DEFAULT_GOAL := test
-.PHONY: conformance-build conformance-check integration-build generator generate check-generated test parity models properties check build verify interop loopback install-test install-release-test bench
+.PHONY: generator generate check-generated test check build models properties verify install-test install-release-test conformance-check conformance-build integration-build interop bench
 
 generator:
 	mkdir -p target
-	cd codegen && blood build codegen.main -o ../target/codegen
+	blood build aws.codegen.main -o target/codegen
 
-generate: generator
-	./target/codegen $(SERVICE)
+generate:
+	python3 tools/smithy/generate.py $(SERVICE)
 
-check-generated: generator
-	./target/codegen --check
-	sh tests/codegen.sh
-	cd codegen && blood test && blood check && blood lint *.blood
+# Build the SDK in a fresh workspace and compare with committed files.
+check-generated:
+	tests/verify.sh sdk/codegen/inventory_tests.blood --show-output
 
-test: conformance-check
-	python3 tests/test_integration.py
+test:
 	blood test
-
-conformance-check:
-	python3 tests/conformance.py
-	python3 tests/test_conformance.py
-
-parity:
-	blood test -k 'protocol parity'
-	blood test -k 'AWS Go SDK v2'
-
-# Blood runs one case per seed for tests with a (seed: u64) parameter.
-TRIALS ?= 32
-SEED ?= 0
-
-properties:
-	blood test -k 'property:' --seeds '$(SEED):$(TRIALS)'
-	cd codegen && blood test -k 'property:' --seeds '$(SEED):$(TRIALS)'
-
-models:
-	blood test -k 'model:'
-	cd codegen && blood test -k 'model:'
 
 check:
 	blood check
-	blood lint aws/ examples/
+	blood lint
 
-build:
+build: generator
 	mkdir -p target
-	blood build curldemo.main -o target/curl
-	blood build nativedemo.main -o target/native
-	blood build mockdemo.main -o target/mock
+	blood build inventory.main -o target/generated-live
 
-interop:
-	python3 aws/interop/regen.py --check
+models:
+	BOILER_REMOTE=always blood test -k 'model:'
 
-loopback: build
-	./target/mock
-	python3 tests/loopback.py
-
-install-release-test:
-	sh tests/install.sh --release
-
-bench: build
-	python3 tests/loopback.py --bench 500 --rounds 5
+TRIALS ?= 32
+SEED ?= 0
+properties:
+	BOILER_REMOTE=always blood test -k 'property:' --seeds '$(SEED):$(TRIALS)'
 
 install-test:
-	sh tests/install.sh
+	tests/verify.sh sdk/codegen/install_tests.blood
 
-verify: check-generated test check interop loopback install-test
+install-release-test:
+	bash tests/install-generated.sh --release
 
-# Build only. No Make target runs the real AWS probes.
-integration-build:
-	python3 tests/conformance_build.py --integration-only
+conformance-check:
+	python3 tests/conformance/conformance.py
+	python3 tests/conformance/test_conformance.py
+	python3 tests/conformance/test_integration.py
 
 conformance-build:
-	python3 tests/conformance_build.py
+	python3 tests/conformance/conformance_build.py
+
+integration-build:
+	python3 tests/conformance/conformance_build.py --integration-only
+
+bench:
+	tests/bench/run.sh
+
+interop:
+	cd tests/interop && go test -mod=readonly ./cmd/live
+	python3 tests/interop/regen.py --check
+
+verify:
+	tests/verify.sh

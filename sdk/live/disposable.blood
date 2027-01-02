@@ -1,0 +1,128 @@
+namespace awsprobe
+
+priv fn invalid(detail: str) -> aws.Error {
+    aws.Error { kind: .Config, code: "InvalidFixture", message: detail.clone() }
+}
+
+priv fn required(name: str) -> str needs { std.sys.Env } fails { aws.Error } {
+    if std.sys.Env.var(name) is .Some(v) && !v.trim().is_empty() { return v.clone() }
+    fail invalid("missing $name")
+}
+
+/// The write probes have separate entry points. Ignore endpoint and provider overrides.
+pub fn disposable_settings(backend: str) -> (aws.Config, aws.Credentials) needs { std.sys.Env } fails { aws.Error } {
+    if required("SDK_DISPOSABLE_BACKEND")? != backend { fail invalid("backend not enabled") }
+    let cfg = aws.Config { region_name: required("AWS_REGION")? }
+    let creds = aws.Credentials {
+        access_key_id: required("AWS_ACCESS_KEY_ID")?,
+        secret_access_key: required("AWS_SECRET_ACCESS_KEY")?,
+        session_token: required("AWS_SESSION_TOKEN")?,
+    }
+    (move cfg, move creds)
+}
+
+pub fn disposable() needs { aws.Call, std.sys.Env, std.sys.Stdio } fails { aws.Error } {
+    let phase = required("SDK_DISPOSABLE_PHASE")?
+    let id = required("SDK_DISPOSABLE_RUN")?
+    let account = required("SDK_DISPOSABLE_ACCOUNT")?
+    if std.sys.Env.var("SDK_CONFORMANCE") == .Some("1") {
+        validate_run(id)?
+        conformance_phase(phase, id, account)?
+    } else {
+        probe(phase, id, account)?
+    }
+}
+
+pub fn probe(phase: str, id: str, account: str) needs { aws.Call } fails { aws.Error } {
+    validate_run(id)?
+    let name = "blood-aws-it-$id"
+    provide { aws.sts.Sts.Live, aws.s3.S3.Live, aws.dynamodb.DynamoDb.Live } {
+        match phase {
+            "identity" => {
+                let caller = aws.sts.Sts.get_caller_identity(aws.sts.GetCallerIdentityRequest {})?
+                if caller.account != .Some(account.clone()) { fail invalid("wrong account") }
+            },
+            "s3" => write_object(name, id)?,
+            "clean-s3" => {
+                provide { StorageResponses, aws.s3.S3.Live } {
+                    remove_object(name, id, account)?
+                }
+            },
+            "dynamodb" => check_item(name, id)?,
+            _ => fail invalid("unknown probe"),
+        }
+    }
+}
+
+priv fn write_object(bucket: str, id: str) needs { aws.s3.S3 } fails { aws.Error } {
+    let put = aws.s3.S3.put_object(aws.s3.PutObjectRequest {
+        bucket: bucket.clone(), key: id.clone(), if_none_match: .Some("*"), body: .Some(aws.Blob.from_text(id)),
+    })?
+    let tag = put.etag ?? fail invalid("missing upload ETag")
+    let part = aws.s3.S3.get_object(aws.s3.GetObjectRequest {
+        bucket: bucket.clone(), key: id.clone(), if_match: .Some(tag.clone()),
+        range: .Some(aws.ByteRange.closed(2, 9)?),
+    })?
+    if part.etag != .Some(tag.clone()) || part.body != .Some(aws.Blob.from_text(id[2..10])) ||
+        part.content_range != .Some(aws.ContentRange.new(2, 9, id.len())?) {
+        fail invalid("S3 range mismatch")
+    }
+    let listing = aws.s3.S3.list_objects_v2(aws.s3.ListObjectsV2Request {
+        bucket: bucket.clone(), prefix: .Some(id.clone()), max_keys: .Some(1),
+    })?
+    let contents = listing.contents ?? []
+    if contents.len() != 1 || listing.key_count != .Some(1) || listing.is_truncated != .Some(false) ||
+        contents[0].key != .Some(id.clone()) || contents[0].size != .Some(id.len().to_i64()) ||
+        contents[0].etag != .Some(tag) || contents[0].last_modified.is_none() {
+        fail invalid("S3 listing mismatch")
+    }
+}
+
+/// Also handles a lost PUT reply. Never enumerate keys or blindly delete a replacement.
+priv fn remove_object(bucket: str, id: str, account: str) needs { aws.s3.S3, aws.Call } fails { aws.Error } {
+    let fixture = StorageFixture { bucket: bucket.clone(), id: id.clone(), key: id.clone(), account: account.clone() }
+    let .Some(tag) = owned_etag(fixture, id)? else { return }
+    let deleted = aws.s3.S3.delete_object(aws.s3.DeleteObjectRequest {
+        bucket: bucket.clone(), key: id.clone(), if_match: .Some(tag), expected_bucket_owner: .Some(account.clone()),
+    })?
+    if deleted.version_id.is_some() || deleted.delete_marker == .Some(true) || owned_etag(fixture, id)?.is_some() {
+        fail invalid("unexpected object after conditional cleanup")
+    }
+}
+
+priv fn expected_row(row: Option<Map<str, aws.dynamodb.AttributeValue>>, id: str) -> bool {
+    let .Some(values) = row else { return false }
+    values.len() == 2 && values.lookup("pk") is .Some(.S(key)) && key == id &&
+        values.lookup("payload") is .Some(.B(data)) && data.bytes == [0, 255, 1]
+}
+
+priv fn check_item(table: str, id: str) needs { aws.dynamodb.DynamoDb } fails { aws.Error } {
+    let key: Map<str, aws.dynamodb.AttributeValue> = Map.new()
+    key.insert("pk", .S(id.clone()))
+    let row = key.clone()
+    row.insert("payload", .B(aws.Blob { bytes: [0, 255, 1] }))
+    let put = aws.dynamodb.PutItemInput {
+        table_name: table.clone(), item: row.clone(), condition_expression: .Some("attribute_not_exists(pk)"),
+    }
+    let _ = aws.dynamodb.DynamoDb.put_item(put)?
+    if !((try aws.dynamodb.DynamoDb.put_item(put)) is .Err(aws.Error { kind: .Service, status: 400, code: "ConditionalCheckFailedException", .. })) {
+        fail invalid("duplicate put should fail")
+    }
+    let get = aws.dynamodb.GetItemInput { table_name: table.clone(), key: key.clone(), consistent_read: .Some(true) }
+    let found = aws.dynamodb.DynamoDb.get_item(get)?
+    if !expected_row(found.item, id) { fail invalid("DynamoDB item mismatch") }
+    let deleted = aws.dynamodb.DynamoDb.delete_item(aws.dynamodb.DeleteItemInput {
+        table_name: table.clone(), key, return_values: .Some(aws.dynamodb.ReturnValue.ALL_OLD),
+    })?
+    if !expected_row(deleted.attributes, id) || aws.dynamodb.DynamoDb.get_item(get)?.item.is_some() {
+        fail invalid("DynamoDB delete mismatch")
+    }
+}
+
+priv fn validate_run(id: str) fails { aws.Error } {
+    if id.len() != 32 { fail invalid("invalid run ID") }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'f') { fail invalid("invalid run ID") }
+    }
+}

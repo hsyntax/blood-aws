@@ -1,0 +1,102 @@
+namespace aws
+
+priv fn s3_header<T: HttpValue>(value: T) -> str {
+    let out: Vec<str> = []
+    aws.internal.put_inner<T>(value, .Header, mut out)
+    assert out.len() == 1
+    out[0].clone()
+}
+
+test "model: S3 closed intervals and object sizes agree with byte membership" {
+    for total in 0..=6 {
+        for first in 0..=7 {
+            for last in 0..=7 {
+                let request = "bytes=$first-$last"
+                let reply = "bytes $first-$last/$total"
+                let bytes: Vec<u64> = []
+                for i in 0..total {
+                    if first <= i && i <= last { bytes.push(i) }
+                }
+                let closed = try aws.internal.get_inner<ClosedByteRange>([request.clone()], .Header)
+                assert closed.is_ok() == (first <= last)
+                if closed is .Ok(span) {
+                    assert s3_header(span) == request
+                    assert span.as_range() == ByteRange.new(first, last - first + 1)?
+                }
+                let decoded = try aws.internal.get_inner<ContentRange>([reply.clone()], .Header)
+                assert decoded.is_ok() == (!bytes.is_empty() && bytes[bytes.len() - 1] == last)
+                if decoded is .Ok(value) {
+                    assert value.start() == bytes[0] && value.end() == last
+                    assert value.length() == bytes.len() && value.total() == total
+                    assert s3_header(value) == reply
+                }
+            }
+        }
+    }
+}
+
+test "S3 ranges reject empty intervals, overflow, malformed positions and incomplete responses" {
+    assert (try ByteRange.new(0, 0)).is_err()
+    assert (try ByteRange.new(std.u64.MAX, 2)).is_err()
+    assert (try ByteRange.suffix(0)).is_err()
+    assert ByteRange.new(std.u64.MAX, 1)? == ByteRange.closed(std.u64.MAX, std.u64.MAX)?
+    assert ContentRange.new(0, std.u64.MAX - 1, std.u64.MAX)?.length() == std.u64.MAX
+    for raw in ["bytes=1-0", "bytes=-0", "bytes=-", "bytes=0-1,4-5", "bytes=+2-", "bytes= 0-1", "bytes=01-2",
+                "bytes=-18446744073709551616", "items=0-4", "bytes=4--"] {
+        assert (try ByteRange.parse(raw)) is .Err(Error { kind: .Config, .. })
+    }
+    for raw in ["bytes=0-", "bytes=-1"] {
+        assert (try aws.internal.get_inner<ClosedByteRange>([raw.clone()], .Header)).is_err()
+    }
+    for raw in ["bytes 4-/8", "bytes -3/8", "bytes 0-0/*", "bytes */3", "bytes 0-1/3/4", "bytes 0-1/03",
+                "bytes 1-1/18446744073709551616", "bytes 0-1/2x", "items 0-1/2", "bytes 0-1/2, bytes 0-1/2"] {
+        assert (try ContentRange.parse(raw)) is .Err(Error { kind: .Serialization, .. })
+    }
+}
+
+test "property: S3 ranges round trip through one header with inclusive bounds" (seed: u64) {
+    let tape = std.tape.fresh(seed)
+    let count = 1 + tape.pick(1_000_000)
+    let start = if tape.pick(2) == 0 { tape.pick(1_000_000) } else { std.u64.MAX - count }
+    let last = start + (count - 1)
+    let spans = [ByteRange.new(start, count)?, ByteRange.starting_at(start), ByteRange.suffix(count)?]
+    let headers = ["bytes=$start-$last", "bytes=$start-", "bytes=-$count"]
+    for i in 0..spans.len() {
+        assert s3_header(spans[i]) == headers[i]
+        assert aws.internal.get_inner<ByteRange>([headers[i].clone()], .Header)? == spans[i]
+    }
+    let content = ContentRange.new(start, last, last + 1)?
+    assert content.length() == count && ContentRange.parse(s3_header(content))? == content
+}
+
+test "property: S3 copy keys preserve path segments while versions encode slashes" (seed: u64) {
+    let tape = std.tape.fresh(seed)
+    let atoms = [("a", "a"), ("//", "//"), ("../", "../"), (" ", "%20"), ("+", "%2B"), ("?", "%3F"),
+                 ("%2F", "%252F"), ("é", "%C3%A9"), ("#", "%23"), ("~", "~"), ("=", "%3D"), ("\r\n", "%0D%0A")]
+    let key = ""
+    let expected = "/src/"
+    for _ in 0..(1 + tape.pick(30)) {
+        let (raw, escaped) = atoms[tape.pick(atoms.len())]
+        key.push(raw)
+        expected.push(escaped)
+    }
+    let version: Option<str> = if tape.pick(2) == 0 { .None } else { .Some("v+1/=&") }
+    if version.is_some() { expected.push("?versionId=v%2B1%2F%3D%26") }
+    let source = CopySource.new("src", key, version)?
+    assert s3_header(source) == expected
+    assert aws.internal.get_inner<CopySource>([expected], .Header)? == source
+}
+
+test "S3 copy headers reject invalid sources and support access points" {
+    for bucket in ["", "a/b", "src?", "src#", "src\n", "a b", "arn:bad"] {
+        assert (try CopySource.new(bucket, "key", .None)).is_err()
+    }
+    assert (try CopySource.new("src", "", .None)).is_err()
+    assert (try CopySource.new("src", "key", .Some(""))).is_err()
+    for raw in ["/bucket/", "bucket", "/bucket/key?versionId=", "/bucket/key%zz", "src/key\n", "/src/key?x=1"] {
+        assert (try aws.internal.get_inner<CopySource>([raw.clone()], .Header)).is_err()
+    }
+    let source = CopySource.new("arn:aws:s3:us-west-2:123456789012:accesspoint/read", "a/b c", .None)?
+    assert s3_header(source) == "arn%3Aaws%3As3%3Aus-west-2%3A123456789012%3Aaccesspoint/read/object/a/b%20c"
+    assert aws.internal.get_inner<CopySource>([s3_header(source)], .Header)? == source
+}

@@ -1,0 +1,15 @@
+// Reduced nested-list request and response from smithy-lang/smithy
+// 3109c8e7815d26375dc8f123afc6edff31f8defc, restXml/document-lists.smithy.
+// Copyright 2019 Amazon.com, Inc. or its affiliates. Apache-2.0.
+namespace aws.conformance
+
+test "Smithy XmlLists preserves nestedStringList in the generated client" {
+    let rows: Vec<Vec<str>> = [["foo", "bar"], ["baz", "qux"]]
+    let body = "<nestedStringList><member><member>foo</member><member>bar</member></member><member><member>baz</member><member>qux</member></member></nestedStringList>"
+    let request = "<XmlListsRequest>${body}</XmlListsRequest>"
+    let response = "<XmlListsResponse>${body}</XmlListsResponse>"
+    provide { XmlAuditCall(request, "/XmlLists", response), aws.restxml.RestXml.Live } {
+        let out = aws.restxml.RestXml.xml_lists(aws.restxml.XmlListsRequest { nested_string_list: .Some(rows.clone()) })?
+        assert out.nested_string_list == .Some(rows.clone())
+    }
+}

@@ -1,0 +1,195 @@
+namespace aws.conformance
+
+priv fn check_s3_error(c: GoCase, e: aws.Error) needs { std.test.Asserts } fails { std.NotFound } {
+    assert c.decoded.get("ok")?.as_bool() == .Some(false)
+    assert e.status == c.response.status && c.decoded.get("status")?.as_i64() == .Some(e.status.to_i64())
+    assert e.code == go_string(c, "code")?
+    assert e.message == go_string(c, "message")?
+}
+
+test "Go interop S3 failed write preserves the precondition and reports 412" {
+    let c = provide { std.sys.Host } { go_vector("s3", "s3_put_object_precondition_failed")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.s3.S3.Live } {
+        let result = try aws.s3.S3.put_object(aws.s3.PutObjectRequest {
+            bucket: "example-bucket", key: "projects/sample-1/reports/up-1/0", if_none_match: .Some("*"),
+            content_type: .Some("application/octet-stream"), body: .Some(aws.Blob.from_text("dup")),
+        })
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let .Err(e) = result else { fail std.NotFound {} }
+        check_s3_error(c, e)?
+    }
+}
+
+test "Go interop S3 invalid range preserves the request and reports 416" {
+    let c = provide { std.sys.Host } { go_vector("s3", "s3_get_object_invalid_range")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.s3.S3.Live } {
+        let result = try aws.s3.S3.get_object(aws.s3.GetObjectRequest {
+            bucket: "example-bucket", key: "projects/sample-1/reports/up-1/0", range: .Some(aws.ByteRange.closed(100, 199)?),
+        })
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let .Err(e) = result else { fail std.NotFound {} }
+        check_s3_error(c, e)?
+    }
+}
+
+test "Go interop S3 HeadObject decodes the requested version without a body" {
+    let c = provide { std.sys.Host } { go_vector("s3", "s3_head_object_version")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.s3.S3.Live } {
+        let out = aws.s3.S3.head_object(aws.s3.HeadObjectRequest {
+            bucket: "example-bucket", key: "projects/sample 1.txt", version_id: .Some("v+3"),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.content_length == c.decoded.get("content_length")?.as_i64()
+        assert out.content_type == .Some(go_string(c, "content_type")?)
+        assert out.etag == .Some(go_string(c, "etag")?)
+        assert out.version_id == .Some(go_string(c, "version_id")?)
+    }
+}
+
+test "Go interop S3 DeleteObject reads headers on an empty 204 response" {
+    let c = provide { std.sys.Host } { go_vector("s3", "s3_delete_object_204")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.s3.S3.Live } {
+        let out = aws.s3.S3.delete_object(aws.s3.DeleteObjectRequest {
+            bucket: "example-bucket", key: "projects/sample-1/reports/up-1/0",
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.delete_marker == c.decoded.get("delete_marker")?.as_bool()
+        assert out.version_id == .Some(go_string(c, "version_id")?)
+    }
+}
+
+test "Go interop S3 DeleteObjects checks the XML checksum and partial errors" {
+    let c = provide { std.sys.Host } { go_vector("s3", "s3_delete_objects_partial_error")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.s3.S3.Live } {
+        let out = aws.s3.S3.delete_objects(aws.s3.DeleteObjectsRequest {
+            bucket: "example-bucket", delete: aws.s3.Delete {
+                objects: [
+                    aws.s3.ObjectIdentifier { key: "a/ok.bin" },
+                    aws.s3.ObjectIdentifier { key: "a/denied & locked.bin" },
+                ],
+                quiet: .Some(false),
+            },
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let deleted = out.deleted ?? []
+        let errors = out.errors ?? []
+        assert deleted.len() == 1 && errors.len() == 1
+        assert deleted[0].key == c.decoded.get("deleted")?.at(0)?.as_str()
+        let expected = c.decoded.get("errors")?.at(0)?
+        assert errors[0].key == expected.get("key")?.as_str()
+        assert errors[0].code == expected.get("code")?.as_str()
+        assert errors[0].message == expected.get("message")?.as_str()
+    }
+}
+
+// PUT, HEAD and GET share these modeled response headers. Keep the expected
+// values on the Go side, independent of both the input and the raw response.
+priv fn check_stored_headers(c: GoCase, etag: Option<str>, version_id: Option<str>, checksum: Option<str>,
+    encryption: Option<aws.s3.ServerSideEncryption>, key: Option<str>, enabled: Option<bool>) needs { std.test.Asserts } fails { std.NotFound } {
+    assert etag == .Some(go_string(c, "etag")?)
+    assert version_id == .Some(go_string(c, "version_id")?)
+    assert checksum == .Some(go_string(c, "checksum_sha256")?)
+    assert encryption is .Some(algorithm) && algorithm.as_str() == go_string(c, "server_side_encryption")?
+    assert key == .Some(go_string(c, "ssekms_key_id")?)
+    assert enabled == c.decoded.get("bucket_key_enabled")?.as_bool()
+}
+
+priv fn check_read_headers(c: GoCase, length: Option<i64>, media_type: Option<str>, language: Option<str>,
+    disposition: Option<str>, cache: Option<str>, metadata: Option<Map<str, str>>) needs { std.test.Asserts } fails { std.NotFound, std.json.Bad } {
+    assert length == c.decoded.get("content_length")?.as_i64()
+    assert media_type == .Some(go_string(c, "content_type")?)
+    assert language == .Some(go_string(c, "content_language")?)
+    assert disposition == .Some(go_string(c, "content_disposition")?)
+    assert cache == .Some(go_string(c, "cache_control")?)
+    let fields = metadata ?? fail std.NotFound {}
+    assert go_json_equal(std.json.Value.parse(std.json.encode(fields))?, c.decoded.get("metadata")?)
+}
+
+test "Go interop S3 PutObject sends metadata, caching, disposition, KMS and a SHA-256 checksum" {
+    let c = provide { std.sys.Host } { go_vector("s3", "s3_headers_put")? }
+    let response = go_response(c)?
+    let metadata = Map.new<str, str>()
+    metadata.insert("team", "storage")
+    metadata.insert("build-id", "42")
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.s3.S3.Live } {
+        let out = aws.s3.S3.put_object(aws.s3.PutObjectRequest {
+            bucket: "example-bucket", key: "headers/sample.txt", expected_bucket_owner: .Some("123456789012"),
+            body: .Some(aws.Blob.from_text("hello")), if_none_match: .Some("*"), metadata: .Some(metadata),
+            content_type: .Some("text/plain; charset=utf-8"), content_language: .Some("en-US"),
+            content_disposition: .Some("attachment; filename=\"sample.txt\""), cache_control: .Some("public, max-age=60"),
+            server_side_encryption: .Some(.AWS_KMS),
+            ssekms_key_id: .Some("alias/demo"), bucket_key_enabled: .Some(true),
+            checksum_sha256: .Some("LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ="),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        check_stored_headers(c, out.etag, out.version_id, out.checksum_sha256,
+            out.server_side_encryption, out.ssekms_key_id, out.bucket_key_enabled)?
+    }
+}
+
+test "Go interop S3 HeadObject reads checksum, encryption and mixed-case metadata without payload" {
+    let c = provide { std.sys.Host } { go_vector("s3", "s3_headers_head")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.s3.S3.Live } {
+        let out = aws.s3.S3.head_object(aws.s3.HeadObjectRequest {
+            bucket: "example-bucket", key: "headers/sample.txt", expected_bucket_owner: .Some("123456789012"),
+            if_match: .Some("\"v1\""), version_id: .Some("version-1"), checksum_mode: .Some(.ENABLED),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        check_stored_headers(c, out.etag, out.version_id, out.checksum_sha256,
+            out.server_side_encryption, out.ssekms_key_id, out.bucket_key_enabled)?
+        check_read_headers(c, out.content_length, out.content_type, out.content_language,
+            out.content_disposition, out.cache_control, out.metadata)?
+    }
+}
+
+priv fn checked_get() -> aws.s3.GetObjectRequest {
+    aws.s3.GetObjectRequest {
+        bucket: "example-bucket", key: "headers/sample.txt", expected_bucket_owner: .Some("123456789012"),
+        if_match: .Some("\"v1\""), version_id: .Some("version-1"), checksum_mode: .Some(.ENABLED),
+    }
+}
+
+test "Go interop S3 GetObject reads all modeled fixture headers and verifies the response bytes" {
+    let c = provide { std.sys.Host } { go_vector("s3", "s3_headers_get")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.s3.S3.Live } {
+        let out = aws.s3.S3.get_object(checked_get())?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        check_stored_headers(c, out.etag, out.version_id, out.checksum_sha256,
+            out.server_side_encryption, out.ssekms_key_id, out.bucket_key_enabled)?
+        check_read_headers(c, out.content_length, out.content_type, out.content_language,
+            out.content_disposition, out.cache_control, out.metadata)?
+        assert out.body is .Some(blob) && std.enc.hex_str(blob.bytes) == go_string(c, "body_hex")?
+    }
+}
+
+test "S3 GetObject rejects a same-length body corrupted after the checksum was set" {
+    let c = provide { std.sys.Host } { go_vector("s3", "s3_headers_get")? }
+    let response = go_response(c)?
+    response.body = std.bytes.of_str("hell0")
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.s3.S3.Live } {
+        let result = try aws.s3.S3.get_object(checked_get())
+        assert go_diff(c)? == ""
+        assert result is .Err(e) && e.code == aws.error.CHECKSUM_MISMATCH
+    }
+}
+
+test "Go interop S3 DeleteObject checks owner, version, ETag condition and delete marker" {
+    let c = provide { std.sys.Host } { go_vector("s3", "s3_headers_delete")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.s3.S3.Live } {
+        let out = aws.s3.S3.delete_object(aws.s3.DeleteObjectRequest {
+            bucket: "example-bucket", key: "headers/sample.txt", expected_bucket_owner: .Some("123456789012"),
+            if_match: .Some("\"v1\""), version_id: .Some("version-1"),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.version_id == .Some(go_string(c, "version_id")?)
+        assert out.delete_marker == c.decoded.get("delete_marker")?.as_bool()
+    }
+}

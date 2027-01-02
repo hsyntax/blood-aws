@@ -1,0 +1,71 @@
+namespace aws.codegen
+
+test "replay review requires both the service shape and operation namespace" {
+    let svc = "com.amazonaws.dynamodb#DynamoDB_20120810"
+    assert replay_rule(svc, "com.amazonaws.dynamodb#GetItem") == "GetItem"
+    assert replay_rule(svc, "com.amazonaws.dynamodb#PutItem").is_empty()
+    assert replay_rule(svc, "com.amazonaws.dynamodb#GetFuture").is_empty()
+    assert replay_rule("com.amazonaws.dynamodb#Other", "com.amazonaws.dynamodb#GetItem").is_empty()
+    assert replay_rule(svc, "com.example#GetItem").is_empty()
+}
+
+test "RunInstances permits another send only with a caller-supplied nonempty client token" {
+    for mode in ["automatic", "empty", "provided"] {
+        let token: Option<str> = match mode {
+            "automatic" => .None,
+            "empty" => .Some(""),
+            _ => .Some("user/+token"),
+        }
+        let w = turns([said(503, ""), said(200, "<RunInstancesResponse/>")])
+        defer turns_over(move w)
+        provide { std.sys.Clock.Test, TurnFake(w), aws.Call.Retry.Simple(aws.RetryPolicy {}), aws.ec2.Ec2.Live } {
+            let answer = try aws.ec2.Ec2.run_instances(aws.ec2.RunInstancesRequest {
+                min_count: .Some(1), max_count: .Some(1), client_token: token,
+            })
+            let sent = turns_sent(w)
+            if mode == "provided" {
+                assert answer.is_ok() && sent.len() == 2
+                assert sent[0] == sent[1] && sent[0].contains("ClientToken=user%2F%2Btoken")
+            } else {
+                assert answer.is_err() && sent.len() == 1
+                if mode == "automatic" { assert sent[0].contains("ClientToken=token-1") }
+            }
+        }
+    }
+}
+
+test "Invoke uses the actual invocation mode and default requests are not replayable" {
+    let modes: Vec<Option<aws.lambda.InvocationType>> = [
+        .None, .Some(aws.lambda.InvocationType.EVENT), .Some(aws.lambda.InvocationType.REQUEST_RESPONSE),
+        .Some(aws.lambda.InvocationType.DRY_RUN),
+    ]
+    for i in 0..modes.len() {
+        let w = turns([said(503, ""), said(204, "")])
+        defer turns_over(move w)
+        provide { std.sys.Clock.Test, TurnFake(w), aws.Call.Retry.Simple(aws.RetryPolicy {}), aws.lambda.Lambda.Live } {
+            let answer = try aws.lambda.Lambda.invoke(aws.lambda.InvocationRequest {
+                function_name: "test", invocation_type: modes[i].clone(),
+            })
+            assert answer.is_ok() == (i == 3)
+            assert turns_sent(w).len() == (if i == 3 { 2 } else { 1 })
+        }
+    }
+}
+
+test "a generated paginator stops before reissuing the supplied start key" {
+    let w = turns([
+        said(200, r#"{"LastEvaluatedKey":{"pk":{"S":"B"}}}"#),
+        said(200, r#"{"LastEvaluatedKey":{"sk":{"N":"1"},"pk":{"S":"A"}}}"#),
+    ])
+    defer turns_over(move w)
+    provide { TurnFake(w), aws.dynamodb.DynamoDb.Live } {
+        let start: Map<str, aws.dynamodb.AttributeValue> = []
+        start.insert("pk", .S("A"))
+        start.insert("sk", .N("1"))
+        let pages = aws.Pages.new(aws.dynamodb.ScanInput { table_name: "test", exclusive_start_key: .Some(start) })
+        assert aws.dynamodb.pages.scan(mut pages)? is .Some(_)
+        assert aws.dynamodb.pages.scan(mut pages)? is .Some(_)
+        assert pages.done && aws.dynamodb.pages.scan(mut pages)? is .None
+        assert turns_sent(w).len() == 2
+    }
+}

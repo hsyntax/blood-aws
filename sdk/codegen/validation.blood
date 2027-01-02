@@ -1,0 +1,200 @@
+namespace aws.codegen
+
+/// A Smithy range has inclusive bounds. Keep integers exact through generation.
+priv struct Bounds {
+    priv min: str = ""
+    priv max: str = ""
+}
+
+priv fn Bounds.present(b: Bounds) -> bool {
+    !b.min.is_empty() || !b.max.is_empty()
+}
+
+priv fn bounds_of(traits: Option<std.json.DocNode>) -> Bounds {
+    let .Some(node) = traits else { return Bounds {} }
+    let .Some(spec) = node.get("smithy.api#range") else { return Bounds {} }
+    Bounds {
+        min: if spec.get("min") is .Some(lo) { lo.encode() } else { "" },
+        max: if spec.get("max") is .Some(hi) { hi.encode() } else { "" },
+    }
+}
+
+priv fn bound_literal(text: str, ty: str, id: str) -> str fails { Error } {
+    if text.is_empty() { return "" }
+    let bad = refuse("invalid range bound for `${id}` (${ty})")
+    if ty == "f32" || ty == "f64" {
+        let value = std.num.parse_f64(text) ?? fail bad
+        if !float_fits(value, ty) { fail bad }
+        // Keep scientific notation out of Blood literals.
+        if !is_plain_number(text, true) {
+            if ty == "f32" { return "std.f32.from_bits(${value.to_f32().to_bits()})" }
+            return "std.f64.from_bits(${value.to_bits()})"
+        }
+        return if text.contains(".") { text.clone() } else { "${text}.0" }
+    }
+    if !is_plain_number(text, false) || !int_fits(text, ty) { fail bad }
+    text.clone()
+}
+
+/// A member's own trait takes precedence over the trait on its target. type_ref
+/// already verified that lists and maps eventually lead to a concrete shape.
+priv fn field_bounds(model: Model, owner: str, member: Member) -> Bounds fails { Error } {
+    let id = member.target.clone()
+    let bounds = member.bounds.clone()
+    while find_shape(model, id) is .Some(at) {
+        let shape = model.shapes[at]
+        if shape.kind != .List && shape.kind != .Map {
+            if !bounds.present() { bounds = shape.bounds.clone() }
+            break
+        }
+        bounds = shape.element_bounds.clone()
+        id = shape.element.clone()
+    }
+    // DynamoDB models both returned counts as unconstrained Integer.
+    if (owner == "com.amazonaws.dynamodb#ScanOutput" || owner == "com.amazonaws.dynamodb#QueryOutput") &&
+        (member.name == "Count" || member.name == "ScannedCount") && bounds.min.is_empty() {
+        bounds.min = "0"
+    }
+    if !bounds.present() { return bounds }
+    let .Some(kind) = kind_at(model, id) else { fail missing(id, owner) }
+    let ty = scalar_type(kind)
+    match ty {
+        "i8" | "i16" | "i32" | "i64" | "f32" | "f64" => (),
+        _ => fail refuse("range on nonnumeric shape `${id}`"),
+    }
+    Bounds {
+        min: bound_literal(bounds.min, ty, id)?,
+        max: bound_literal(bounds.max, ty, id)?,
+    }
+}
+
+/// Some S3 lists lack the pagination trait. The key marker is the primary
+/// cursor on composite pages. ListObjects also allows the last key instead.
+priv fn plan_s3_cursor(model: Model, structs: Vec<StructDef>, names: Vec<str>, shape: Shape, mut op: OpDef) {
+    let token = match shape.id {
+        "com.amazonaws.s3#ListBucketAnalyticsConfigurations" |
+        "com.amazonaws.s3#ListBucketIntelligentTieringConfigurations" |
+        "com.amazonaws.s3#ListBucketInventoryConfigurations" |
+        "com.amazonaws.s3#ListBucketMetricsConfigurations" => "NextContinuationToken",
+        "com.amazonaws.s3#ListMultipartUploads" | "com.amazonaws.s3#ListObjectVersions" => "NextKeyMarker",
+        "com.amazonaws.s3#ListObjects" => "NextMarker",
+        _ => return,
+    }
+    let (more, flag_ty) = token_read(model, structs, names, shape.output, "IsTruncated", "page", 0) ?? return
+    let (cursor, ty) = token_read(model, structs, names, shape.output, token, "page", 0) ?? return
+    if flag_ty != "bool" || ty != "str" { return }
+    op.truncated = more
+    op.next_token = cursor
+    op.last_page = "last_page"
+    if token == "NextMarker" && member_field(structs, op.output, "Contents") is .Some(items) &&
+        !items.required && items.ty.starts_with("Vec<") {
+        let item = items.ty[4..items.ty.len() - 1]
+        if member_field(structs, item, "Key") is .Some(key) && !key.required && key.ty == "str" {
+            op.last_key = "page.${items.name} is .Some(items) && !items.is_empty() && aws.internal.has_cursor(items[items.len() - 1].${key.name})"
+        }
+    }
+}
+
+priv fn inner_type(ty: str) -> str {
+    let item = ty.clone()
+    loop {
+        let skip: u64 = if item.starts_with("Vec<") { 4 } else if item.starts_with("Map<str, ") { 9 } else if item.starts_with("Option<") { 7 } else { break }
+        item = item[skip..item.len() - 1].clone()
+    }
+    unboxed(item)
+}
+
+/// Compute the transitive closure once, including recursive shapes. Generate
+/// one predicate per affected type and reuse it on both sides of each call.
+priv fn plan_validation(structs: Vec<StructDef>, mut ops: Vec<OpDef>) -> Map<str, str> {
+    let checks: Map<str, str> = []
+    let taken: Set<str> = []
+    loop {
+        let count = checks.len()
+        for d in structs {
+            if checks.contains(d.name) || d.is_events || d.is_sent { continue }
+            for f in d.fields {
+                if !f.bounds.present() && !checks.contains(inner_type(f.ty)) { continue }
+                let name = unique_snake("valid_${snake_case(d.name)}", taken)
+                let _ = taken.insert(name.clone())
+                checks.insert(d.name.clone(), name)
+                break
+            }
+        }
+        if checks.len() == count { break }
+    }
+    for op in mut ops {
+        if !op.skipped.is_empty() { continue }
+        op.check_input = checks.lookup(op.input) ?? ""
+        if op.answer == "events" || op.answer == "duplex" { continue }
+        if op.truncated.is_empty() {
+            op.check_output = checks.lookup(op.output) ?? ""
+        } else {
+            op.check_output = unique_snake("valid_page_${snake_case(op.name)}", taken)
+            let _ = taken.insert(op.check_output.clone())
+        }
+    }
+    checks
+}
+
+priv fn render_value_check(ty: str, value: str, bounds: Bounds, nested: str, indent: str, depth: u64, mut out: str) {
+    let item = "v${depth}"
+    let child = "${indent}    "
+    if ty.starts_with("Vec<") {
+        out.push("${indent}for ${item} in ${value} {\n")
+        render_value_check(ty[4..ty.len() - 1], item, bounds, nested, child, depth + 1, mut out)
+        out.push("${indent}}\n")
+    } else if ty.starts_with("Map<str, ") {
+        out.push("${indent}for k${depth} in ${value}.keys_view() {\n")
+        out.push("${child}if ${value}.get_view(k${depth}) is .Some(${item}) {\n")
+        render_value_check(ty[9..ty.len() - 1], item, bounds, nested, "${child}    ", depth + 1, mut out)
+        out.push("${child}}\n${indent}}\n")
+    } else if ty.starts_with("Option<") {
+        out.push("${indent}if ${value} is .Some(${item}) {\n")
+        render_value_check(ty[7..ty.len() - 1], item, bounds, nested, child, depth + 1, mut out)
+        out.push("${indent}}\n")
+    } else if !nested.is_empty() {
+        let read = if ty.starts_with("aws.Boxed<") { "${value}.view()" } else { value.clone() }
+        out.push("${indent}if !${nested}(${read}) { return false }\n")
+    } else {
+        let bad: Vec<str> = []
+        if ty == "f32" || ty == "f64" { bad.push("!std.${ty}.is_finite(${value})") }
+        if !bounds.min.is_empty() { bad.push("${value} < ${bounds.min}") }
+        if !bounds.max.is_empty() { bad.push("${value} > ${bounds.max}") }
+        out.push("${indent}if ${std.text.join(bad, " || ")} { return false }\n")
+    }
+}
+
+priv fn render_validation(p: Plan) -> str {
+    let out = ""
+    for d in p.structs {
+        let .Some(name) = p.validators.lookup(d.name) else { continue }
+        // S3 presign functions use these predicates from a sibling namespace.
+        let access = if p.sdk_id == "S3" && d.is_input { "/// Support for presigning.\npub" } else { "priv" }
+        out.push("\n${access} fn ${name}(x: ${d.name}) -> bool {\n")
+        for f in d.fields {
+            let nested = p.validators.lookup(inner_type(f.ty)) ?? ""
+            if !f.bounds.present() && nested.is_empty() { continue }
+            if d.is_union {
+                out.push("    if x is .${f.variant}(v) {\n")
+                render_value_check(f.ty, "v", f.bounds, nested, "        ", 0, mut out)
+                out.push("    }\n")
+            } else {
+                let ty = if f.required { f.ty.clone() } else { "Option<${f.ty}>" }
+                render_value_check(ty, "x.${f.name}", f.bounds, nested, "    ", 0, mut out)
+            }
+        }
+        out.push("    true\n}\n")
+    }
+    for op in p.ops {
+        if op.truncated.is_empty() || op.check_output.is_empty() { continue }
+        out.push("\npriv fn ${op.check_output}(page: ${op.output}) -> bool {\n")
+        if p.validators.lookup(op.output) is .Some(check) { out.push("    if !${check}(page) { return false }\n") }
+        out.push("    let more: Option<bool> = ${op.truncated}\n")
+        out.push("    if more != .Some(true) { return true }\n")
+        if !op.last_key.is_empty() { out.push("    if ${op.last_key} { return true }\n") }
+        let check = if op.last_page == "last_page" { "has_cursor" } else { "has_cursor_of" }
+        out.push("    aws.internal.${check}(${op.next_token})\n}\n")
+    }
+    out
+}

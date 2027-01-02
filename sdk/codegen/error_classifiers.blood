@@ -1,0 +1,114 @@
+namespace aws.codegen
+
+/// EC2 Query publishes no error shapes for these operations. Keep the reviewed
+/// wire codes scoped to exact Smithy IDs. Never infer them from method names.
+priv fn supplemental_codes(service: str, operation: str) -> Vec<str> {
+    if service != "com.amazonaws.ec2#AmazonEC2" { return [] }
+    let codes: Vec<str> = match operation {
+        "com.amazonaws.ec2#DescribeInstances" => ["InvalidInstanceID.Malformed", "InvalidInstanceID.NotFound"],
+        "com.amazonaws.ec2#TerminateInstances" => ["IncorrectInstanceState", "InvalidInstanceID.Malformed", "InvalidInstanceID.NotFound"],
+        "com.amazonaws.ec2#RunInstances" => ["IdempotentParameterMismatch", "InsufficientInstanceCapacity", "VcpuLimitExceeded"],
+        "com.amazonaws.ec2#DescribeSecurityGroups" => ["InvalidGroup.NotFound", "InvalidGroupId.Malformed"],
+        "com.amazonaws.ec2#AuthorizeSecurityGroupIngress" => [
+            "InvalidGroup.NotFound", "InvalidGroupId.Malformed", "InvalidPermission.Duplicate",
+            "InvalidPermission.Malformed", "RulesPerSecurityGroupLimitExceeded",
+        ],
+        "com.amazonaws.ec2#RevokeSecurityGroupIngress" | "com.amazonaws.ec2#UpdateSecurityGroupRuleDescriptionsIngress" => [
+            "InvalidGroup.NotFound", "InvalidGroupId.Malformed", "InvalidPermission.Malformed", "InvalidPermission.NotFound",
+        ],
+        _ => return [],
+    }
+    codes.push("InvalidParameterValue")
+    codes.push("RequestLimitExceeded")
+    codes.push("UnauthorizedOperation")
+    codes.sort()
+    codes
+}
+
+priv struct OperationCase {
+    priv code: str
+    priv variant: str
+    /// Name in error.Modeled, or empty for a code with no decodable shape.
+    priv modeled: str = ""
+    priv ty: str = ""
+}
+
+priv struct OperationError {
+    priv name: str
+    priv cases: Vec<OperationCase>
+}
+
+priv fn operation_errors(ops: Vec<OpDef>, modeled: Vec<ModeledDef>) -> Vec<OperationError> {
+    let result: Vec<OperationError> = []
+    let names: Set<str> = []
+    for op in ops {
+        // Streaming and buffered variants share the same error contract.
+        if !op.skipped.is_empty() || op.answer == "bytes" || !op.sends_whole.is_empty() { continue }
+        let codes = op.errors.clone()
+        for code in op.supplemental {
+            if !codes.contains(code) { codes.push(code.clone()) }
+        }
+        if codes.is_empty() { continue }
+        let name = unique_type("${variant_name(op.wire)}Error", names)
+        let _ = names.insert(name.clone())
+        let variants: Set<str> = ["Other", "Self"]
+        let cases: Vec<OperationCase> = []
+        for code in codes {
+            let c = OperationCase { code: code.clone(), variant: variant_name(code) }
+            for m in modeled {
+                if m.code != code { continue }
+                c.modeled = m.variant.clone()
+                c.variant = m.variant.clone()
+                c.ty = m.ty.clone()
+                break
+            }
+            c.variant = unique_variant(c.variant, variants)
+            let _ = variants.insert(c.variant.clone())
+            cases.push(move c)
+        }
+        result.push(OperationError { name, cases })
+    }
+    result
+}
+
+/// Narrow the shared decoder's answer without copying a potentially large
+/// payload. A service error outside this operation retains its exact code.
+priv fn render_classifier(package: str, d: OperationError) -> str {
+    let out = "\npub enum ${d.name} {\n"
+    let typed = false
+    let bare = false
+    for c in d.cases {
+        if c.ty.is_empty() {
+            out.push("    ${c.variant},\n")
+            bare = true
+        } else {
+            out.push("    ${c.variant}(${package}.${c.ty}),\n")
+            typed = true
+        }
+    }
+    out.push("    Other(str),\n}\n\n")
+    out.push("pub fn ${d.name}.classify(e: aws.Error) -> Option<${d.name}> {\n")
+    out.push("    if e.kind != .Service { return .None }\n")
+    if bare {
+        out.push("    match e.code {\n")
+        for c in d.cases {
+            if c.ty.is_empty() {
+                out.push("        ${string_literal(c.code)} => return .Some(.${c.variant}),\n")
+            }
+        }
+        out.push("        _ => (),\n    }\n")
+    }
+    if typed {
+        out.push("    let decoded = of(e)\n    match move decoded {\n")
+        for c in d.cases {
+            if !c.ty.is_empty() {
+                out.push("        .${c.modeled}(detail) => .Some(.${c.variant}(move detail)),\n")
+            }
+        }
+        out.push("        _ => .Some(.Other(e.code.clone())),\n    }\n")
+    } else {
+        out.push("    .Some(.Other(e.code.clone()))\n")
+    }
+    out.push("}\n")
+    out
+}

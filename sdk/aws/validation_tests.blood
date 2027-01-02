@@ -1,0 +1,177 @@
+namespace aws.internal
+
+// Explore every ordering of two candidate acknowledgements, including
+// repeated fields and prefixes rebound on just one of the siblings.
+priv struct ReplyFields {}
+
+impl verify.Named<str> for ReplyFields {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+impl verify.Model<Vec<str>, str> for ReplyFields {
+    fn init(_m: Self, mut out: Vec<Vec<str>>) { out.push([]) }
+
+    fn actions(_m: Self, fields: Vec<str>, mut out: Vec<str>) {
+        if fields.len() == 2 { return }
+        for name in ["good", "blank", "nested", "foreign", "extra"] { out.push(name.clone()) }
+    }
+
+    fn step(_m: Self, fields: Vec<str>, a: str) -> Option<Vec<str>> {
+        let next = fields.clone()
+        next.push(a.clone())
+        .Some(move next)
+    }
+}
+
+priv fn query_accepted(op: str, body: str) -> bool {
+    let xml = "<${op}Response xmlns='urn:aws' xmlns:x='urn:aws'>${body}</${op}Response>"
+    let resp = aws.HttpResponse { status: 200, body: std.bytes.of_str(xml) }
+    (try checked_query_root(resp, op, "urn:aws")).is_ok()
+}
+
+test "model: validation binds a single nonempty direct field in the service namespace" {
+    let graph = verify.spec<ReplyFields, Vec<str>, str>(ReplyFields {}).explore(.{ name: "Query reply fields" })
+    assert graph.states_len() == 31
+    for i in 0..graph.states_len() {
+        let fields = graph.get_cloned(i) ?? continue
+        for tag in ["return", "MessageId", "SessionToken"] {
+            let body = ""
+            let direct = 0u64
+            for item in fields {
+                if item == "good" || item == "blank" || item == "extra" { direct += 1 }
+                body.push(match item {
+                    "good" => "<x:$tag>true</x:$tag>",
+                    "blank" => "<$tag> </$tag>",
+                    "nested" => "<wrapper><$tag>true</$tag></wrapper>",
+                    "foreign" => "<x:$tag xmlns:x='urn:other'>true</x:$tag>",
+                    _ => "<$tag><child/></$tag>",
+                })
+            }
+            let expected = fields.contains("good") && direct == 1
+            match tag {
+                "return" => {
+                    assert query_accepted("RevokeSecurityGroupIngress", body) == expected
+                    assert !query_accepted("RevokeSecurityGroupIngress", "$body<unknownIpPermissionSet><item/></unknownIpPermissionSet>")
+                },
+                "MessageId" => assert query_accepted("SendEmail", "<SendEmailResult>$body</SendEmailResult>") == expected,
+                _ => {
+                    let fixed = "<AccessKeyId>id</AccessKeyId><SecretAccessKey>key</SecretAccessKey><Expiration>2027-01-01T00:00:00Z</Expiration>"
+                    assert query_accepted("AssumeRole", "<AssumeRoleResult><Credentials>$fixed$body</Credentials></AssumeRoleResult>") == expected
+                },
+            }
+        }
+    }
+}
+
+priv fn validation_req(service: str, op: str, json: str) -> aws.Request {
+    aws.Request {
+        api: aws.Api { sdk_id: service.clone(), endpoint_prefix: "", signing_name: "", protocol: "" },
+        operation: op.clone(), method: "POST", path: "/", body: std.bytes.of_str(json),
+    }
+}
+
+test "property: validation checks S3 offsets, lengths and conflicting headers" (seed: u64) {
+    let tape = std.tape.fresh(seed)
+    let first = tape.pick(1_000_000)
+    let last = first + 2
+    let total = last + 2 + tape.pick(100)
+    let req = validation_req("S3", "GetObject", "")
+    req.headers = [aws.Header { name: "Range", value: "bytes=$first-$last" }]
+    let resp = aws.HttpResponse { status: 206, body: [0, 1, 2], headers: [
+        aws.Header { name: "Content-Length", value: "3" },
+        aws.Header { name: "content-range", value: "bytes $first-$last/$total" },
+    ] }
+    assert (try check_get_object(req, resp)).is_ok()
+    let clamped = req.clone()
+    clamped.headers[0].value = "bytes=$first-${last + 1}"
+    resp.headers[1].value = "bytes $first-$last/${last + 1}"
+    assert (try check_get_object(clamped, resp)) is .Err(aws.Error { status: 416, code: "InvalidRange", .. })
+    for name in ["etag", "x-amz-version-id"] {
+        let conflict = resp.clone()
+        conflict.headers.push(aws.Header { name: name.clone(), value: "a" })
+        conflict.headers.push(aws.Header { name: name.clone(), value: "b" })
+        assert (try check_get_object(req, conflict)).is_err()
+    }
+    resp.headers[1].value = "bytes ${first + 1}-${last + 1}/$total"
+    assert (try check_get_object(req, resp)).is_err()
+    resp.headers[1].value = "bytes $first-$last/$total"
+    resp.body = [0, 1]
+    assert (try check_get_object(req, resp)).is_err()
+    resp.body = [0, 1, 2]
+    resp.headers.push(aws.Header { name: "CONTENT-LENGTH", value: "2" })
+    assert (try check_get_object(req, resp)).is_err()
+}
+
+priv fn accepts_json(service: str, op: str, input: str, output: str) -> bool {
+    let check = json_contract(validation_req(service, op, input)) ?? return false
+    (try check_json_reply(check, op, aws.HttpResponse { status: 200, body: std.bytes.of_str(output) })).is_ok()
+}
+
+test "validation binds JSON replies to requests and rejects ambiguous successes" {
+    let input = r#"{"KeyId":"k","Message":"YQ==","MacAlgorithm":"HMAC_SHA_256"}"#
+    assert accepts_json("KMS", "GenerateMac", input, r#"{"KeyId":"k","MacAlgorithm":"HMAC_SHA_256","Mac":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}"#)
+    assert !accepts_json("KMS", "GenerateMac", input, r#"{"KeyId":"k","MacAlgorithm":"HMAC_SHA_256","Mac":"AA=="}"#)
+    let get = r#"{"SecretId":"a","VersionStage":"PREV"}"#
+    assert accepts_json("Secrets Manager", "GetSecretValue", get, r#"{"ARN":"arn:aws:secretsmanager:region:secret:a","VersionId":"12345678901234567890123456789012","SecretString":"v","VersionStages":["PREV"]}"#)
+    assert !accepts_json("Secrets Manager", "GetSecretValue", get, r#"{"ARN":"arn:aws:secretsmanager:region:secret:a","VersionId":"12345678901234567890123456789012","SecretString":"v","VersionStages":["CURRENT"]}"#)
+    let put = r#"{"Name":"p","Value":"x","Type":"String"}"#
+    assert accepts_json("SSM", "PutParameter", put, r#"{"Version":1}"#)
+    assert !accepts_json("SSM", "PutParameter", put, r#"{"Version":1,"Version":2}"#)
+    assert !accepts_json("SSM", "PutParameter", put, r#"{"Version":0}"#)
+    assert !accepts_json("DynamoDB", "PutItem", r#"{"ConditionExpression":" "}"#, "{}")
+    let transaction = r#"{"TransactItems":[{"Get":{"TableName":"t","Key":{"id":{"S":"key"}}}}]}"#
+    assert accepts_json("DynamoDB", "TransactGetItems", transaction, r#"{"Responses":[{}]}"#)
+    assert !accepts_json("DynamoDB", "TransactGetItems", transaction, r#"{"Responses":[]}"#)
+    assert (try check_job_function("fn:2", .Some("2"))).is_ok()
+    assert (try check_job_function("fn:2", .Some("3"))).is_err()
+}
+
+test "validation permits distinct secret labels but rejects a stage assigned to two versions" {
+    let versions = r#"{"ARN":"arn:aws:secretsmanager:region:secret:a","Name":"a","VersionIdsToStages":{"12345678901234567890123456789012":["CURRENT"],"12345678901234567890123456789013":["PREV"]}}"#
+    let input = r#"{"SecretId":"a"}"#
+    assert accepts_json("Secrets Manager", "DescribeSecret", input, versions)
+    assert !accepts_json("Secrets Manager", "DescribeSecret", input, versions.replace("PREV", "CURRENT"))
+}
+
+test "validation accepts HTML and CC recipients but blocks unsafe headers and invalid ingress" {
+    let w = aws.query.Writer.new(false)
+    w.pair("Source", "from@example.com")
+    w.pair("Message.Body.Html.Data", "<b>hello</b>\n")
+    w.pair("Destination.CcAddresses.member.1", "to@example.com")
+    w.pair("Message.Subject.Data", "subject")
+    assert valid_email(w)
+    w.remove("Message.Subject.Data")
+    w.pair("Message.Subject.Data", "subject\r\nBcc: other@example.com")
+    assert !valid_email(w)
+    let rule = "GroupId=sg-a&IpPermissions.1.IpProtocol=tcp&IpPermissions.1.FromPort=42&IpPermissions.1.ToPort=43"
+    assert !valid_ingress(rule)
+    let request = "$rule&IpPermissions.1.IpRanges.1.CidrIp=192.0.2.1%2F32"
+    assert valid_ingress(request)
+    assert !valid_ingress(request.replace("43", "41"))
+    assert !valid_ingress(request.replace("32", "33"))
+    let ns = "http://ec2.amazonaws.com/doc/2016-11-15"
+    for scope in [ns.clone(), "$ns/"] {
+        let xml = "<AuthorizeSecurityGroupIngressResponse xmlns='$scope'><return>true</return></AuthorizeSecurityGroupIngressResponse>"
+        let resp = aws.HttpResponse { status: 200, body: std.bytes.of_str(xml) }
+        assert (try checked_query_root(resp, "AuthorizeSecurityGroupIngress", ns)).is_ok()
+    }
+}
+
+test "validation checks Lambda durable job page bounds and distinct filters" {
+    let api = validation_req("Lambda", "", "").api
+    let op = aws.RestOp { name: "ListDurableExecutionJobs", method: "GET", uri: "/" }
+    let parts = aws.HttpParts {
+        labels: [aws.Header { name: "FunctionName", value: "fn:1" }],
+        query: [
+            aws.Header { name: "Qualifier", value: "1" },
+            aws.Header { name: "MaxItems", value: "1000" },
+            aws.Header { name: "JobStatuses", value: "SUCCEEDED" },
+        ],
+    }
+    assert (try check_rest_input(api, op, parts)).is_ok()
+    parts.query[1].value = "1001"
+    assert (try check_rest_input(api, op, parts)).is_err()
+    parts.query[1].value = "1"
+    parts.query.push(aws.Header { name: "JobStatuses", value: "SUCCEEDED" })
+    assert (try check_rest_input(api, op, parts)).is_err()
+}

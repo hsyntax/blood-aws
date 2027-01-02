@@ -1,0 +1,169 @@
+/// A transfer manager for Amazon S3, over the generated client `aws.s3.S3`.
+///
+/// `upload` sends a body of any size: one `PutObject` for a small one, and for a large one a
+/// multipart upload whose parts go at once. `download` reads an object of any size in ranges
+/// that come at once, and hands them over in order. Both need the S3 client and
+/// `std.tasks.Tasks`, and nothing of the transport: a fake of `aws.s3.S3` answers them.
+///
+/// The numbers are those of the AWS SDKs' transfer managers. They were read in s3transfer
+/// 0.19.5 (`manager.py`, `utils.py`), which boto3 1.45.8 uses, and in aws-c-s3 1.5.3
+/// (`s3_util.c`, `s3_client.c`).
+namespace aws.s3transfer
+
+/// Support. 8 MiB: the size from which s3transfer uploads in parts (`multipart_threshold`), and
+/// the size of its parts (`multipart_chunksize`). aws-c-s3 has the same part size.
+pub const DEFAULT_PART_SIZE: u64 = 8_388_608
+
+/// Support. 10: how many requests s3transfer makes at once (`max_request_concurrency`).
+pub const DEFAULT_CONCURRENCY: u64 = 10
+
+/// 5 MiB: the least Amazon S3 takes as a part that is not the last one.
+pub const MIN_PART_SIZE: u64 = 5_242_880
+
+/// 5 GiB: the most Amazon S3 takes as one part, and as the body of one `PutObject`.
+pub const MAX_PART_SIZE: u64 = 5_368_709_120
+
+/// 10,000: the most parts Amazon S3 takes in one multipart upload.
+pub const MAX_PARTS: u64 = 10_000
+
+/// Which checksum of the object an upload states of its own accord. It says what the transfer
+/// manager adds to its requests and no more: what the client beneath it adds is the say of
+/// `aws.Config` (see `None`).
+@derive(Copy, Eq)
+pub enum ObjectChecksum {
+    /// One checksum of the whole object, which is what S3 keeps of an object that was put in one
+    /// request. A multipart upload is created with `ChecksumType: FULL_OBJECT`, each part
+    /// carries its own checksum, and the request that completes the upload states the checksum
+    /// of the whole body, which `upload` sums as it reads the body. S3 refuses to complete an
+    /// object that does not have it. S3 has such a checksum of a multipart upload for the CRCs
+    /// alone: CRC32, CRC32C and CRC64NVME.
+    FullObject
+    /// A checksum of the checksums of the parts, which is what s3transfer leaves S3 with: each
+    /// part carries its own checksum, and the request that completes the upload lists them. It
+    /// says nothing of a body that is read in other pieces than it was written in, so a
+    /// download of such an object is not checked. CRC64NVME has no such form.
+    Composite
+    /// None: the transfer manager adds nothing of a checksum. The upload is created without an
+    /// algorithm and without a type, no part names an algorithm, and the completion lists no
+    /// checksum of a part and states neither a checksum of the object nor its size
+    /// (`x-amz-mp-object-size`).
+    ///
+    /// That does not make the requests free of checksum headers. The client beneath gives
+    /// every `UploadPart` a CRC32 of its own accord (`x-amz-sdk-checksum-algorithm` and
+    /// `x-amz-checksum-crc32`) while `aws.Config.request_checksums` is `.WhenSupported`, which
+    /// it is unless someone says otherwise, and a part request has no member that tells
+    /// `aws.Call.Live` to leave it alone. A transfer does not see the `aws.Config`, so it cannot
+    /// create the upload to match: with the default configuration the parts state a CRC32 for
+    /// an upload that was created without an algorithm, which the model of S3 says has to be
+    /// the same. For a store that refuses the checksum headers, or to have parts that match
+    /// the upload, say both: this, and `request_checksums: .WhenRequired` in the `aws.Config`.
+    None
+}
+
+/// How an upload is cut up, and how much of it is under way at once.
+pub struct UploadOptions {
+    /// A body of this many bytes or more is uploaded in parts, and a shorter one with one
+    /// `PutObject`, which holds it in memory whole. At most `MAX_PART_SIZE`.
+    pub multipart_threshold: u64 = DEFAULT_PART_SIZE
+    /// The size of a part, from `MIN_PART_SIZE` to `MAX_PART_SIZE`. It is looked at only for a
+    /// body that goes in parts: one that goes in one `PutObject` is sent whatever this says.
+    /// An upload whose length is known, and that would have more than `MAX_PARTS` parts of
+    /// this size, takes larger parts: see `part_size_for`.
+    pub part_size: u64 = DEFAULT_PART_SIZE
+    /// How many parts are under way at once, at least 1. See `upload` for how much memory
+    /// that comes to.
+    pub concurrency: u64 = DEFAULT_CONCURRENCY
+    /// The checksum a multipart upload states. A body that goes in one `PutObject` is not
+    /// touched by it.
+    pub checksum: ObjectChecksum = .FullObject
+}
+
+/// How a download is cut up, and how much of it is under way at once.
+pub struct DownloadOptions {
+    /// The size of a range, at least 1. An object of this many bytes or fewer is read with
+    /// one `GetObject` of the whole object.
+    pub range_size: u64 = DEFAULT_PART_SIZE
+    /// How many ranges are under way at once, at least 1. See `download` for how much memory
+    /// that comes to.
+    pub concurrency: u64 = DEFAULT_CONCURRENCY
+    /// The download asks `HeadObject` for the checksum of the object and holds the bytes it
+    /// hands over against it, where S3 states one of the whole object.
+    ///
+    /// `false`: the download asks for none and checks nothing itself. The one `GetObject` of an
+    /// object that is read whole is still made to ask for a checksum, and checked, by
+    /// `aws.Call.Live` while `aws.Config.response_checksums` is `.WhenSupported`, which it is
+    /// unless someone says otherwise: for a store that refuses the header
+    /// `x-amz-checksum-mode`, say `response_checksums: .WhenRequired` in the `aws.Config` too.
+    pub verify: bool = true
+}
+
+/// What Amazon S3 takes. The tests give smaller numbers, so that a body of a few bytes has
+/// parts.
+priv struct Limits {
+    min_part: u64 = MIN_PART_SIZE
+    max_part: u64 = MAX_PART_SIZE
+    max_parts: u64 = MAX_PARTS
+}
+
+/// A transfer that is refused for what its caller wrote, before anything is sent for it: the
+/// options, the request, a source that breaks its word.
+priv fn refuse(code: str, message: str) -> aws.Error {
+    aws.Error { kind: .Config, code: code.clone(), message: message.clone() }
+}
+
+/// A body that cannot be sent as it turned out to be, which nobody could know before it was
+/// read: it ended early, or it has more parts than an upload takes. A `Serialization` error,
+/// as every failure to put a request body together is.
+priv fn bad_body(code: str, message: str) -> aws.Error {
+    aws.Error { kind: .Serialization, code: code.clone(), message: message.clone() }
+}
+
+/// The failure of a body that ended after `given` bytes and was said to have `said`. The code
+/// is the one S3 has for a request that is shorter than its `Content-Length`.
+priv fn ends_early(given: u64, said: u64) -> aws.Error {
+    bad_body(aws.error.INCOMPLETE_BODY, "the body ends after ${given} bytes, and it was said to have ${said}")
+}
+
+/// The failure of a transfer whose scope was cancelled.
+priv fn cancelled(what: str) -> aws.Error {
+    aws.Error { kind: .Transport, code: aws.error.CANCELLED, message: "${what} was cancelled" }
+}
+
+/// What a file that could not be read or written fails a transfer as: the code `FileError`,
+/// and a message that names the path and what the system said. Its kind is `Transport`: the
+/// bytes did not get from or to where they were to go, on this side of the wire, and nothing
+/// is wrong with how the client is set up.
+priv fn file_error(e: std.sys.IoError, doing: str) -> aws.Error {
+    aws.Error { kind: .Transport, code: aws.error.FILE_ERROR, message: "${doing} `${e.path}`: ${e.kind.message()}" }
+}
+
+/// The size of the parts of an upload of `length` bytes, for a caller who asked for parts of
+/// `asked` bytes: `asked`, unless that would make more than `MAX_PARTS` parts. Then it is the
+/// smallest size that makes `MAX_PARTS` parts or fewer, `length / MAX_PARTS` rounded up, as
+/// in aws-c-s3 (`aws_s3_calculate_optimal_mpu_part_size_and_num_parts`). s3transfer doubles
+/// the size until the parts are few enough, which gives larger parts than are needed.
+///
+/// It fails as `InvalidOptions` for an `asked` outside `MIN_PART_SIZE` to `MAX_PART_SIZE`,
+/// and as `ObjectTooLarge` for a length that `MAX_PARTS` parts of `MAX_PART_SIZE` do not hold.
+pub fn part_size_for(length: u64, asked: u64) -> u64 fails { aws.Error } {
+    part_size_within(Limits {}, length, asked)?
+}
+
+priv fn part_size_within(limits: Limits, length: u64, asked: u64) -> u64 fails { aws.Error } {
+    if asked < limits.min_part || asked > limits.max_part {
+        fail refuse(aws.error.INVALID_OPTIONS, "a part of a multipart upload has ${limits.min_part} to ${limits.max_part} bytes: `part_size` is ${asked}")
+    }
+    // Rounded up without adding to `length`, which may be near the largest number there is.
+    let least = length / limits.max_parts + (if length % limits.max_parts == 0 { 0 } else { 1 })
+    if least > limits.max_part {
+        fail refuse(aws.error.OBJECT_TOO_LARGE, "a body of ${length} bytes does not fit in ${limits.max_parts} parts of ${limits.max_part} bytes, which is the most a multipart upload holds")
+    }
+    if least > asked { least } else { asked }
+}
+
+/// The algorithms Amazon S3 has a checksum of the whole object for when the object was
+/// uploaded in parts. The S3 User Guide says so ("Checking object integrity"); the model says
+/// it of CRC64NVME alone.
+priv fn sums_whole(algorithm: str) -> bool {
+    algorithm == aws.checksum.CRC32 || algorithm == aws.checksum.CRC32C || algorithm == aws.checksum.CRC64NVME
+}

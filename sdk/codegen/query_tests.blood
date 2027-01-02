@@ -1,0 +1,680 @@
+/// awsQuery and ec2Query: a made-up service that sends forms and is answered in XML, and what
+/// the generator makes of it in each of the two protocols.
+namespace aws.codegen
+
+priv const QUERY_MODEL: str = r#"{
+    "smithy": "2.0",
+    "shapes": {
+        "com.example#Registry": {
+            "type": "service",
+            "version": "2021-01-01",
+            "operations": [
+                {"target": "com.example#PutEntry"},
+                {"target": "com.example#GetEntry"},
+                {"target": "com.example#ListEntries"},
+                {"target": "com.example#Reset"},
+                {"target": "com.example#Describe"}
+            ],
+            "traits": {
+                "aws.api#service": {"sdkId": "Registry", "endpointPrefix": "registry"},
+                "aws.auth#sigv4": {"name": "registry"},
+                "aws.protocols#awsQuery": {},
+                "smithy.api#xmlNamespace": {"uri": "https://registry.example.com/doc/2021-01-01/"},
+                "smithy.api#title": "Registry"
+            }
+        },
+        "com.example#PutEntry": {
+            "type": "operation",
+            "input": {"target": "com.example#PutEntryRequest"},
+            "output": {"target": "smithy.api#Unit"},
+            "errors": [{"target": "com.example#EntryExists"}, {"target": "com.example#LimitExceeded"}],
+            "traits": {"smithy.api#endpoint": {"hostPrefix": "write."}}
+        },
+        "com.example#PutEntryRequest": {
+            "type": "structure",
+            "members": {
+                "Name": {"target": "smithy.api#String", "traits": {"smithy.api#required": {}, "aws.protocols#ec2QueryName": "EntryName"}},
+                "Kind": {"target": "com.example#Kind"},
+                "Labels": {"target": "com.example#Labels"},
+                "Aliases": {"target": "com.example#Aliases", "traits": {"smithy.api#xmlName": "alias"}},
+                "Notes": {"target": "com.example#Aliases", "traits": {"smithy.api#xmlFlattened": {}}},
+                "Settings": {"target": "com.example#Settings"},
+                "Limits": {"target": "com.example#Limits", "traits": {"smithy.api#xmlFlattened": {}, "smithy.api#xmlName": "Limit"}},
+                "Owner": {"target": "com.example#Owner", "traits": {"smithy.api#xmlName": "owner", "aws.protocols#ec2QueryName": "OwnedBy"}},
+                "Expires": {"target": "smithy.api#Timestamp"},
+                "Created": {"target": "smithy.api#Timestamp", "traits": {"smithy.api#timestampFormat": "epoch-seconds"}},
+                "Payload": {"target": "smithy.api#Blob"},
+                "Source": {"target": "com.example#Source"},
+                "ClientToken": {"target": "smithy.api#String", "traits": {"smithy.api#idempotencyToken": {}, "smithy.api#xmlName": "clientToken"}}
+            }
+        },
+        "com.example#Kind": {
+            "type": "enum",
+            "members": {"PLAIN": {"target": "smithy.api#Unit", "traits": {"smithy.api#enumValue": "plain"}}, "SEALED": {"target": "smithy.api#Unit", "traits": {"smithy.api#enumValue": "sealed"}}}
+        },
+        "com.example#Mode": {
+            "type": "enum",
+            "members": {"ALL": {"target": "smithy.api#Unit", "traits": {"smithy.api#enumValue": "all"}}}
+        },
+        "com.example#State": {
+            "type": "enum",
+            "members": {"READY": {"target": "smithy.api#Unit", "traits": {"smithy.api#enumValue": "ready"}}}
+        },
+        "com.example#Labels": {"type": "list", "member": {"target": "com.example#Label", "traits": {"smithy.api#xmlName": "Label"}}},
+        "com.example#Label": {
+            "type": "structure",
+            "members": {
+                "Key": {"target": "smithy.api#String", "traits": {"smithy.api#required": {}}},
+                "Value": {"target": "smithy.api#String"}
+            }
+        },
+        "com.example#Aliases": {"type": "list", "member": {"target": "smithy.api#String"}},
+        "com.example#Settings": {
+            "type": "map",
+            "key": {"target": "smithy.api#String", "traits": {"smithy.api#xmlName": "Name"}},
+            "value": {"target": "smithy.api#String", "traits": {"smithy.api#xmlName": "Setting"}}
+        },
+        "com.example#Limits": {"type": "map", "key": {"target": "smithy.api#String"}, "value": {"target": "smithy.api#Integer"}},
+        "com.example#Owner": {
+            "type": "structure",
+            "members": {
+                "Id": {"target": "smithy.api#String", "traits": {"smithy.api#xmlName": "ownerId"}},
+                "Since": {"target": "smithy.api#Timestamp"}
+            }
+        },
+        "com.example#Source": {
+            "type": "union",
+            "members": {
+                "Url": {"target": "smithy.api#String"},
+                "Mirror": {"target": "com.example#EntryRef"}
+            }
+        },
+        "com.example#GetEntry": {
+            "type": "operation",
+            "input": {"target": "com.example#EntryRef"},
+            "output": {"target": "com.example#GetEntryResult"},
+            "errors": [{"target": "com.example#NoSuchEntry"}]
+        },
+        "com.example#EntryRef": {
+            "type": "structure",
+            "members": {"Name": {"target": "smithy.api#String", "traits": {"smithy.api#required": {}}}}
+        },
+        "com.example#GetEntryResult": {
+            "type": "structure",
+            "members": {"Entry": {"target": "com.example#Entry"}},
+            "traits": {"smithy.api#xmlName": "IgnoredName"}
+        },
+        "com.example#Entry": {
+            "type": "structure",
+            "members": {
+                "Name": {"target": "smithy.api#String", "traits": {"smithy.api#required": {}, "smithy.api#xmlName": "name"}},
+                "Kind": {"target": "com.example#Kind"},
+                "State": {"target": "com.example#State"},
+                "Owner": {"target": "com.example#Owner", "traits": {"smithy.api#xmlName": "owner"}},
+                "Labels": {"target": "com.example#Labels"},
+                "Notes": {"target": "com.example#Aliases", "traits": {"smithy.api#xmlFlattened": {}}},
+                "Settings": {"target": "com.example#Settings"},
+                "Created": {"target": "smithy.api#Timestamp"}
+            }
+        },
+        "com.example#ListEntries": {
+            "type": "operation",
+            "input": {"target": "com.example#ListEntriesRequest"},
+            "output": {"target": "com.example#ListEntriesResult"}
+        },
+        "com.example#ListEntriesRequest": {
+            "type": "structure",
+            "members": {
+                "Mode": {"target": "com.example#Mode"},
+                "MaxItems": {"target": "smithy.api#Integer", "traits": {"smithy.api#xmlName": "maxItems"}},
+                "Token": {"target": "smithy.api#String", "traits": {"smithy.api#idempotencyToken": {}}}
+            }
+        },
+        "com.example#ListEntriesResult": {
+            "type": "structure",
+            "members": {
+                "Entries": {"target": "com.example#Entries", "traits": {"smithy.api#xmlName": "entrySet"}},
+                "NextToken": {"target": "smithy.api#String"}
+            }
+        },
+        "com.example#Entries": {"type": "list", "member": {"target": "com.example#Entry", "traits": {"smithy.api#xmlName": "item"}}},
+        "com.example#Reset": {"type": "operation", "input": {"target": "smithy.api#Unit"}, "output": {"target": "smithy.api#Unit"}},
+        "com.example#Describe": {
+            "type": "operation",
+            "input": {"target": "smithy.api#Unit"},
+            "output": {"target": "com.example#DescribeResult"}
+        },
+        "com.example#DescribeResult": {
+            "type": "structure",
+            "members": {"Count": {"target": "smithy.api#Integer"}}
+        },
+        "com.example#EntryExists": {
+            "type": "structure",
+            "members": {"message": {"target": "smithy.api#String"}},
+            "traits": {"smithy.api#error": "client", "aws.protocols#awsQueryError": {"code": "EntryAlreadyExists", "httpResponseCode": 409}}
+        },
+        "com.example#LimitExceeded": {
+            "type": "structure",
+            "members": {"message": {"target": "smithy.api#String"}},
+            "traits": {"smithy.api#error": "client"}
+        },
+        "com.example#NoSuchEntry": {
+            "type": "structure",
+            "members": {"message": {"target": "smithy.api#String"}},
+            "traits": {"smithy.api#error": "client", "aws.protocols#awsQueryError": {"code": "NoSuchEntity", "httpResponseCode": 404}}
+        }
+    }
+}"#
+
+priv fn query_with(from: str, to: str) -> str {
+    assert (try QUERY_MODEL.find(from)).is_ok()
+    std.text.replace(QUERY_MODEL, from, to)
+}
+
+priv fn query_plan() -> Plan {
+    plan_text(QUERY_MODEL).ok() ?? empty_plan()
+}
+
+/// The same service, speaking ec2Query.
+priv fn ec2_plan() -> Plan {
+    plan_text(query_with("\"aws.protocols#awsQuery\": {}", "\"aws.protocols#ec2Query\": {}")).ok() ?? empty_plan()
+}
+
+/// The field of the structure `name` that is called `field`.
+priv fn field_named(p: Plan, name: str, field: str) -> Field {
+    for f in the_struct(p, name).fields {
+        if f.name == field { return f.clone() }
+    }
+    Field { name: "missing ${name}.${field}", wire: "", ty: "", required: false, document: false, doc: "" }
+}
+
+priv fn the_enum(p: Plan, name: str) -> EnumDef {
+    for d in p.enums {
+        if d.name == name { return d.clone() }
+    }
+    EnumDef { name: "missing ${name}", doc: "", members: [] }
+}
+
+priv fn the_error(p: Plan, name: str) -> str {
+    for e in p.errors {
+        if e.name == name { return e.value.clone() }
+    }
+    "missing ${name}"
+}
+
+test "the query traits of a model are read" {
+    let model = (try load_model(QUERY_MODEL)).ok() ?? Model { shapes: [], index: [], services: [], service: ServiceTraits {} }
+    assert model.service.protocols == ["awsQuery"]
+    assert rest_member(model, "com.example#PutEntryRequest", "Name").ec2_query_name == "EntryName"
+    assert rest_member(model, "com.example#PutEntryRequest", "Kind").ec2_query_name == ""
+    let owner = rest_member(model, "com.example#PutEntryRequest", "Owner")
+    assert owner.ec2_query_name == "OwnedBy" && owner.xml_name == "owner"
+    assert sample_shape(model, "com.example#EntryExists").query_error_code == "EntryAlreadyExists"
+    assert sample_shape(model, "com.example#LimitExceeded").query_error_code == ""
+}
+
+test "a member's key in a form is its XML name, but ec2Query has names of its own" {
+    let plain = Member { name: "fooBar" }
+    assert query_name(plain, false) == "fooBar"
+    assert query_name(plain, true) == "FooBar"
+    let renamed = Member { name: "fooBar", xml_name: "usesXmlName" }
+    assert query_name(renamed, false) == "usesXmlName"
+    assert query_name(renamed, true) == "UsesXmlName"
+    let both = Member { name: "fooBar", xml_name: "ignored", ec2_query_name: "queryName" }
+    assert query_name(both, false) == "ignored"
+    assert query_name(both, true) == "queryName"
+    let only = Member { name: "fooBar", ec2_query_name: "queryName" }
+    assert query_name(only, false) == "fooBar"
+    assert query_name(only, true) == "queryName"
+    assert capitalized("") == "" && capitalized("x") == "X" && capitalized("Already") == "Already"
+}
+
+test "an awsQuery service is planned as forms to send and XML to read" {
+    let p = query_plan()
+    assert p.protocol == "awsQuery"
+    assert p.target_prefix == ""
+    assert p.version == "2021-01-01"
+    // The namespace of the service is that of its answers, where no element's is looked at.
+    assert p.xml_namespace == ""
+    assert generated_ops(p) == 5
+
+    // What is only sent is a form, what is only answered is XML, and what is both is both.
+    let sent = the_struct(p, "PutEntryRequest")
+    assert sent.query && !sent.in_body && !sent.is_input && !sent.is_output && !sent.ec2
+    let answered = the_struct(p, "GetEntryResult")
+    assert !answered.query && answered.in_body && answered.xml
+    let both = the_struct(p, "Owner")
+    assert both.query && both.in_body && both.xml
+    assert the_struct(p, "Label").query && the_struct(p, "Label").in_body
+    assert the_struct(p, "Entry").in_body && !the_struct(p, "Entry").query
+    // `EntryRef` is an input, and a member of a union that is sent.
+    assert the_struct(p, "EntryRef").query && !the_struct(p, "EntryRef").in_body
+    assert the_struct(p, "Source").is_union && the_struct(p, "Source").query
+
+    assert the_enum(p, "Kind").query && the_enum(p, "Kind").xml
+    assert the_enum(p, "Mode").query && !the_enum(p, "Mode").xml
+    assert !the_enum(p, "State").query && the_enum(p, "State").xml
+
+    // The keys of a form are the names an XML body would have.
+    assert field_named(p, "PutEntryRequest", "name").query == "Name"
+    assert field_named(p, "PutEntryRequest", "aliases").query == "alias"
+    assert field_named(p, "PutEntryRequest", "owner").query == "owner"
+    assert field_named(p, "PutEntryRequest", "client_token").query == "clientToken"
+    assert field_named(p, "Owner", "id").query == "ownerId"
+    assert field_named(p, "GetEntryResult", "entry").query == ""
+
+    // Without a format a timestamp is written as its place has it: RFC 3339 here.
+    assert field_named(p, "PutEntryRequest", "expires").wire_ty == "aws.internal.WireTime"
+    assert field_named(p, "PutEntryRequest", "created").wire_ty == "aws.internal.WireEpoch"
+    assert field_named(p, "PutEntryRequest", "payload").ty == "aws.Blob"
+
+    // The operation names the key of its token, which no caller has to give.
+    assert the_op(p, "PutEntry").token == "clientToken"
+    assert the_op(p, "ListEntries").token == "Token"
+    assert the_op(p, "GetEntry").token == ""
+    assert the_op(p, "PutEntry").host_prefix == "write."
+    assert !field_named(p, "PutEntryRequest", "client_token").required
+    assert !field_named(p, "PutEntryRequest", "client_token").token
+}
+
+test "an awsQuery error is known by the code the model gives it" {
+    let p = query_plan()
+    assert the_error(p, "ENTRY_EXISTS") == "EntryAlreadyExists"
+    assert the_error(p, "LIMIT_EXCEEDED") == "LimitExceeded"
+    assert the_error(p, "NO_SUCH_ENTRY") == "NoSuchEntity"
+    // An operation's doc lists what `aws.Error.code` can hold, which is the code.
+    assert the_op(p, "PutEntry").errors == ["EntryAlreadyExists", "LimitExceeded"]
+    // ec2Query has no such codes: an error is called as its shape is.
+    assert the_error(ec2_plan(), "ENTRY_EXISTS") == "EntryExists"
+    assert the_op(ec2_plan(), "PutEntry").errors == ["EntryExists", "LimitExceeded"]
+    // Nor has any other protocol.
+    let json = plan_text(query_with("\"aws.protocols#awsQuery\": {}", "\"aws.protocols#awsJson1_1\": {}")).ok() ?? empty_plan()
+    assert json.protocol == "awsJson1_1"
+    assert the_error(json, "ENTRY_EXISTS") == "EntryExists"
+}
+
+test "the structures of an awsQuery service say how they are sent and how they are read" {
+    let p = query_plan()
+    assert render_struct(the_struct(p, "PutEntryRequest")) == r#"@derive(aws.Query, Default)
+pub struct PutEntryRequest {
+    @aws.Query(name: "Name")
+    pub name: str
+    @aws.Query(name: "Kind")
+    pub kind: Option<Kind> = .None
+    @aws.Query(name: "Labels", list: "Label")
+    pub labels: Option<Vec<Label>> = .None
+    @aws.Query(name: "alias")
+    pub aliases: Option<Vec<str>> = .None
+    @aws.Query(name: "Notes", flattened: true)
+    pub notes: Option<Vec<str>> = .None
+    @aws.Query(name: "Settings", key: "Name", value: "Setting")
+    pub settings: Option<Map<str, str>> = .None
+    @aws.Query(name: "Limit", flattened: true)
+    pub limits: Option<Map<str, i32>> = .None
+    @aws.Query(name: "owner")
+    pub owner: Option<Owner> = .None
+    @aws.Query(name: "Expires")
+    pub expires: Option<std.time.Timestamp> = .None
+    @aws.Query(name: "Created", time: "epoch-seconds")
+    pub created: Option<std.time.Timestamp> = .None
+    @aws.Query(name: "Payload")
+    pub payload: Option<aws.Blob> = .None
+    @aws.Query(name: "Source")
+    pub source: Option<Source> = .None
+    @aws.Query(name: "clientToken")
+    pub client_token: Option<str> = .None
+}
+"#
+    // Both ways: the same names, said to each derive.
+    assert render_struct(the_struct(p, "Owner")) == r#"@derive(aws.Query, aws.Xml, Default)
+pub struct Owner {
+    @aws.Query(name: "ownerId")
+    @aws.Xml(name: "ownerId")
+    pub id: Option<str> = .None
+    @aws.Query(name: "Since")
+    @aws.Xml(name: "Since")
+    pub since: Option<std.time.Timestamp> = .None
+}
+"#
+    assert render_struct(the_struct(p, "Entry")) == r#"@derive(aws.Xml, Default)
+pub struct Entry {
+    @aws.Xml(name: "name")
+    pub name: str
+    @aws.Xml(name: "Kind")
+    pub kind: Option<Kind> = .None
+    @aws.Xml(name: "State")
+    pub state: Option<State> = .None
+    @aws.Xml(name: "owner")
+    pub owner: Option<Owner> = .None
+    @aws.Xml(name: "Labels", list: "Label")
+    pub labels: Option<Vec<Label>> = .None
+    @aws.Xml(name: "Notes", flattened: true)
+    pub notes: Option<Vec<str>> = .None
+    @aws.Xml(name: "Settings", key: "Name", value: "Setting")
+    pub settings: Option<Map<str, str>> = .None
+    @aws.Xml(name: "Created")
+    pub created: Option<std.time.Timestamp> = .None
+}
+"#
+    assert render_struct(the_struct(p, "ListEntriesResult")).contains("    @aws.Xml(name: \"entrySet\", list: \"item\")\n    pub entries: Option<Vec<Entry>> = .None\n")
+    // A union writes the pairs of the member that is set under its own key.
+    assert render_struct(the_struct(p, "Source")) == r#"/// A union: a value is one variant, the member that is set.
+pub enum Source {
+    Url(str),
+    Mirror(EntryRef),
+    /// A member this client does not know: the service has it and the model this was
+    /// generated from does not. Its `name` is empty for a value of which no member is set,
+    /// which is the default. It cannot be sent: a call whose input holds one fails.
+    Unknown(aws.UnknownMember),
+}
+
+impl std.Default for Source {
+    fn default() -> Source { .Unknown(aws.UnknownMember {}) }
+}
+
+impl aws.Query for Source {
+    fn to_query(x: Self, key: str, mut w: aws.query.Writer) {
+        match x {
+            .Url(v) => aws.internal.put_form<str>(mut w, key, "Url", v),
+            .Mirror(v) => aws.internal.put_form<EntryRef>(mut w, key, "Mirror", v),
+            .Unknown(member) => aws.internal.form_unknown(mut w, "Source", member.name),
+        }
+    }
+}
+"#
+}
+
+test "the enums of an awsQuery service are text in a form, in XML, or in both" {
+    let p = query_plan()
+    let kind = render_enum(the_enum(p, "Kind"), "awsQuery")
+    assert kind.starts_with("@derive(Eq)\npub enum Kind {\n")
+    assert kind.contains("\"sealed\" => .SEALED,")
+    assert kind.contains(".SEALED => \"sealed\",")
+    assert kind.ends_with(r#"
+impl aws.Query for Kind {
+    fn to_query(x: Self, key: str, mut w: aws.query.Writer) { aws.internal.put_form_inner<str>(x.as_str(), key, mut w) }
+}
+
+impl aws.Xml for Kind {
+    fn to_xml(x: Self, mut w: aws.xml.Writer) { aws.internal.put_xml_inner<str>(x.as_str(), mut w) }
+    fn from_xml(node: aws.xml.Node) -> Kind fails { aws.Error } { Kind.from_str(aws.internal.get_xml_inner<str>(node)?) }
+}
+"#)
+    assert !kind.contains("text: true")
+    let mode = render_enum(the_enum(p, "Mode"), "awsQuery")
+    assert mode.contains("\nimpl aws.Query for Mode {\n") && !mode.contains("aws.Xml")
+    let state = render_enum(the_enum(p, "State"), "awsQuery")
+    assert state.contains("\nimpl aws.Xml for State {\n") && !state.contains("aws.Query")
+}
+
+test "an awsQuery service is declared with what its operations need to say" {
+    let p = query_plan()
+    assert is_derived_client(p)
+    assert render_service(p) == r#"// Generated by aws.codegen from changed.json. Do not edit.
+namespace aws.registry
+
+@derive(aws.Client)
+@aws.api(sdk_id: "Registry", endpoint_prefix: "registry", signing_name: "registry", protocol: "awsQuery", version: "2021-01-01")
+pub shareable service Registry {
+    @aws.op(name: "Describe")
+    fn describe() -> DescribeResult fails { aws.Error } { fail aws.internal.not_provided("aws.registry.Registry.describe") }
+
+    /// Errors: `NoSuchEntity`.
+    @aws.op(name: "GetEntry")
+    fn get_entry(input: EntryRef) -> GetEntryResult fails { aws.Error } { fail aws.internal.not_provided("aws.registry.Registry.get_entry") }
+
+    @aws.op(name: "ListEntries", token: "Token")
+    fn list_entries(input: ListEntriesRequest) -> ListEntriesResult fails { aws.Error } { fail aws.internal.not_provided("aws.registry.Registry.list_entries") }
+
+    /// Errors: `EntryAlreadyExists`, `LimitExceeded`.
+    @aws.op(name: "PutEntry", host_prefix: "write.", token: "clientToken")
+    fn put_entry(input: PutEntryRequest) fails { aws.Error } { fail aws.internal.not_provided("aws.registry.Registry.put_entry") }
+
+    @aws.op(name: "Reset")
+    fn reset() fails { aws.Error } { fail aws.internal.not_provided("aws.registry.Registry.reset") }
+}
+"#
+}
+
+test "ec2Query gives members names of its own, and its lists no item names" {
+    let p = ec2_plan()
+    assert p.protocol == "ec2Query"
+    assert the_struct(p, "PutEntryRequest").ec2 && the_struct(p, "PutEntryRequest").query
+    // `aws.protocols#ec2QueryName`, or else the XML name with a capital, or else the
+    // member's name with one.
+    assert field_named(p, "PutEntryRequest", "name").query == "EntryName"
+    assert field_named(p, "PutEntryRequest", "aliases").query == "Alias"
+    assert field_named(p, "PutEntryRequest", "owner").query == "OwnedBy"
+    assert field_named(p, "PutEntryRequest", "client_token").query == "ClientToken"
+    assert field_named(p, "ListEntriesRequest", "max_items").query == "MaxItems"
+    assert field_named(p, "Owner", "id").query == "OwnerId"
+    // What is read keeps its XML names.
+    assert field_named(p, "Owner", "id").wire == "ownerId"
+    assert the_op(p, "PutEntry").token == "ClientToken"
+    assert the_op(p, "ListEntries").token == "Token"
+
+    let text = render_struct(the_struct(p, "PutEntryRequest"))
+    assert text.contains("    @aws.Query(name: \"EntryName\")\n    pub name: str\n")
+    // A list is numbered right under its key, whatever the model calls its items.
+    assert text.contains("    @aws.Query(name: \"Labels\")\n    pub labels: Option<Vec<Label>> = .None\n")
+    assert text.contains("    @aws.Query(name: \"Alias\")\n    pub aliases: Option<Vec<str>> = .None\n")
+    assert text.contains("    @aws.Query(name: \"Notes\")\n    pub notes: Option<Vec<str>> = .None\n")
+    assert render_struct(the_struct(p, "Owner")) == r#"@derive(aws.Query, aws.Xml, Default)
+pub struct Owner {
+    @aws.Query(name: "OwnerId")
+    @aws.Xml(name: "ownerId")
+    pub id: Option<str> = .None
+    @aws.Query(name: "Since")
+    @aws.Xml(name: "Since")
+    pub since: Option<std.time.Timestamp> = .None
+}
+"#
+    assert render_service(p).contains("@aws.api(sdk_id: \"Registry\", endpoint_prefix: \"registry\", signing_name: \"registry\", protocol: \"ec2Query\", version: \"2021-01-01\")\n")
+    assert render_service(p).contains("    @aws.op(name: \"PutEntry\", host_prefix: \"write.\", token: \"ClientToken\")\n")
+}
+
+test "what a form cannot carry is refused" {
+    // A list of lists has no keys in a form, as it has no elements in the XML of an answer.
+    let nested = query_with("\"com.example#Aliases\": {\"type\": \"list\", \"member\": {\"target\": \"smithy.api#String\"}}", "\"com.example#Aliases\": {\"type\": \"list\", \"member\": {\"target\": \"com.example#Labels\"}}")
+    assert plan_error(nested) == "`com.example#Entry$$Notes` nests lists or maps directly, which is not supported in an XML body"
+    let sparse = query_with("\"com.example#Limits\": {\"type\": \"map\",", "\"com.example#Limits\": {\"type\": \"map\", \"traits\": {\"smithy.api#sparse\": {}},")
+    assert plan_error(sparse) == "`com.example#PutEntryRequest$$Limits` is a sparse list or map, which is not supported in an XML body"
+}
+
+test "a client is derived unless its service is too large for a derive" {
+    let p = query_plan()
+    // 5 operations, 10 structures, 3 enums and the 35 members of those structures.
+    assert client_size(p) == 53
+    assert is_derived_client(p) && is_derived_client(sample_plan())
+
+    let large = empty_plan()
+    for i in 0..MAX_DERIVED_CLIENT {
+        large.structs.push(StructDef { name: "S${i}", doc: "", is_union: false, fields: [] })
+    }
+    assert client_size(large) == MAX_DERIVED_CLIENT && is_derived_client(large)
+    large.structs.push(StructDef { name: "Last", doc: "", is_union: false, fields: [] })
+    assert !is_derived_client(large)
+    // An operation that is skipped is not in the service.
+    let skipped = empty_plan()
+    skipped.ops.push(OpDef { name: "a", wire: "A", doc: "", input: "", output: "", errors: [], skipped: "it streams" })
+    skipped.ops.push(OpDef { name: "b", wire: "B", doc: "", input: "", output: "", errors: [], skipped: "" })
+    assert client_size(skipped) == 1
+}
+
+test "the client of a service too large to derive is written out as the derive would write it" {
+    assert render_service_as(query_plan(), false) == r#"// Generated by aws.codegen from changed.json. Do not edit.
+namespace aws.registry
+
+pub shareable service Registry {
+    fn describe() -> DescribeResult fails { aws.Error } { fail aws.internal.not_provided("aws.registry.Registry.describe") }
+
+    /// Errors: `NoSuchEntity`.
+    fn get_entry(input: EntryRef) -> GetEntryResult fails { aws.Error } { fail aws.internal.not_provided("aws.registry.Registry.get_entry") }
+
+    fn list_entries(input: ListEntriesRequest) -> ListEntriesResult fails { aws.Error } { fail aws.internal.not_provided("aws.registry.Registry.list_entries") }
+
+    /// Errors: `EntryAlreadyExists`, `LimitExceeded`.
+    fn put_entry(input: PutEntryRequest) fails { aws.Error } { fail aws.internal.not_provided("aws.registry.Registry.put_entry") }
+
+    fn reset() fails { aws.Error } { fail aws.internal.not_provided("aws.registry.Registry.reset") }
+}
+
+/// What `aws.Call` needs to know of the service. `@derive(aws.Client)` writes this function and the
+/// layer below for a smaller service; this one reaches more types than the compiler lets one derive
+/// look at, so the generator writes them out.
+pub fn Registry.api() -> aws.Api {
+    aws.Api { sdk_id: "Registry", endpoint_prefix: "registry", signing_name: "registry", protocol: "awsQuery", version: "2021-01-01", target_prefix: "", xml_namespace: "" }
+}
+
+/// Each operation encodes its input for awsQuery, sends it through `aws.Call` and decodes the
+/// answer.
+pub layer Registry.Live: Registry needs { aws.Call } {
+    fn describe() -> DescribeResult fails { aws.Error } {
+        aws.internal.call_query_empty<DescribeResult>(Registry.api(), "Describe", "")?
+    }
+
+    fn get_entry(input: EntryRef) -> GetEntryResult fails { aws.Error } {
+        aws.internal.call_query<EntryRef, GetEntryResult>(Registry.api(), "GetEntry", "", "", input)?
+    }
+
+    fn list_entries(input: ListEntriesRequest) -> ListEntriesResult fails { aws.Error } {
+        aws.internal.call_query<ListEntriesRequest, ListEntriesResult>(Registry.api(), "ListEntries", "", "Token", input)?
+    }
+
+    fn put_entry(input: PutEntryRequest) fails { aws.Error } {
+        aws.internal.call_query_unit<PutEntryRequest>(Registry.api(), "PutEntry", "write.", "clientToken", input)?
+    }
+
+    fn reset() fails { aws.Error } {
+        aws.internal.call_query_bare(Registry.api(), "Reset", "")?
+    }
+}
+"#
+}
+
+test "a written-out client speaks awsJson and REST as the derive does" {
+    let json = render_service_as(sample_plan(), false)
+    assert !json.contains("@derive(aws.Client)\n") && !json.contains("@aws.op(") && !json.contains("@aws.api(")
+    assert json.contains("pub fn SampleQueue.api() -> aws.Api {\n    aws.Api { sdk_id: \"Sample Queue\", endpoint_prefix: \"sample\", signing_name: \"samplequeue\", protocol: \"awsJson1_1\", version: \"2020-01-01\", target_prefix: \"Sample_20200101\", xml_namespace: \"\" }\n}\n")
+    assert json.contains("pub layer SampleQueue.Live: SampleQueue needs { aws.Call } {\n")
+    assert json.contains("    fn send_thing(input: SendThingRequest) -> SendThingResult fails { aws.Error } {\n        aws.internal.call_json<SendThingRequest, SendThingResult>(SampleQueue.api(), \"SendThing\", \"\", \"\", input)?\n    }\n")
+    // An operation that is skipped is in neither the service nor its layer.
+    assert json.contains("    // skipped: ")
+    assert std.text.count(json, "    fn ") == 2 * generated_fns(sample_plan())
+
+    let rest = render_service_as(rest_plan(), false)
+    assert rest.contains("        aws.internal.call_rest<PutThingRequest, PutThingResult>(ShelfStore.api(), aws.RestOp { name: \"PutThing\", method: \"PUT\", uri: \"/shelves/{Shelf}/things/{Name+}?kind=thing\", host_prefix: \"\", bucket: \"\", checksum: true }, input)?\n")
+    // Every function of the client is there twice, the variant that reads its answer as it
+    // arrives too.
+    assert std.text.count(rest, "    fn ") == 2 * generated_fns(rest_plan())
+    assert generated_fns(rest_plan()) == generated_ops(rest_plan()) + 1
+}
+
+/// A service with a copy from another region: `id` is its `sdkId`, `protocol` the trait of
+/// its protocol and `members` the members of the copy's input. `others` names more
+/// operations of the same kind, with a space between them: each has an input of its own,
+/// which takes a `PreSignedUrl` and nothing else.
+priv fn copy_model_with(id: str, protocol: str, operation: str, members: str, others: str) -> str {
+    let targets = ""
+    let shapes = ""
+    if !others.is_empty() {
+        for other in others.split(" ") {
+            targets.push(", {\"target\": \"com.example#${other}\"}")
+            shapes.push("\"com.example#${other}\": {\"type\": \"operation\", \"input\": {\"target\": \"com.example#${other}Message\"}, \"output\": {\"target\": \"com.example#CopyResult\"}},\n")
+            shapes.push("\"com.example#${other}Message\": {\"type\": \"structure\", \"members\": {\"PreSignedUrl\": {\"target\": \"smithy.api#String\"}}},\n")
+        }
+    }
+    let model = r#"{
+    "smithy": "2.0",
+    "shapes": {
+        "com.example#Copies": {
+            "type": "service",
+            "version": "2014-10-31",
+            "operations": [{"target": "com.example#OPERATION"}, {"target": "com.example#Other"}TARGETS],
+            "traits": {"aws.api#service": {"sdkId": "SDKID", "endpointPrefix": "copies"}, "aws.auth#sigv4": {"name": "copies"}, "aws.protocols#PROTOCOL": {}}
+        },
+        SHAPES"com.example#OPERATION": {"type": "operation", "input": {"target": "com.example#CopyMessage"}, "output": {"target": "com.example#CopyResult"}},
+        "com.example#Other": {"type": "operation", "input": {"target": "com.example#OtherMessage"}, "output": {"target": "com.example#CopyResult"}},
+        "com.example#CopyMessage": {"type": "structure", "members": {MEMBERS}},
+        "com.example#OtherMessage": {"type": "structure", "members": {"PreSignedUrl": {"target": "smithy.api#String"}}},
+        "com.example#CopyResult": {"type": "structure", "members": {"Id": {"target": "smithy.api#String"}}}
+    }
+}"#
+    let named = std.text.replace(std.text.replace(model, "TARGETS", targets), "SHAPES", shapes)
+    std.text.replace(std.text.replace(std.text.replace(std.text.replace(named, "SDKID", id), "PROTOCOL", protocol), "OPERATION", operation), "MEMBERS", members)
+}
+
+/// The other copies the generator lists for Amazon RDS beside `CopyDBSnapshot`.
+priv const RDS_OTHER_COPIES: str = "CopyDBClusterSnapshot CreateDBCluster CreateDBInstanceReadReplica StartDBInstanceAutomatedBackupsReplication"
+
+/// `copy_model_with` for a service with every copy the generator lists for it: the one of
+/// Amazon EC2, or those of Amazon RDS around `CopyDBSnapshot`.
+priv fn copy_model(id: str, protocol: str, operation: str, members: str) -> str {
+    copy_model_with(id, protocol, operation, members, if id == "RDS" { RDS_OTHER_COPIES } else { "" })
+}
+
+priv const RDS_COPY_MEMBERS: str = r#""SourceDBSnapshotIdentifier": {"target": "smithy.api#String", "traits": {"smithy.api#required": {}}}, "PreSignedUrl": {"target": "smithy.api#String"}"#
+priv const EC2_COPY_MEMBERS: str = r#""DestinationRegion": {"target": "smithy.api#String", "traits": {"aws.protocols#ec2QueryName": "DestinationRegion"}}, "PresignedUrl": {"target": "smithy.api#String", "traits": {"aws.protocols#ec2QueryName": "PresignedUrl"}}, "SourceRegion": {"target": "smithy.api#String", "traits": {"smithy.api#required": {}}}"#
+
+test "the copies that take a presigned URL of themselves are marked, and Amazon RDS's are given a source region" {
+    // Amazon RDS: the model has no `SourceRegion`, so the input is given the client's.
+    let rds = plan_text(copy_model("RDS", "awsQuery", "CopyDBSnapshot", RDS_COPY_MEMBERS)).ok() ?? empty_plan()
+    let copy = the_op(rds, "CopyDBSnapshot")
+    assert copy.presigned_url == "PreSignedUrl" && !copy.sends_regions
+    let added = field_named(rds, "CopyMessage", "source_region")
+    assert added.ty == "str" && !added.required && added.query == "SourceRegion"
+    let declared = render_op(copy)
+    assert declared.contains("    @aws.op(name: \"CopyDBSnapshot\", presigned_url: \"PreSignedUrl\")\n")
+    assert declared.contains("sends the URL in `PreSignedUrl`. `source_region` is a member of")
+    assert render_struct(the_struct(rds, "CopyMessage")).contains("    @aws.Query(name: \"SourceRegion\")\n    pub source_region: Option<str> = .None\n")
+    assert op_call(rds, copy) == "aws.internal.call_query_presigned<CopyMessage, CopyResult>(Rds.api(), \"CopyDBSnapshot\", \"\", \"\", aws.PresignedCopy { url_member: \"PreSignedUrl\", sends_regions: false }, input)?"
+    // No other operation is marked, whatever its members are called, and no other input is
+    // given the member.
+    let other = the_op(rds, "Other")
+    assert other.presigned_url.is_empty()
+    assert !render_op(other).contains("presigned_url")
+    assert the_struct(rds, "OtherMessage").fields.len() == 1
+    assert op_call(rds, other) == "aws.internal.call_query<OtherMessage, CopyResult>(Rds.api(), \"Other\", \"\", \"\", input)?"
+
+    // Amazon EC2: the regions are members of the model, and the input stays as it is.
+    let ec2 = plan_text(copy_model("EC2", "ec2Query", "CopySnapshot", EC2_COPY_MEMBERS)).ok() ?? empty_plan()
+    let snapshot = the_op(ec2, "CopySnapshot")
+    assert snapshot.presigned_url == "PresignedUrl" && snapshot.sends_regions
+    assert the_struct(ec2, "CopyMessage").fields.len() == 3
+    assert render_op(snapshot).contains("    @aws.op(name: \"CopySnapshot\", presigned_url: \"PresignedUrl\", sends_regions: true)\n")
+    assert op_call(ec2, snapshot) == "aws.internal.call_query_presigned<CopyMessage, CopyResult>(Ec2.api(), \"CopySnapshot\", \"\", \"\", aws.PresignedCopy { url_member: \"PresignedUrl\", sends_regions: true }, input)?"
+
+    // The list names an operation of a service: the same name elsewhere is like any other.
+    let elsewhere = plan_text(copy_model("Registry", "awsQuery", "CopyDBSnapshot", RDS_COPY_MEMBERS)).ok() ?? empty_plan()
+    assert the_op(elsewhere, "CopyDBSnapshot").presigned_url.is_empty()
+    assert the_struct(elsewhere, "CopyMessage").fields.len() == 2
+}
+
+test "a listed copy whose model no longer fits stops the generator" {
+    // No member for the URL.
+    assert plan_error(copy_model("RDS", "awsQuery", "CopyDBSnapshot", r#""SourceDBSnapshotIdentifier": {"target": "smithy.api#String"}"#)) == "`com.example#CopyDBSnapshot` is listed as an operation that takes a presigned URL of itself, and its input `com.example#CopyMessage` has no string member `PresignedUrl` or `PreSignedUrl`"
+    // One region without the other.
+    assert plan_error(copy_model("RDS", "awsQuery", "CopyDBSnapshot", r#""PreSignedUrl": {"target": "smithy.api#String"}, "SourceRegion": {"target": "smithy.api#String"}"#)) == "`com.example#CopyDBSnapshot` takes a presigned URL of itself, and its input `com.example#CopyMessage` has one of `SourceRegion` and `DestinationRegion` without the other"
+    // A region under another key than the one the runtime reads: ec2Query capitalizes, and
+    // a name of the protocol's own wins.
+    assert plan_error(copy_model("EC2", "ec2Query", "CopySnapshot", r#""PresignedUrl": {"target": "smithy.api#String"}, "DestinationRegion": {"target": "smithy.api#String"}, "SourceRegion": {"target": "smithy.api#String", "traits": {"aws.protocols#ec2QueryName": "From"}}"#)) == "`com.example#CopySnapshot` takes a presigned URL of itself, and its member `SourceRegion` travels as `From`: the client reads the source region from `SourceRegion`"
+    // A member where the client's would go.
+    assert plan_error(copy_model("RDS", "awsQuery", "CopyDBSnapshot", r#""PreSignedUrl": {"target": "smithy.api#String"}, "Source_Region": {"target": "smithy.api#String"}"#)) == "`com.example#CopyDBSnapshot` takes a presigned URL of itself, and its input `com.example#CopyMessage` has a member `Source_Region` where the client's `source_region` goes"
+}
+
+test "a listed copy the generator did not mark stops it: one the model lost, one the client has no call for, and a service of another protocol" {
+    // The list says that Amazon RDS has five such operations. A model without one of them is
+    // a model the list no longer fits, whatever became of the operation.
+    assert plan_error(copy_model_with("RDS", "awsQuery", "CopyDBSnapshot", RDS_COPY_MEMBERS, "CopyDBClusterSnapshot CreateDBCluster StartDBInstanceAutomatedBackupsReplication")) == "`CreateDBInstanceReadReplica` of RDS is listed as an operation that takes a presigned URL of itself, and the model of the service has no such operation"
+    assert plan_error(copy_model_with("RDS", "awsQuery", "Unlisted", RDS_COPY_MEMBERS, RDS_OTHER_COPIES)) == "`CopyDBSnapshot` of RDS is listed as an operation that takes a presigned URL of itself, and the model of the service has no such operation"
+    // An operation the client has no call for is declared and not generated: a copy among
+    // those would be one that fills nothing.
+    let labelled = std.text.replace(copy_model("EC2", "ec2Query", "CopySnapshot", EC2_COPY_MEMBERS), r#""com.example#CopySnapshot": {"type": "operation","#, r#""com.example#CopySnapshot": {"type": "operation", "traits": {"smithy.api#endpoint": {"hostPrefix": "{SourceRegion}."}},"#)
+    assert plan_error(labelled) == "`CopySnapshot` of EC2 is listed as an operation that takes a presigned URL of itself, and the client has no call for it: its host prefix `{SourceRegion}.` has labels"
+    // The URL is filled in the form of an awsQuery or ec2Query call. A service that speaks
+    // another protocol would be generated without it, and without a word.
+    assert plan_error(copy_model("EC2", "awsJson1_1", "CopySnapshot", EC2_COPY_MEMBERS)) == "`CopySnapshot` of EC2 is listed as an operation that takes a presigned URL of itself, and the client of the service speaks awsJson1_1: the URL is filled in the form of an awsQuery or ec2Query call only"
+    assert plan_error(copy_model("RDS", "restXml", "CopyDBSnapshot", RDS_COPY_MEMBERS)) == "`CopyDBClusterSnapshot` of RDS is listed as an operation that takes a presigned URL of itself, and the client of the service speaks restXml: the URL is filled in the form of an awsQuery or ec2Query call only"
+    // A service the list does not name is held to nothing.
+    assert plan_error(copy_model("Registry", "awsJson1_1", "CopyDBSnapshot", RDS_COPY_MEMBERS)) == "no error"
+}

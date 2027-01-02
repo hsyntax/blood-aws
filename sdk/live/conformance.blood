@@ -1,0 +1,274 @@
+namespace awsprobe
+
+// Project only stable fields. The Go oracle uses the same line format;
+// neither inventory nor caller identity goes into the report.
+pub fn inventory_digest(operation: str, account: str) -> str needs { aws.Call } fails { aws.Error } {
+    let rows: Vec<str> = []
+    let seen = Set.new<str>()
+    let limit = invalid("inventory exceeded twenty pages")
+    provide { aws.sts.Sts.Live, aws.lambda.Lambda.Live, aws.ec2.Ec2.Live, aws.dynamodb.DynamoDb.Live } {
+        match operation {
+            "GetCallerIdentity" => {
+                let caller = aws.sts.Sts.get_caller_identity(aws.sts.GetCallerIdentityRequest {})?
+                if caller.account != .Some(account.clone()) { fail invalid("wrong account") }
+                let arn = caller.arn ?? fail invalid("missing identity ARN")
+                let user = caller.user_id ?? fail invalid("missing identity ID")
+                rows.push("$account $arn $user")
+            },
+            "ListTables" => {
+                let input = aws.dynamodb.ListTablesInput { limit: .Some(5) }
+                for i in 0..20 {
+                    let page = aws.dynamodb.DynamoDb.list_tables(input)?
+                    for name in page.table_names ?? [] { rows.push(name.clone()) }
+                    let .Some(next) = page.last_evaluated_table_name else { break }
+                    if !seen.insert(next.clone()) { fail invalid("inventory repeated a page") }
+                    if i == 19 { fail limit }
+                    input.exclusive_start_table_name = .Some(next.clone())
+                }
+            },
+            "ListFunctions" => {
+                let input = aws.lambda.ListFunctionsRequest { max_items: .Some(5) }
+                for i in 0..20 {
+                    let page = aws.lambda.Lambda.list_functions(input)?
+                    for f in page.functions ?? [] {
+                        let version = f.version ?? ""
+                        rows.push("${f.function_arn ?? ""} ${f.function_name ?? ""} $version")
+                    }
+                    let .Some(next) = page.next_marker else { break }
+                    if !seen.insert(next.clone()) { fail invalid("inventory repeated a page") }
+                    if i == 19 { fail limit }
+                    input.marker = .Some(next.clone())
+                }
+            },
+            "DescribeInstances" => {
+                let input = aws.ec2.DescribeInstancesRequest { max_results: .Some(5) }
+                for i in 0..20 {
+                    let page = aws.ec2.Ec2.describe_instances(input)?
+                    for reservation in page.reservations ?? [] {
+                        for instance in reservation.instances ?? [] {
+                            let state = if instance.state is .Some(v) && v.name is .Some(n) { n.as_str() } else { "" }
+                            let kind = if instance.instance_type is .Some(t) { t.as_str() } else { "" }
+                            rows.push("${instance.instance_id ?? ""} $state $kind")
+                        }
+                    }
+                    let .Some(next) = page.next_token else { break }
+                    if !seen.insert(next.clone()) { fail invalid("inventory repeated a page") }
+                    if i == 19 { fail limit }
+                    input.next_token = .Some(next.clone())
+                }
+            },
+            _ => ec2_inventory(operation, mut rows)?,
+        }
+    }
+    rows.sort()
+    std.enc.hex_32(std.crypto.sha256(std.text.join(rows, "\n")))
+}
+
+priv fn ec2_inventory(operation: str, mut rows: Vec<str>) needs { aws.ec2.Ec2 } fails { aws.Error } {
+    let token: Option<str> = .None
+    let seen = Set.new<str>()
+    for _ in 0..20 {
+        token = match operation {
+            "DescribeNetworkInterfaces" => {
+                let input = aws.ec2.DescribeNetworkInterfacesRequest { max_results: .Some(5), next_token: token.clone() }
+                let page = aws.ec2.Ec2.describe_network_interfaces(input)?
+                for item in page.network_interfaces ?? [] {
+                    rows.push("${item.network_interface_id ?? ""} ${item.subnet_id ?? ""} ${item.vpc_id ?? ""}")
+                }
+                page.next_token
+            },
+            "DescribeRouteTables" => {
+                let input = aws.ec2.DescribeRouteTablesRequest { max_results: .Some(5), next_token: token.clone() }
+                let page = aws.ec2.Ec2.describe_route_tables(input)?
+                for item in page.route_tables ?? [] {
+                    rows.push("${item.route_table_id ?? ""} ${item.vpc_id ?? ""} ${item.owner_id ?? ""}")
+                }
+                page.next_token
+            },
+            "DescribeSubnets" => {
+                let input = aws.ec2.DescribeSubnetsRequest { max_results: .Some(5), next_token: token.clone() }
+                let page = aws.ec2.Ec2.describe_subnets(input)?
+                for item in page.subnets ?? [] {
+                    rows.push("${item.subnet_id ?? ""} ${item.vpc_id ?? ""} ${item.availability_zone ?? ""}")
+                }
+                page.next_token
+            },
+            "DescribeVolumes" => {
+                let input = aws.ec2.DescribeVolumesRequest { max_results: .Some(5), next_token: token.clone() }
+                let page = aws.ec2.Ec2.describe_volumes(input)?
+                for item in page.volumes ?? [] {
+                    let kind = if item.volume_type is .Some(t) { t.as_str() } else { "" }
+                    rows.push("${item.volume_id ?? ""} ${item.availability_zone ?? ""} $kind")
+                }
+                page.next_token
+            },
+            "DescribeVpcs" => {
+                let input = aws.ec2.DescribeVpcsRequest { max_results: .Some(5), next_token: token.clone() }
+                let page = aws.ec2.Ec2.describe_vpcs(input)?
+                for item in page.vpcs ?? [] {
+                    rows.push("${item.vpc_id ?? ""} ${item.cidr_block ?? ""} ${item.owner_id ?? ""}")
+                }
+                page.next_token
+            },
+            _ => fail invalid("unknown inventory operation"),
+        }
+        let .Some(next) = token else { return }
+        if !seen.insert(next.clone()) { fail invalid("inventory repeated a page") }
+    }
+    fail invalid("inventory exceeded twenty pages")
+}
+
+priv fn check_role(operation: str, account: str, id: str) needs { aws.Call, std.sys.Env } fails { aws.Error } {
+    let role = required("SDK_FIXTURE_ROLE_ARN")?
+    let invalid = invalid("unexpected test role session")
+    if !role.starts_with("arn:aws:iam::${account}:role/blood-aws-it-") { fail invalid }
+    let parts = role.split("/")
+    if parts.len() != 2 { fail invalid }
+    let session = "blood-aws-it-$id"
+    let expected = "arn:aws:sts::${account}:assumed-role/${parts[1]}/$session"
+    provide { aws.sts.Sts.Live } {
+        if operation == "AssumeRole" {
+            let result = aws.sts.Sts.assume_role(aws.sts.AssumeRoleRequest {
+                role_arn: role, role_session_name: session, duration_seconds: .Some(900),
+            })?
+            let credentials = result.credentials ?? fail invalid
+            defer std.text.zeroize(mut credentials.secret_access_key)
+            defer std.text.zeroize(mut credentials.session_token)
+            let .Some(user) = result.assumed_role_user else { fail invalid }
+            if user.arn != expected { fail invalid }
+        } else {
+            let input = aws.sts.AssumeRoleWithWebIdentityRequest {
+                role_arn: role, role_session_name: .Some(session), duration_seconds: .Some(900),
+                web_identity_token: required("SDK_FIXTURE_WEB_IDENTITY_TOKEN")?,
+            }
+            defer std.text.zeroize(mut input.web_identity_token)
+            let result = aws.sts.Sts.assume_role_with_web_identity(input)?
+            let credentials = result.credentials ?? fail invalid
+            defer std.text.zeroize(mut credentials.secret_access_key)
+            defer std.text.zeroize(mut credentials.session_token)
+            let .Some(user) = result.assumed_role_user else { fail invalid }
+            if user.arn != expected { fail invalid }
+        }
+    }
+}
+
+// The launcher resolves a single instance by the per-run random token before
+// cleanup. Recheck its identity through Blood before issuing termination.
+priv fn lifecycle(phase: str, id: str) needs { aws.Call, std.sys.Env } fails { aws.Error } {
+    let invalid = invalid("unexpected instance identity")
+    provide { aws.ec2.Ec2.Live } {
+        if phase == "launch" {
+            let group = std.sys.Env.var("SDK_FIXTURE_GROUP_ID")
+            let subnet = required("SDK_FIXTURE_SUBNET_ID")?
+            let groups: Vec<str> = []
+            if group is .Some(value) { groups.push(value.clone()) }
+            let result = aws.ec2.Ec2.run_instances(aws.ec2.RunInstancesRequest {
+                launch_template: .Some(aws.ec2.LaunchTemplateSpecification {
+                    launch_template_id: .Some(required("SDK_FIXTURE_TEMPLATE_ID")?),
+                    version: .Some(required("SDK_FIXTURE_TEMPLATE_VERSION")?),
+                }),
+                min_count: .Some(1), max_count: .Some(1), client_token: .Some(id.clone()),
+                network_interfaces: .Some([aws.ec2.InstanceNetworkInterfaceSpecification {
+                    device_index: .Some(0), subnet_id: .Some(subnet.clone()),
+                    groups: if groups.is_empty() { .None } else { .Some(groups) },
+                    associate_public_ip_address: .Some(false), delete_on_termination: .Some(true),
+                }]),
+            })?
+            let instances = result.instances ?? []
+            if instances.len() != 1 || instances[0].client_token != .Some(id.clone()) { fail invalid }
+            if group is .Some(value) {
+                let launched = instances[0]
+                let attached = launched.security_groups ?? []
+                if launched.subnet_id != .Some(subnet) || launched.instance_type != .Some(aws.ec2.InstanceType.T3_NANO) ||
+                    launched.public_ip_address.is_some() || attached.len() != 1 ||
+                    attached[0].group_id != .Some(value.clone()) { fail invalid }
+            }
+        } else {
+            let instance = required("SDK_FIXTURE_INSTANCE_ID")?
+            let found = aws.ec2.Ec2.describe_instances(aws.ec2.DescribeInstancesRequest { instance_ids: .Some([instance.clone()]) })?
+            let reservations = found.reservations ?? []
+            if reservations.len() != 1 || found.next_token.is_some() { fail invalid }
+            let instances = reservations[0].instances ?? []
+            if instances.len() != 1 || instances[0].instance_id != .Some(instance.clone()) ||
+                instances[0].client_token != .Some(id.clone()) { fail invalid }
+            let result = aws.ec2.Ec2.terminate_instances(aws.ec2.TerminateInstancesRequest { instance_ids: .Some([instance.clone()]) })?
+            let terminating = result.terminating_instances ?? []
+            if terminating.len() != 1 || terminating[0].instance_id != .Some(instance.clone()) { fail invalid }
+        }
+    }
+}
+
+// The launcher registers cleanup before creation and independently verifies
+// owner and tag via the CLI. Recheck both in Blood before deleting.
+priv fn bucket_probe(phase: str, id: str, account: str) needs { aws.Call, std.sys.Env } fails { aws.Error } {
+    let area = required("AWS_REGION")?
+    let tag = required("SDK_FIXTURE_BUCKET_TAG")?
+    validate_run(tag)?
+    if account.len() != 12 || area == "us-east-1" || (phase != "create-bucket" && phase != "delete-bucket") {
+        fail invalid("invalid bucket fixture")
+    }
+    for c in account.chars() { if c < '0' || c > '9' { fail invalid("invalid bucket owner") } }
+    let bucket = "blood-aws-it-$id"
+    let tags: Vec<aws.s3.Tag> = [aws.s3.Tag { key: "BloodAwsRun", value: tag.clone() }]
+    provide { aws.s3.S3.Live } {
+        if phase == "create-bucket" {
+            let _ = aws.s3.S3.create_bucket(aws.s3.CreateBucketRequest {
+                bucket: bucket.clone(), create_bucket_configuration: .Some(aws.s3.CreateBucketConfiguration {
+                    location_constraint: .Some(aws.s3.BucketLocationConstraint.from_str(area)), tags: .Some(tags),
+                }),
+            })?
+        }
+        let head = aws.s3.S3.head_bucket(aws.s3.HeadBucketRequest {
+            bucket: bucket.clone(), expected_bucket_owner: .Some(account.clone()),
+        })?
+        if head.bucket_region != .Some(area.clone()) { fail invalid("wrong bucket region") }
+        let found = aws.s3.S3.get_bucket_tagging(aws.s3.GetBucketTaggingRequest {
+            bucket: bucket.clone(), expected_bucket_owner: .Some(account.clone()),
+        })?
+        if found.tag_set.len() != 1 || found.tag_set[0].key != "BloodAwsRun" || found.tag_set[0].value != tag { fail invalid("wrong bucket tag") }
+        if phase == "delete-bucket" {
+            aws.s3.S3.delete_bucket(aws.s3.DeleteBucketRequest { bucket, expected_bucket_owner: .Some(account.clone()) })?
+        }
+    }
+}
+
+priv fn conformance_phase(phase: str, id: str, account: str)
+    needs { aws.Call, std.sys.Env, std.sys.Stdio } fails { aws.Error } {
+    match phase {
+        "GetCallerIdentity" | "ListTables" | "ListFunctions" | "DescribeInstances" | "DescribeNetworkInterfaces" |
+        "DescribeRouteTables" | "DescribeSubnets" | "DescribeVolumes" | "DescribeVpcs" => {
+            let digest = inventory_digest(phase, account)?
+            std.sys.Stdio.write_out("$digest\n") ?? fail invalid("cannot report inventory")
+        },
+        "lambda" => {
+            if lambda_probe(required("SDK_FIXTURE_OPERATION")?)? is .Some(receipt) {
+                std.sys.Stdio.write_out(receipt.view_of()) ?? fail invalid("cannot report Lambda echo")
+            }
+        },
+        "AssumeRole" | "AssumeRoleWithWebIdentity" => check_role(phase, account, id)?,
+        "launch" | "terminate" => lifecycle(phase, id)?,
+        "secretsmanager" | "ingress" | "ses" | "kms" => control_probe(phase, id, account)?,
+        "create-bucket" | "delete-bucket" => bucket_probe(phase, id, account)?,
+        "s3-extended" | "dynamodb-extended" | "clean-s3-extended" => storage_probe(phase, id, account)?,
+        "create-table" | "delete-table" => {
+            let receipt = table_probe(phase, TableFixture {
+                run_id: id.clone(), account: account.clone(), aws_region: required("AWS_REGION")?,
+                tag: required("SDK_FIXTURE_TABLE_TAG")?, expected_id: std.sys.Env.var("SDK_FIXTURE_TABLE_ID") ?? "",
+            })?
+            if phase == "create-table" {
+                std.sys.Stdio.write_out("$receipt\n") ?? fail invalid("cannot report table ID")
+            }
+        },
+        "scan" => {
+            provide { aws.dynamodb.DynamoDb.Live } {
+                let page = aws.dynamodb.DynamoDb.scan(aws.dynamodb.ScanInput {
+                    table_name: "blood-aws-it-$id", consistent_read: .Some(true), select: .Some(aws.dynamodb.Select.COUNT), limit: .Some(1),
+                })?
+                if page.count != .Some(0) || page.scanned_count != .Some(0) || page.last_evaluated_key.is_some() {
+                    fail invalid("expected empty disposable table")
+                }
+            }
+        },
+        _ => fail invalid("unknown conformance phase"),
+    }
+}

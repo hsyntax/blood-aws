@@ -1,0 +1,115 @@
+namespace aws.dynamodb
+
+test "DynamoDB attribute helpers preserve every wire type, exact decimal text and integer bounds" {
+    let row: Map<str, AttributeValue> = []
+    row.insert("id", AttributeValue.s("abc"))
+    row.insert("amount", AttributeValue.n("123.123456789123456789"))
+    row.insert("max", AttributeValue.n_u64(std.u64.MAX))
+    row.insert("min", AttributeValue.n_i64(std.i64.MIN))
+    row.insert("blob", AttributeValue.b([0, 255]))
+    row.insert("set", AttributeValue.ss(["a", "b"]))
+    row.insert("numbers", AttributeValue.ns(["12.1", "3"]))
+    row.insert("blobs", AttributeValue.bs([[255], [0, 128]]))
+    row.insert("list", AttributeValue.l([AttributeValue.bool(false), AttributeValue.null()]))
+    let raw = std.json.encode(AttributeValue.m(move row))
+    let decoded = std.json.decode<AttributeValue>(raw)?
+    let values = decoded.as_m() ?? fail std.NotFound {}
+    assert values.get("id")?.as_s() == .Some("abc")
+    assert values.get("amount")?.as_n() == .Some("123.123456789123456789")
+    assert values.get("amount")?.as_i64().is_none()
+    assert values.get("max")?.as_u64() == .Some(std.u64.MAX)
+    assert values.get("max")?.as_i64().is_none()
+    assert values.get("min")?.as_i64() == .Some(std.i64.MIN)
+    assert values.get("min")?.as_u64().is_none()
+    assert values.get("blob")?.as_b() == .Some([0, 255])
+    assert values.get("set")?.as_ss() == .Some(["a", "b"])
+    assert values.get("numbers")?.as_ns() == .Some(["12.1", "3"])
+    assert values.get("blobs")?.as_bs() == .Some([[255], [0, 128]])
+    let list = values.get("list")?.as_l() ?? fail std.NotFound {}
+    assert list[0].as_bool() == .Some(false) && list[1].is_null()
+}
+
+test "DynamoDB unprocessed writes must match the original values, including nested maps and unordered sets" {
+    let write = std.json.decode<WriteRequest>(r#"{"PutRequest":{"Item":{"id":{"S":"a"},"v":{"M":{"b":{"BS":["YQ==","Yg=="]},"s":{"SS":["x","y"]}}}}}}"#)?
+    let reordered = std.json.decode<WriteRequest>(r#"{"PutRequest":{"Item":{"v":{"M":{"s":{"SS":["y","x"]},"b":{"BS":["Yg==","YQ=="]}}},"id":{"S":"a"}}}}"#)?
+    let sent: Map<str, Vec<WriteRequest>> = []
+    sent.insert("rows", [write.clone()])
+    let pending: Map<str, Vec<WriteRequest>> = []
+    pending.insert("rows", [reordered.clone()])
+    assert std.json.encode(pending_writes(sent, pending)?) == std.json.encode(sent)
+    pending.insert("rows", [write.clone(), reordered])
+    assert (try pending_writes(sent, pending)).is_err()
+    pending.insert("rows", [])
+    assert (try pending_writes(sent, pending)).is_err()
+    assert !same_value(.SS(["x", "y"]), .SS(["x", "x"]))
+    assert !same_value(.L([.BOOL(true)]), .L([.BOOL(false)]))
+    assert !same_value(.N("1"), .S("1"))
+    assert !same_value(.B(aws.Blob.from_text("a")), .B(aws.Blob.from_text("b")))
+}
+
+test "property: DynamoDB cancellation reasons retain their order, returned values and retry classification" (seed: u64) {
+    let tape = std.tape.fresh(seed)
+    let count = 1 + tape.pick(6)
+    let codes = ["TransactionConflict", "TransactionInProgress", "ThrottlingError", "ProvisionedThroughputExceeded",
+        "None", "ConditionalCheckFailed", "ValidationError", "UnknownFailure"]
+    let inputs: Vec<TransactWriteItem> = []
+    for i in 0..count {
+        let key: Map<str, AttributeValue> = []
+        key.insert("id", .S("row-$i"))
+        inputs.push(TransactWriteItem { delete: .Some(Delete { table_name: "rows", key: move key }) })
+    }
+    let expected: Vec<CancellationReason> = []
+    let replies: Vec<Result<aws.HttpResponse, aws.Error>> = []
+    let transient = true
+    while transient && replies.len() < MAX_TRANSACTION_ATTEMPTS.to_u64() {
+        let retry = false
+        let permanent = false
+        expected.clear()
+        let limit = if tape.pick(4) == 0 { 8u64 } else { 6u64 }
+        for i in 0..count {
+            let choice = tape.pick(limit)
+            retry = retry || choice < 4
+            permanent = permanent || choice >= 6
+            let item: Map<str, AttributeValue> = []
+            item.insert("id", .S("row-$i"))
+            expected.push(CancellationReason {
+                code: .Some(codes[choice].clone()), message: .Some("message-$i"),
+                item: if choice == 5 { .Some(move item) } else { .None },
+            })
+        }
+        let body = "{\"__type\":\"TransactionCanceledException\",\"CancellationReasons\":${std.json.encode(expected)}}"
+        replies.push(aws.mock.text(400, body))
+        transient = retry && !permanent
+    }
+    provide { aws.mock.Backend(move replies), std.sys.Random.Fixed, std.sys.Clock.Test, TransactionsLive } {
+        try {
+            let _ = Transactions.write(TransactWriteItemsInput { transact_items: inputs })?
+            std.test.fail_msg("transaction unexpectedly succeeded")
+        } catch {
+            Canceled { reasons } => {
+                assert std.json.encode(reasons) == std.json.encode(expected)
+                assert Canceled { reasons: reasons.clone() }.is_transient() == transient
+            },
+            _ => ?,
+        }
+        assert aws.mock.Recorder.remaining() == 0
+    }
+}
+
+test "DynamoDB batch puts preserve metrics and capacities after reordering nested fields" {
+    let first = aws.mock.text(200, r#"{"UnprocessedItems":{"rows":[{"PutRequest":{"Item":{"x":{"N":"1"},"id":{"S":"a"}}}}]},"ConsumedCapacity":[{"TableName":"rows"}],"ItemCollectionMetrics":{"rows":[{}]}}"#)
+    let second = aws.mock.text(200, r#"{"ConsumedCapacity":[{"TableName":"rows"}],"ItemCollectionMetrics":{"rows":[{}]}}"#)
+    let item: Map<str, AttributeValue> = []
+    item.insert("id", .S("a"))
+    item.insert("x", .N("1"))
+    let groups: Map<str, Vec<WriteRequest>> = []
+    groups.insert("rows", [WriteRequest { put_request: .Some(PutRequest { item }) }])
+    provide { aws.mock.Backend([first, second]), std.sys.Clock.Test, std.sys.Random.Fixed, DynamoDb.Live } {
+        let out = batch_write_all(BatchWriteItemInput { request_items: groups }, aws.RetryPolicy {})?
+        assert out.unprocessed_items.is_none()
+        assert (out.consumed_capacity ?? []).len() == 2
+        assert (out.item_collection_metrics ?? []).get("rows")?.len() == 2
+        let calls = aws.mock.Recorder.requests()
+        assert calls.len() == 2 && calls[0].body == calls[1].body
+    }
+}

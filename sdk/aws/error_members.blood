@@ -1,0 +1,105 @@
+/// The structure of an error of the model, read from what `aws.Error` kept of the answer that
+/// carried it. The `error.of` of a generated package calls these; nothing here is meant to be
+/// called by hand.
+///
+/// None of them fails: the code has already said which error it is, and a structure whose
+/// members cannot be read, or an error a test made with a code and no body, is that error
+/// with no member set.
+///
+/// A body is read whole or not at all. The readers are the ones that read an output, and
+/// they stop at the first member that is not what the model says, so one such member
+/// leaves every member of the body unset. The members that travel in headers are read
+/// apart from it (`error_rest`).
+///
+/// "Unset" is what `std.Default` gives, and for a member the model gives a default value
+/// that is this value, not zero. It is Smithy's rule for a member the answer does not have,
+/// and a body that cannot be read is taken as a body without members: that is accepted, not
+/// an oversight. So such a member says what the service sent only when the body was read;
+/// where that matters, look at `aws.Error.body`.
+///
+/// A REST error is the exception, as a REST output is (`docs/project/limits.md`, defaults):
+/// its body is read one member at a time, and a member the body does not have is the zero
+/// value of its type, whatever the model's default. The `reason` of the
+/// `ValidationException` of agentregistry, whose default is `"FieldValidationFailed"`, is
+/// empty when the answer has none and when its body cannot be read; it is that default
+/// only when not even the headers could be read.
+namespace aws.internal
+
+/// An error of an awsJson service: its members are those of the JSON object the body is.
+pub fn error_json<T: std.Json + std.Default>(e: aws.Error) -> T {
+    if blank(e.body) { return std.Default.default() }
+    let read = try std.json.decode_bytes<T>(e.body)
+    match read {
+        .Ok(members) => members,
+        .Err(_) => std.Default.default(),
+    }
+}
+
+/// An error of a REST service whose structure says where each member travels: in the body,
+/// or in a header of the response, as `Retry-After` does.
+///
+/// When the answer cannot be read with its body, it is read again without it, so one member
+/// of the body that is not what the model says does not cost the members in the headers.
+/// A header that cannot be read still leaves every member unset.
+pub fn error_rest<T: aws.RestOutput + std.Default>(e: aws.Error) -> T {
+    let read = try aws.RestOutput.unbind<T>(aws.HttpResponse { status: e.status, headers: e.headers.clone(), body: e.body.clone() })
+    if read is .Ok(members) { return members }
+    if e.body.is_empty() { return std.Default.default() }
+    let headed = try aws.RestOutput.unbind<T>(aws.HttpResponse { status: e.status, headers: e.headers.clone(), body: [] })
+    match headed {
+        .Ok(members) => members,
+        .Err(_) => std.Default.default(),
+    }
+}
+
+/// The element of an error document that holds the members of the error: `<Error>`, which is
+/// the document itself in an answer of Amazon S3 and in the payload of an error that ends a
+/// stream, inside `<ErrorResponse>` for the other restXml services and the awsQuery ones,
+/// and inside `<Response><Errors>` in ec2Query.
+priv fn error_element(root: aws.xml.Node) -> aws.xml.Node {
+    for child in root.children {
+        if child.name == "Error" { return child.clone() }
+        if child.name == "Errors" {
+            for inner in child.children {
+                if inner.name == "Error" { return inner.clone() }
+            }
+        }
+    }
+    root.clone()
+}
+
+/// An error of a restXml, awsQuery or ec2Query service: its members are the children of the
+/// `<Error>` element, beside `Code` and `Message`.
+pub fn error_xml<T: aws.Xml + std.Default>(e: aws.Error) -> T {
+    let parsed = try aws.xml.parse(e.body)
+    let .Ok(root) = parsed else { return std.Default.default() }
+    let read = try get_xml_inner<T>(error_element(root))
+    match read {
+        .Ok(members) => members,
+        .Err(_) => std.Default.default(),
+    }
+}
+
+/// An error of an rpcv2Cbor service: its members are those of the CBOR map the body is.
+pub fn error_cbor<T: aws.Cbor + std.Default>(e: aws.Error) -> T {
+    let decoded = try aws.cbor.decode(e.body)
+    let .Ok(value) = decoded else { return std.Default.default() }
+    let read = try aws.Cbor.from_cbor<T>(value)
+    match read {
+        .Ok(members) => members,
+        .Err(_) => std.Default.default(),
+    }
+}
+
+/// The message member of an error structure: what was read for it, or else the message of
+/// the error. A service may spell the member another way than its model does, `Message` for
+/// `message`, and `aws.Error.message` is read whichever way it is spelled.
+pub fn error_message(read: Option<str>, e: aws.Error) -> Option<str> {
+    if read is .Some(_) || e.message.is_empty() { return read.clone() }
+    .Some(e.message.clone())
+}
+
+/// The same for a member the model requires, which is empty when it was not read.
+pub fn error_message_text(read: str, e: aws.Error) -> str {
+    if read.is_empty() { e.message.clone() } else { read.clone() }
+}

@@ -1,156 +1,97 @@
-<p align="center">
-  <img src="assets/blood-aws.svg" width="86" alt="">
-</p>
-<h1 align="center">blood-aws</h1>
-<p align="center">A typed AWS SDK for Blood.</p>
-<p align="center">
-  <a href="https://github.com/hsyntax/blood-aws/tags"><img alt="Latest version" src="https://img.shields.io/github/v/tag/hsyntax/blood-aws?label=version&amp;color=dc1f3a"></a>
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/hsyntax/blood-aws?color=526376"></a>
-</p>
-<p align="center">
-  <a href="docs/installation.md"><strong>Install</strong></a> ·
-  <a href="#quickstart">Quickstart</a> ·
-  <a href="#services">API reference</a> ·
-  <a href="examples">Examples</a> ·
-  <a href="docs/architecture.md">Architecture</a>
-</p>
+<p align="center"><img src="assets/blood-aws.svg" width="86" alt=""></p>
 
-**v0.4.0** adds [IAM Identity Center (SSO)](docs/credentials.md#iam-identity-center-sso).
-Sign in once with `aws sso login`. The SDK reads the selected profile, obtains
-role credentials and renews eligible sessions without invoking the CLI.
+# blood-aws
 
-Use [Blood 0.0.28](docs/verification.md). When upgrading, add the `Fs` capability
-to `aws.runtime` and `aws.curl`. See the [migration guide](docs/client-api.md#upgrading-from-v030)
-for changes to custom transports.
+A typed AWS SDK for Blood 0.0.28. The root workspace now uses a Smithy
+protocol generator for **1,475 operations** across the eleven
+[pinned models](models/models.lock). The generated API is a breaking change.
+The published `v0.5.0-beta.2` tag pins Blood 0.0.24. To use that beta,
+pin all SDK dependencies to the tag and run `blood pkg lock` in your
+project. If upgrading from v0.4.0, update the
+[package paths](sdk/README.md) and use the [inventory example](sdk/probe/main.blood)
+to adapt your client setup.
 
-Use curl for live requests. The [conformance report](docs/conformance.md#live-coverage)
-covers 68 of 98 live probes in `us-west-1`. Identity Center and Parameter Store
-have separate synthetic tests.
+## Start here
 
-## Quickstart
-
-From the SDK checkout, list Lambda functions using a scripted response. The demo needs no AWS
-credentials and makes no AWS calls.
+Install Blood 0.0.28, Clang 18, libcurl 8.14.0+ with development headers, Python 3 and OpenSSL.
+From the repository root run
 
 ```sh
 blood pkg fetch
-blood run mockdemo.main
-# Functions on first page: 0
+make test
+make build
 ```
 
-All three examples call this [shared function](examples/common/sample.blood).
+The build produces the generator and a read-only inventory example. It never
+contacts AWS. The [example manifest](sdk/probe/package.blood) and
+[program](sdk/probe/main.blood) show the dependencies and the layers needed
+to send signed HTTPS requests. A function taking a service as a dependency
+can also run with a scripted implementation.
 
 ```blood
-pub fn run() needs { aws.Transport, std.sys.Stdio } fails { aws.Error } {
-    provide { lambda.Live() } {
-        let page = lambda.Client.list_functions(lambda.ListFunctionsInput { max_items: .Some(1) })?
-        std.sys.Stdio.eprintln("Functions on first page: ${page.functions.len()}")
-    }
+pub fn caller() -> aws.sts.GetCallerIdentityResponse
+    needs { aws.sts.Sts } fails { aws.Error } {
+    aws.sts.Sts.get_caller_identity(aws.sts.GetCallerIdentityRequest {})?
 }
 ```
 
-## Choose a backend
+For a consumer outside this repository, use the same Git revision for all
+packages. See the [tested manifest](tests/install-generated.sh) for paths,
+capabilities and FFI grants. The [pooled curl transport](sdk/transport/README.md)
+accepts buffered HTTPS requests. The examples use `aws.curl.SigV4` with
+`aws.curl.Signed` to sign ordinary requests in libcurl. CI and Boiler
+build against libcurl 8.21.0. Duplex calls, HTTP/2-only requests and SigV4A
+are unsupported. The separate Blood signer
+supports presigning and S3 Express sessions. It uses unaudited `std.crypto`
+and is intended for development and testing.
 
-Provide one `aws.Transport` layer at the application root. Backends never switch automatically.
+See the [runtime guide](sdk/README.md#runtime) for retries, deadlines and
+response limits, [DynamoDB helpers](docs/dynamodb.md) for batch and
+transaction handling, and [diagnostics and mocks](docs/diagnostics.md) for
+observing and scripting calls. The [HTTPS benchmark](docs/benchmarks.md)
+exercises both signers with synthetic credentials.
 
-[![Application code calls typed clients through aws.Transport. Choose curl, native or mock.](assets/architecture.svg)](docs/architecture.md)
+## Authentication
 
-| Backend | Use it for | Wiring example |
-| --- | --- | --- |
-| `aws.curl` | Live AWS requests with libcurl HTTPS and SigV4 | [curl](examples/curl/main.blood) |
-| `aws.mock` | Offline tests with scripted responses and a request recorder | [mock](examples/mock/main.blood) |
-| `aws.native` | Experiments with Blood HTTP, TLS and signing | [native](examples/native/main.blood) |
+The [default credential chain](sdk/providers/README.md) picks up environment
+keys, an existing IAM Identity Center login, an ECS task role or EC2 IMDSv2
+credentials. It renews eligible sessions and shares refreshes between callers.
+The optional [role providers](sdk/roles/README.md) support STS AssumeRole
+and rotating web identity tokens. Your application can also supply its own
+`aws.CredentialsProvider`.
 
-> [!WARNING]
-> Native TLS and cryptography are pre-alpha and unaudited. Keep `aws.native` out of production.
-> [S3 presigning](docs/presigning.md) also uses the experimental native signer,
-> even when curl handles HTTPS.
+## Generated services
 
-<details>
-<summary><strong>Install Lambda and curl in your project</strong></summary>
+| Protocol | Pinned clients |
+| --- | --- |
+| AWS JSON 1.0 | [DynamoDB](sdk/aws/dynamodb/service.blood) |
+| AWS JSON 1.1 | [KMS](sdk/aws/kms/service.blood), [Secrets Manager](sdk/aws/secretsmanager/service.blood), [SSM](sdk/aws/ssm/service.blood) |
+| AWS Query | [SES](sdk/aws/ses/service.blood), [STS](sdk/aws/sts/service.blood) |
+| EC2 Query | [EC2](sdk/aws/ec2/service.blood) |
+| REST JSON | [Lambda](sdk/aws/lambda/service.blood), [SSO](sdk/aws/sso/service.blood), [SSO OIDC](sdk/aws/ssooidc/service.blood) |
+| REST XML | [S3](sdk/aws/s3/service.blood) |
 
-Install libcurl development headers with AWS SigV4 support on the build machine.
-Run these commands beside your application's `package.blood`.
+The [SDK guide](sdk/README.md) covers generation, retries, pagination and
+the additional upstream fixtures. The [verification report](docs/verification/README.md)
+distinguishes generated API coverage from protocol and live AWS checks.
 
 ```sh
-sdk=github:hsyntax/blood-aws@v0.4.0
-blood pkg add "$sdk" --name aws --path aws/core
-blood pkg add "$sdk" --path aws/lambda
-blood pkg add "$sdk" --name aws.runtime --path aws/runtime --caps Env,Clock,Fs,Random,Scheduler
-blood pkg add "$sdk" --name aws.curl --path aws/curl --caps Env,Clock,Fs,Random,Scheduler --allow-ffi
-blood pkg lock
+make generate                 # refresh all eleven clients
+make generate SERVICE=s3
+make check-generated          # compare sources and run nested wire tests
+make models
+make properties TRIALS=100 SEED=73603
+make verify                   # full offline suite including consumer install
 ```
 
-</details>
+## Verification against AWS
 
-[All installation options](docs/installation.md) · [Credentials](docs/credentials.md) · [Regions, retries and errors](docs/configuration.md)
+The [conformance guide](docs/conformance.md) covers the 98 live probes and
+five synthetic cases. `make conformance-check` validates the registry offline.
+`make interop` tests the [Go reference client](tests/interop/README.md)
+and checks its recordings. Use the Go version pinned in
+[go.mod](tests/interop/go.mod). Contacting AWS requires explicit opt-in.
 
-## Services
-
-Each service has one `Client` and one `Live()` layer. See the
-[client API and migration guide](docs/client-api.md) for breaking changes,
-typed errors, pagination and replay policies.
-
-| API reference | Operations | Highlights |
-| --- | ---: | --- |
-| [DynamoDB](docs/services/dynamodb.md) | 15 | Tables, tags, items, queries, scans, batch reads and writes, transactions |
-| [S3](docs/services/s3.md) | 19 | Bucket creation, metadata, tags and deletion, objects, versions, copies, multipart transfers and bulk deletes |
-| [EC2](docs/services/ec2.md) | 12 | Inspect instances, VPCs, subnets, interfaces, routes and volumes, manage workers and ingress |
-| [Secrets Manager](docs/services/secretsmanager.md) | 5 | Describe secrets, create and retrieve text versions, and delete secrets |
-| [SSM Parameter Store](docs/services/ssm.md) | 3 | Read individual parameters or batches and write versioned values |
-| [KMS](docs/services/kms.md) | 1 | Generate a MAC from a byte message using an HMAC key |
-| [SES v1](docs/services/ses.md) | 1 | Send a plain-text email |
-| [Lambda](docs/services/lambda.md) | 42 | Invoke functions and inspect their configuration, durable executions, jobs, event sources, capacity, policies, aliases, URLs, layers and versions |
-| [STS](docs/services/sts.md) | 3 | GetCallerIdentity, AssumeRole and AssumeRoleWithWebIdentity |
-| [IAM Identity Center](docs/credentials.md#iam-identity-center-sso) | 1 | GetRoleCredentials |
-| [IAM Identity Center OIDC](docs/credentials.md#iam-identity-center-sso) | 1 | CreateToken with a refresh token |
-
-The [Blood Smithy generator](docs/codegen.md) produces all 103 operation
-bindings across 11 services in this checkout. The SDK ships the generated
-Blood sources, so applications can build without running the generator.
-
-## Working with AWS
-
-- **Credentials.** Both live backends check environment credentials (including
-  temporary session tokens and Lambda execution roles), SSO profiles, ECS task roles and
-  EC2 instance profiles via IMDSv2, in that order. The optional
-  [`aws.roles` package](docs/credentials.md#refreshing-sts-roles) adds explicit
-  AssumeRole and web identity layers with shared, on-demand refresh.
-- **Requests.** Both live backends pool connections and support regional
-  endpoints, endpoint overrides and deadlines. Every operation exposes a
-  [typed error classifier and replay policy](docs/client-api.md#errors-and-retries).
-  The [retry policy](docs/configuration.md#timeouts-and-retries) limits eligible
-  requests to three attempts by default.
-- **Response metadata.** Use [`aws.Capture` or a diagnostic hook](docs/client-api.md#response-metadata)
-  to read HTTP status, AWS request IDs, S3 extended IDs and server time
-  on successful calls and service errors across all clients.
-- **Pagination.** All 25 paginated operations offer
-  [`input.next_page(page)?`](docs/client-api.md#pagination). The helper keeps
-  filters and page size, rejects an immediately repeated cursor and returns
-  `.None` at the end.
-- **S3 transfers.** [Upload and download helpers](docs/services/s3.md#streaming-transfers)
-  process one span at a time using multipart uploads and version- or ETag-checked
-  range reads. Transfers are sequential. Use the client directly for resumable uploads.
-- **DynamoDB.** [Batch helpers](docs/services/dynamodb.md#pages-and-batches) retry
-  only unprocessed entries. [Transactional writes](docs/services/dynamodb.md#transactional-writes)
-  reuse the same request token on retries and report cancellation reasons in input order.
-
-## Verification
-
-Run `make test` for the offline SDK suite or [`make models`](docs/verification.md#model-verification)
-for bounded verification of the SDK and generator. Use [`make properties`](docs/verification.md#property-tests)
-to sweep deterministic seeds across the SDK and Smithy generator.
-
-Run `make check-generated` to check reproducibility and run the generator suite.
-Use `make parity` to compare generated requests and responses with the
-original wire contract and AWS SDK for Go fixtures.
-Use the [AWS conformance scenarios](docs/conformance.md) to check selected
-operations against real AWS and compare inventory with the Go SDK.
-Run `make install-test` to exercise fresh consumers of the checkout.
-On a release tag, `make install-release-test` verifies installation from GitHub.
-
-[Verification and live tests](docs/verification.md) · [Benchmark chart and methodology](docs/benchmarks.md)
-
----
-
-[MIT license](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md)
+The SDK adapts [guizmaii-opensource/blood-aws](sdk/NOTICE) under the
+[Apache 2.0 license](sdk/LICENSE). See [third-party notices](THIRD-PARTY-NOTICES.md)
+and the [project license](LICENSE).

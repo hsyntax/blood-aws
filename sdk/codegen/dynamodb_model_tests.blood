@@ -1,0 +1,357 @@
+namespace aws.codegen
+
+priv fn ddb_key(id: str) -> Map<str, aws.dynamodb.AttributeValue> {
+    let row: Map<str, aws.dynamodb.AttributeValue> = []
+    row.insert("id", .S(id.clone()))
+    row
+}
+
+priv fn ddb_request() -> aws.dynamodb.TransactWriteItemsInput {
+    let items: Vec<aws.dynamodb.TransactWriteItem> = []
+    for id in ["first", "last"] {
+        items.push(aws.dynamodb.TransactWriteItem {
+            put: .Some(aws.dynamodb.Put { item: ddb_key(id), table_name: "rows" }),
+        })
+    }
+    aws.dynamodb.TransactWriteItemsInput { transact_items: items }
+}
+
+@derive(Eq, Hash)
+priv struct BatchState {
+    events: Vec<str> = []
+    pair: bool = true
+    terminal: bool = false
+}
+
+@derive(Copy)
+priv struct BatchModel {}
+
+impl verify.Named<str> for BatchModel {
+    fn action_name(_m: Self, a: str) -> str { a.clone() }
+}
+
+impl verify.Model<BatchState, str> for BatchModel {
+    fn init(_m: Self, mut out: Vec<BatchState>) { out.push(BatchState {}) }
+    fn actions(_m: Self, s: BatchState, mut out: Vec<str>) {
+        if s.terminal { return }
+        if s.pair { out.push("partial") }
+        for a in ["all pending", "done", "lost", "injected"] { out.push(a.clone()) }
+    }
+    fn step(_m: Self, s: BatchState, a: str) -> Option<BatchState> {
+        let next = s.clone()
+        next.events.push(a.clone())
+        if a == "partial" { next.pair = false }
+        next.terminal = next.events.len() == 3 || (a != "partial" && a != "all pending")
+        .Some(next)
+    }
+}
+
+priv fn batch_reply(write: bool, pair: bool, event: str) -> str {
+    let a = r#"{"id":{"S":"a"}}"#
+    let b = r#"{"id":{"S":"b"}}"#
+    let keys: Vec<str> = []
+    if event == "injected" { keys.push(r#"{"id":{"S":"x"}}"#) }
+    if event == "all pending" && pair { keys.push(a.clone()) }
+    if event == "partial" || event == "all pending" { keys.push(b.clone()) }
+    if write {
+        if keys.is_empty() { return "{}" }
+        let writes: Vec<str> = []
+        for key in keys { writes.push("{\"DeleteRequest\":{\"Key\":$key}}") }
+        let pending = std.text.join(writes, ",")
+        return "{\"UnprocessedItems\":{\"rows\":[$pending]}}"
+    }
+    let items = if event == "partial" { a.clone() } else if event == "done" {
+        if pair { "$a,$b" } else { b.clone() }
+    } else { "" }
+    let pending = std.text.join(keys, ",")
+    let tail = if keys.is_empty() { "" } else { ",\"UnprocessedKeys\":{\"rows\":{\"Keys\":[$pending]}}" }
+    "{\"ConsumedCapacity\":[{\"TableName\":\"rows\"}],\"Responses\":{\"rows\":[$items]}$tail}"
+}
+
+priv fn ddb_read() -> aws.dynamodb.BatchGetItemInput {
+    let tables: Map<str, aws.dynamodb.KeysAndAttributes> = []
+    tables.insert("rows", aws.dynamodb.KeysAndAttributes {
+        keys: [ddb_key("a"), ddb_key("b")], consistent_read: .Some(true), projection_expression: .Some("id"),
+    })
+    aws.dynamodb.BatchGetItemInput { request_items: tables }
+}
+
+priv fn ddb_write() -> aws.dynamodb.BatchWriteItemInput {
+    let tables: Map<str, Vec<aws.dynamodb.WriteRequest>> = []
+    let writes: Vec<aws.dynamodb.WriteRequest> = []
+    for id in ["a", "b"] {
+        writes.push(aws.dynamodb.WriteRequest {
+            delete_request: .Some(aws.dynamodb.DeleteRequest { key: ddb_key(id) }),
+        })
+    }
+    tables.insert("rows", writes)
+    aws.dynamodb.BatchWriteItemInput { request_items: tables }
+}
+
+priv fn lost_ddb_response() -> Result<aws.HttpResponse, aws.Error> {
+    .Err(aws.Error { kind: .Transport, code: "Lost", message: "lost response", retryable: true })
+}
+
+test "model: DynamoDB batch helpers retry only explicit pending work, preserving read options" {
+    let graph = verify.spec<BatchModel, BatchState, str>(BatchModel {}).explore(.{ name: "batch" })
+    let outcomes: Set<str> = []
+    for i in 0..graph.states_len() {
+        let s = graph.get_cloned(i) ?? continue
+        if !s.terminal { continue }
+        let last = s.events[s.events.len() - 1]
+        if s.events.len() == 3 { let _ = outcomes.insert(last.clone()) }
+        for write in [true, false] {
+            let replies: Vec<Result<aws.HttpResponse, aws.Error>> = []
+            let pair = true
+            for a in s.events {
+                replies.push(if a == "lost" { lost_ddb_response() } else { aws.mock.text(200, batch_reply(write, pair, a)) })
+                if a == "partial" { pair = false }
+            }
+            let policy = aws.RetryPolicy { max_attempts: 3, base_delay_ms: 0 }
+            provide { aws.mock.Backend(move replies), aws.dynamodb.DynamoDb.Live, std.sys.Clock.Test, std.sys.Random.Fixed } {
+                if write {
+                    let result = try aws.dynamodb.batch_write_all(ddb_write(), policy)
+                    match last {
+                        "lost" => assert result is .Err(e) && e.code == "Lost",
+                        "injected" => assert result is .Err(e) && e.kind == .Serialization,
+                        _ => {
+                            let out = result?
+                            if last == "done" { assert out.unprocessed_items.is_none() }
+                            else {
+                                let pending = (out.unprocessed_items ?? []).get_cloned("rows") ?? []
+                                assert pending.len() == (if pair { 2u64 } else { 1u64 })
+                            }
+                        },
+                    }
+                } else {
+                    let result = try aws.dynamodb.batch_get_all(ddb_read(), policy)
+                    match last {
+                        "lost" => assert result is .Err(e) && e.code == "Lost",
+                        "injected" => assert result is .Err(e) && e.kind == .Serialization,
+                        _ => {
+                            let out = result?
+                            assert (out.consumed_capacity ?? []).len() == s.events.len()
+                            let rows = (out.responses ?? []).get_cloned("rows") ?? []
+                            if last == "done" {
+                                assert out.unprocessed_keys.is_none() && rows.len() == 2
+                                assert rows[0].get_view("id") is .Some(.S("a"))
+                                assert rows[1].get_view("id") is .Some(.S("b"))
+                            } else {
+                                let pending = (out.unprocessed_keys ?? []).get_cloned("rows") ?? fail std.NotFound {}
+                                assert pending.keys.len() == (if pair { 2u64 } else { 1u64 })
+                                assert rows.len() == (if pair { 0u64 } else { 1u64 })
+                            }
+                        },
+                    }
+                }
+                let sent = aws.mock.Recorder.requests()
+                assert sent.len() == s.events.len()
+                pair = true
+                for j in 0..sent.len() {
+                    let body = std.text.from_utf8_lossy(sent[j].body)
+                    assert body.contains("\"a\"") == pair && body.contains("\"b\"")
+                    if !write { assert body.contains("ProjectionExpression") && body.contains("ConsistentRead") }
+                    if s.events[j] == "partial" { pair = false }
+                }
+            }
+        }
+    }
+    for end in ["all pending", "done", "lost", "injected", "partial"] { assert outcomes.contains(end) }
+}
+
+// All histories through the seventh send, branching after each definite
+// refusal. A lost response or a cancellation-shaped 5xx always ends a path.
+@derive(Eq, Hash)
+priv struct TxHistory {
+    replies: Vec<str> = []
+    done: bool = false
+}
+
+@derive(Copy)
+priv struct TxModel {}
+
+impl verify.Named<str> for TxModel {
+    fn action_name(_m: Self, action: str) -> str { action.clone() }
+}
+
+impl verify.Model<TxHistory, str> for TxModel {
+    fn init(_m: Self, mut out: Vec<TxHistory>) { out.push(TxHistory {}) }
+
+    fn actions(_m: Self, s: TxHistory, mut out: Vec<str>) {
+        if s.done { return }
+        for reply in ["committed", "conflict", "throttled", "condition", "invalid", "lost",
+                      "server error", "server cancellation", "malformed"] {
+            out.push(reply.clone())
+        }
+    }
+
+    fn step(_m: Self, s: TxHistory, action: str) -> Option<TxHistory> {
+        let next = s.clone()
+        next.replies.push(action.clone())
+        next.done = next.replies.len() == 7 || (action != "conflict" && action != "throttled")
+        .Some(move next)
+    }
+}
+
+priv fn tx_response(event: str) -> Result<aws.HttpResponse, aws.Error> {
+    let conflict = r#"{"__type":"TransactionCanceledException","CancellationReasons":[{"Code":"None"},{"Code":"TransactionConflict"}]}"#
+    let throttled = r#"{"__type":"ThrottlingException"}"#
+    match event {
+        "committed" => aws.mock.text(200, "{}"),
+        "lost" => lost_ddb_response(),
+        "conflict" => aws.mock.text(400, conflict),
+        "throttled" => aws.mock.text(400, throttled),
+        "server error" => aws.mock.text(500, throttled),
+        "server cancellation" => aws.mock.text(503, conflict),
+        "condition" => aws.mock.text(400, r#"{"__type":"TransactionCanceledException","CancellationReasons":[{"Code":"ConditionalCheckFailed"},{"Code":"None"}]}"#),
+        "invalid" => aws.mock.text(400, r#"{"__type":"ValidationException"}"#),
+        _ => aws.mock.text(400, r#"{"__type":"TransactionCanceledException","CancellationReasons":[{"Code":"None"}]}"#),
+    }
+}
+
+priv fn tx_outcome(input: aws.dynamodb.TransactWriteItemsInput) -> str needs { aws.dynamodb.Transactions } {
+    try {
+        let _ = aws.dynamodb.Transactions.write(input)?
+        "committed"
+    } catch {
+        aws.dynamodb.Canceled { reasons } => {
+            if reasons.len() == 2 {
+                if reasons[0].code == .Some("None") && reasons[1].code == .Some("TransactionConflict") { return "conflict" }
+                if reasons[0].code == .Some("ConditionalCheckFailed") && reasons[1].code == .Some("None") { return "condition" }
+            }
+            "misattributed cancellation"
+        },
+        aws.Error { kind, status, code, .. } => match kind {
+            .Service if code == "ThrottlingException" && status == 400 => "throttled",
+            .Service if code == "ValidationException" && status == 400 => "invalid",
+            .Service if code == "ThrottlingException" && status == 500 => "server error",
+            .Service if code == "TransactionCanceledException" && status == 503 => "server cancellation",
+            .Transport if code == "Lost" => "lost",
+            .Serialization => "malformed",
+            _ => "unexpected failure",
+        },
+    }
+}
+
+test "model: DynamoDB transaction outcomes, token stability and retry budget" {
+    let graph = verify.spec<TxModel, TxHistory, str>(TxModel {}).explore(.{ name: "transaction" })
+    let histories = 0u64
+    for i in 0..graph.states_len() {
+        let s = graph.get_cloned(i) ?? continue
+        if !s.done { continue }
+        histories += 1
+        for caller in [true, false] {
+            let replies: Vec<Result<aws.HttpResponse, aws.Error>> = []
+            for reply in s.replies { replies.push(tx_response(reply)) }
+            let input = ddb_request()
+            if caller { input.client_request_token = .Some("caller-token") }
+            provide { aws.mock.Backend(move replies), std.sys.Clock.Test, std.sys.Random.Fixed, aws.dynamodb.TransactionsLive } {
+                assert tx_outcome(input) == s.replies[s.replies.len() - 1]
+                let requests = aws.mock.Recorder.requests()
+                assert requests.len() == s.replies.len()
+                for req in requests {
+                    assert req.operation == "TransactWriteItems" && req.body == requests[0].body
+                }
+                let body = std.json.decode_bytes<aws.dynamodb.TransactWriteItemsInput>(requests[0].body)?
+                let token = body.client_request_token ?? ""
+                assert !token.is_empty() && (!caller || token == "caller-token")
+            }
+        }
+    }
+    // 7 terminal outcomes at depths 1..6 and all 9 at depth 7.
+    assert histories == 1017
+}
+
+// A trace spans two calls through one TransactionsLive and one runtime.
+// An attempt can consume time even when its response will be retried.
+@derive(Eq, Hash)
+priv struct ClockTrace { probes: Vec<str> = [] }
+
+@derive(Copy)
+priv struct ClockModel {}
+
+impl verify.Named<str> for ClockModel {
+    fn action_name(_m: Self, action: str) -> str { action.clone() }
+}
+
+impl verify.Model<ClockTrace, str> for ClockModel {
+    fn init(_m: Self, mut out: Vec<ClockTrace>) { out.push(ClockTrace {}) }
+    fn actions(_m: Self, s: ClockTrace, mut out: Vec<str>) {
+        if s.probes.len() == 2 { return }
+        for action in ["fresh", "exact", "stale", "retry exact", "retry stale", "invalid", "missing", "service", "transport"] {
+            out.push(action.clone())
+        }
+    }
+    fn step(_m: Self, s: ClockTrace, action: str) -> Option<ClockTrace> {
+        let next = s.clone()
+        next.probes.push(action.clone())
+        .Some(move next)
+    }
+}
+
+priv layer DdbDelay(delays: Vec<i64>): aws.Call needs { aws.Call, aws.mock.Recorder, std.sys.Clock } {
+    fn send(req: aws.Request) -> aws.HttpResponse fails { aws.Error } {
+        let index = aws.mock.Recorder.requests().len()
+        assert index < delays.len()
+        std.sys.Clock.sleep(std.time.Duration { ns: delays[index] })
+        aws.Call.send(req)?
+    }
+    ..
+}
+
+test "model: DynamoDB clock probes include retry time and never reuse a prior sample" {
+    let graph = verify.spec<ClockModel, ClockTrace, str>(ClockModel {}).explore(.{ name: "DynamoDB clock" })
+    let policy = aws.RetryPolicy { max_attempts: 2, base_delay_ms: 0, timeout_ms: 90000 }
+    let histories = 0u64
+    for i in 0..graph.states_len() {
+        let trace = graph.get_cloned(i) ?? continue
+        if trace.probes.len() != 2 { continue }
+        histories += 1
+        let replies: Vec<Result<aws.HttpResponse, aws.Error>> = []
+        let delays: Vec<i64> = []
+        for j in 0..trace.probes.len() {
+            let action = trace.probes[j]
+            if action.starts_with("retry") {
+                delays.push(30_000_000_000)
+                replies.push(.Ok(aws.HttpResponse { status: 503,
+                    headers: [aws.Header { name: "Date", value: "Thu, 01 Jan 1970 00:00:09 GMT" }],
+                }))
+            }
+            delays.push(match action {
+                "exact" => 60_000_000_000,
+                "stale" => 60_000_000_001,
+                "retry exact" => 30_000_000_000,
+                "retry stale" => 30_000_000_001,
+                _ => 1,
+            })
+            if action == "transport" {
+                replies.push(.Err(aws.Error { kind: .Transport, code: "Reset", message: "reset" }))
+            } else {
+                let response = aws.HttpResponse { status: if action == "service" { 403 } else { 200 }, body: std.bytes.of_str("{}") }
+                let date = if action == "invalid" { "invalid" } else { "Thu, 01 Jan 1970 00:00:0${j + 1} GMT" }
+                if action != "missing" { response.headers.push(aws.Header { name: "Date", value: date }) }
+                replies.push(.Ok(move response))
+            }
+        }
+        provide { std.sys.Clock.Test, std.sys.Random.Fixed, aws.mock.Backend(move replies), DdbDelay(delays),
+                  aws.Call.Retry.Simple(policy), aws.dynamodb.TransactionsLive } {
+            for j in 0..trace.probes.len() {
+                let result = try aws.dynamodb.Transactions.server_time_ms("rows", ddb_key("clock"))
+                match trace.probes[j] {
+                    "fresh" | "exact" | "retry exact" => assert result is .Ok(ms) && ms == (j + 1) * 1000,
+                    "service" => assert result is .Err(e) && e.status == 403,
+                    "transport" => assert result is .Err(e) && e.code == "Reset",
+                    _ => assert result is .Err(e) && e.kind == .Serialization,
+                }
+            }
+            assert aws.mock.Recorder.remaining() == 0
+            for req in aws.mock.Recorder.requests() {
+                assert req.operation == "GetItem"
+                let input = std.json.decode_bytes<aws.dynamodb.GetItemInput>(req.body)?
+                assert input.projection_expression == .Some("#k")
+                assert input.expression_attribute_names is .Some(names) && names.lookup("#k") == .Some("id")
+            }
+        }
+    }
+    assert histories == 81
+}

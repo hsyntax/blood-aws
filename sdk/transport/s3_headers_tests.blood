@@ -1,0 +1,102 @@
+namespace aws.curl
+
+@derive(std.Json)
+priv struct RecordedField { name: str, value: str }
+
+@derive(std.Json)
+priv struct RecordedReply { status: u16, headers: Vec<RecordedField>, body_hex: str }
+
+@derive(std.Json)
+priv struct Recording { name: str, response: RecordedReply }
+
+@derive(std.Json)
+priv struct Recordings { cases: Vec<Recording> }
+
+// Compare the response curl gave us before the generated decoder sees it.
+// The peer sends only the recorded fields, in order, including repeated
+// extension headers. A map or a first-value lookup would hide dropped values.
+priv layer CheckReplies(cases: Vec<Recording>): aws.Transport needs { aws.Transport } {
+    fn send(req: aws.HttpRequest) -> aws.HttpResponse fails { aws.Error } {
+        let reply = aws.Transport.send(req)?
+        let name = "s3_headers_${std.text.ascii_lower_str(req.method)}"
+        for record in cases {
+            if record.name != name { continue }
+            let expected = record.response
+            assert reply.status == expected.status
+            assert std.enc.hex_str(reply.body) == expected.body_hex
+            assert reply.headers.len() == expected.headers.len()
+            for i in 0..reply.headers.len() {
+                assert std.text.eq_ignore_ascii_case(reply.headers[i].name, expected.headers[i].name)
+                assert reply.headers[i].value == expected.headers[i].value
+            }
+            return reply
+        }
+        fail invalid("missing recorded response")
+    }
+}
+
+priv fn exercise_s3_headers(endpoint: str, ca: str)
+    needs { Raw, std.sys.Random, std.sys.Clock, std.sys.Fs } fails { aws.Error } {
+    let text = std.sys.Fs.read_text("tests/interop/fixtures/s3_protocol_vectors.json") ?? fail invalid("missing S3 vectors")
+    let recordings = std.json.decode<Recordings>(text) ?? fail invalid("invalid S3 vectors")
+    let cfg = aws.Config {
+        region_name: "us-east-2", endpoint_url: endpoint.clone(),
+        request_checksums: .WhenRequired, response_checksums: .WhenRequired,
+    }
+    let credentials = aws.Credentials {
+        access_key_id: "TESTACCESSKEY0000001", secret_access_key: "test-secret-key-000000000000000000000001",
+        session_token: "test-session-token-+/=0001",
+    }
+    provide { Configured(Options { ca_bundle: ca.clone() }) } {
+        provide {
+            CheckReplies(recordings.cases), aws.CredentialsProvider.Static(credentials),
+            aws.Signer.SigV4, aws.Call.Live(cfg), aws.s3.S3.Live,
+        } {
+            s3_header_calls()?
+        }
+    }
+}
+
+priv fn s3_header_calls() needs { aws.s3.S3 } fails { aws.Error } {
+    let metadata = Map.new<str, str>()
+    metadata.insert("team", "storage")
+    metadata.insert("build-id", "42")
+    let checksum = "LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ="
+    let put = aws.s3.S3.put_object(aws.s3.PutObjectRequest {
+        bucket: "example-bucket", key: "headers/sample.txt", expected_bucket_owner: .Some("123456789012"),
+        body: .Some(aws.Blob.from_text("hello")), if_none_match: .Some("*"),
+        content_type: .Some("text/plain; charset=utf-8"), content_language: .Some("en-US"),
+        content_disposition: .Some("attachment; filename=\"sample.txt\""), cache_control: .Some("public, max-age=60"),
+        metadata: .Some(metadata), server_side_encryption: .Some(aws.s3.ServerSideEncryption.AWS_KMS),
+        ssekms_key_id: .Some("alias/demo"), bucket_key_enabled: .Some(true), checksum_sha256: .Some(checksum.clone()),
+    })?
+    assert put.etag == .Some("\"v1\"") && put.version_id == .Some("version-1")
+    assert put.checksum_sha256 == .Some(checksum.clone()) && put.bucket_key_enabled == .Some(true)
+    assert put.server_side_encryption == .Some(aws.s3.ServerSideEncryption.AWS_KMS) && put.ssekms_key_id == .Some("alias/demo")
+    let head = aws.s3.S3.head_object(aws.s3.HeadObjectRequest {
+        bucket: "example-bucket", key: "headers/sample.txt", expected_bucket_owner: .Some("123456789012"),
+        if_match: put.etag.clone(), version_id: put.version_id.clone(), checksum_mode: .Some(aws.s3.ChecksumMode.ENABLED),
+    })?
+    assert head.etag == put.etag && head.version_id == put.version_id && head.checksum_sha256 == put.checksum_sha256
+    assert head.server_side_encryption == put.server_side_encryption && head.ssekms_key_id == put.ssekms_key_id
+    assert head.bucket_key_enabled == put.bucket_key_enabled && head.cache_control == .Some("public, max-age=60")
+    assert head.content_length == .Some(5) && head.content_type == .Some("text/plain; charset=utf-8")
+    assert head.content_language == .Some("en-US") && head.content_disposition == .Some("attachment; filename=\"sample.txt\"")
+    assert head.metadata is .Some(fields) && fields.lookup("team") == .Some("storage") && fields.lookup("build-id") == .Some("42")
+    let get = aws.s3.S3.get_object(aws.s3.GetObjectRequest {
+        bucket: "example-bucket", key: "headers/sample.txt", expected_bucket_owner: .Some("123456789012"),
+        if_match: put.etag.clone(), version_id: put.version_id.clone(), checksum_mode: .Some(aws.s3.ChecksumMode.ENABLED),
+    })?
+    assert get.body == .Some(aws.Blob.from_text("hello"))
+    assert get.etag == head.etag && get.version_id == head.version_id && get.checksum_sha256 == head.checksum_sha256
+    assert get.server_side_encryption == head.server_side_encryption && get.ssekms_key_id == head.ssekms_key_id
+    assert get.bucket_key_enabled == head.bucket_key_enabled && get.cache_control == head.cache_control
+    assert get.content_length == head.content_length && get.content_type == head.content_type
+    assert get.content_language == head.content_language && get.content_disposition == head.content_disposition
+    assert get.metadata is .Some(meta) && meta.lookup("team") == .Some("storage") && meta.lookup("build-id") == .Some("42")
+    let deleted = aws.s3.S3.delete_object(aws.s3.DeleteObjectRequest {
+        bucket: "example-bucket", key: "headers/sample.txt", expected_bucket_owner: .Some("123456789012"),
+        if_match: put.etag.clone(), version_id: put.version_id.clone(),
+    })?
+    assert deleted.delete_marker == .Some(true) && deleted.version_id == put.version_id
+}

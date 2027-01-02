@@ -6,202 +6,77 @@
       "shape": "com.amazonaws.dynamodb#DynamoDB_20120810",
       "version": "2012-08-10",
       "protocol": "awsJson1_0",
-      "sha256": "a6e190a308307a5ad3f6514771fb25866db4e1755425fd6e3c1a690c364b7ca3",
-      "operations": [
-        "BatchGetItem",
-        "BatchWriteItem",
-        "CreateTable",
-        "DeleteItem",
-        "DeleteTable",
-        "DescribeTable",
-        "GetItem",
-        "ListTables",
-        "ListTagsOfResource",
-        "PutItem",
-        "Query",
-        "Scan",
-        "TransactGetItems",
-        "TransactWriteItems",
-        "UpdateItem"
-      ]
+      "sha256": "a6e190a308307a5ad3f6514771fb25866db4e1755425fd6e3c1a690c364b7ca3"
     },
     {
       "service": "ec2",
       "shape": "com.amazonaws.ec2#AmazonEC2",
       "version": "2016-11-15",
       "protocol": "ec2Query",
-      "sha256": "68d869d70e95071cc210d299231ce3d8bae8584407a111513220e4b6aeca6c0a",
-      "operations": [
-        "AuthorizeSecurityGroupIngress",
-        "DescribeInstances",
-        "DescribeNetworkInterfaces",
-        "DescribeRouteTables",
-        "DescribeSecurityGroups",
-        "DescribeSubnets",
-        "DescribeVolumes",
-        "DescribeVpcs",
-        "RevokeSecurityGroupIngress",
-        "RunInstances",
-        "TerminateInstances",
-        "UpdateSecurityGroupRuleDescriptionsIngress"
-      ]
+      "sha256": "68d869d70e95071cc210d299231ce3d8bae8584407a111513220e4b6aeca6c0a"
     },
     {
       "service": "kms",
       "shape": "com.amazonaws.kms#TrentService",
       "version": "2014-11-01",
       "protocol": "awsJson1_1",
-      "sha256": "d3903b1a6918d1f78728a3aaa0d0469defb6035454ff9911311205bc82c998b9",
-      "operations": [
-        "GenerateMac"
-      ]
+      "sha256": "d3903b1a6918d1f78728a3aaa0d0469defb6035454ff9911311205bc82c998b9"
     },
     {
       "service": "lambda",
       "shape": "com.amazonaws.lambda#AWSGirApiService",
       "version": "2015-03-31",
       "protocol": "restJson1",
-      "sha256": "75228807ee5eaa1396208280f79e2c433ac0398797b153bef7e560e2e41dc8a7",
-      "operations": [
-        "GetAccountSettings",
-        "GetAlias",
-        "GetCapacityProvider",
-        "GetCodeSigningConfig",
-        "GetDurableExecution",
-        "GetDurableExecutionHistory",
-        "GetDurableExecutionJob",
-        "GetDurableExecutionState",
-        "GetEventSourceMapping",
-        "GetFunction",
-        "GetFunctionCodeSigningConfig",
-        "GetFunctionConcurrency",
-        "GetFunctionConfiguration",
-        "GetFunctionEventInvokeConfig",
-        "GetFunctionRecursionConfig",
-        "GetFunctionScalingConfig",
-        "GetFunctionUrlConfig",
-        "GetLayer",
-        "GetLayerVersion",
-        "GetLayerVersionByArn",
-        "GetLayerVersionPolicy",
-        "GetPolicy",
-        "GetProvisionedConcurrencyConfig",
-        "GetResourcePolicy",
-        "GetRuntimeManagementConfig",
-        "Invoke",
-        "ListAliases",
-        "ListCapacityProviders",
-        "ListCodeSigningConfigs",
-        "ListDurableExecutionJobs",
-        "ListDurableExecutionsByFunction",
-        "ListEventSourceMappings",
-        "ListFunctionEventInvokeConfigs",
-        "ListFunctionUrlConfigs",
-        "ListFunctionVersionsByCapacityProvider",
-        "ListFunctions",
-        "ListFunctionsByCodeSigningConfig",
-        "ListLayerVersions",
-        "ListLayers",
-        "ListProvisionedConcurrencyConfigs",
-        "ListTags",
-        "ListVersionsByFunction"
-      ]
+      "sha256": "75228807ee5eaa1396208280f79e2c433ac0398797b153bef7e560e2e41dc8a7"
     },
     {
       "service": "s3",
       "shape": "com.amazonaws.s3#AmazonS3",
       "version": "2006-03-01",
       "protocol": "restXml",
-      "sha256": "1e10ed99d1ae61dac51ba16cb1159b94284aa20d2ff6783a53bc49e74cb2bfb5",
-      "operations": [
-        "AbortMultipartUpload",
-        "CompleteMultipartUpload",
-        "CopyObject",
-        "CreateBucket",
-        "CreateMultipartUpload",
-        "DeleteBucket",
-        "DeleteObject",
-        "DeleteObjects",
-        "GetBucketTagging",
-        "GetObject",
-        "HeadBucket",
-        "HeadObject",
-        "ListMultipartUploads",
-        "ListObjectVersions",
-        "ListObjectsV2",
-        "ListParts",
-        "PutObject",
-        "UploadPart",
-        "UploadPartCopy"
-      ]
+      "sha256": "1e10ed99d1ae61dac51ba16cb1159b94284aa20d2ff6783a53bc49e74cb2bfb5"
     },
     {
       "service": "secretsmanager",
       "shape": "com.amazonaws.secretsmanager#secretsmanager",
       "version": "2017-10-17",
       "protocol": "awsJson1_1",
-      "sha256": "a762c0e0f4190250cc1e6d8df1a731fa9d26b172f252f7da387a6eef1c94e26d",
-      "operations": [
-        "CreateSecret",
-        "DeleteSecret",
-        "DescribeSecret",
-        "GetSecretValue",
-        "PutSecretValue"
-      ]
+      "sha256": "a762c0e0f4190250cc1e6d8df1a731fa9d26b172f252f7da387a6eef1c94e26d"
     },
     {
       "service": "ses",
       "shape": "com.amazonaws.ses#SimpleEmailService",
       "version": "2010-12-01",
       "protocol": "awsQuery",
-      "sha256": "eb061a201fd24d227bc701e9a188146c1ccf39faae04fef37df2110bfbd152d3",
-      "operations": [
-        "SendEmail"
-      ]
+      "sha256": "eb061a201fd24d227bc701e9a188146c1ccf39faae04fef37df2110bfbd152d3"
     },
     {
       "service": "ssm",
       "shape": "com.amazonaws.ssm#AmazonSSM",
       "version": "2014-11-06",
       "protocol": "awsJson1_1",
-      "sha256": "3e9f18b3c806ea87af6d215431753f2db4694d502d3749cd6cc7b9b55a554030",
-      "operations": [
-        "GetParameter",
-        "GetParameters",
-        "PutParameter"
-      ]
+      "sha256": "3e9f18b3c806ea87af6d215431753f2db4694d502d3749cd6cc7b9b55a554030"
     },
     {
       "service": "sso",
       "shape": "com.amazonaws.sso#SWBPortalService",
       "version": "2019-06-10",
       "protocol": "restJson1",
-      "sha256": "e6bf5b609650ff03d1dc8a2de0fb9f3f6141a0c90883683a13f2588db25b30e8",
-      "operations": [
-        "GetRoleCredentials"
-      ]
+      "sha256": "e6bf5b609650ff03d1dc8a2de0fb9f3f6141a0c90883683a13f2588db25b30e8"
     },
     {
       "service": "ssooidc",
       "shape": "com.amazonaws.ssooidc#AWSSSOOIDCService",
       "version": "2019-06-10",
       "protocol": "restJson1",
-      "sha256": "52b7f6fcdbef58141a491edebcc83e296e0a2a6ba6ecb09b78ec8bd3d7efc1fc",
-      "operations": [
-        "CreateToken"
-      ]
+      "sha256": "52b7f6fcdbef58141a491edebcc83e296e0a2a6ba6ecb09b78ec8bd3d7efc1fc"
     },
     {
       "service": "sts",
       "shape": "com.amazonaws.sts#AWSSecurityTokenServiceV20110615",
       "version": "2011-06-15",
       "protocol": "awsQuery",
-      "sha256": "314eff1c27c0d7286a972e297842fd4f1a50631e2f863dc978bb89b298a9bfb5",
-      "operations": [
-        "AssumeRole",
-        "AssumeRoleWithWebIdentity",
-        "GetCallerIdentity"
-      ]
+      "sha256": "314eff1c27c0d7286a972e297842fd4f1a50631e2f863dc978bb89b298a9bfb5"
     }
   ]
 }

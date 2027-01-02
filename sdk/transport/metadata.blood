@@ -1,0 +1,81 @@
+namespace aws.curl
+
+priv const ECS_PREFIX: str = "/v2/credentials/"
+priv const ROLES: str = "http://169.254.169.254/latest/meta-data/iam/security-credentials/"
+
+priv fn metadata_error(detail: str) -> aws.Error {
+    aws.Error { kind: .Credentials, code: aws.error.NO_CREDENTIALS, message: detail.clone() }
+}
+
+priv fn component(value: str, role: bool) -> bool {
+    if value.is_empty() || value.len() > 256 || value == "." || value == ".." { return false }
+    for c in value.chars() {
+        if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' { continue }
+        if role && (c == '+' || c == '=' || c == ',' || c == '.' || c == '@') { continue }
+        return false
+    }
+    true
+}
+
+priv fn ecs_request(path: str) -> aws.HttpRequest fails { aws.Error } {
+    if !path.starts_with(ECS_PREFIX) || !component(path[ECS_PREFIX.len()..path.len()], false) {
+        fail metadata_error("invalid ECS path")
+    }
+    aws.HttpRequest { method: "GET", url: "http://169.254.170.2$path" }
+}
+
+priv fn imds_request(token: str, role: Option<str>) -> aws.HttpRequest fails { aws.Error } {
+    if token.is_empty() || token.len() > 4096 { fail metadata_error("invalid IMDSv2 token") }
+    for c in token.chars() {
+        if c < 33 || c > 126 { fail metadata_error("invalid IMDSv2 token") }
+    }
+    let url = ROLES
+    if role is .Some(name) {
+        if !component(name, true) { fail metadata_error("invalid instance role name") }
+        url.push(name)
+    }
+    aws.HttpRequest {
+        method: "GET", url,
+        headers: [aws.Header { name: "x-aws-ec2-metadata-token", value: token.clone() }],
+    }
+}
+
+priv fn wipe_headers(mut headers: Vec<aws.Header>) {
+    for h in mut headers { std.text.zeroize(mut h.value) }
+}
+
+priv fn metadata_text(pool: Mutex<Vec<u64>>, move req: aws.HttpRequest, limit: u64)
+    -> str needs { Raw } fails { aws.Error } {
+    defer wipe_headers(mut req.headers)
+    let options = Options { connect_timeout_ms: 1000, request_timeout_ms: 3000, max_response_bytes: limit }
+    let response = exchange(pool, req, options, unsigned_credentials(req)?, 0) ?? fail metadata_error("metadata request failed")
+    defer response.body.zeroize()
+    if response.status != 200 { fail metadata_error("metadata service returned HTTP ${response.status}") }
+    std.text.from_utf8(response.body) ?? fail metadata_error("invalid metadata encoding")
+}
+
+/// The only cleartext channel. It owns separate handles and constructs all
+/// methods, destinations and headers internally. No redirects or proxies.
+pub layer MetadataLive: aws.Metadata needs { Raw } {
+    let pool: Mutex<Vec<u64>> = new_pool()
+    defer shutdown(move pool)
+
+    fn ecs(path: str) -> str fails { aws.Error } {
+        metadata_text(pool, ecs_request(path)?, 65536)?
+    }
+
+    fn token() -> str fails { aws.Error } {
+        metadata_text(pool, aws.HttpRequest {
+            method: "PUT", url: "http://169.254.169.254/latest/api/token",
+            headers: [aws.Header { name: "x-aws-ec2-metadata-token-ttl-seconds", value: "21600" }],
+        }, 4096)?
+    }
+
+    fn role(token: str) -> str fails { aws.Error } {
+        metadata_text(pool, imds_request(token, .None)?, 4096)?
+    }
+
+    fn credentials(token: str, role: str) -> str fails { aws.Error } {
+        metadata_text(pool, imds_request(token, .Some(role.clone()))?, 65536)?
+    }
+}

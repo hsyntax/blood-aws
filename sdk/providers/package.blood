@@ -1,0 +1,14 @@
+Package {
+    name: "aws.credentials"
+    version: "0.5.0-beta.2"
+    caps: [.Clock, .Env, .Random, .Fs, .Scheduler]
+    deps: [
+        Dep { name: "aws", caps: [.Clock, .Env, .Random] }
+        Dep { name: "aws.sso", caps: [.Clock, .Env, .Random] }
+        Dep { name: "aws.ssooidc", caps: [.Clock, .Env, .Random] }
+    ]
+    test_deps: [
+        Dep { name: "verify", source: .Blood }
+        Dep { name: "aws.lambda", caps: [.Clock, .Env, .Random] }
+    ]
+}

@@ -1,0 +1,330 @@
+namespace awsprobe
+
+priv struct StorageFixture {
+    bucket: str
+    id: str
+    key: str
+    account: str
+}
+
+// The launcher checks exclusive ownership before each phase. Only touch
+// this run's two keys, both inside the role's reserved namespace.
+pub fn storage_probe(phase: str, id: str, account: str) needs { aws.Call } fails { aws.Error } {
+    validate_run(id)?
+    if account.len() != 12 { fail invalid("invalid extended storage account") }
+    for c in account.chars() { if c < '0' || c > '9' { fail invalid("invalid extended storage account") } }
+    let last = if id.ends_with("0") { "1" } else { "0" }
+    let key = "${id[0..31].clone()}$last"
+    let fixture = StorageFixture { bucket: "blood-aws-it-$id", id: id.clone(), key, account: account.clone() }
+    provide { StorageResponses, aws.s3.S3.Live, aws.dynamodb.DynamoDb.Live } {
+        match phase {
+            "s3-extended" => check_storage(fixture)?,
+            "clean-s3-extended" => clean_storage(fixture)?,
+            "dynamodb-extended" => check_transactions(fixture.bucket, id)?,
+            _ => fail invalid("invalid extended storage phase"),
+        }
+    }
+}
+
+// Generated outputs expose neither status nor repeated headers. Reject ambiguous
+// receipts before decoding, including a partial response to an unranged GET.
+priv layer StorageResponses: aws.Call needs { aws.Call } {
+    fn send(req: aws.Request) -> aws.HttpResponse fails { aws.Error } {
+        let reply = aws.Call.send(req)?
+        let expected: u16 = match req.operation {
+            "AbortMultipartUpload" | "DeleteObject" => 204,
+            _ => 200,
+        }
+        if reply.status != expected || !unique_storage_headers(reply.headers) {
+            if reply.stream != 0 { aws.Call.close(reply.stream) }
+            fail invalid("unexpected storage response")
+        }
+        reply
+    }
+    ..
+}
+
+priv fn unique_storage_headers(headers: Vec<aws.Header>) -> bool {
+    for name in ["etag", "content-length", "x-amz-version-id", "x-amz-copy-source-version-id", "x-amz-delete-marker"] {
+        let seen = false
+        for h in headers {
+            if std.text.eq_ignore_ascii_case(h.name, name) {
+                if seen { return false }
+                seen = true
+            }
+        }
+    }
+    true
+}
+
+// Only an authoritative NoSuchKey means absent. Require a single quoted
+// ETag, the exact run bytes and an unversioned object before any overwrite.
+priv fn owned_etag(f: StorageFixture, key: str) -> Option<str> needs { aws.s3.S3, aws.Call } fails { aws.Error } {
+    let object = aws.s3.S3.get_object_stream(aws.s3.GetObjectRequest {
+        bucket: f.bucket.clone(), key: key.clone(), expected_bucket_owner: .Some(f.account.clone()),
+    }) catch {
+        aws.Error { kind: .Service, status: 404, code: "NoSuchKey", .. } => return .None,
+        _ => ?,
+    }
+    defer object.close()
+    let mismatch = invalid("unexpected storage fixture")
+    let tag = object.output.etag.clone() ?? fail mismatch
+    if object.output.version_id.is_some() || object.output.delete_marker == .Some(true) || object.output.content_range.is_some() ||
+        (object.output.content_length ?? f.id.len().to_i64()) != f.id.len().to_i64() ||
+        tag.len() < 3 || !tag.starts_with("\"") || !tag.ends_with("\"") || tag[1..(tag.len() - 1)].contains("\"") { fail mismatch }
+    let bytes: Vec<u8> = []
+    loop {
+        let .Some(piece) = object.read(f.id.len() + 1 - bytes.len())? else { break }
+        if bytes.len() + piece.len() > f.id.len() { fail mismatch }
+        bytes.push_bytes(piece)
+    }
+    if bytes != std.bytes.of_str(f.id) { fail mismatch }
+    .Some(tag)
+}
+
+priv fn uploads(f: StorageFixture) -> Vec<aws.s3.MultipartUpload> needs { aws.s3.S3 } fails { aws.Error } {
+    let page = aws.s3.S3.list_multipart_uploads(aws.s3.ListMultipartUploadsRequest {
+        bucket: f.bucket.clone(), prefix: .Some(f.key.clone()), expected_bucket_owner: .Some(f.account.clone()),
+    })?
+    if page.is_truncated != .Some(false) { fail invalid("unexpected storage upload page") }
+    page.uploads ?? []
+}
+
+priv fn clean_storage(f: StorageFixture) needs { aws.s3.S3, aws.Call } fails { aws.Error } {
+    if owned_etag(f, f.key)? is .Some(tag) {
+        let deleted = aws.s3.S3.delete_object(aws.s3.DeleteObjectRequest {
+            bucket: f.bucket.clone(), key: f.key.clone(), if_match: .Some(tag), expected_bucket_owner: .Some(f.account.clone()),
+        })?
+        if deleted.version_id.is_some() || deleted.delete_marker == .Some(true) || owned_etag(f, f.key)?.is_some() {
+            fail invalid("extended storage cleanup failed")
+        }
+    }
+    // A lost Create/Complete response can leave an upload we cannot prove
+    // belongs to us. Never infer an upload ID from a listing and abort it.
+    if !uploads(f)?.is_empty() { fail invalid("unresolved storage upload") }
+}
+
+priv fn check_storage(f: StorageFixture) needs { aws.s3.S3, aws.Call } fails { aws.Error } {
+    let mismatch = invalid("extended storage mismatch")
+    let original = owned_etag(f, f.id)? ?? fail mismatch
+    let head = aws.s3.S3.head_object(aws.s3.HeadObjectRequest {
+        bucket: f.bucket.clone(), key: f.id.clone(), if_match: .Some(original.clone()), expected_bucket_owner: .Some(f.account.clone()),
+    })?
+    if head.etag != .Some(original.clone()) || head.content_length != .Some(f.id.len().to_i64()) || head.version_id.is_some() { fail mismatch }
+    let page = aws.s3.S3.list_object_versions(aws.s3.ListObjectVersionsRequest {
+        bucket: f.bucket.clone(), prefix: .Some(f.id.clone()), expected_bucket_owner: .Some(f.account.clone()),
+    })?
+    let versions = page.versions ?? fail mismatch
+    if page.is_truncated != .Some(false) || !(page.delete_markers ?? []).is_empty() || versions.len() != 1 { fail mismatch }
+    let v = versions[0]
+    if v.is_latest != .Some(true) || v.version_id != .Some("null") || v.key != .Some(f.id.clone()) ||
+        v.etag != .Some(original.clone()) || v.size != .Some(f.id.len().to_i64()) { fail mismatch }
+
+    // Idempotent absence cases only. These calls depend on the launcher's
+    // fresh unversioned bucket and the absence of concurrent writers.
+    if owned_etag(f, f.key)?.is_some() { fail mismatch }
+    let single = aws.s3.S3.delete_object(aws.s3.DeleteObjectRequest {
+        bucket: f.bucket.clone(), key: f.key.clone(), expected_bucket_owner: .Some(f.account.clone()),
+    })?
+    if single.version_id.is_some() || single.delete_marker == .Some(true) || owned_etag(f, f.key)?.is_some() { fail mismatch }
+    let batch = aws.s3.S3.delete_objects(aws.s3.DeleteObjectsRequest {
+        bucket: f.bucket.clone(), expected_bucket_owner: .Some(f.account.clone()),
+        delete: aws.s3.Delete { objects: [aws.s3.ObjectIdentifier { key: f.key.clone() }], quiet: .Some(false) },
+    })?
+    let deleted = batch.deleted ?? fail mismatch
+    if !(batch.errors ?? []).is_empty() || deleted.len() != 1 || deleted[0].key != .Some(f.key.clone()) ||
+        deleted[0].version_id.is_some() || deleted[0].delete_marker == .Some(true) || deleted[0].delete_marker_version_id.is_some() { fail mismatch }
+
+    let source = aws.CopySource.new(f.bucket, f.id, .None)?
+    let copy = aws.s3.S3.copy_object(aws.s3.CopyObjectRequest {
+        bucket: f.bucket.clone(), key: f.key.clone(), copy_source: source.clone(),
+        copy_source_if_match: .Some(original.clone()), if_none_match: .Some("*"),
+        expected_bucket_owner: .Some(f.account.clone()), expected_source_bucket_owner: .Some(f.account.clone()),
+    })?
+    let copied_tag = (copy.copy_object_result ?? fail mismatch).etag ?? fail mismatch
+    if copy.version_id.is_some() || copy.copy_source_version_id.is_some() || owned_etag(f, f.key)? != .Some(copied_tag.clone()) { fail mismatch }
+
+    let first = start_upload(f)?
+    let part = try aws.s3.S3.upload_part_copy(aws.s3.UploadPartCopyRequest {
+        bucket: f.bucket.clone(), key: f.key.clone(), upload_id: first.clone(), part_number: 1,
+        copy_source: source, copy_source_if_match: .Some(original),
+        expected_bucket_owner: .Some(f.account.clone()), expected_source_bucket_owner: .Some(f.account.clone()),
+    })
+    abort_probe(f, first)?
+    let copied = match part { .Ok(value) => value, .Err(e) => fail e }
+    let receipt = copied.copy_part_result ?? fail mismatch
+    if (receipt.etag ?? "").is_empty() || copied.copy_source_version_id.is_some() || copied.version_id.is_some() { fail mismatch }
+
+    let second = start_upload(f)?
+    let tag = match try prepare_part(f, second) {
+        .Ok(value) => value,
+        .Err(e) => {
+            abort_probe(f, second)?
+            fail e
+        },
+    }
+    // A lost completion may already have committed. Never retry or abort it.
+    let done = aws.s3.S3.complete_multipart_upload(aws.s3.CompleteMultipartUploadRequest {
+        bucket: f.bucket.clone(), key: f.key.clone(), upload_id: second, if_match: .Some(copied_tag),
+        expected_bucket_owner: .Some(f.account.clone()), multipart_upload: .Some(aws.s3.CompletedMultipartUpload {
+            parts: .Some([aws.s3.CompletedPart { part_number: .Some(1), etag: .Some(tag) }]),
+        }),
+    })?
+    let completed = done.etag ?? fail mismatch
+    if done.version_id.is_some() || owned_etag(f, f.key)? != .Some(completed) { fail mismatch }
+}
+
+priv fn start_upload(f: StorageFixture) -> str needs { aws.s3.S3 } fails { aws.Error } {
+    let started = aws.s3.S3.create_multipart_upload(aws.s3.CreateMultipartUploadRequest {
+        bucket: f.bucket.clone(), key: f.key.clone(), expected_bucket_owner: .Some(f.account.clone()),
+    })?
+    let upload = started.upload_id ?? ""
+    if upload.is_empty() || started.version_id.is_some() || (started.bucket ?? f.bucket.clone()) != f.bucket ||
+        (started.key ?? f.key.clone()) != f.key { fail invalid("unexpected multipart upload") }
+    upload
+}
+
+priv fn abort_probe(f: StorageFixture, upload: str) needs { aws.s3.S3 } fails { aws.Error } {
+    let _ = aws.s3.S3.abort_multipart_upload(aws.s3.AbortMultipartUploadRequest {
+        bucket: f.bucket.clone(), key: f.key.clone(), upload_id: upload.clone(), expected_bucket_owner: .Some(f.account.clone()),
+    })?
+}
+
+priv fn prepare_part(f: StorageFixture, upload: str) -> str needs { aws.s3.S3 } fails { aws.Error } {
+    let mismatch = invalid("unexpected multipart receipt")
+    let listed = uploads(f)?
+    if listed.len() != 1 || listed[0].key != .Some(f.key.clone()) || listed[0].upload_id != .Some(upload.clone()) { fail mismatch }
+    let part = aws.s3.S3.upload_part(aws.s3.UploadPartRequest {
+        bucket: f.bucket.clone(), key: f.key.clone(), upload_id: upload.clone(), part_number: 1,
+        body: .Some(aws.Blob.from_text(f.id)), expected_bucket_owner: .Some(f.account.clone()),
+    })?
+    let tag = part.etag ?? fail mismatch
+    if tag.is_empty() || part.version_id.is_some() { fail mismatch }
+    let page = aws.s3.S3.list_parts(aws.s3.ListPartsRequest {
+        bucket: f.bucket.clone(), key: f.key.clone(), upload_id: upload.clone(), expected_bucket_owner: .Some(f.account.clone()),
+    })?
+    let parts = page.parts ?? fail mismatch
+    if page.is_truncated != .Some(false) || parts.len() != 1 || parts[0].part_number != .Some(1) ||
+        parts[0].size != .Some(f.id.len().to_i64()) || parts[0].etag != .Some(tag.clone()) { fail mismatch }
+    tag
+}
+
+priv fn transaction_row(row: Map<str, aws.dynamodb.AttributeValue>, id: str, updated: bool) -> bool {
+    if row.len() != 2 { return false }
+    let .Some(.S(pk)) = row.lookup("pk") else { return false }
+    if pk != id { return false }
+    match row.lookup("probe") {
+        .Some(.S(text)) => !updated && text == "π + /",
+        .Some(.B(data)) => updated && data.bytes == [0, 255, 1],
+        _ => false,
+    }
+}
+
+priv fn check_transactions(table: str, id: str) needs { aws.dynamodb.DynamoDb } fails { aws.Error } {
+    let mismatch = invalid("unexpected DynamoDB fixture state")
+    let key = Map.new<str, aws.dynamodb.AttributeValue>()
+    key.insert("pk", .S(id.clone()))
+    let get = aws.dynamodb.GetItemInput { table_name: table.clone(), key: key.clone(), consistent_read: .Some(true) }
+    if aws.dynamodb.DynamoDb.get_item(get)?.item.is_some() { fail mismatch }
+
+    // BatchWriteItem cannot express a condition. Only run in the freshly
+    // provisioned exclusive table, after a strongly consistent absence check.
+    let row = key.clone()
+    row.insert("probe", .S("π + /"))
+    let writes = Map.new<str, Vec<aws.dynamodb.WriteRequest>>()
+    writes.insert(table.clone(), [aws.dynamodb.WriteRequest { put_request: .Some(aws.dynamodb.PutRequest { item: row }) }])
+    let written = aws.dynamodb.DynamoDb.batch_write_item(aws.dynamodb.BatchWriteItemInput { request_items: writes })?
+    if written.unprocessed_items is .Some(pending) && !pending.is_empty() { fail mismatch }
+    let reads = Map.new<str, aws.dynamodb.KeysAndAttributes>()
+    reads.insert(table.clone(), aws.dynamodb.KeysAndAttributes { keys: [key.clone()], consistent_read: .Some(true) })
+    let read = aws.dynamodb.DynamoDb.batch_get_item(aws.dynamodb.BatchGetItemInput { request_items: reads })?
+    if read.unprocessed_keys is .Some(pending) && !pending.is_empty() { fail mismatch }
+    let responses = read.responses ?? fail mismatch
+    let rows = responses.lookup(table) ?? fail mismatch
+    if responses.len() != 1 || rows.len() != 1 || !transaction_row(rows[0], id, false) { fail mismatch }
+
+    let values = Map.new<str, aws.dynamodb.AttributeValue>()
+    values.insert(":old", .S("π + /"))
+    values.insert(":new", .B(aws.Blob { bytes: [0, 255, 1] }))
+    let updated = aws.dynamodb.DynamoDb.update_item(aws.dynamodb.UpdateItemInput {
+        table_name: table.clone(), key: key.clone(), condition_expression: .Some("probe = :old"),
+        update_expression: .Some("SET probe = :new"), expression_attribute_values: .Some(values),
+        return_values: .Some(aws.dynamodb.ReturnValue.ALL_NEW),
+    })?
+    if !transaction_row(updated.attributes ?? fail mismatch, id, true) { fail mismatch }
+    let bindings = Map.new<str, aws.dynamodb.AttributeValue>()
+    bindings.insert(":pk", .S(id.clone()))
+    let query = aws.dynamodb.DynamoDb.query(aws.dynamodb.QueryInput {
+        table_name: table.clone(), key_condition_expression: .Some("pk = :pk"), expression_attribute_values: .Some(bindings),
+        consistent_read: .Some(true),
+    })?
+    let items = query.items ?? fail mismatch
+    if query.count != .Some(1) || items.len() != 1 || !transaction_row(items[0], id, true) || query.last_evaluated_key.is_some() { fail mismatch }
+    let scan = aws.dynamodb.DynamoDb.scan(aws.dynamodb.ScanInput {
+        table_name: table.clone(), consistent_read: .Some(true), filter_expression: .Some("attribute_not_exists(probe)"),
+    })?
+    if scan.scanned_count != .Some(1) || scan.count != .Some(0) || !(scan.items ?? []).is_empty() || scan.last_evaluated_key.is_some() { fail mismatch }
+    let txn = aws.dynamodb.DynamoDb.transact_get_items(aws.dynamodb.TransactGetItemsInput {
+        transact_items: [aws.dynamodb.TransactGetItem { get: aws.dynamodb.Get { table_name: table.clone(), key: key.clone() } }],
+    })?
+    let results = txn.responses ?? fail mismatch
+    if results.len() != 1 || !transaction_row(results[0].item ?? fail mismatch, id, true) { fail mismatch }
+    let guard = Map.new<str, aws.dynamodb.AttributeValue>()
+    guard.insert(":expected", .B(aws.Blob { bytes: [0, 255, 1] }))
+    let _ = aws.dynamodb.DynamoDb.transact_write_items(aws.dynamodb.TransactWriteItemsInput {
+        client_request_token: .Some(id.clone()), transact_items: [aws.dynamodb.TransactWriteItem {
+            delete: .Some(aws.dynamodb.Delete {
+                table_name: table.clone(), key, condition_expression: .Some("probe = :expected"), expression_attribute_values: .Some(guard),
+            }),
+        }],
+    })?
+    if aws.dynamodb.DynamoDb.get_item(get)?.item.is_some() { fail mismatch }
+}
+
+pub struct TableFixture {
+    pub run_id: str
+    pub account: str
+    pub aws_region: str
+    pub tag: str
+    pub expected_id: str = ""
+}
+
+// A lost create reply may leave no table ID in the launcher. In that case
+// the independent random ownership tag is still mandatory on both reads.
+pub fn table_probe(phase: str, fixture: TableFixture) -> str
+    needs { aws.Call } fails { aws.Error } {
+    validate_run(fixture.run_id)?
+    validate_run(fixture.tag)?
+    let name = "blood-aws-it-${fixture.run_id}"
+    let arn = "arn:aws:dynamodb:${fixture.aws_region}:${fixture.account}:table/$name"
+    let ownership = aws.dynamodb.Tag { key: "BloodAwsRun", value: fixture.tag.clone() }
+    let mismatch = invalid("unverified disposable table")
+    provide { aws.dynamodb.DynamoDb.Live } {
+        if phase == "create-table" {
+            let reply = aws.dynamodb.DynamoDb.create_table(aws.dynamodb.CreateTableInput {
+                table_name: name.clone(), billing_mode: .Some(aws.dynamodb.BillingMode.PAY_PER_REQUEST), tags: .Some([ownership]),
+                attribute_definitions: .Some([aws.dynamodb.AttributeDefinition { attribute_name: "pk", attribute_type: aws.dynamodb.ScalarAttributeType.S }]),
+                key_schema: .Some([aws.dynamodb.KeySchemaElement { attribute_name: "pk", key_type: aws.dynamodb.KeyType.HASH }]),
+            })?
+            let table = reply.table_description ?? fail mismatch
+            let found = table.table_id ?? fail mismatch
+            if found.is_empty() || table.table_arn != .Some(arn) || table.table_name != .Some(name) { fail mismatch }
+            return found
+        }
+        if phase != "delete-table" { fail invalid("invalid table phase") }
+        let reply = aws.dynamodb.DynamoDb.describe_table(aws.dynamodb.DescribeTableInput { table_name: name.clone() })?
+        let table = reply.table ?? fail mismatch
+        let found = table.table_id ?? fail mismatch
+        if found.is_empty() || (!fixture.expected_id.is_empty() && fixture.expected_id != found) ||
+            table.table_status != .Some(aws.dynamodb.TableStatus.ACTIVE) ||
+            table.table_arn != .Some(arn.clone()) || table.table_name != .Some(name.clone()) { fail mismatch }
+        let tags = aws.dynamodb.DynamoDb.list_tags_of_resource(aws.dynamodb.ListTagsOfResourceInput { resource_arn: arn.clone() })?
+        let entries = tags.tags ?? fail mismatch
+        if entries.len() != 1 || entries[0].key != ownership.key || entries[0].value != ownership.value || tags.next_token.is_some() { fail mismatch }
+        let deleted = aws.dynamodb.DynamoDb.delete_table(aws.dynamodb.DeleteTableInput { table_name: name })?
+        let result = deleted.table_description ?? fail mismatch
+        if result.table_arn != .Some(arn) || result.table_id != .Some(found) ||
+            result.table_status != .Some(aws.dynamodb.TableStatus.DELETING) { fail mismatch }
+        ""
+    }
+}

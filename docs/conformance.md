@@ -1,25 +1,34 @@
-[Verification](verification.md)
+[Verification](verification/README.md)
 
 # AWS conformance scenarios
 
-The [registry](../tests/conformance.json) assigns every operation selected in
-[models.lock](../models/models.lock) to a scenario. There are 98 live probes and five synthetic operations.
-Both Identity Center exchanges use [scripted attempts](../aws/runtime/bootstrap_tests.blood)
+The [registry](../tests/conformance/conformance.json) maps probes to scenarios.
+Validation checks each operation against the [pinned models](../models/models.lock)
+and each live probe against the generated client calls in [sdk/live](../sdk/live). There are 98 live probes and five synthetic operations.
+Both Identity Center exchanges use synthetic data
 so the live test launcher never sends the operator’s SSO tokens.
-The three SSM operations use [Go SDK fixtures](../aws/interop/fixtures/ssm_protocol_vectors.json)
-and [mock client comparisons](../aws/runtime/control_plane_go_tests.blood).
+The three SSM operations use [Go SDK fixtures](../tests/interop/fixtures/ssm_protocol_vectors.json)
+for offline checks.
 There is no disposable Parameter Store fixture or cleanup operation.
 Only a live report records which calls worked with a given backend,
 region and set of fixtures.
 
 ## Live coverage
 
-The first live run verified 10 operations. Subsequent curl
+The generated SDK has its own [record of live AWS checks](verification/README.md#live-aws).
+The registry covers the original 103 operations selected for conformance.
+Generation covers more operations than this live harness.
+
+### Previous SDK results
+
+These results describe previous SDK revisions. Rerun each scenario against the
+new generated clients before counting a pass toward their live coverage.
+
+The original live run verified 10 operations. Subsequent curl
 runs in `us-west-1` verified **68 of the 98 live operations** with
 restricted roles. This counts unique operations across successful runs
 on multiple revisions.
-It covers specific requests and responses in one region. The experimental
-native backend was tested on loopback only.
+It covers specific requests and responses in one region.
 
 | Service | Passed | Remaining live checks |
 | --- | ---: | --- |
@@ -51,14 +60,18 @@ remaining subnet interfaces and tagged volumes.
 
 ```sh
 make conformance-check
-BLOOD_REMOTE=always make conformance-build
-(cd aws/interop && go test -mod=readonly ./cmd/live)
+BOILER_REMOTE=always blood test sdk/live
+BOILER_REMOTE=always make conformance-build
+(cd tests/interop && go test -mod=readonly ./cmd/live)
 ```
 
 The first command validates the registry and exercises the launcher with
-simulated failures. The build compiles both Blood backends and the AWS SDK
-for Go v2 reference client. Use the Go version in [go.mod](../aws/interop/go.mod).
-CI also runs the Blood mock tests. These steps need no AWS credentials.
+simulated failures. The Blood suite exercises all 42 registered Lambda
+operations with scripted HTTP replies. It also covers conditional storage
+cleanup, instance identity, secret version checks and duplicate ingress
+rejection. The build compiles the Blood curl probe and the AWS SDK
+for Go v2 reference client. Use the Go version in [go.mod](../tests/interop/go.mod).
+These steps need no AWS credentials.
 Build trusted source before resolving credentials or exporting private fixtures.
 The build records source and executable digests in `target/probe-build.json`.
 Before acquiring a session the launcher verifies the current sources and
@@ -74,7 +87,7 @@ exact account, role and session name, and uses curl in `us-west-1`. It reads
 the reserved namespace from the local deployment file.
 
 ```sh
-python3 tests/conformance.py --live --warptech
+python3 tests/conformance/conformance.py --live --warptech
 ```
 
 This checks STS GetCallerIdentity, EC2 DescribeInstances and Lambda
@@ -90,7 +103,7 @@ empty-table scan. Go separately reads the uploaded object and checks that
 the deleted DynamoDB item is absent.
 
 ```sh
-python3 tests/conformance.py --live --warptech --scenario storage --allow-writes
+python3 tests/conformance/conformance.py --live --warptech --scenario storage --allow-writes
 ```
 
 These are the only scenarios supported by the restricted deployment.
@@ -111,7 +124,7 @@ session. Use AWS CLI v2 with `configure export-credentials` and support for
 bucket tags at creation. Allow enough session time for cleanup. For example,
 
 ```sh
-python3 tests/conformance.py --live --profile sdk-sandbox --region us-west-2 \
+python3 tests/conformance/conformance.py --live --profile sdk-sandbox --region us-west-2 \
   --account-id 123456789012 --role SdkSandbox --scenario lambda
 ```
 
@@ -119,9 +132,7 @@ The role must be able to perform the named operations and any setup,
 verification and cleanup calls. Scope permissions to disposable fixtures.
 Each run first compares STS identity. Ambient credentials, metadata and
 endpoint overrides are excluded from the probes. To test another region,
-select that region and its own fixtures on a new invocation. Only use
-`--experimental-native` with disposable credentials in an isolated account.
-This opts into pre-alpha native TLS.
+select that region and its own fixtures on a new invocation.
 
 The registry lists fixture names after the scenario name. Prefix each with
 `SDK_FIXTURE_` in the local environment. For example, GetAlias needs
@@ -176,7 +187,7 @@ The launcher cannot enforce cost limits or inspect the contents of an image.
 
 ## Reports and failure recovery
 
-Use `python3 tests/conformance_report.py <report1.json> <report2.json> ...`
+Use `python3 tests/conformance/conformance_report.py <report1.json> <report2.json> ...`
 to combine explicit reports for one build ID, revision, dirty flag, region and backend.
 The launcher credits a real Lambda echo only after receiving the exact
 run-specific payload from the probe. Older reports without a build ID can

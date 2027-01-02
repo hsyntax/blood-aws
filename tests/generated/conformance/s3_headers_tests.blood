@@ -1,0 +1,37 @@
+namespace aws.conformance
+
+// Replay the Go transport's non-service fields so both SigV4 implementations
+// see identical canonical inputs. The real curl request is tested separately
+// by the HTTPS peer. Never copy a modeled header or signature from the oracle.
+priv fn s3_header_diff(c: GoCase, req: aws.HttpRequest) -> str {
+    let expected = go_headers(c.request.headers)
+    expected.push(aws.Header { name: "host", value: c.request.host.clone() })
+    // The Go capture drops its platform-dependent user agent.
+    expected.push(aws.Header { name: "user-agent", value: "blood-aws/${aws.VERSION}" })
+    let unsigned = req.clone()
+    if req.header("host") != .Some(c.request.host.clone()) { return "${c.name} missing or different host" }
+    for h in req.headers {
+        match std.text.ascii_lower_str(h.name) {
+            "authorization" | "x-amz-date" | "x-amz-content-sha256" | "x-amz-security-token" |
+            "x-amz-region-set" | "x-amz-s3session-token" => return "${c.name} premature authentication header",
+            _ => (),
+        }
+    }
+    // These deterministic middleware fields are set by the Go fixture driver.
+    unsigned.headers.push(aws.Header { name: "accept-encoding", value: "identity" })
+    unsigned.headers.push(aws.Header { name: "amz-sdk-invocation-id", value: "00000000-0000-4000-8000-000000000001" })
+    unsigned.headers.push(aws.Header { name: "amz-sdk-request", value: "attempt=1; max=1" })
+    // curl adds the length when it sends a buffered body.
+    if !req.body.is_empty() && req.header("content-length").is_none() {
+        unsigned.headers.push(aws.Header { name: "content-length", value: "${req.body.len()}" })
+    }
+    let creds = aws.Credentials {
+        access_key_id: c.access_key.clone(), secret_access_key: c.secret_key.clone(),
+        session_token: c.session_token.clone(),
+    }
+    let now = std.time.Timestamp { ns: c.request.unix_seconds.to_i64() * 1_000_000_000 }
+    let (signed, _) = aws.sigv4.sign_traced(unsigned, creds, c.region_name, "s3", now)
+        ?? return "${c.name} could not sign"
+    let diff = singleton_diff(expected, signed.headers)
+    if diff.is_empty() { "" } else { "${c.name} $diff" }
+}

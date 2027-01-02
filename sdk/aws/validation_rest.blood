@@ -1,0 +1,140 @@
+namespace aws.internal
+
+priv fn invalid_reply(resp: aws.HttpResponse, operation: str) -> aws.Error {
+    aws.Error {
+        kind: .Serialization, code: aws.error.MALFORMED_RESPONSE,
+        message: "inconsistent ${operation} response", status: resp.status, request_id: request_id(resp),
+    }
+}
+
+priv fn single_header(resp: aws.HttpResponse, name: str) -> Option<str> fails { aws.Error } {
+    let found: Option<str> = .None
+    for h in resp.headers {
+        if !std.text.eq_ignore_ascii_case(h.name, name) { continue }
+        if found is .Some(prev) && prev != h.value { fail invalid_reply(resp, "GetObject") }
+        found = .Some(h.value.clone())
+    }
+    found
+}
+
+// Check headers before exposing a stream. For buffered calls we can also
+// check the actual number of bytes. partNumber is distinct from Range.
+priv fn check_get_object(req: aws.Request, resp: aws.HttpResponse) fails { aws.Error } {
+    let bad = invalid_reply(resp, "GetObject")
+    let _ = single_header(resp, "etag")?
+    let _ = single_header(resp, "x-amz-version-id")?
+    let length: Option<u64> = .None
+    if single_header(resp, "content-length")? is .Some(raw) {
+        let n = decimal_offset(raw) ?? fail bad
+        if resp.stream == 0 && n != resp.body.len() { fail bad }
+        length = .Some(n)
+    }
+    let range = single_header(resp, "content-range")?
+    let .Some(header) = aws.find_header(req.headers, "range") else {
+        if !req.path.contains("?partNumber=") && !req.path.contains("&partNumber=") &&
+            (resp.status != 200 || range.is_some()) { fail bad }
+        return
+    }
+    let wanted = aws.ByteRange.parse(header)?
+    if resp.status != 206 { fail bad }
+    let got = aws.ContentRange.parse(range ?? fail bad) ?? fail bad
+    let first = got.start()
+    let last = got.end()
+    let total = got.total()
+    if length != .Some(got.length()) { fail bad }
+    if wanted.first() is .Some(start) {
+        if first != start { fail bad }
+        let end = wanted.last() ?? (total - 1)
+        if end > last && last == total - 1 {
+            fail aws.Error { kind: .Service, status: 416, code: "InvalidRange",
+                message: "requested range exceeds the object size", request_id: request_id(resp) }
+        }
+        if last != end { fail bad }
+    } else {
+        let suffix = wanted.last() ?? fail bad
+        if first != total - std.num.min(suffix, total) || last != total - 1 { fail bad }
+    }
+}
+
+priv fn checked_rest_response(req: aws.Request) -> aws.HttpResponse needs { aws.Call } fails { aws.Error } {
+    let resp = aws.Call.send(req)?
+    if req.api.sdk_id == "S3" && req.operation == "GetObject" {
+        if (try check_get_object(req, resp)) is .Err(e) {
+            if resp.stream != 0 { aws.Call.close(resp.stream) }
+            fail e
+        }
+    }
+    resp
+}
+
+priv fn check_rest_input(api: aws.Api, op: aws.RestOp, parts: aws.HttpParts) fails { aws.Error } {
+    if api.sdk_id == "S3" && op.name == "GetObject" {
+        if aws.find_header(parts.headers, "range") is .Some(raw) { let _ = aws.ByteRange.parse(raw)? }
+    }
+    if api.sdk_id != "Lambda" { return }
+    let name = find_pair(parts.labels, "FunctionName") ?? return
+    if name.len() > 256 || (name.find(":") ?? name.len()) > 64 {
+        fail unsendable("invalid Lambda function name length")
+    }
+    if op.name != "GetDurableExecutionJob" && op.name != "ListDurableExecutionJobs" { return }
+    check_job_function(name, find_pair(parts.query, "Qualifier"))?
+    if op.name == "GetDurableExecutionJob" {
+        if !job_identifier(find_pair(parts.query, "JobId") ?? "", false) {
+            fail unsendable("invalid durable execution job ID")
+        }
+    } else {
+        let statuses: Set<str> = []
+        for pair in parts.query {
+            if pair.name == "JobStatuses" && (!statuses.insert(pair.value.clone()) || statuses.len() > 6) {
+                fail unsendable("invalid durable execution job statuses")
+            }
+            if pair.name == "MaxItems" {
+                let n = decimal_offset(pair.value) ?? 0
+                if n == 0 || n > 1000 { fail unsendable("durable execution job page size must be 1 to 1000") }
+            }
+        }
+    }
+}
+
+priv fn job_identifier(value: str, dots: bool) -> bool {
+    if value.is_empty() || value.len() > 64 || value == "." || value == ".." { return false }
+    for c in value.chars() {
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { continue }
+        if c != '-' && c != '_' && (!dots || c != '.') { return false }
+    }
+    true
+}
+
+priv fn job_digits(value: str) -> bool {
+    if value.is_empty() { return false }
+    for c in value.chars() {
+        if c < '0' || c > '9' { return false }
+    }
+    true
+}
+
+priv fn job_version(value: str) -> bool {
+    value == r"$LATEST" || value == r"$LATEST.PUBLISHED" || job_digits(value)
+}
+
+priv fn check_job_function(function_name: str, qualifier: Option<str>) fails { aws.Error } {
+    let invalid = unsendable("invalid durable job function or version")
+    let parts = function_name.split(":")
+    let name = match parts.len() {
+        1 | 2 => 0u64,
+        3 | 4 if parts[1] == "function" => 2u64,
+        7 | 8 if parts[0] == "arn" && parts[1].starts_with("aws") && parts[2] == "lambda" &&
+            parts[5] == "function" => 6u64,
+        _ => fail invalid,
+    }
+    if !job_identifier(parts[name], true) { fail invalid }
+    if name != 0 {
+        let account = parts[name - 2]
+        if account.len() != 12 || !job_digits(account) { fail invalid }
+    }
+    if qualifier is .Some(q) && (q.len() > 128 || !job_version(q)) { fail invalid }
+    if parts.len() == name + 2 {
+        let version = parts[name + 1]
+        if !job_version(version) || (qualifier is .Some(q) && q != version) { fail invalid }
+    }
+}

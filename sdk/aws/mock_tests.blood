@@ -1,0 +1,51 @@
+namespace aws
+
+test "mock: generated calls get distinct deterministic tokens and recorded request snapshots" {
+    provide { aws.mock.Backend([aws.mock.text(200, "{}"), aws.mock.text(200, "{}")]), Capture, Demo.Live } {
+        let _ = Demo.make(MakeInput { name: .Some("first") })?
+        let first = aws.mock.Recorder.requests()
+        assert aws.mock.Recorder.remaining() == 1
+        let _ = Demo.make(MakeInput { name: .Some("second") })?
+        let sent = aws.mock.Recorder.requests()
+        assert sent.len() == 2 && first.len() == 1
+        assert first[0].operation == "Make" && first[0].body == sent[0].body
+        let a = std.json.decode_bytes<MakeInput>(sent[0].body)?
+        let b = std.json.decode_bytes<MakeInput>(sent[1].body)?
+        assert a.name == .Some("first") && b.name == .Some("second")
+        assert a.client_token == .Some("00000000-0000-4000-8000-000000000001")
+        assert b.client_token == .Some("00000000-0000-4000-8000-000000000002")
+        assert aws.mock.Recorder.remaining() == 0
+        assert Captured.drain().len() == 2
+    }
+}
+
+test "mock: a scripted HTTP failure uses the service protocol and keeps the original error" {
+    let denied = HttpResponse { status: 404, headers: [
+        Header { name: "x-amz-request-id", value: "abc" },
+        Header { name: "X-Amz-Id-2", value: "xyz+/=" },
+    ], body: std.bytes.of_str("<Error><Code>NoSuchKey</Code><Message>private-key</Message></Error>") }
+    let req = Request {
+        api: Api { sdk_id: "S3", endpoint_prefix: "s3", signing_name: "s3", protocol: "restXml" },
+        operation: "GetObject", method: "GET", path: "/private-key",
+    }
+    provide { aws.mock.Backend([.Ok(move denied)]), Capture } {
+        let err = (try Call.send(req)).err() ?? fail NotFound {}
+        assert err.is("NoSuchKey") && err.message == "private-key"
+        assert err.metadata() == .Some(ResponseMetadata {
+            status: 404, request_id: .Some("abc"), extended_request_id: .Some("xyz+/="),
+        })
+        assert Captured.drain() == [Diagnostic { service_name: .S3, response: err.metadata() }]
+    }
+}
+
+test "mock: a reply cannot hand out a stream that the backend cannot read" {
+    provide { aws.mock.Backend([.Ok(HttpResponse { status: 200, stream: 1 })]), Capture } {
+        assert !Call.streams() && !Call.uploads()
+        assert rt_try("private") == "MockStream"
+        assert aws.mock.Recorder.remaining() == 0
+        assert rt_try("private") == "MockExhausted"
+        assert aws.mock.Recorder.requests().len() == 2
+        let event = Diagnostic { service_name: .Other, response: .None }
+        assert Captured.drain() == [event.clone(), event]
+    }
+}

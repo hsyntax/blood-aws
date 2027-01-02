@@ -1,5 +1,0 @@
-Package {
-    name: "codegen"
-    entry: "codegen.main"
-    test_deps: [Dep { name: "verify", source: .Blood }]
-}

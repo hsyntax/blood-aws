@@ -1,0 +1,135 @@
+namespace aws.codegen
+
+test "the first paragraph is the first p element" {
+    assert first_paragraph("<p>Delivers a message to the specified queue.</p>\n         <p>More.</p>") == "Delivers a message to the specified queue."
+    assert first_paragraph("<p>One</p><p>Two</p>") == "One"
+    assert first_paragraph("   <p>\n   Spread\n   over   lines.\n  </p>") == "Spread over lines."
+}
+
+test "text without a p element runs to the first block break" {
+    assert first_paragraph("Represents the data for an attribute.</p> <p>Each attribute</p>") == "Represents the data for an attribute."
+    assert first_paragraph("Plain text only") == "Plain text only"
+    assert first_paragraph("Before the list<ul><li>item</li></ul>") == "Before the list"
+    assert first_paragraph("Line one<br/>line two") == "Line one"
+}
+
+test "empty leading blocks are skipped" {
+    assert first_paragraph("<p></p><p> </p><p>Third</p>") == "Third"
+    assert first_paragraph("<ul><li><p>First item</p></li><li><p>Second</p></li></ul>") == "First item"
+}
+
+test "a note that opens the documentation gives way to the paragraph after it" {
+    assert first_paragraph("<note> <p>Deprecated.</p> </note><p>Real text</p>") == "Real text"
+    assert first_paragraph("<important><p>Not for directory buckets.</p></important>\n   <p>Deletes the thing.</p><p>More.</p>") == "Deletes the thing."
+    assert first_paragraph("  <note>One.</note> <IMPORTANT>Two.</IMPORTANT> Bare text<p>next</p>") == "Bare text"
+    // A note with nothing after it is all there is to say.
+    assert first_paragraph("<note><p>Only a note.</p></note>") == "Only a note."
+    assert first_paragraph("<note><p>Only a note.</p></note> <p> </p>") == "Only a note."
+    assert first_paragraph("<note>Never closed") == "Never closed"
+    // A note further down ends the paragraph as any block does.
+    assert first_paragraph("<p>First.</p><note><p>Later.</p></note>") == "First."
+    assert first_paragraph("Text <note>inside</note>") == "Text"
+    assert after_leading_notes("<p>x</p>") == 0
+    assert after_leading_notes("<notes>x</notes>") == 0
+    assert after_leading_notes("</note>x") == 0
+}
+
+test "a last sentence that only announces a list that was cut is dropped" {
+    assert first_paragraph("<p>The name of the new queue. The following limits apply to this name:</p><ul><li>one</li></ul>") == "The name of the new queue."
+    assert first_paragraph("<p>One. Two. Valid values:</p>") == "One. Two."
+    // One sentence is all there is: better kept than nothing.
+    assert first_paragraph("<p>The following limits apply:</p><ul><li>one</li></ul>") == "The following limits apply:"
+    // A colon elsewhere, and an abbreviation, are no sentence ends.
+    assert first_paragraph("<p>Format: a.b.c</p>") == "Format: a.b.c"
+    assert first_paragraph("<p>See e.g. the following:</p>") == "See e.g. the following:"
+    assert without_announcement("") == ""
+    assert without_announcement(":") == ":"
+    assert without_announcement("A. B:") == "A."
+    assert without_announcement(". B:") == ". B:"
+}
+
+test "the tags DocBook left in a few models only mark up their text" {
+    assert first_paragraph("<p>Replaced by <link  linkend=\"Other\">Other</link> in <filename>a.conf</filename>.</p>") == "Replaced by Other in a.conf."
+    assert first_paragraph("<text>The target version.</text>") == "The target version."
+    assert first_paragraph("<p>arn:aws:lambda:<replaceable>{account}</replaceable>:function</p>") == "arn:aws:lambda:{account}:function"
+    assert first_paragraph("First<para/>Second") == "First"
+    // A placeholder that only looks like a tag stays text.
+    assert first_paragraph("<p>arn:aws:acm:<region>:<account-id>:x</p>") == "arn:aws:acm:<region>:<account-id>:x"
+}
+
+test "inline tags are stripped and their text kept" {
+    assert first_paragraph("<p>The <code>QueueUrl</code> of <a href=\"https://x.example/a?b=1&amp;c=2\">a queue</a> in <i>italics</i> and <b>bold</b>.</p>") == "The QueueUrl of a queue in italics and bold."
+    assert first_paragraph("<p>a<code>b</code>c</p>") == "abc"
+    assert first_paragraph("<P CLASS=\"x\">Upper case tag</P><p>next</p>") == "Upper case tag"
+}
+
+test "the service's full name is not documentation" {
+    assert first_paragraph("<fullname>Amazon DynamoDB</fullname>\n         <p>Amazon DynamoDB is a fully managed NoSQL database service.</p>") == "Amazon DynamoDB is a fully managed NoSQL database service."
+    assert first_paragraph("<fullname>Only a name</fullname>") == ""
+    assert first_paragraph("<fullname>Never closed") == ""
+}
+
+test "character references are decoded" {
+    assert first_paragraph("<p>a &amp; b &lt; c &gt; d &quot;e&quot; f&#39;s g&apos;s h&nbsp;i</p>") == "a & b < c > d \"e\" f's g's h i"
+    assert first_paragraph("<p>&#65;&#x42;&#X43; &#233;</p>") == "ABC \u{e9}"
+    // An escaped tag is text, not markup.
+    assert first_paragraph("<p>Use &lt;p&gt; here</p>") == "Use <p> here"
+    // Not references: left as they are.
+    assert first_paragraph("<p>R&D, a && b, &unknown; &#xZZ; &#; &</p>") == "R&D, a && b, &unknown; &#xZZ; &#; &"
+}
+
+test "text that only looks like a tag stays" {
+    assert first_paragraph("<p>arn:aws:sqs:<region>:<account-id>:<queue></p>") == "arn:aws:sqs:<region>:<account-id>:<queue>"
+    assert first_paragraph("<p>if a < b and b > c, or x <= y</p>") == "if a < b and b > c, or x <= y"
+    assert first_paragraph("<p>ends with <") == "ends with <"
+    assert first_paragraph("<p>unterminated <code attr") == "unterminated <code attr"
+}
+
+test "comments vanish" {
+    assert first_paragraph("<!-- hidden --><p>Shown <!-- also hidden -->text</p>") == "Shown text"
+    assert first_paragraph("<p>Open <!-- never closed") == "Open"
+}
+
+test "odd white space collapses" {
+    // No-break space, line separator, zero-width space, tab and form feed.
+    assert first_paragraph("<p>a\u{a0}b\u{2028}c\u{200b}d\te\u{c}f</p>") == "a b cd e f"
+    assert first_paragraph("<p>caf\u{e9} \u{2013} \u{201c}quoted\u{201d} \u{1f600}</p>") == "caf\u{e9} \u{2013} \u{201c}quoted\u{201d} \u{1f600}"
+    assert first_paragraph("") == ""
+    assert first_paragraph("   \n  ") == ""
+}
+
+test "doc lines wrap at about a hundred columns" {
+    assert doc_lines("", "") == ""
+    assert doc_lines("Short.", "") == "/// Short.\n"
+    assert doc_lines("Short.", "    ") == "    /// Short.\n"
+    let long = "Delivers a message to the specified queue, which is a sentence that is long enough that it has to be wrapped over two lines."
+    // 98 columns; one more word would make it 101.
+    assert doc_lines(long, "") == "/// Delivers a message to the specified queue, which is a sentence that is long enough that it has\n/// to be wrapped over two lines.\n"
+    assert doc_lines(long, "    ") == "    /// Delivers a message to the specified queue, which is a sentence that is long enough that it\n    /// has to be wrapped over two lines.\n"
+    // Exactly 100 columns fits.
+    let exact = "${std.text.repeat("x", 96)} y"
+    assert doc_lines(exact, "") == "/// ${std.text.repeat("x", 96)}\n/// y\n"
+    let over = "${std.text.repeat("x", 93)} yy z"
+    assert doc_lines(over, "") == "/// ${std.text.repeat("x", 93)} yy\n/// z\n"
+}
+
+test "a word longer than a line is kept whole" {
+    let url = "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-message-metadata.html#sqs-message-attributes"
+    assert doc_lines("See ${url} now", "") == "/// See\n/// ${url}\n/// now\n"
+}
+
+test "wrapping counts characters, not bytes" {
+    assert char_count("caf\u{e9}") == 4
+    assert char_count("\u{1f600}") == 1
+    // 94 two-byte characters and ` x` are 100 columns: one line. Counted in bytes they would
+    // be two.
+    let wide = std.text.repeat("\u{e9}", 94)
+    assert doc_lines("${wide} x", "") == "/// ${wide} x\n"
+    assert doc_lines("${wide}\u{e9} x", "") == "/// ${wide}\u{e9}\n/// x\n"
+}
+
+test "a doc comment is the first paragraph as doc lines" {
+    assert doc_comment("<p>The URL of the queue.</p><p>Queue URLs are case-sensitive.</p>", "    ") == "    /// The URL of the queue.\n"
+    assert doc_comment("", "    ") == ""
+    assert doc_comment("<p> </p>", "") == ""
+}

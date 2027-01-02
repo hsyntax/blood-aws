@@ -1,0 +1,529 @@
+namespace aws
+
+// `Call.presign` through `Call.Live`: the endpoint is resolved as for a call that is sent,
+// `Signer.SigV4` signs into the query string, and nothing goes to the transport.
+
+priv fn presign_api() -> Api {
+    Api { sdk_id: "Sums", endpoint_prefix: "sums", signing_name: "sums", protocol: "restJson1", version: "2020-01-01" }
+}
+
+priv fn presign_put() -> RestOp {
+    RestOp { name: "Put", method: "PUT", uri: "/things/{Key}", checksum_algorithm: "x-amz-sdk-checksum-algorithm" }
+}
+
+/// `url` without the signature at its end, and whether that is 64 hex digits.
+priv fn unsigned_part(url: str) -> str fails { std.NotFound } {
+    let at = url.find("&X-Amz-Signature=")?
+    let signature = url[at + 17..].clone()
+    assert signature.len() == 64
+    for i in 0..signature.len() {
+        let c = signature.byte(i)
+        assert (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+    }
+    url[0..at].clone()
+}
+
+priv const AT_ZERO: str = "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIDEXAMPLE%2F19700101%2Feu-west-1%2Fsums%2Faws4_request&X-Amz-Date=19700101T000000Z"
+
+test "a call is presigned for where it would be sent, and nothing is sent" {
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test, CredentialsProvider.Static(sum_creds()), Signer.SigV4, SumNet(HttpResponse { status: 200 }, 0), Call.Live(sum_config()) } {
+        let plain = aws.internal.presign_rest<SumPut>(presign_api(), presign_put(), SumPut { key: "a b" }, 900)?
+        assert plain.method == "PUT"
+        assert unsigned_part(plain.url)? == "https://sums.eu-west-1.amazonaws.com/things/a%20b?${AT_ZERO}&X-Amz-Expires=900&X-Amz-SignedHeaders=host"
+        assert plain.headers.is_empty()
+        // What `aws.sigv4.presign`, which the vectors check, makes of the same request.
+        let same = aws.sigv4.presign(HttpRequest { method: "PUT", url: "https://sums.eu-west-1.amazonaws.com/things/a%20b" }, sum_creds(), "eu-west-1", "sums", std.sys.Clock.wall(), 900)?
+        assert plain.url == same.url
+
+        // No checksum is added that nobody asked for: whoever sends the body is not known to
+        // send these bytes. What the input states is signed, and handed back to be sent.
+        let stated = aws.internal.presign_rest<SumPut>(presign_api(), presign_put(), SumPut { key: "a", crc32: .Some("NhCmhg==") }, 60)?
+        assert unsigned_part(stated.url)? == "https://sums.eu-west-1.amazonaws.com/things/a?${AT_ZERO}&X-Amz-Expires=60&X-Amz-SignedHeaders=host%3Bx-amz-checksum-crc32"
+        assert stated.headers == [Header { name: "x-amz-checksum-crc32", value: "NhCmhg==" }]
+
+        // A request written by hand is presigned the same way.
+        let by_hand = Call.presign(Request { api: presign_api(), operation: "List", method: "GET", path: "/things?max=2", headers: [], body: [] }, 1)?
+        assert unsigned_part(by_hand.url)? == "https://sums.eu-west-1.amazonaws.com/things?max=2&${AT_ZERO}&X-Amz-Expires=1&X-Amz-SignedHeaders=host"
+        assert SumCtl.sent().is_empty()
+    }
+}
+
+test "a presigned call goes to the endpoint the settings name, with temporary credentials as a parameter" {
+    let temporary = Credentials { access_key_id: "ASIAEXAMPLE", secret_access_key: "secret", session_token: "a/b+c=" }
+    let local = Config { region_name: "eu-west-1", endpoint_url: "http://localhost:9297" }
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test, CredentialsProvider.Static(temporary), Signer.SigV4, SumNet(HttpResponse { status: 200 }, 0), Call.Live(local), Call.Retry.Simple(RetryPolicy {}), Call.Logged, std.Log.Null } {
+        // The layers between a client and `Call.Live` pass the request on.
+        let presigned = aws.internal.presign_rest<SumPut>(presign_api(), presign_put(), SumPut { key: "a" }, 900)?
+        assert unsigned_part(presigned.url)? == "http://localhost:9297/things/a?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=ASIAEXAMPLE%2F19700101%2Feu-west-1%2Fsums%2Faws4_request&X-Amz-Date=19700101T000000Z&X-Amz-Expires=900&X-Amz-SignedHeaders=host&X-Amz-Security-Token=a%2Fb%2Bc%3D"
+    }
+}
+
+test "what presigns nothing says so" {
+    let req = Request { api: presign_api(), operation: "List", method: "GET", path: "/things", headers: [], body: [] }
+    // A `Call` that answers every call itself.
+    provide { Call.Offline } {
+        let .Some(e) = (try Call.presign(req, 60)).err() else { fail std.NotFound {} }
+        assert e.kind == .Config && e.code == "NoPresigning"
+    }
+    // A signer that only signs requests.
+    provide { std.sys.Random.Fixed, Taped([]), std.sys.Clock.Test, Call.Live(sum_config()) } {
+        let .Some(e) = (try Call.presign(req, 60)).err() else { fail std.NotFound {} }
+        assert e.kind == .Config && e.code == "NoPresigning"
+        assert std.text.contains(e.message, "this signer presigns nothing")
+    }
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test, CredentialsProvider.Static(sum_creds()), Signer.SigV4, SumNet(HttpResponse { status: 200 }, 0), Call.Live(sum_config()) } {
+        // A call that is not signed has no signature to put into a URL.
+        let open = req.clone()
+        open.api.auth = AUTH_NONE
+        let .Some(e) = (try Call.presign(open, 60)).err() else { fail std.NotFound {} }
+        assert e.code == "UnsupportedAuth"
+        // More than seven days.
+        let .Some(e) = (try Call.presign(req, 604801)).err() else { fail std.NotFound {} }
+        assert e.kind == .Signing && std.text.contains(e.message, "604800")
+    }
+}
+
+priv fn presign_put_required() -> RestOp {
+    RestOp { name: "PutRequired", method: "PUT", uri: "/things/{Key}", checksum: true, checksum_algorithm: "x-amz-sdk-checksum-algorithm" }
+}
+
+test "a presigned upload is given no checksum of the body its input holds" {
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test, CredentialsProvider.Static(sum_creds()), Signer.SigV4, SumNet(HttpResponse { status: 200 }, 0), Call.Live(sum_config()) } {
+        // The name of an algorithm is signed and handed back, and the checksum is left to
+        // whoever sends the body: not the CRC32 of no bytes, and not the one of the input's.
+        // `generate_presigned_url` of botocore 1.45.8 does the same with `ChecksumAlgorithm`.
+        let named = aws.internal.presign_rest<SumPut>(presign_api(), presign_put(), SumPut { key: "a", algorithm: .Some("CRC32") }, 60)?
+        assert unsigned_part(named.url)? == "https://sums.eu-west-1.amazonaws.com/things/a?${AT_ZERO}&X-Amz-Expires=60&X-Amz-SignedHeaders=host%3Bx-amz-sdk-checksum-algorithm"
+        assert named.headers == [Header { name: "x-amz-sdk-checksum-algorithm", value: "CRC32" }]
+        // With a body the input has a content type, which is signed; the body is not looked at.
+        let with_body = aws.internal.presign_rest<SumPut>(presign_api(), presign_put(), SumPut { key: "a", algorithm: .Some("CRC32"), body: hello() }, 60)?
+        assert unsigned_part(with_body.url)? == "https://sums.eu-west-1.amazonaws.com/things/a?${AT_ZERO}&X-Amz-Expires=60&X-Amz-SignedHeaders=content-type%3Bhost%3Bx-amz-sdk-checksum-algorithm"
+        assert with_body.headers == [Header { name: "x-amz-sdk-checksum-algorithm", value: "CRC32" }, Header { name: "content-type", value: "application/octet-stream" }]
+        // An operation that refuses a request without a checksum: no CRC32 and no MD5 of a
+        // body nobody sends.
+        let bare = aws.internal.presign_rest<SumPut>(presign_api(), presign_put_required(), SumPut { key: "a" }, 60)?
+        assert unsigned_part(bare.url)? == "https://sums.eu-west-1.amazonaws.com/things/a?${AT_ZERO}&X-Amz-Expires=60&X-Amz-SignedHeaders=host"
+        assert bare.headers.is_empty()
+        let required = aws.internal.presign_rest<SumPut>(presign_api(), presign_put_required(), SumPut { key: "a", body: hello() }, 60)?
+        assert unsigned_part(required.url)? == "https://sums.eu-west-1.amazonaws.com/things/a?${AT_ZERO}&X-Amz-Expires=60&X-Amz-SignedHeaders=content-type%3Bhost"
+        assert required.headers == [Header { name: "content-type", value: "application/octet-stream" }]
+        // A checksum the input states is kept, next to the name of its algorithm.
+        let stated = aws.internal.presign_rest<SumPut>(presign_api(), presign_put_required(), SumPut { key: "a", algorithm: .Some("CRC32"), crc32: .Some("NhCmhg==") }, 60)?
+        assert stated.headers == [Header { name: "x-amz-sdk-checksum-algorithm", value: "CRC32" }, Header { name: "x-amz-checksum-crc32", value: "NhCmhg==" }]
+        // An algorithm this client does not compute is nothing it has to compute here.
+        let other = aws.internal.presign_rest<SumPut>(presign_api(), presign_put(), SumPut { key: "a", algorithm: .Some("XXHASH64") }, 60)?
+        assert other.headers == [Header { name: "x-amz-sdk-checksum-algorithm", value: "XXHASH64" }]
+    }
+}
+
+/// The presigned URL of `GET /things`, without its query.
+priv fn presigned_things() -> str needs { Call } fails { Error, std.NotFound } {
+    let presigned = Call.presign(Request { api: presign_api(), operation: "List", method: "GET", path: "/things", headers: [], body: [] }, 60)?
+    presigned.url[0..presigned.url.find("?")?].clone()
+}
+
+test "a presigned URL names no port that is the one of its scheme, as the host it was signed for names none" {
+    for pair in [
+        ("http://localhost:80", "http://localhost/things"),
+        ("https://localhost:443/", "https://localhost/things"),
+        ("HTTP://localhost:80", "HTTP://localhost/things"),
+        // Not the port of the scheme: kept, and signed.
+        ("http://localhost:443", "http://localhost:443/things"),
+        ("https://localhost:80", "https://localhost:80/things"),
+        ("http://localhost:8080", "http://localhost:8080/things"),
+        ("http://localhost", "http://localhost/things"),
+    ] {
+        let (endpoint, url) = pair.clone()
+        let local = Config { region_name: "eu-west-1", endpoint_url: endpoint }
+        provide { std.sys.Random.Fixed, std.sys.Clock.Test, CredentialsProvider.Static(sum_creds()), Signer.SigV4, SumNet(HttpResponse { status: 200 }, 0), Call.Live(local) } {
+            assert presigned_things()? == url
+        }
+    }
+    // The signature is the one of the URL without the port: the two are one request.
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test, CredentialsProvider.Static(sum_creds()), Signer.SigV4, SumNet(HttpResponse { status: 200 }, 0), Call.Live(Config { region_name: "eu-west-1", endpoint_url: "http://localhost:80" }) } {
+        let with_port = Call.presign(Request { api: presign_api(), operation: "List", method: "GET", path: "/things", headers: [], body: [] }, 60)?
+        let without = aws.sigv4.presign(HttpRequest { method: "GET", url: "http://localhost/things" }, sum_creds(), "eu-west-1", "sums", std.sys.Clock.wall(), 60)?
+        assert with_port.url == without.url
+    }
+}
+
+test "a call that is sent to the port of its scheme says the host it signs" {
+    for pair in [("http://localhost:80", "localhost"), ("https://localhost:443", "localhost"), ("http://localhost:443", "localhost:443"), ("http://localhost:9297", "localhost:9297")] {
+        let (endpoint, host) = pair.clone()
+        provide { std.sys.Random.Fixed, std.sys.Clock.Test, CredentialsProvider.Static(sum_creds()), Signer.SigV4, SumNet(HttpResponse { status: 200 }, 0), Call.Live(Config { region_name: "eu-west-1", endpoint_url: endpoint.clone() }) } {
+            let _ = Call.send(Request { api: presign_api(), operation: "List", method: "GET", path: "/things", headers: [], body: [] })?
+            let sent = SumCtl.sent()[0]
+            // The transport is given the `host` header that was signed, and writes none of its
+            // own next to it; the URL it connects to keeps the port as it was written.
+            assert sent.header("host") == .Some(host.clone())
+            assert sent.url == "${endpoint}/things"
+            let same = aws.sigv4.sign(HttpRequest { method: "GET", url: sent.url.clone(), headers: [Header { name: "host", value: host }, Header { name: "user-agent", value: sent.header("user-agent") ?? "" }] }, sum_creds(), "eu-west-1", "sums", std.sys.Clock.wall())?
+            assert sent.header("authorization") == same.header("authorization")
+        }
+    }
+}
+
+test "a request marked as one whose body comes afterwards, or as one of HTTP/2, is not presigned" {
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test, CredentialsProvider.Static(sum_creds()), Signer.SigV4, SumNet(HttpResponse { status: 200 }, 0), Call.Live(sum_config()) } {
+        let plain = Request { api: presign_api(), operation: "Put", method: "PUT", path: "/things/a", headers: [], body: [] }
+        let upload = plain.clone()
+        upload.payload = UNSIGNED_PAYLOAD
+        let events = plain.clone()
+        events.payload = STREAMING_EVENTS
+        let duplex = plain.clone()
+        duplex.http2 = true
+        for marked in [upload, events, duplex] {
+            let .Some(e) = (try Call.presign(marked, 60)).err() else { fail std.NotFound {} }
+            assert e.kind == .Config && e.code == "InvalidRequest"
+            assert std.text.contains(e.message, "Sums Put is marked as a call whose body is written piece by piece")
+        }
+        let _ = Call.presign(plain, 60)?
+    }
+}
+
+// A copy from another region: the client presigns the operation for the region the source is
+// in and sends the URL along. The URLs below are the ones botocore 1.45.8 sends for the same
+// calls, with the same keys, at the same time and with the members in the same order.
+
+@derive(aws.Query, Default)
+priv struct CopySnap {
+    @aws.Query(name: "Description")
+    priv description: Option<str> = .None
+    @aws.Query(name: "DestinationRegion")
+    priv destination_region: Option<str> = .None
+    @aws.Query(name: "PresignedUrl")
+    priv presigned_url: Option<str> = .None
+    @aws.Query(name: "SourceRegion")
+    priv source_region: Option<str> = .None
+    @aws.Query(name: "SourceSnapshotId")
+    priv source_snapshot_id: Option<str> = .None
+}
+
+@derive(aws.Xml, Default)
+priv struct CopySnapDone {
+    @aws.Xml(name: "snapshotId")
+    priv snapshot_id: Option<str> = .None
+}
+
+/// `CopySnapshot` as Amazon EC2 has it: the regions are members the service takes.
+@derive(aws.Client)
+@aws.api(sdk_id: "EC2", endpoint_prefix: "ec2", signing_name: "ec2", protocol: "ec2Query", version: "2016-11-15")
+priv service CopyEc2 {
+    @aws.op(name: "CopySnapshot", presigned_url: "PresignedUrl", sends_regions: true)
+    fn copy_snapshot(input: CopySnap) -> CopySnapDone fails { Error }
+}
+
+@derive(aws.Query, Default)
+priv struct CopyDbSnap {
+    @aws.Query(name: "SourceDBSnapshotIdentifier")
+    priv source: str = ""
+    @aws.Query(name: "TargetDBSnapshotIdentifier")
+    priv target: str = ""
+    @aws.Query(name: "KmsKeyId")
+    priv kms_key_id: Option<str> = .None
+    @aws.Query(name: "PreSignedUrl")
+    priv pre_signed_url: Option<str> = .None
+    @aws.Query(name: "SourceRegion")
+    priv source_region: Option<str> = .None
+}
+
+@derive(aws.Xml, Default)
+priv struct CopyDbSnapDone {}
+
+/// `CopyDBSnapshot` as Amazon RDS has it: the source region is a member of the client's.
+@derive(aws.Client)
+@aws.api(sdk_id: "RDS", endpoint_prefix: "rds", signing_name: "rds", protocol: "awsQuery", version: "2014-10-31")
+priv service CopyRds {
+    @aws.op(name: "CopyDBSnapshot", presigned_url: "PreSignedUrl")
+    fn copy_db_snapshot(input: CopyDbSnap) -> CopyDbSnapDone fails { Error }
+}
+
+priv fn copy_answer(operation: str) -> HttpResponse {
+    HttpResponse { status: 200, body: std.bytes.of_str("<${operation}Response><${operation}Result></${operation}Result></${operation}Response>") }
+}
+
+/// The form of the one request that was sent, and where it went.
+priv fn copy_sent() -> (str, str) needs { SumCtl } {
+    let sent = SumCtl.sent()
+    assert sent.len() == 1
+    (sent[0].url.clone(), std.text.from_utf8_lossy(sent[0].body))
+}
+
+// The URL travels as the value of a pair of the form, percent-encoded once more. The values
+// below are written out, not computed with the encoder the client uses: where the members of
+// the URL are in botocore's order (the calls without `Description`, and the one of Amazon
+// RDS) the whole pair is byte for byte the one botocore 1.45.8 sends, and the others are
+// `urllib.parse.quote(url, safe="-_.~")` of the URL beside them, which is how botocore writes
+// such a value.
+
+/// What every URL below says of its signature, as the URL says it and as the form says it.
+priv const EC2_SIGNED: str = "&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIDEXAMPLE%2F19700101%2Fus-east-1%2Fec2%2Faws4_request&X-Amz-Date=19700101T000000Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=host"
+priv const EC2_SIGNED_IN_FORM: str = "%26X-Amz-Algorithm%3DAWS4-HMAC-SHA256%26X-Amz-Credential%3DAKIDEXAMPLE%252F19700101%252Fus-east-1%252Fec2%252Faws4_request%26X-Amz-Date%3D19700101T000000Z%26X-Amz-Expires%3D3600%26X-Amz-SignedHeaders%3Dhost"
+
+/// The value the one request that was sent has under `key` in its form, as the form says it,
+/// and the value it stands for.
+priv fn copy_url(form: str, key: str) -> (str, str) fails { std.NotFound } {
+    let from = form.find("&${key}=")? + key.len() + 2
+    let end = (try std.text.find_from(form, "&", from)).ok() ?? form.len()
+    let said = form[from..end].clone()
+    let meant = ""
+    if (try std.url.decode_segment(said, mut meant)) is .Err(_) { fail std.NotFound {} }
+    (said, meant)
+}
+
+test "a copy from another region is sent with a URL presigned for that region, as botocore presigns it" {
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test, CredentialsProvider.Static(sum_creds()), Signer.SigV4, SumNet(copy_answer("CopySnapshot"), 0), Call.Live(sum_config()), CopyEc2.Live } {
+        let _ = CopyEc2.copy_snapshot(CopySnap { description: .Some("a copy & more"), source_region: .Some("us-east-1"), source_snapshot_id: .Some("snap-0123456789abcdef0") })?
+        let (url, form) = copy_sent()
+        // The call goes to the region of the settings. The URL is for the region of the source:
+        // its host and the scope of its signature. It is a GET with no header but `host`, and
+        // it says the region the copy is for.
+        assert url == "https://ec2.eu-west-1.amazonaws.com/"
+        let presigned = "https://ec2.us-east-1.amazonaws.com/?Action=CopySnapshot&Version=2016-11-15&Description=a%20copy%20%26%20more&SourceRegion=us-east-1&SourceSnapshotId=snap-0123456789abcdef0&DestinationRegion=eu-west-1${EC2_SIGNED}&X-Amz-Signature=5a8e6a1e07f11a7d539a0339d7de287d74fe7169c48a21bafbac7e519328a270"
+        // EC2 takes the regions, so the call says both.
+        let in_form = "https%3A%2F%2Fec2.us-east-1.amazonaws.com%2F%3FAction%3DCopySnapshot%26Version%3D2016-11-15%26Description%3Da%2520copy%2520%2526%2520more%26SourceRegion%3Dus-east-1%26SourceSnapshotId%3Dsnap-0123456789abcdef0%26DestinationRegion%3Deu-west-1${EC2_SIGNED_IN_FORM}%26X-Amz-Signature%3D5a8e6a1e07f11a7d539a0339d7de287d74fe7169c48a21bafbac7e519328a270"
+        assert form == "Action=CopySnapshot&Version=2016-11-15&Description=a%20copy%20%26%20more&SourceRegion=us-east-1&SourceSnapshotId=snap-0123456789abcdef0&PresignedUrl=${in_form}&DestinationRegion=eu-west-1"
+        assert copy_url(form, "PresignedUrl")? == (in_form, presigned)
+    }
+    // The region the copy is for is the region of the call, whatever the input says. The
+    // signature is botocore's for the same parameters: it does not depend on their order.
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test, CredentialsProvider.Static(sum_creds()), Signer.SigV4, SumNet(copy_answer("CopySnapshot"), 0), Call.Live(sum_config()), CopyEc2.Live } {
+        let _ = CopyEc2.copy_snapshot(CopySnap { description: .Some("x"), destination_region: .Some("ap-south-1"), source_region: .Some("us-east-1"), source_snapshot_id: .Some("snap-1") })?
+        let (_, form) = copy_sent()
+        let presigned = "https://ec2.us-east-1.amazonaws.com/?Action=CopySnapshot&Version=2016-11-15&Description=x&SourceRegion=us-east-1&SourceSnapshotId=snap-1&DestinationRegion=eu-west-1${EC2_SIGNED}&X-Amz-Signature=fa3debbea35b78773306503b22931be8a096e7894b43dda9aee48b872686234c"
+        let in_form = "https%3A%2F%2Fec2.us-east-1.amazonaws.com%2F%3FAction%3DCopySnapshot%26Version%3D2016-11-15%26Description%3Dx%26SourceRegion%3Dus-east-1%26SourceSnapshotId%3Dsnap-1%26DestinationRegion%3Deu-west-1${EC2_SIGNED_IN_FORM}%26X-Amz-Signature%3Dfa3debbea35b78773306503b22931be8a096e7894b43dda9aee48b872686234c"
+        assert form == "Action=CopySnapshot&Version=2016-11-15&Description=x&SourceRegion=us-east-1&SourceSnapshotId=snap-1&PresignedUrl=${in_form}&DestinationRegion=eu-west-1"
+        assert copy_url(form, "PresignedUrl")? == (in_form, presigned)
+    }
+    // Temporary credentials put their token into the URL.
+    let temporary = Credentials { access_key_id: "AKIDEXAMPLE", secret_access_key: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", session_token: "TOKEN/with+signs=" }
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test, CredentialsProvider.Static(temporary), Signer.SigV4, SumNet(copy_answer("CopySnapshot"), 0), Call.Live(sum_config()), Call.Retry.Simple(RetryPolicy {}), CopyEc2.Live } {
+        let _ = CopyEc2.copy_snapshot(CopySnap { source_region: .Some("us-east-1"), source_snapshot_id: .Some("snap-0123456789abcdef0") })?
+        let (_, form) = copy_sent()
+        let presigned = "https://ec2.us-east-1.amazonaws.com/?Action=CopySnapshot&Version=2016-11-15&SourceRegion=us-east-1&SourceSnapshotId=snap-0123456789abcdef0&DestinationRegion=eu-west-1${EC2_SIGNED}&X-Amz-Security-Token=TOKEN%2Fwith%2Bsigns%3D&X-Amz-Signature=515a0bfe66ffc10197e57d2da2f183e5c151b28132369cd9a984c416d893b810"
+        // The whole form is the one botocore sends, byte for byte.
+        let in_form = "https%3A%2F%2Fec2.us-east-1.amazonaws.com%2F%3FAction%3DCopySnapshot%26Version%3D2016-11-15%26SourceRegion%3Dus-east-1%26SourceSnapshotId%3Dsnap-0123456789abcdef0%26DestinationRegion%3Deu-west-1${EC2_SIGNED_IN_FORM}%26X-Amz-Security-Token%3DTOKEN%252Fwith%252Bsigns%253D%26X-Amz-Signature%3D515a0bfe66ffc10197e57d2da2f183e5c151b28132369cd9a984c416d893b810"
+        assert form == "Action=CopySnapshot&Version=2016-11-15&SourceRegion=us-east-1&SourceSnapshotId=snap-0123456789abcdef0&PresignedUrl=${in_form}&DestinationRegion=eu-west-1"
+        assert copy_url(form, "PresignedUrl")? == (in_form, presigned)
+    }
+    // With an endpoint of the settings' own the URL is for that endpoint, and only its
+    // signature is for the region of the source.
+    let local = Config { region_name: "eu-west-1", endpoint_url: "https://localhost:9297" }
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test, CredentialsProvider.Static(sum_creds()), Signer.SigV4, SumNet(copy_answer("CopySnapshot"), 0), Call.Live(local), CopyEc2.Live } {
+        let _ = CopyEc2.copy_snapshot(CopySnap { source_region: .Some("us-east-1"), source_snapshot_id: .Some("snap-0123456789abcdef0") })?
+        let (url, form) = copy_sent()
+        assert url == "https://localhost:9297/"
+        let presigned = "https://localhost:9297/?Action=CopySnapshot&Version=2016-11-15&SourceRegion=us-east-1&SourceSnapshotId=snap-0123456789abcdef0&DestinationRegion=eu-west-1${EC2_SIGNED}&X-Amz-Signature=9d62a02e060e792c1083b9ddb1d0a78a397ff0371297f1cb82782c5a4089b81e"
+        let in_form = "https%3A%2F%2Flocalhost%3A9297%2F%3FAction%3DCopySnapshot%26Version%3D2016-11-15%26SourceRegion%3Dus-east-1%26SourceSnapshotId%3Dsnap-0123456789abcdef0%26DestinationRegion%3Deu-west-1${EC2_SIGNED_IN_FORM}%26X-Amz-Signature%3D9d62a02e060e792c1083b9ddb1d0a78a397ff0371297f1cb82782c5a4089b81e"
+        assert form == "Action=CopySnapshot&Version=2016-11-15&SourceRegion=us-east-1&SourceSnapshotId=snap-0123456789abcdef0&PresignedUrl=${in_form}&DestinationRegion=eu-west-1"
+        assert copy_url(form, "PresignedUrl")? == (in_form, presigned)
+    }
+}
+
+test "a copy from another region in Amazon RDS keeps the source region to the client" {
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test, CredentialsProvider.Static(sum_creds()), Signer.SigV4, SumNet(copy_answer("CopyDBSnapshot"), 0), Call.Live(sum_config()), CopyRds.Live } {
+        let _ = CopyRds.copy_db_snapshot(CopyDbSnap { source: "arn:aws:rds:us-east-1:123456789012:snapshot:source", target: "target", kms_key_id: .Some("alias/aws/rds"), source_region: .Some("us-east-1") })?
+        let (url, form) = copy_sent()
+        assert url == "https://rds.eu-west-1.amazonaws.com/"
+        // RDS has no `SourceRegion`: neither the call nor the URL says it, and only the URL
+        // says `DestinationRegion`.
+        let asked = "Action=CopyDBSnapshot&Version=2014-10-31&SourceDBSnapshotIdentifier=arn%3Aaws%3Ards%3Aus-east-1%3A123456789012%3Asnapshot%3Asource&TargetDBSnapshotIdentifier=target&KmsKeyId=alias%2Faws%2Frds"
+        let presigned = "https://rds.us-east-1.amazonaws.com/?${asked}&DestinationRegion=eu-west-1&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIDEXAMPLE%2F19700101%2Fus-east-1%2Frds%2Faws4_request&X-Amz-Date=19700101T000000Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=host&X-Amz-Signature=ab876916d6cd18293276513fee4b166266e7fb63da852be068379f4f5dd8760b"
+        // The whole form is the one botocore sends, byte for byte.
+        let in_form = "https%3A%2F%2Frds.us-east-1.amazonaws.com%2F%3FAction%3DCopyDBSnapshot%26Version%3D2014-10-31%26SourceDBSnapshotIdentifier%3Darn%253Aaws%253Ards%253Aus-east-1%253A123456789012%253Asnapshot%253Asource%26TargetDBSnapshotIdentifier%3Dtarget%26KmsKeyId%3Dalias%252Faws%252Frds%26DestinationRegion%3Deu-west-1%26X-Amz-Algorithm%3DAWS4-HMAC-SHA256%26X-Amz-Credential%3DAKIDEXAMPLE%252F19700101%252Fus-east-1%252Frds%252Faws4_request%26X-Amz-Date%3D19700101T000000Z%26X-Amz-Expires%3D3600%26X-Amz-SignedHeaders%3Dhost%26X-Amz-Signature%3Dab876916d6cd18293276513fee4b166266e7fb63da852be068379f4f5dd8760b"
+        assert form == "${asked}&PreSignedUrl=${in_form}"
+        assert copy_url(form, "PreSignedUrl")? == (in_form, presigned)
+    }
+}
+
+test "a copy is sent as it is when it states its URL, names no other region, or the call has no region to say" {
+    let plain = "Action=CopyDBSnapshot&Version=2014-10-31&SourceDBSnapshotIdentifier=source&TargetDBSnapshotIdentifier=target"
+    let rds: Vec<(CopyDbSnap, str)> = [
+        // No source region.
+        (CopyDbSnap { source: "source", target: "target" }, plain.clone()),
+        // The region of the call: the copy stays in one region and needs no URL. The member
+        // of the client's is not sent.
+        (CopyDbSnap { source: "source", target: "target", source_region: .Some("eu-west-1") }, plain.clone()),
+        // A URL of the caller's.
+        (CopyDbSnap { source: "source", target: "target", pre_signed_url: .Some("https://mine.example/?a=b"), source_region: .Some("us-east-1") }, "${plain}&PreSignedUrl=https%3A%2F%2Fmine.example%2F%3Fa%3Db"),
+    ]
+    for (input, expected) in rds {
+        provide { std.sys.Random.Fixed, std.sys.Clock.Test, CredentialsProvider.Static(sum_creds()), Signer.SigV4, SumNet(copy_answer("CopyDBSnapshot"), 0), Call.Live(sum_config()), CopyRds.Live } {
+            let _ = CopyRds.copy_db_snapshot(input)?
+            let (_, form) = copy_sent()
+            assert form == expected
+        }
+    }
+    let ec2: Vec<(CopySnap, str)> = [
+        (CopySnap { source_snapshot_id: .Some("snap-1") }, "Action=CopySnapshot&Version=2016-11-15&SourceSnapshotId=snap-1"),
+        (CopySnap { destination_region: .Some("eu-west-1"), source_region: .Some("eu-west-1"), source_snapshot_id: .Some("snap-1") }, "Action=CopySnapshot&Version=2016-11-15&DestinationRegion=eu-west-1&SourceRegion=eu-west-1&SourceSnapshotId=snap-1"),
+        (CopySnap { presigned_url: .Some("https://mine.example/"), source_region: .Some("us-east-1"), source_snapshot_id: .Some("snap-1") }, "Action=CopySnapshot&Version=2016-11-15&PresignedUrl=https%3A%2F%2Fmine.example%2F&SourceRegion=us-east-1&SourceSnapshotId=snap-1"),
+    ]
+    for (input, expected) in ec2 {
+        provide { std.sys.Random.Fixed, std.sys.Clock.Test, CredentialsProvider.Static(sum_creds()), Signer.SigV4, SumNet(copy_answer("CopySnapshot"), 0), Call.Live(sum_config()), CopyEc2.Live } {
+            let _ = CopyEc2.copy_snapshot(input)?
+            let (_, form) = copy_sent()
+            assert form == expected
+        }
+    }
+    // A fake that answers every call itself names no region and presigns nothing: the call
+    // reaches it as the input says it, without the member of the client's.
+    provide { Answering(copy_answer("CopyDBSnapshot")), CopyRds.Live } {
+        let _ = CopyRds.copy_db_snapshot(CopyDbSnap { source: "source", target: "target", source_region: .Some("us-east-1") })?
+        assert RestSeen.count() == 1
+        assert std.text.from_utf8_lossy(RestSeen.last().body) == plain
+    }
+    // A source region that is no region name would go into a host name: it is refused, and
+    // nothing is sent.
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test, CredentialsProvider.Static(sum_creds()), Signer.SigV4, SumNet(copy_answer("CopySnapshot"), 0), Call.Live(sum_config()), CopyEc2.Live } {
+        let .Some(e) = (try CopyEc2.copy_snapshot(CopySnap { source_region: .Some("evil.example/"), source_snapshot_id: .Some("snap-1") })).err() else { fail std.NotFound {} }
+        assert e.kind == .Config && e.code == "InvalidRegion"
+        assert SumCtl.sent().is_empty()
+    }
+}
+
+test "a copy through an endpoint of the caller's that names the region of the call is presigned for that host in the region of the source, as botocore presigns it" {
+    // An interface endpoint of a VPC has the region in its name. botocore 1.45.8 writes the
+    // region of the source in its place for the URL, and these are its URLs.
+    let ec2 = Config { region_name: "eu-west-1", endpoint_url: "https://vpce-0a1b2c3d4e5f67890-abcdefgh.ec2.eu-west-1.vpce.amazonaws.com" }
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test, CredentialsProvider.Static(sum_creds()), Signer.SigV4, SumNet(copy_answer("CopySnapshot"), 0), Call.Live(ec2), CopyEc2.Live } {
+        let _ = CopyEc2.copy_snapshot(CopySnap { source_region: .Some("us-east-1"), source_snapshot_id: .Some("snap-0123456789abcdef0") })?
+        let (url, form) = copy_sent()
+        // The call itself goes where the settings say.
+        assert url == "https://vpce-0a1b2c3d4e5f67890-abcdefgh.ec2.eu-west-1.vpce.amazonaws.com/"
+        assert form == "Action=CopySnapshot&Version=2016-11-15&SourceRegion=us-east-1&SourceSnapshotId=snap-0123456789abcdef0&PresignedUrl=https%3A%2F%2Fvpce-0a1b2c3d4e5f67890-abcdefgh.ec2.us-east-1.vpce.amazonaws.com%2F%3FAction%3DCopySnapshot%26Version%3D2016-11-15%26SourceRegion%3Dus-east-1%26SourceSnapshotId%3Dsnap-0123456789abcdef0%26DestinationRegion%3Deu-west-1${EC2_SIGNED_IN_FORM}%26X-Amz-Signature%3Ded77afd39f25cf6be3a00e84d5f944c39d5d89d0b88062658d7b16fcd341588d&DestinationRegion=eu-west-1"
+    }
+    let rds = Config { region_name: "eu-west-1", endpoint_url: "https://vpce-0a1b2c3d4e5f67890-abcdefgh.rds.eu-west-1.vpce.amazonaws.com" }
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test, CredentialsProvider.Static(sum_creds()), Signer.SigV4, SumNet(copy_answer("CopyDBSnapshot"), 0), Call.Live(rds), CopyRds.Live } {
+        let _ = CopyRds.copy_db_snapshot(CopyDbSnap { source: "source", target: "target", source_region: .Some("us-east-1") })?
+        let (_, form) = copy_sent()
+        assert form == "Action=CopyDBSnapshot&Version=2014-10-31&SourceDBSnapshotIdentifier=source&TargetDBSnapshotIdentifier=target&PreSignedUrl=https%3A%2F%2Fvpce-0a1b2c3d4e5f67890-abcdefgh.rds.us-east-1.vpce.amazonaws.com%2F%3FAction%3DCopyDBSnapshot%26Version%3D2014-10-31%26SourceDBSnapshotIdentifier%3Dsource%26TargetDBSnapshotIdentifier%3Dtarget%26DestinationRegion%3Deu-west-1%26X-Amz-Algorithm%3DAWS4-HMAC-SHA256%26X-Amz-Credential%3DAKIDEXAMPLE%252F19700101%252Fus-east-1%252Frds%252Faws4_request%26X-Amz-Date%3D19700101T000000Z%26X-Amz-Expires%3D3600%26X-Amz-SignedHeaders%3Dhost%26X-Amz-Signature%3Df444054461b415cbcb939194c7a440b5cc1098f06adf3fe4e9d6f5a8c538c633"
+    }
+    // Only the host name is rewritten: a port stays, and so does a path that names the region
+    // (botocore rewrites the whole URL, the path too).
+    let near = Config { region_name: "eu-west-1", endpoint_url: "https://gw.eu-west-1.example:8443/eu-west-1/ec2" }
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test, CredentialsProvider.Static(sum_creds()), Signer.SigV4, SumNet(copy_answer("CopySnapshot"), 0), Call.Live(near), CopyEc2.Live } {
+        let _ = CopyEc2.copy_snapshot(CopySnap { source_region: .Some("us-east-1"), source_snapshot_id: .Some("snap-1") })?
+        let (url, form) = copy_sent()
+        assert url == "https://gw.eu-west-1.example:8443/eu-west-1/ec2/"
+        let (_, presigned) = copy_url(form, "PresignedUrl")?
+        assert presigned.starts_with("https://gw.us-east-1.example:8443/eu-west-1/ec2/?Action=CopySnapshot&")
+        assert std.text.contains(presigned, "&DestinationRegion=eu-west-1&") && std.text.contains(presigned, "%2Fus-east-1%2Fec2%2Faws4_request")
+    }
+}
+
+/// A signer whose presigning fails for a reason of its own.
+priv layer PresignBroken: Signer {
+    fn sign(req: HttpRequest, signing_region: str, signing_name: str) -> HttpRequest fails { Error } {
+        req.clone()
+    }
+
+    fn presign(req: HttpRequest, signing_region: str, signing_name: str, expires_s: u64) -> Presigned fails { Error } {
+        fail Error { kind: .Credentials, code: "ExpiredToken", message: "no credentials to presign ${req.method} for ${signing_name} in ${signing_region} with, for ${expires_s} seconds" }
+    }
+}
+
+test "a copy is sent without a URL where the signer presigns nothing, and any other failure of the presigning is the failure of the call" {
+    // `Taped` signs requests and presigns nothing. The call goes out as the input says it,
+    // which is what was sent before the client presigned at all: Amazon EC2 takes the copy of
+    // a snapshot that is not encrypted without a URL.
+    provide { std.sys.Random.Fixed, Taped([.Ok(copy_answer("CopySnapshot"))]), std.sys.Clock.Test, Call.Live(sum_config()), CopyEc2.Live } {
+        let _ = CopyEc2.copy_snapshot(CopySnap { source_region: .Some("us-east-1"), source_snapshot_id: .Some("snap-1") })?
+        let sent = TapeCtl.sent()
+        assert sent.len() == 1
+        assert std.text.from_utf8_lossy(sent[0].body) == "Action=CopySnapshot&Version=2016-11-15&SourceRegion=us-east-1&SourceSnapshotId=snap-1"
+        assert sent[0].header("x-signed-for") == .Some("eu-west-1/ec2")
+    }
+    provide { std.sys.Random.Fixed, Taped([.Ok(copy_answer("CopyDBSnapshot"))]), std.sys.Clock.Test, Call.Live(sum_config()), CopyRds.Live } {
+        let _ = CopyRds.copy_db_snapshot(CopyDbSnap { source: "source", target: "target", source_region: .Some("us-east-1") })?
+        assert std.text.from_utf8_lossy(TapeCtl.sent()[0].body) == "Action=CopyDBSnapshot&Version=2014-10-31&SourceDBSnapshotIdentifier=source&TargetDBSnapshotIdentifier=target"
+    }
+    // Any other failure is not passed over: a copy that would be refused for want of its URL
+    // is not sent in its place.
+    provide { std.sys.Random.Fixed, PresignBroken, SumNet(copy_answer("CopySnapshot"), 0), std.sys.Clock.Test, Call.Live(sum_config()), CopyEc2.Live } {
+        let .Some(e) = (try CopyEc2.copy_snapshot(CopySnap { source_region: .Some("us-east-1"), source_snapshot_id: .Some("snap-1") })).err() else { fail std.NotFound {} }
+        assert e.kind == .Credentials && e.code == "ExpiredToken"
+        assert SumCtl.sent().is_empty()
+    }
+}
+
+/// The rules of a service that has an endpoint for each account, as DynamoDB has.
+priv const COPY_ACCOUNT_RULES: str = r#"{"version": "1.0",
+"parameters": {
+  "Region": {"builtIn": "AWS::Region", "required": false, "type": "String"},
+  "AccountId": {"builtIn": "AWS::Auth::AccountId", "required": false, "type": "String"},
+  "AccountIdEndpointMode": {"builtIn": "AWS::Auth::AccountIdEndpointMode", "required": false, "type": "String"}
+},
+"rules": [
+  {"conditions": [{"fn": "isSet", "argv": [{"ref": "Region"}]}, {"fn": "isSet", "argv": [{"ref": "AccountId"}]}, {"fn": "isSet", "argv": [{"ref": "AccountIdEndpointMode"}]}, {"fn": "not", "argv": [{"fn": "stringEquals", "argv": [{"ref": "AccountIdEndpointMode"}, "disabled"]}]}],
+   "endpoint": {"url": "https://{AccountId}.copies.{Region}.example.com", "properties": {}, "headers": {}}, "type": "endpoint"},
+  {"conditions": [{"fn": "isSet", "argv": [{"ref": "Region"}]}],
+   "endpoint": {"url": "https://copies.{Region}.example.com", "properties": {}, "headers": {}}, "type": "endpoint"},
+  {"conditions": [], "error": "Invalid Configuration: Missing Region", "type": "error"}
+]}"#
+
+priv shareable service AccountAsked {
+    fn times() -> u64
+}
+
+/// A signer whose credentials name an account, and that says how often it was asked for it.
+/// What it presigns says what it was asked to presign for.
+priv layer OfAccount: Signer, AccountAsked {
+    let asked: std.sync.Mutex<u64> = new_count()
+
+    fn sign(req: HttpRequest, signing_region: str, signing_name: str) -> HttpRequest fails { Error } {
+        req.clone()
+    }
+
+    fn account_id() -> str fails { Error } {
+        let _ = asked.with { mut n => count_one(mut n) }
+        "123456789012"
+    }
+
+    fn presign(req: HttpRequest, signing_region: str, signing_name: str, expires_s: u64) -> Presigned fails { Error } {
+        Presigned { method: req.method.clone(), url: "${req.url}&for=${signing_region}/${signing_name}/${expires_s}", headers: [] }
+    }
+
+    fn times() -> u64 {
+        asked.with { mut n => n }
+    }
+}
+
+test "the URL of a copy is all that is aimed at the region of the source: the call and its account stay where the settings say" {
+    let api = Api { sdk_id: "Copies", endpoint_prefix: "copies", signing_name: "copies", protocol: "awsQuery", version: "2020-01-01", endpoint_rules: COPY_ACCOUNT_RULES }
+    let copy = Request {
+        api,
+        operation: "Copy",
+        method: "POST",
+        path: "/",
+        headers: [],
+        body: std.bytes.of_str("Action=Copy&Version=2020-01-01&Id=a"),
+        copy: .Some(PresignedCopy { url_member: "PreSignedUrl", source_region: "us-east-1" }),
+    }
+    provide { std.sys.Random.Fixed, OfAccount, SumNet(copy_answer("Copy"), 0), std.sys.Clock.Test, Call.Live(sum_config()) } {
+        let _ = Call.send(copy)?
+        let (url, form) = copy_sent()
+        // The call goes to the endpoint of the caller's account in the region of the settings.
+        assert url == "https://123456789012.copies.eu-west-1.example.com/"
+        // The URL is for the regional endpoint of the source: the account was asked for once,
+        // for the call.
+        let (_, presigned) = copy_url(form, "PreSignedUrl")?
+        assert presigned == "https://copies.us-east-1.example.com/?Action=Copy&Version=2020-01-01&Id=a&DestinationRegion=eu-west-1&for=us-east-1/copies/3600"
+        assert form.starts_with("Action=Copy&Version=2020-01-01&Id=a&PreSignedUrl=https%3A%2F%2Fcopies.us-east-1")
+        assert AccountAsked.times() == 1
+
+        // A copy that carries a discovered address is refused: only an operation with a
+        // discovered endpoint may, and no copy is one.
+        let found = copy.clone()
+        found.address = test_address(copy.api, "https://cell-7.copies.eu-west-1.example.com")
+        let refused = try Call.send(found)
+        assert refused is .Err(e) && e.code == "InvalidEndpoint"
+        assert SumCtl.sent().len() == 1
+
+        // What a call that is presigned or begun says of a copy is not looked at, and neither
+        // goes anywhere but where the settings say.
+        let asked = Request { api: copy.api.clone(), operation: "Copy", method: "GET", path: "/?Action=Copy", headers: [], body: [], copy: copy.copy.clone() }
+        assert Call.presign(asked, 60)?.url == "https://123456789012.copies.eu-west-1.example.com/?Action=Copy&for=eu-west-1/copies/60"
+        assert Config { region_name: "eu-west-1" }.url(asked)? == "https://copies.eu-west-1.example.com/?Action=Copy"
+    }
+}

@@ -2,7 +2,9 @@ name: Release verification
 
 on:
   push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+'
 
 permissions:
   contents: read
@@ -28,7 +30,7 @@ jobs:
       - uses: ./.github/actions/setup-blood
       - name: Install fresh consumers from the release tag
         run: |
-          grep -F "version: \"${GITHUB_REF_NAME#v}\"" aws/core/package.blood
+          grep -F "version: \"${GITHUB_REF_NAME#v}\"" sdk/aws/package.blood
           make install-release-test
       # Look up the result after installation so an overlapping PR can finish.
       - name: Check for successful verification of this revision

@@ -1,0 +1,114 @@
+namespace aws
+
+/// Where a failed call went wrong.
+@derive(Copy, Eq)
+pub enum ErrorKind {
+    /// The service answered with an error response.
+    Service
+    /// No HTTP response was produced: DNS, connect, TLS, reset or timeout.
+    Transport
+    /// No credentials could be resolved.
+    Credentials
+    /// The request could not be signed.
+    Signing
+    /// A request or response body could not be encoded or decoded.
+    Serialization
+    /// The client cannot work as it is set up: region, endpoint, a system without random bytes.
+    Config
+    /// A wait ended without what was waited for: an answer said it will not come, or the time
+    /// ran out (`aws.Waiter`).
+    Wait
+}
+
+/// The kind in lower case, as `Error.describe` writes it: `service`, `transport`.
+pub fn ErrorKind.name(k: ErrorKind) -> str {
+    match k {
+        .Service => "service",
+        .Transport => "transport",
+        .Credentials => "credentials",
+        .Signing => "signing",
+        .Serialization => "serialization",
+        .Config => "config",
+        .Wait => "wait",
+    }
+}
+
+/// The failure of an AWS call. Every generated operation `fails { aws.Error }`.
+///
+/// `code` is the service's error code with its namespace stripped (`QueueDoesNotExist`,
+/// `ResourceNotFoundException`) or a client-side code (`Timeout`, `NoCredentials`). `is`
+/// asks for the first, `failed_as` for the second.
+/// Protected services replace unknown codes and messages with fixed text
+/// and omit request IDs, raw headers and bodies from service errors.
+pub struct Error {
+    /// Where the call went wrong. `.Service` is an error response of the service; every
+    /// other kind is a failure made on this side.
+    pub kind: ErrorKind
+    /// What went wrong, as a name a program compares with. Of a `.Service` error: the code the
+    /// service sent, a constant of the `error` namespace of its package
+    /// (`aws.sqs.error.QUEUE_DOES_NOT_EXIST`), or, when it sent none, the name of the HTTP
+    /// status (`aws.error.NOT_FOUND`). Of any other kind: one of the client's own codes, a
+    /// constant of `aws.error` (`aws.error.TIMEOUT`).
+    pub code: str
+    /// What went wrong, for a person: the service's message, or this client's. Not for a
+    /// program to compare with.
+    pub message: str
+    /// HTTP status of the error response; 0 when there was none.
+    pub status: u16 = 0
+    /// The id the service gave the request, for its support; empty when it gave none.
+    pub request_id: str = ""
+    /// Whether sending the same request again can succeed.
+    pub retryable: bool = false
+    /// Numeric service delay in milliseconds, capped at a day. Zero means
+    /// no additional delay. This survives redaction of the original headers.
+    pub retry_after_ms: u64 = 0
+    /// The headers of the service's error response. Empty for an error made on this side.
+    pub headers: Vec<Header> = []
+    /// The body of the service's error response, or the payload of the message that ended a
+    /// stream of events with an error. The members of an error of the model are read from it
+    /// and from `headers` by the `error.of` of the service's package
+    /// (`aws.dynamodb.error.of(e)`). Empty for an error made on this side.
+    ///
+    /// At most `ERROR_BODY_MAX` bytes are kept. A longer body is not kept at all, since the
+    /// start of one would decode to nonsense: `body` is then empty, `code` and `message` are
+    /// still those the service sent, and `error.of` gives the structure with the members that
+    /// travel in headers and nothing else.
+    pub body: Vec<u8> = []
+}
+
+/// Support. The most bytes of an error response that `Error.body` keeps: 1 MiB. An error lives
+/// as long as the program holds it, in a log line or a retry, and a service decides how long
+/// its body is.
+pub const ERROR_BODY_MAX: u64 = 1048576
+
+/// One line for logs and for `main`'s last `catch`.
+pub fn Error.describe(e: Error) -> str {
+    let s = "${e.kind.name()} error ${e.code}"
+    if e.status != 0 { s.push(" (HTTP ${e.status})") }
+    if !e.message.is_empty() { s.push(": ${e.message}") }
+    if !e.request_id.is_empty() { s.push(" [request ${e.request_id}]") }
+    s
+}
+
+/// Whether `e` is the service error named `code`: an error response of the service
+/// (`kind` is `.Service`) with that code. The form for the codes of a service
+/// (`e.is(aws.sqs.error.QUEUE_DOES_NOT_EXIST)`) and for the names this client gives an error
+/// response that carries no code (`e.is(aws.error.NOT_FOUND)`).
+///
+/// Never true for a failure made on this side: `e.is(aws.error.TIMEOUT)` is always false,
+/// and `failed_as` is the form for those codes.
+pub fn Error.is(e: Error, code: str) -> bool {
+    e.kind == .Service && e.code == code
+}
+
+/// Whether `e` is the failure of this client named `code`: one that is no error response of
+/// the service (`kind` is not `.Service`) and has that code. The form for the client's own
+/// codes of `aws.error` (`e.failed_as(aws.error.TIMEOUT)`,
+/// `e.failed_as(aws.error.WAITER_TIMEOUT)`).
+///
+/// Never true for an error response, whatever code the service sent: a service may have an
+/// error called as one of the client's codes is (`InvalidInput`, `InvalidRequest`), and `is`
+/// is the form for those.
+pub fn Error.failed_as(e: Error, code: str) -> bool {
+    e.kind != .Service && e.code == code
+}

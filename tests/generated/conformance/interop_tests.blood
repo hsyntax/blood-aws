@@ -1,0 +1,561 @@
+/// Replay the repository's Go v2 vectors through the generated service and Call.Live.
+/// Capture the request before signing and replay the recorded HTTP response.
+/// S3 also signs the captured request at the Go fixture's timestamp.
+namespace aws.conformance
+
+@derive(std.Json)
+priv struct GoHeader {
+    name: str
+    value: str
+}
+
+@derive(std.Json)
+priv struct GoRequest {
+    unix_seconds: u64
+    method: str
+    host: str
+    target: str
+    headers: Vec<GoHeader>
+    body_hex: str
+}
+
+@derive(std.Json)
+priv struct GoResponse {
+    status: u16
+    headers: Vec<GoHeader>
+    body_hex: str
+}
+
+@derive(std.Json)
+priv struct GoCase {
+    operation: str
+    access_key: str
+    secret_key: str
+    session_token: str
+    name: str
+    @std.Json(rename: "region")
+    region_name: str
+    request: GoRequest
+    response: GoResponse
+    decoded: std.json.Value
+}
+
+@derive(std.Json)
+priv struct GoVectors {
+    generator: str
+    cases: Vec<GoCase>
+}
+
+priv fn go_vector(service_name: str, name: str) -> GoCase needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, std.NotFound } {
+    let text = std.sys.Fs.read_text("../tests/interop/fixtures/${service_name}_protocol_vectors.json")?
+    let vectors = std.json.decode<GoVectors>(text)?
+    if vectors.generator == "aws-sdk-go-v2/service/$service_name" {
+        for c in vectors.cases {
+            if c.name == name { return c.clone() }
+        }
+    }
+    fail std.NotFound {}
+}
+
+priv fn go_headers(headers: Vec<GoHeader>) -> Vec<aws.Header> {
+    let result: Vec<aws.Header> = []
+    for h in headers {
+        result.push(aws.Header { name: h.name.clone(), value: h.value.clone() })
+    }
+    result
+}
+
+priv fn go_response(c: GoCase) -> aws.HttpResponse fails { std.Malformed } {
+    aws.HttpResponse {
+        status: c.response.status,
+        headers: go_headers(c.response.headers),
+        body: std.enc.hex_decode_vec(c.response.body_hex)?,
+    }
+}
+
+priv fn go_config(c: GoCase) -> aws.Config {
+    let host = c.request.host
+    aws.Config {
+        region_name: c.region_name.clone(),
+        endpoint_url: if host.starts_with("127.0.0.1:") { "http://$host" } else { "" },
+        retry_policy: aws.RetryPolicy { max_attempts: 1 },
+        request_checksums: .WhenRequired,
+        response_checksums: .WhenRequired,
+    }
+}
+
+priv shareable service GoSeen {
+    fn requests() -> Vec<aws.HttpRequest>
+}
+
+priv layer GoWire(answer: aws.HttpResponse): aws.Transport, aws.Signer, GoSeen {
+    let tape: std.sync.Mutex<Vec<aws.HttpRequest>> = std.sync.Mutex.new<Vec<aws.HttpRequest>>([])
+
+    fn send(req: aws.HttpRequest) -> aws.HttpResponse fails { aws.Error } {
+        tape.with { mut t => t.push(req.clone()) }
+        answer.clone()
+    }
+
+    fn sign(req: aws.HttpRequest, signing_region: str, signing_name: str) -> aws.HttpRequest fails { aws.Error } {
+        req.clone()
+    }
+
+    fn requests() -> Vec<aws.HttpRequest> {
+        tape.with { mut t => t.clone() }
+    }
+}
+
+/// DynamoDB uses strings for numbers. Match objects by key, preserving every array position.
+priv fn go_json_equal(a: std.json.Value, b: std.json.Value) -> bool {
+    match a {
+        .Object { keys, values } => {
+            let .Object { keys: other, .. } = b else { return false }
+            if keys.len() != other.len() { return false }
+            for i in 0..keys.len() {
+                let .Some(v) = b.get_view(keys.get(i)) else { return false }
+                if !go_json_equal(values.get(i), v) { return false }
+            }
+            true
+        },
+        .List { items } => {
+            let .List { items: other } = b else { return false }
+            if items.len() != other.len() { return false }
+            for i in 0..items.len() {
+                if !go_json_equal(items.get(i), other.get(i)) { return false }
+            }
+            true
+        },
+        _ => std.json.encode(a) == std.json.encode(b),
+    }
+}
+
+priv fn go_pairs(s: str, query: bool) -> Vec<str> {
+    let pairs = s.split("&")
+    // SigV4 canonicalizes bare query keys (S3 ?delete) as empty values (?delete=).
+    if query {
+        for i in 0..pairs.len() {
+            if !pairs[i].contains("=") { pairs[i].push("=") }
+        }
+    }
+    pairs.sort()
+    pairs
+}
+
+priv fn go_url_equal(actual: str, expected: str) -> bool {
+    let got = actual.split("?")
+    let want = expected.split("?")
+    got.len() == want.len() && got[0] == want[0] &&
+        (want.len() == 1 || (want.len() == 2 && go_pairs(want[1], true) == go_pairs(got[1], true)))
+}
+
+/// The SDKs can emit different query and form parameter order. Only form bodies
+/// allow either '+' or '%20' for a space. Preserve escaped slashes and literal plus.
+priv fn go_diff(c: GoCase) -> str needs { GoSeen } fails { std.json.Bad, std.Malformed } {
+    let sent = GoSeen.requests()
+    if sent.len() != 1 { return "${c.name} sent ${sent.len()} calls" }
+    let req = sent[0]
+    let expected = c.request
+    if req.method != expected.method { return "${c.name} method ${req.method}" }
+    let scheme = if expected.host.starts_with("127.0.0.1:") { "http" } else { "https" }
+    if !go_url_equal(req.url, "${scheme}://${expected.host}${expected.target}") {
+        return "${c.name} url ${req.url}"
+    }
+    if c.name.starts_with("s3_") {
+        if std.enc.hex_str(req.body) != expected.body_hex { return "${c.name} body" }
+        return s3_header_diff(c, req)
+    }
+    let headers = go_headers(expected.headers)
+    for key in ["content-type", "x-amz-target", "if-none-match", "range", "x-amz-invocation-type", "x-amz-log-type"] {
+        if req.header(key) != aws.find_header(headers, key) { return "${c.name} header $key" }
+    }
+    if std.enc.hex_str(req.body) == expected.body_hex { return "" }
+    let actual = std.text.from_utf8(req.body)?
+    let reference = std.text.from_utf8(std.enc.hex_decode_vec(expected.body_hex)?)?
+    if req.header("content-type") == .Some("application/x-amz-json-1.0") ||
+        req.header("content-type") == .Some("application/x-amz-json-1.1") {
+        if go_json_equal(std.json.Value.parse(actual)?, std.json.Value.parse(reference)?) { return "" }
+    }
+    if req.header("content-type") == .Some("application/x-www-form-urlencoded") {
+        if go_pairs(actual.replace("+", "%20"), false) == go_pairs(reference.replace("+", "%20"), false) { return "" }
+    }
+    "${c.name} body $actual"
+}
+
+// Each test exercises the generated client, the endpoint rules, and the
+// protocol codecs. S3 also compares the full signed request with Go.
+priv fn check_go_request(c: GoCase) needs { GoSeen, std.test.Asserts, std.sys.Fs } fails { std.json.Bad, std.Malformed, std.sys.IoError } {
+    let diff = go_diff(c)?
+    if !diff.is_empty() { std.test.fail_msg(diff); return }
+    // The outer inventory audit checks these receipts in a fresh workspace.
+    // Write one per recording, only after the generated client sent the right request.
+    let id = std.enc.hex_str(std.bytes.of_str("${c.operation}/${c.name}"))
+    std.sys.Fs.make_dir_all(".blood/replayed")?
+    std.sys.Fs.write_atomic(".blood/replayed/$id", "")?
+}
+
+priv fn must_have<T: std.Clone>(value: Option<T>) -> T fails { std.NotFound } {
+    value.clone() ?? fail std.NotFound {}
+}
+
+priv fn go_string(c: GoCase, key: str) -> str fails { std.NotFound } {
+    let .Some(.Str { value }) = c.decoded.get_view(key) else { fail std.NotFound {} }
+    value.clone()
+}
+
+test "Go interop DynamoDB GetItem decodes all attribute kinds including nested maps and lists" {
+    let c = provide { std.sys.Host } { go_vector("dynamodb", "ddb_get_item_all_attribute_types")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.dynamodb.DynamoDb.Live } {
+        let key: Map<str, aws.dynamodb.AttributeValue> = []
+        key.insert("PK", .S("ORDER#101"))
+        key.insert("SK", .S("DETAILS"))
+        let out = aws.dynamodb.DynamoDb.get_item(aws.dynamodb.GetItemInput {
+            table_name: "example-items", key, consistent_read: .Some(true),
+            return_consumed_capacity: .Some(.TOTAL),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let item = out.item ?? []
+        let .Some(expected) = c.decoded.get_view("item") else { fail std.NotFound {} }
+        assert go_json_equal(std.json.Value.parse(std.json.encode(item))?, expected)
+        assert out.consumed_capacity is .Some(capacity) && capacity.capacity_units == .Some(1.0)
+    }
+}
+
+test "Go interop DynamoDB conditional PutItem sends expressions and parses service errors" {
+    let c = provide { std.sys.Host } { go_vector("dynamodb", "ddb_put_item_conditional_check_failed")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.dynamodb.DynamoDb.Live } {
+        let item: Map<str, aws.dynamodb.AttributeValue> = []
+        item.insert("PK", .S("ORDER#101"))
+        item.insert("SK", .S("DETAILS"))
+        let result = try aws.dynamodb.DynamoDb.put_item(aws.dynamodb.PutItemInput {
+            table_name: "example-items", item, condition_expression: .Some("attribute_not_exists(PK)"),
+        })
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let .Err(e) = result else { fail std.NotFound {} }
+        assert e.code == go_string(c, "code")?
+        assert e.message == go_string(c, "message")?
+        assert e.status == c.response.status
+    }
+}
+
+test "Go interop EC2 DescribeInstances numbers filters and reads nested XML" {
+    let c = provide { std.sys.Host } { go_vector("ec2", "describe")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ec2.Ec2.Live } {
+        let out = aws.ec2.Ec2.describe_instances(aws.ec2.DescribeInstancesRequest {
+            filters: .Some([aws.ec2.Filter { name: .Some("tag:Name"), values: .Some(["a & b", "c+d"]) }]),
+            max_results: .Some(5), next_token: .Some("a+/="),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.next_token == .Some(go_string(c, "next")?)
+        let reservations = out.reservations ?? []
+        assert reservations.len() == 1
+        let instances = reservations[0].instances.clone() ?? []
+        assert instances.len() == 1
+        assert instances[0].instance_id == .Some(go_string(c, "id")?)
+        assert instances[0].public_ip_address == .Some(go_string(c, "ip")?)
+        let tags = instances[0].tags.clone() ?? []
+        assert tags.len() == 1 && tags[0].value == .Some(go_string(c, "value")?)
+    }
+}
+
+test "Go interop Lambda GetFunctionConcurrency escapes ARN labels and distinguishes zero from absent" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "concurrency")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.get_function_concurrency(aws.lambda.GetFunctionConcurrencyRequest {
+            function_name: "arn:aws:lambda:us-east-2:123456789012:function:sample",
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.reserved_concurrent_executions == .Some(0)
+    }
+}
+
+test "Go interop Lambda ListFunctions preserves the marker and parses JSON" {
+    let c = provide { std.sys.Host } { go_vector("lambda", "list")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.lambda.Lambda.Live } {
+        let out = aws.lambda.Lambda.list_functions(aws.lambda.ListFunctionsRequest {
+            marker: .Some("a+/="), max_items: .Some(2),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.next_marker == .Some(go_string(c, "next")?)
+        let functions = out.functions ?? []
+        assert functions.len() == 1
+        assert functions[0].function_arn == .Some(go_string(c, "arn")?)
+        assert functions[0].version == .Some(go_string(c, "version")?)
+    }
+}
+
+test "Go interop S3 GetObject preserves UTF-8 and binary data" {
+    let c = provide { std.sys.Host } { go_vector("s3", "s3_get_object_full_special_key")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.s3.S3.Live } {
+        let out = aws.s3.S3.get_object(aws.s3.GetObjectRequest {
+            bucket: "example-bucket", key: "dir with spaces/plus+key/café.bin",
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.content_length == c.decoded.get("content_length")?.as_i64()
+        assert out.etag == .Some(go_string(c, "etag")?)
+        assert out.body is .Some(blob) && std.enc.hex_str(blob.bytes) == go_string(c, "body_hex")?
+    }
+}
+
+test "Go interop S3 GetObject requests a range and decodes 206 metadata" {
+    let c = provide { std.sys.Host } { go_vector("s3", "s3_get_object_range_206")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.s3.S3.Live } {
+        let out = aws.s3.S3.get_object(aws.s3.GetObjectRequest {
+            bucket: "example-bucket", key: "projects/sample-1/reports/up-1/0", range: .Some(aws.ByteRange.closed(4, 11)?),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.content_range == .Some(aws.ContentRange.parse(go_string(c, "content_range")?)?)
+        assert out.content_length == c.decoded.get("content_length")?.as_i64()
+        assert out.etag == .Some(go_string(c, "etag")?)
+        assert out.body is .Some(blob) && std.enc.hex_str(blob.bytes) == go_string(c, "body_hex")?
+    }
+}
+
+test "Go interop S3 ListObjectsV2 handles XML entities, repeated elements and escaped tokens" {
+    let c = provide { std.sys.Host } { go_vector("s3", "s3_list_objects_v2_paginated_xml_entities")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.s3.S3.Live } {
+        let out = aws.s3.S3.list_objects_v2(aws.s3.ListObjectsV2Request {
+            bucket: "example-bucket", prefix: .Some("projects/sample-1/"),
+            max_keys: .Some(2), continuation_token: .Some("tok+prev/0=="),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.next_continuation_token == .Some(go_string(c, "next_continuation_token")?)
+        assert out.is_truncated == c.decoded.get("is_truncated")?.as_bool()
+        assert out.key_count is .Some(count) && c.decoded.get("key_count")?.as_i64() == .Some(count.to_i64())
+        let objects = out.contents ?? []
+        let expected = c.decoded.get("objects")?
+        assert objects.len() == expected.len()
+        for i in 0..objects.len() {
+            let item = expected.at(i)?
+            assert objects[i].key == item.get("key")?.as_str()
+            assert objects[i].size == item.get("size")?.as_i64()
+            assert objects[i].etag == item.get("etag")?.as_str()
+            let ms = item.get("last_modified_ms")?.as_i64() ?? fail std.NotFound {}
+            assert objects[i].last_modified is .Some(t) && t.ns == ms * 1_000_000
+        }
+    }
+}
+
+test "Go interop S3 NoSuchKey parses XML errors" {
+    let c = provide { std.sys.Host } { go_vector("s3", "s3_get_object_no_such_key")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.s3.S3.Live } {
+        let result = try aws.s3.S3.get_object(aws.s3.GetObjectRequest {
+            bucket: "example-bucket", key: "missing/obj",
+        })
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let .Err(e) = result else { fail std.NotFound {} }
+        check_s3_error(c, e)?
+    }
+}
+
+test "Go interop S3 PutObject sends the create-only condition and raw bytes" {
+    let c = provide { std.sys.Host } { go_vector("s3", "s3_put_object_create_only")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.s3.S3.Live } {
+        let out = aws.s3.S3.put_object(aws.s3.PutObjectRequest {
+            bucket: "example-bucket", key: "projects/sample-1/reports/up-1/0",
+            body: .Some(aws.Blob { bytes: [69, 84, 72, 67, 1, 0, 255, 254] }),
+            content_type: .Some("application/octet-stream"), if_none_match: .Some("*"),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.etag == .Some(go_string(c, "etag")?)
+    }
+}
+
+test "Go interop STS AssumeRole preserves escaped form values and XML credentials" {
+    let c = provide { std.sys.Host } { go_vector("sts", "role")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.sts.Sts.Live } {
+        let out = aws.sts.Sts.assume_role(aws.sts.AssumeRoleRequest {
+            role_arn: "arn:aws:iam::123456789012:role/example/read",
+            role_session_name: "sample+test@example.com",
+            duration_seconds: .Some(1800),
+            external_id: .Some("test+id/=42"),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let .Some(creds) = out.credentials else { fail std.NotFound {} }
+        assert creds.access_key_id == go_string(c, "access_key_id")?
+        assert creds.session_token == go_string(c, "session_token")?
+    }
+}
+
+test "Go interop SSM GetParameter sends a boolean and decodes a selected version" {
+    let c = provide { std.sys.Host } { go_vector("ssm", "get_parameter")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ssm.Ssm.Live } {
+        let out = aws.ssm.Ssm.get_parameter(aws.ssm.GetParameterRequest {
+            name: "/demo/config:7", with_decryption: .Some(true),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        let .Some(param) = out.parameter else { fail std.NotFound {} }
+        assert param.name == .Some(go_string(c, "name")?)
+        assert param.selector == .Some(go_string(c, "selector")?)
+        assert param.value == .Some(go_string(c, "value")?)
+        assert param.version is .Some(version) && "$version" == go_string(c, "version")?
+        assert param.r#type is .Some(kind) && kind.as_str() == go_string(c, "type")?
+    }
+}
+
+test "Go interop SSM GetParameters distinguishes invalid names and explicit false" {
+    let c = provide { std.sys.Host } { go_vector("ssm", "get_parameters")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ssm.Ssm.Live } {
+        let out = aws.ssm.Ssm.get_parameters(aws.ssm.GetParametersRequest {
+            names: ["/demo/missing", "/demo/plain"], with_decryption: .Some(false),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.invalid_parameters == .Some([go_string(c, "invalid")?])
+        let .Some(params) = out.parameters else { fail std.NotFound {} }
+        assert params.len() == 1
+        assert params[0].value == .Some(go_string(c, "value")?)
+        assert params[0].r#type == .Some(.STRING_LIST)
+    }
+}
+
+test "Go interop SSM PutParameter sends encrypted type and reads version and tier" {
+    let c = provide { std.sys.Host } { go_vector("ssm", "put_parameter")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ssm.Ssm.Live } {
+        let out = aws.ssm.Ssm.put_parameter(aws.ssm.PutParameterRequest {
+            name: "/demo/config", value: "fake\nvalue", r#type: .Some(.SECURE_STRING),
+            key_id: .Some("alias/demo"), overwrite: .Some(true),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.version is .Some(version) && "$version" == go_string(c, "version")?
+        assert out.tier is .Some(tier) && tier.as_str() == go_string(c, "tier")?
+    }
+}
+
+priv const FIRST_VERSION: str = "12345678-1234-4321-8321-123456789012"
+priv const NEXT_VERSION: str = "12345678-1234-4321-8321-123456789012-next"
+
+test "Go interop Secrets Manager CreateSecret preserves the caller token and escaped value" {
+    let c = provide { std.sys.Host } { go_vector("secretsmanager", "create")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.secretsmanager.SecretsManager.Live } {
+        let out = aws.secretsmanager.SecretsManager.create_secret(aws.secretsmanager.CreateSecretRequest {
+            name: "boiler", client_request_token: .Some(FIRST_VERSION), secret_string: .Some("fake\nvalue"),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.arn == .Some(go_string(c, "arn")?)
+        assert out.name == .Some(go_string(c, "name")?)
+        assert out.version_id == .Some(go_string(c, "version")?)
+    }
+}
+
+test "Go interop Secrets Manager GetSecretValue requests the current version" {
+    let c = provide { std.sys.Host } { go_vector("secretsmanager", "read")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.secretsmanager.SecretsManager.Live } {
+        let out = aws.secretsmanager.SecretsManager.get_secret_value(aws.secretsmanager.GetSecretValueRequest {
+            secret_id: "boiler",
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.arn == .Some(go_string(c, "arn")?)
+        assert out.secret_string == .Some(go_string(c, "value")?)
+        assert out.version_id == .Some(go_string(c, "version")?)
+    }
+}
+
+test "Go interop Secrets Manager PutSecretValue preserves version stage order" {
+    let c = provide { std.sys.Host } { go_vector("secretsmanager", "put-version")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.secretsmanager.SecretsManager.Live } {
+        let out = aws.secretsmanager.SecretsManager.put_secret_value(aws.secretsmanager.PutSecretValueRequest {
+            secret_id: "boiler", client_request_token: .Some(NEXT_VERSION), secret_string: .Some("next\nvalue"),
+            version_stages: .Some(["AWSCURRENT", "blue"]),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.arn == .Some(go_string(c, "arn")?)
+        assert out.name == .Some(go_string(c, "name")?)
+        assert out.version_id == .Some(go_string(c, "version")?)
+        assert out.version_stages == .Some(["AWSCURRENT", go_string(c, "stage")?])
+    }
+}
+
+test "Go interop Secrets Manager DescribeSecret decodes stage maps, deletion time and false" {
+    let c = provide { std.sys.Host } { go_vector("secretsmanager", "describe")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.secretsmanager.SecretsManager.Live } {
+        let out = aws.secretsmanager.SecretsManager.describe_secret(aws.secretsmanager.DescribeSecretRequest {
+            secret_id: "boiler",
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.arn == .Some(go_string(c, "arn")?)
+        assert out.name == .Some(go_string(c, "name")?)
+        assert out.description == .Some(go_string(c, "description")?)
+        assert out.rotation_enabled == .Some(false)
+        assert out.deleted_date is .Some(date) && "${date.ns}" == go_string(c, "deleted")?
+        let .Some(stages) = out.version_ids_to_stages else { fail std.NotFound {} }
+        assert stages.get(NEXT_VERSION)? == ["AWSCURRENT", go_string(c, "stage")?]
+        assert stages.get(FIRST_VERSION)? == [go_string(c, "previous")?]
+    }
+}
+
+test "Go interop Secrets Manager GetSecretValue selects version and stage and reads fractional time" {
+    let c = provide { std.sys.Host } { go_vector("secretsmanager", "read-version")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.secretsmanager.SecretsManager.Live } {
+        let out = aws.secretsmanager.SecretsManager.get_secret_value(aws.secretsmanager.GetSecretValueRequest {
+            secret_id: "boiler", version_id: .Some(NEXT_VERSION), version_stage: .Some("blue"),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.arn == .Some(go_string(c, "arn")?)
+        assert out.name == .Some(go_string(c, "name")?)
+        assert out.version_id == .Some(go_string(c, "version")?)
+        assert out.secret_string == .Some(go_string(c, "value")?)
+        assert out.version_stages == .Some(["AWSCURRENT", go_string(c, "stage")?])
+        assert out.created_date is .Some(date) && "${date.ns}" == go_string(c, "created")?
+    }
+}
+
+test "Go interop Secrets Manager DeleteSecret sends force flag and handles empty result" {
+    let c = provide { std.sys.Host } { go_vector("secretsmanager", "delete")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.secretsmanager.SecretsManager.Live } {
+        let out = aws.secretsmanager.SecretsManager.delete_secret(aws.secretsmanager.DeleteSecretRequest {
+            secret_id: "boiler", force_delete_without_recovery: .Some(true),
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.arn == .None && out.name == .None && out.deletion_date == .None
+    }
+}
+
+test "Go interop KMS GenerateMac encodes binary input and decodes all MAC bytes" {
+    let c = provide { std.sys.Host } { go_vector("kms", "mac")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.kms.Kms.Live } {
+        let out = aws.kms.Kms.generate_mac(aws.kms.GenerateMacRequest {
+            key_id: "alias/otp", message: aws.Blob { bytes: [0, 255, 1] }, mac_algorithm: .HMAC_SHA_256,
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.key_id == .Some(go_string(c, "key")?)
+        assert out.mac_algorithm is .Some(spec) && spec.as_str() == go_string(c, "algorithm")?
+        assert out.mac is .Some(mac) && std.enc.hex_str(mac.bytes) == go_string(c, "hex")?
+    }
+}
+
+test "Go interop SES SendEmail numbers recipients and escapes plus and ampersand" {
+    let c = provide { std.sys.Host } { go_vector("ses", "send")? }
+    let response = go_response(c)?
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, GoWire(response), aws.Call.Live(go_config(c)), aws.ses.Ses.Live } {
+        let out = aws.ses.Ses.send_email(aws.ses.SendEmailRequest {
+            source: "from@example.com",
+            destination: aws.ses.Destination { to_addresses: .Some(["to+test@example.com", "other@example.com"]) },
+            message: aws.ses.Message {
+                subject: aws.ses.Content { data: "Verify & sign in" },
+                body: aws.ses.Body { text: .Some(aws.ses.Content { data: "Your code: 123 + 456", charset: .Some("UTF-8") }) },
+            },
+        })?
+        provide { std.sys.SystemFs } { check_go_request(c)? }
+        assert out.message_id == go_string(c, "id")?
+    }
+}

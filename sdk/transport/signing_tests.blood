@@ -1,0 +1,63 @@
+namespace aws.curl
+
+test "curl signing refuses ambiguous AWS authentication and injected credentials" {
+    let req = aws.HttpRequest { method: "GET", url: "https://example.invalid/" }
+    for name in ["Authorization", "x-amz-Date", "x-amz-Content-Sha256", "X-AmZ-Security-Token"] {
+        req.headers = [aws.Header { name: name.clone(), value: "malicious" }]
+        assert (try check_signed_headers(req)).is_err()
+    }
+    req.headers = [aws.Header { name: "x-amz-meta-A", value: "a" }, aws.Header { name: "X-AMZ-META-a", value: "b" }]
+    assert (try check_signed_headers(req)).is_err()
+    for value in ["", "us-east-1:sts", "us-east-1\nHost: bad"] {
+        assert (try check_scope(value, "sts")).is_err()
+        assert (try check_scope("us-east-1", value)).is_err()
+    }
+    let creds = aws.Credentials { access_key_id: "test", secret_access_key: "secret", session_token: "bad\nother: x" }
+    assert (try check_credentials(creds)) is .Err(aws.Error { kind: .Credentials, .. })
+    req.signing_region = "us-east-1"
+    req.signing_name = "s3"
+    provide { Raw, Live } {
+        assert (try aws.Transport.send(req)) is .Err(aws.Error { kind: .Config, .. })
+    }
+}
+
+test "loaded libcurl supports canonical SigV4 paths and header ordering" {
+    provide { Raw } { assert Raw.version_num() >= 0x080e00 }
+}
+
+priv layer SlowCredentials: aws.CredentialsProvider needs { std.sys.Clock } {
+    fn credentials() -> aws.Credentials fails { aws.Error } {
+        std.sys.Clock.sleep(std.time.millis(20))
+        aws.Credentials { access_key_id: "test", secret_access_key: "secret" }
+    }
+}
+
+test "curl signing checks the remaining request budget again after credential resolution" {
+    provide { std.sys.Clock.Test, Raw, SlowCredentials, SigV4, Signed(Options {}) } {
+        let req = aws.HttpRequest { method: "GET", url: "https://example.invalid/", timeout_ms: 15 }
+        let prepared = aws.Signer.sign(req, "us-east-1", "s3")?
+        assert prepared.headers.is_empty() && prepared.signing_region == "us-east-1"
+        assert (try aws.Transport.send(prepared)) is .Err(aws.Error { kind: .Transport, code: "Timeout", retryable: false, .. })
+    }
+}
+
+test "property: transport ceilings and remaining deadlines bound every attempt" (seed: u64) {
+    let tape = std.tape.fresh(seed)
+    let request_ms = tape.pick(12)
+    let budget = 1 + tape.pick(10)
+    let elapsed = tape.pick(14)
+    let size = tape.pick(12)
+    let req = aws.HttpRequest { method: "GET", url: "https://example.invalid/", timeout_ms: request_ms, max_response_bytes: size }
+    let options = Options { request_timeout_ms: budget, max_response_bytes: 1 + tape.pick(10) }
+    let limit = response_limit(options, req)
+    assert limit > 0 && limit <= options.max_response_bytes
+    assert size == 0 || limit <= size
+    assert limit == size || limit == options.max_response_bytes
+    let left = try timeout(options, req, elapsed * 1_000_000)
+    if budget <= elapsed || (request_ms != 0 && request_ms <= elapsed) {
+        assert left is .Err(aws.Error { code: "Timeout", .. })
+    } else {
+        assert left is .Ok(ms) && ms > 0 && ms + elapsed <= budget &&
+            (request_ms == 0 || ms + elapsed <= request_ms) && (ms + elapsed == budget || ms + elapsed == request_ms)
+    }
+}

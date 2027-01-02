@@ -1,0 +1,274 @@
+namespace aws.codegen
+
+test "a name splits into its words" {
+    assert words("QueueUrl") == ["Queue", "Url"]
+    assert words("queueUrl") == ["queue", "Url"]
+    assert words("MD5OfMessageBody") == ["MD5", "Of", "Message", "Body"]
+    assert words("SSESpecification") == ["SSE", "Specification"]
+    assert words("KMSMasterKeyId") == ["KMS", "Master", "Key", "Id"]
+    assert words("PAY_PER_REQUEST") == ["PAY", "PER", "REQUEST"]
+    assert words("Secrets Manager") == ["Secrets", "Manager"]
+    assert words("codestar-connections") == ["codestar", "connections"]
+    assert words("") == []
+    assert words("__") == []
+}
+
+test "an acronym keeps its plural and its version suffix" {
+    assert words("TargetARNs") == ["Target", "ARNs"]
+    assert words("ACLsEnabled") == ["ACLs", "Enabled"]
+    assert words("IPv6Address") == ["IPv6", "Address"]
+    assert words("NFSv3") == ["NFSv3"]
+    // `s` followed by more lower-case letters starts an ordinary word.
+    assert words("DBSnapshot") == ["DB", "Snapshot"]
+    assert words("KMSsse") == ["KM", "Ssse"]
+}
+
+test "member names become snake_case" {
+    assert snake_case("QueueUrl") == "queue_url"
+    assert snake_case("MD5OfMessageBody") == "md5_of_message_body"
+    assert snake_case("SSESpecification") == "sse_specification"
+    assert snake_case("KMSMasterKeyId") == "kms_master_key_id"
+    assert snake_case("IPv6Address") == "ipv6_address"
+    assert snake_case("queueUrl") == "queue_url"
+    assert snake_case("S3Bucket") == "s3_bucket"
+    assert snake_case("EC2InstanceId") == "ec2_instance_id"
+    assert snake_case("Base64Encoded") == "base64_encoded"
+    assert snake_case("AWSAccountIds") == "aws_account_ids"
+    assert snake_case("TargetARNs") == "target_arns"
+    assert snake_case("BOOL") == "bool"
+    assert snake_case("L") == "l"
+    assert snake_case("already_snake") == "already_snake"
+    assert snake_case("SendMessageBatch") == "send_message_batch"
+}
+
+test "a spelling that is one word is not cut at its capitals" {
+    assert words("ETag") == ["ETag"]
+    assert snake_case("ETag") == "etag"
+    assert snake_case("eTag") == "etag"
+    assert snake_case("ETags") == "etags"
+    assert snake_case("ModelDataETag") == "model_data_etag"
+    assert snake_case("AllowedOAuthScopes") == "allowed_oauth_scopes"
+    assert snake_case("isOAuth2Supported") == "is_oauth2_supported"
+    assert snake_case("oAuth2Credentials") == "oauth2_credentials"
+    assert snake_case("SizeInGiB") == "size_in_gib"
+    assert snake_case("MemoryMiB") == "memory_mib"
+    assert snake_case("RecordSizeKiB") == "record_size_kib"
+    assert snake_case("InitialSizeTiB") == "initial_size_tib"
+    assert snake_case("throughputMiBps") == "throughput_mibps"
+    assert snake_case("VCpuCount") == "vcpu_count"
+    assert snake_case("vCpuCount") == "vcpu_count"
+    assert snake_case("vCPUHour") == "vcpu_hour"
+    assert snake_case("AvailableVCpus") == "available_vcpus"
+    assert words("MemoryGiBPerVCpu") == ["Memory", "GiB", "Per", "VCpu"]
+    assert snake_case("disallowIngestNullNaN") == "disallow_ingest_null_nan"
+    assert snake_case("ChecksumCRC32C") == "checksum_crc32c"
+    assert upper_snake("CRC32C") == "CRC32C"
+    assert snake_case("QnAIntentConfiguration") == "qna_intent_configuration"
+    assert snake_case("qnAIntentConfiguration") == "qna_intent_configuration"
+    assert snake_case("FSxLustreConfig") == "fsx_lustre_config"
+    assert snake_case("OnSourceDDoSProtectionConfig") == "on_source_ddos_protection_config"
+    assert snake_case("SaaSConfiguration") == "saas_configuration"
+    assert snake_case("BaselineThroughputInMBps") == "baseline_throughput_in_mbps"
+    assert snake_case("BaselineBandwidthInGbps") == "baseline_bandwidth_in_gbps"
+    assert snake_case("AuthTtL") == "auth_ttl"
+    assert snake_case("OpenIDAuthTTL") == "open_id_auth_ttl"
+    assert snake_case("aWSOwnedKey") == "aws_owned_key"
+    assert snake_case("IaC") == "iac"
+    assert snake_case("enableIoTLoggingParams") == "enable_iot_logging_params"
+    assert snake_case("GetOTelEnrichment") == "get_otel_enrichment"
+    assert snake_case("EnableXRay") == "enable_xray"
+    assert snake_case("RStudioConnectUrl") == "rstudio_connect_url"
+    assert snake_case("MLflowConfig") == "mlflow_config"
+    assert snake_case("OpenXJsonSerDe") == "open_x_json_serde"
+    assert snake_case("WiFiAccessPoints") == "wifi_access_points"
+    assert snake_case("LoRaWAN") == "lorawan"
+    assert snake_case("FilterBBox") == "filter_bbox"
+    assert snake_case("vCenter") == "vcenter"
+    assert snake_case("edgeVTep") == "edge_vtep"
+    // After a run of capitals, where its second letter ends the run anyway.
+    assert upper_snake("AWSIoTFleetWise") == "AWS_IOT_FLEET_WISE"
+    assert upper_snake("OpenCSVSerDe") == "OPEN_CSV_SERDE"
+    assert upper_snake("EMRStudio") == "EMR_STUDIO"
+    // A letter that is a word where it stands stays one.
+    assert snake_case("topP") == "top_p"
+    assert snake_case("EnableResourceNameDnsARecord") == "enable_resource_name_dns_a_record"
+    assert snake_case("AmazonQSettings") == "amazon_q_settings"
+    assert snake_case("IFrameOnlyManifest") == "i_frame_only_manifest"
+    // Two of them in a row, and one after a digit.
+    assert words("GiBVCpu") == ["GiB", "VCpu"]
+    assert snake_case("S3ETag") == "s3_etag"
+}
+
+test "a whole word is one only where it is written as one and ends as one" {
+    // Inside a run of capitals nothing says where the word starts.
+    assert snake_case("HTTPETag") == "httpe_tag"
+    // A small letter inside a name belongs to the word before it.
+    assert snake_case("theTag") == "the_tag"
+    assert snake_case("maxeTag") == "maxe_tag"
+    assert snake_case("someqnA") == "someqn_a"
+    // Unless nothing but that word starts so: a vCPU after a small letter is one.
+    assert snake_case("desiredvCpus") == "desired_vcpus"
+    assert snake_case("maxvCPU") == "max_vcpu"
+    assert snake_case("XvCpu") == "xv_cpu"
+    // More small letters after it: another word altogether.
+    assert snake_case("MiBar") == "mi_bar"
+    assert snake_case("NaNo") == "na_no"
+    // The spellings that were one word before the table still are.
+    assert snake_case("Etag") == "etag"
+    assert snake_case("ETAG") == "etag"
+    assert snake_case("Vcpu") == "vcpu"
+    assert snake_case("CountNan") == "count_nan"
+}
+
+test "a name never starts with a digit and is never empty" {
+    assert snake_case("_1stChoice") == "_1st_choice"
+    assert snake_case("") == "_"
+    assert upper_snake("_2xlarge") == "_2XLARGE"
+    assert upper_snake("") == "_"
+}
+
+test "a keyword is written raw" {
+    assert field_name("Type") == "r#type"
+    assert field_name("Region") == "r#region"
+    assert field_name("Default") == "r#default"
+    assert field_name("type") == "r#type"
+    assert field_name("Scope") == "r#scope"
+    assert field_name("From") == "r#from"
+    assert field_name("Namespace") == "r#namespace"
+    assert field_name("Service") == "r#service"
+    assert field_name("Match") == "r#match"
+    assert field_name("All") == "r#all"
+    assert field_name("Self") == "r#self"
+    // Not keywords: a field may be called after a type.
+    assert field_name("BOOL") == "bool"
+    assert field_name("Str") == "str"
+    assert field_name("TypeName") == "type_name"
+    assert field_name("Types") == "types"
+    assert is_keyword("with_timeout")
+    assert !is_keyword("timeout")
+}
+
+test "enum members become UPPER_SNAKE" {
+    assert upper_snake("All") == "ALL"
+    assert upper_snake("VisibilityTimeout") == "VISIBILITY_TIMEOUT"
+    assert upper_snake("PAY_PER_REQUEST") == "PAY_PER_REQUEST"
+    assert upper_snake("S") == "S"
+    assert upper_snake("KmsMasterKeyId") == "KMS_MASTER_KEY_ID"
+    assert upper_snake("AACompromise") == "AA_COMPROMISE"
+    assert upper_snake("EC_prime256v1") == "EC_PRIME256V1"
+    assert upper_snake("t2_micro") == "T2_MICRO"
+    assert upper_snake("TwentyFour_Hours") == "TWENTY_FOUR_HOURS"
+    assert upper_snake("client_credentials") == "CLIENT_CREDENTIALS"
+    assert upper_snake("QueueDoesNotExist") == "QUEUE_DOES_NOT_EXIST"
+    assert upper_snake("ResourceNotFoundException") == "RESOURCE_NOT_FOUND_EXCEPTION"
+}
+
+test "the service is the sdkId in UpperCamel with acronyms folded" {
+    assert service_name("SQS") == "Sqs"
+    assert service_name("DynamoDB") == "DynamoDb"
+    assert service_name("Secrets Manager") == "SecretsManager"
+    assert service_name("CloudWatch Logs") == "CloudWatchLogs"
+    assert service_name("KMS") == "Kms"
+    assert service_name("Route 53 Domains") == "Route53Domains"
+    assert service_name("EC2 Instance Connect") == "Ec2InstanceConnect"
+    assert service_name("ECR PUBLIC") == "EcrPublic"
+    assert service_name("b2bi") == "B2bi"
+    assert service_name("CodeStar connections") == "CodeStarConnections"
+    // A version at the end of a word is a word, however the sdkId writes it.
+    assert service_name("WAFV2") == "WafV2"
+    assert service_name("SESv2") == "SesV2"
+    assert service_name("SimpleDBv2") == "SimpleDbV2"
+    assert service_name("resiliencehubv2") == "ResiliencehubV2"
+    assert service_name("Lex Models V2") == "LexModelsV2"
+    assert service_name("Elastic Load Balancing v2") == "ElasticLoadBalancingV2"
+    assert service_name("ApiGatewayV2") == "ApiGatewayV2"
+    assert service_name("SQS v10") == "SqsV10"
+    // A whole word is written as the sdkId writes it, as it was before it was one.
+    assert service_name("FSx") == "FSx"
+    assert service_name("IoT Wireless") == "IoTWireless"
+    assert service_name("IoTSiteWise") == "IoTSiteWise"
+    assert service_name("XRay") == "XRay"
+    assert package_segment("IoT Wireless") == "iotwireless"
+    // A digit without a `v` before it stays where it is.
+    assert service_name("Inspector2") == "Inspector2"
+    assert service_name("SageMaker Runtime HTTP2") == "SageMakerRuntimeHttp2"
+    assert service_name("V2") == "V2"
+    assert package_segment("SESv2") == "sesv2"
+    assert service_name("53 Things") == "Aws53Things"
+}
+
+test "the package is the sdkId in lower case without spaces or dashes" {
+    assert package_name("SQS") == "aws.sqs"
+    assert package_name("DynamoDB") == "aws.dynamodb"
+    assert package_name("Secrets Manager") == "aws.secretsmanager"
+    assert package_name("CloudWatch Logs") == "aws.cloudwatchlogs"
+    assert package_name("codestar-connections") == "aws.codestarconnections"
+    assert package_name("Route 53 Domains") == "aws.route53domains"
+}
+
+test "a shape id names its shape after the hash" {
+    assert shape_name("com.amazonaws.sqs#SendMessageRequest") == "SendMessageRequest"
+    assert shape_name("smithy.api#String") == "String"
+    assert shape_name("Bare") == "Bare"
+}
+
+test "colliding names are told apart" {
+    let taken: Set<str> = []
+    assert unique_snake("queue_url", taken) == "queue_url"
+    let _ = taken.insert("queue_url")
+    assert unique_snake("queue_url", taken) == "queue_url_2"
+    let _ = taken.insert("queue_url_2")
+    assert unique_snake("queue_url", taken) == "queue_url_3"
+    let _ = taken.insert("r#type")
+    assert unique_snake("r#type", taken) == "type_2"
+}
+
+test "a type name stays clear of the names generated code relies on" {
+    let taken: Set<str> = []
+    let _ = taken.insert("Sqs")
+    assert unique_type("SendMessageRequest", taken) == "SendMessageRequest"
+    assert unique_type("Option", taken) == "OptionShape"
+    assert unique_type("Result", taken) == "ResultShape"
+    assert unique_type("Vec", taken) == "VecShape"
+    assert unique_type("Default", taken) == "DefaultShape"
+    assert unique_type("Sqs", taken) == "SqsShape"
+    assert unique_type("str", taken) == "strShape"
+    assert unique_type("type", taken) == "typeShape"
+    let _ = taken.insert("OptionShape")
+    assert unique_type("Option", taken) == "OptionShape2"
+    assert is_reserved_type("Map")
+    // Blood's parser takes these two for another language's string types and refuses them.
+    assert is_reserved_type("String") && is_reserved_type("Substring")
+    assert unique_type("Substring", taken) == "SubstringShape"
+    assert !is_reserved_type("Message")
+}
+
+test "a union member is a variant called as the member is, with a capital first letter" {
+    assert variant_name("S") == "S"
+    assert variant_name("NULL") == "NULL"
+    assert variant_name("text") == "Text"
+    assert variant_name("toolUse") == "ToolUse"
+    assert variant_name("s3Location") == "S3Location"
+    assert variant_name("AudioEvent") == "AudioEvent"
+    assert variant_name("snake_case-name") == "SnakeCaseName"
+    assert variant_name("2fa") == "V2fa"
+    assert variant_name("") == "V"
+
+    // `Unknown` is the variant every union has, and `Self` is no name.
+    let taken: Set<str> = ["Unknown", "Self"]
+    assert unique_variant(variant_name("text"), taken) == "Text"
+    assert unique_variant(variant_name("unknown"), taken) == "UnknownMember"
+    assert unique_variant(variant_name("self"), taken) == "SelfMember"
+    let _ = taken.insert("Text")
+    let _ = taken.insert("TextMember")
+    assert unique_variant(variant_name("Text"), taken) == "TextMember2"
+}
+
+test "a string literal escapes what Blood would read" {
+    assert string_literal("All") == "\"All\""
+    assert string_literal("a\"b") == "\"a\\\"b\""
+    assert string_literal("a\\b") == "\"a\\\\b\""
+    assert string_literal("cost $$name") == "\"cost $$$$name\""
+    assert string_literal("line\nbreak\ttab") == "\"line\\nbreak\\ttab\""
+    assert string_literal("caf\u{e9}") == "\"caf\u{e9}\""
+}

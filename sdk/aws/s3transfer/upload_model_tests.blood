@@ -1,0 +1,142 @@
+namespace aws.s3transfer
+
+// Drive the generated S3 client with a finite script. It records even
+// unexpected requests, so a second completion or abort cannot pass silently.
+priv fn cleanup_reply(cleanup: str) -> Result<aws.HttpResponse, aws.Error> {
+    if cleanup.is_empty() { return .Ok(aws.HttpResponse { status: 204, body: [] }) }
+    .Err(failing(cleanup))
+}
+
+priv fn check_cleanup(e: aws.Error, cause: str, cleanup: str, sent: Vec<aws.Request>) {
+    assert e.code == cause
+    let last = sent[sent.len() - 1]
+    assert last.method == "DELETE" && last.path == "/key?x-id=AbortMultipartUpload&uploadId=u-9"
+    let orphan = cleanup == "AccessDenied"
+    assert e.message.contains("u-9") == orphan
+    assert e.message.contains("AccessDenied") == orphan
+}
+
+test "model: every part and source failure aborts once and preserves the cause" {
+    provide { std.tasks.PoolTasks } {
+        for size in 3..=6 {
+            let body = letters(size)
+            for at in 1..=(size + 1) / 2 {
+                for fault in ["Timeout", "NoETag", "SourceError", "IncompleteBody"] {
+                    let failed_read = fault == "SourceError" || fault == "IncompleteBody"
+                    for cleanup in ["", "NoSuchUpload", "AccessDenied"] {
+                        let script: Vec<Result<aws.HttpResponse, aws.Error>> = [created()]
+                        for i in 1..at { script.push(stored_as("p${i}", "sum")) }
+                        if fault == "NoETag" { script.push(stored_as("", "sum")) }
+                        if fault == "Timeout" { script.push(.Err(failing("Timeout"))) }
+                        script.push(cleanup_reply(cleanup))
+                        provide { Wire(script), aws.s3.S3.Live } {
+                            let reads: u64 = 0
+                            let offset: u64 = 0
+                            let e = failure_of(try upload_within(tiny(), to("key"), small(2, 1), .Some(size), { most =>
+                                reads += 1
+                                if reads == at && failed_read {
+                                    if fault == "SourceError" { return .Err(failing("SourceError")) }
+                                    return .Ok([])
+                                }
+                                give(body, mut offset, most)
+                            }))
+                            let sent = WireSent.requests()
+                            assert reads == at && sent.len() == script.len()
+                            assert sent[0].operation == "CreateMultipartUpload"
+                            for i in 1..sent.len() - 1 {
+                                assert sent[i].path == "/key?x-id=UploadPart&partNumber=${i}&uploadId=u-9"
+                                assert sent[i].body == body.slice(2 * (i - 1), std.num.min(size, 2 * i))
+                            }
+                            check_cleanup(e, fault, cleanup, sent)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn completion_reply(code: str) -> Result<aws.HttpResponse, aws.Error> {
+    match code {
+        "ok" => answered("<CompleteMultipartUploadResult><ETag>final</ETag></CompleteMultipartUploadResult>"),
+        "NoETag" => answered("<CompleteMultipartUploadResult/>"),
+        "MalformedResponse" => answered("<CompleteMultipartUploadResult><"),
+        _ => .Err(failing(code)),
+    }
+}
+
+priv fn recovery_reply(observation: str) -> Result<aws.HttpResponse, aws.Error> {
+    if observation == "NotFound" || observation == "Timeout" { return .Err(failing(observation)) }
+    let head = net_head(if observation == "longer" { 4 } else { 3 })
+    let sum = if observation == "different" { "other" } else { crc32_of(letters(3)) }
+    head.headers.push(aws.Header { name: "x-amz-checksum-crc32", value: sum })
+    if observation == "composite" {
+        head.headers.push(aws.Header { name: "x-amz-checksum-type", value: "COMPOSITE" })
+    }
+    .Ok(head)
+}
+
+test "model: ambiguous completion needs matching whole-object evidence before success" {
+    provide { std.tasks.PoolTasks } {
+        for checksum in [ObjectChecksum.FullObject, ObjectChecksum.Composite, ObjectChecksum.None] {
+            for code in ["ok", "InvalidPart", "Cancelled", "Timeout", "NoSuchUpload", "NoETag", "MalformedResponse"] {
+                let uncertain = code == "Timeout" || code == "NoSuchUpload" || code == "NoETag" || code == "MalformedResponse"
+                let probe = uncertain && checksum == .FullObject
+                for observation in ["skip", "match", "longer", "different", "composite", "NotFound", "Timeout"] {
+                    if probe == (observation == "skip") { continue }
+                    let success = code == "ok" || observation == "match"
+                    for cleanup in ["", "NoSuchUpload", "AccessDenied"] {
+                        if success && !cleanup.is_empty() { continue }
+                        let script: Vec<Result<aws.HttpResponse, aws.Error>> = [
+                            created(), stored_as("p1", "sum1"), stored_as("p2", "sum2"), completion_reply(code),
+                        ]
+                        if probe { script.push(recovery_reply(observation)) }
+                        if !success { script.push(cleanup_reply(cleanup)) }
+                        provide { Wire(script), aws.s3.S3.Live } {
+                            let options = UploadOptions { checksum, ..small(2, 1) }
+                            let result = try send(options, to("key"), letters(3))
+                            let sent = WireSent.requests()
+                            assert sent.len() == script.len()
+                            assert sent[3].method == "POST" && sent[3].path == "/key?uploadId=u-9"
+                            if probe {
+                                assert sent[4].method == "HEAD" && sent[4].path == "/key"
+                                assert aws.find_header(sent[4].headers, "x-amz-checksum-mode") == .Some("ENABLED")
+                            }
+                            if success {
+                                assert result is .Ok(done) && done.parts == 2 && done.size == 3
+                                if code == "ok" {
+                                    assert result is .Ok(done) && done.answer is .Multipart(_) && done.etag == .Some("final")
+                                } else {
+                                    assert result is .Ok(done) && done.answer is .Found(_) && done.etag == .Some("\"v1\"")
+                                }
+                            } else {
+                                let e = failure_of(result)
+                                check_cleanup(e, code, cleanup, sent)
+                                assert e.message.contains("may have completed") == (uncertain && (!probe || observation == "Timeout"))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "model: creation without a usable upload id starts no parts or cleanup" {
+    for fault in ["Timeout", "missing", "blank"] {
+        let reply: Result<aws.HttpResponse, aws.Error> = match fault {
+            "Timeout" => .Err(failing("Timeout")),
+            "missing" => answered("<InitiateMultipartUploadResult/>"),
+            _ => answered("<InitiateMultipartUploadResult><UploadId> </UploadId></InitiateMultipartUploadResult>"),
+        }
+        provide { std.tasks.PoolTasks, Wire([reply]), aws.s3.S3.Live } {
+            let reads: u64 = 0
+            let e = failure_of(try upload_within(tiny(), to("key"), small(2, 1), .Some(3), { _ =>
+                reads += 1
+                .Ok([])
+            }))
+            assert reads == 0 && lines(WireSent.requests()) == ["POST /key?uploads"]
+            assert e.code == (if fault == "Timeout" { "Timeout" } else { "NoUploadId" })
+        }
+    }
+}

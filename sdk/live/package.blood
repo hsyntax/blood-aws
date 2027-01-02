@@ -1,0 +1,17 @@
+Package {
+    name: "awsprobe"
+    entry: "awsprobe.main"
+    test_deps: [Dep { name: "verify", source: .Blood }]
+    deps: [
+        Dep { name: "aws", caps: [.Clock, .Env, .Random] }
+        Dep { name: "aws.curl", caps: [.Clock, .Env, .Random], allow_ffi: true }
+        Dep { name: "aws.sts", caps: [.Clock, .Env, .Random] }
+        Dep { name: "aws.lambda", caps: [.Clock, .Env, .Random] }
+        Dep { name: "aws.ec2", caps: [.Clock, .Env, .Random] }
+        Dep { name: "aws.s3", caps: [.Clock, .Env, .Random] }
+        Dep { name: "aws.dynamodb", caps: [.Clock, .Env, .Random] }
+        Dep { name: "aws.kms", caps: [.Clock, .Env, .Random] }
+        Dep { name: "aws.ses", caps: [.Clock, .Env, .Random] }
+        Dep { name: "aws.secretsmanager", caps: [.Clock, .Env, .Random] }
+    ]
+}

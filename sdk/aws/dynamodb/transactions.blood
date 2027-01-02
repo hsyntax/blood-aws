@@ -1,0 +1,106 @@
+namespace aws.dynamodb
+
+/// Total attempts for a write, including the initial send.
+pub const MAX_TRANSACTION_ATTEMPTS: u32 = 7
+
+/// DynamoDB canceled every write. Reason i belongs to operation i.
+pub struct Canceled {
+    pub reasons: Vec<CancellationReason>
+}
+
+/// Contention or throttling may clear. Never treat invalid input or a
+/// failed condition by itself as a transient refusal.
+pub fn Canceled.is_transient(c: Canceled) -> bool {
+    let transient = false
+    for reason in c.reasons {
+        match reason.code ?? "None" {
+            "TransactionConflict" | "TransactionInProgress" | "ThrottlingError" | "ProvisionedThroughputExceeded" => transient = true,
+            "None" | "ConditionalCheckFailed" => (),
+            _ => return false,
+        }
+    }
+    transient
+}
+
+priv fn wait_to_retry(policy: aws.RetryPolicy, attempt: u32) -> bool needs { std.sys.Clock, std.sys.Random } {
+    if attempt + 1 >= policy.max_attempts || std.tasks.scope_cancelled() { return false }
+    let entropy = match try std.sys.Random.bytes(8) {
+        .Ok(raw) => std.bytes.load_u64_le(raw.view_of(), 0),
+        .Err(_) => std.sys.Clock.now(),
+    }
+    let delay = policy.backoff_ms(attempt, entropy)
+    if delay > 9_223_372_036_854 { return false }
+    std.sys.Clock.sleep(std.time.millis(delay.to_i64()))
+    !std.tasks.scope_cancelled()
+}
+
+priv fn write_transaction(input: TransactWriteItemsInput) -> TransactWriteItemsOutput
+    needs { aws.Call, DynamoDb, std.sys.Clock, std.sys.Random } fails { aws.Error, Canceled } {
+    let policy = aws.RetryPolicy { max_attempts: MAX_TRANSACTION_ATTEMPTS, base_delay_ms: 20 }
+    let request = input.clone()
+    if request.client_request_token is .None { request.client_request_token = .Some(aws.Call.token()?) }
+    loop (attempt: u32 = 0) {
+        let e = match try DynamoDb.transact_write_items(request) {
+            .Ok(answer) => return answer,
+            .Err(failure) => failure,
+        }
+        // Only a 4xx service error establishes a refusal. A lost response or
+        // 5xx, including one with a cancellation-shaped body, is ambiguous.
+        if e.kind != .Service || e.status < 400 || e.status >= 500 { fail e }
+        if e.code == aws.dynamodb.error.TRANSACTION_CANCELED_EXCEPTION {
+            let .TransactionCanceledException(members) = aws.dynamodb.error.of(e) else { fail e }
+            let reasons = members.cancellation_reasons ?? fail invalid_answer("missing cancellation reasons")
+            if reasons.len() != request.transact_items.len() { fail invalid_answer("wrong number of cancellation reasons") }
+            let canceled = Canceled { reasons }
+            if !canceled.is_transient() || !wait_to_retry(policy, attempt) { fail canceled }
+        } else {
+            match e.code {
+                "TransactionConflictException" | "TransactionInProgressException" | "ThrottlingException" |
+                "ProvisionedThroughputExceededException" | "RequestLimitExceeded" => (),
+                _ => fail e,
+            }
+            if !wait_to_retry(policy, attempt) { fail e }
+        }
+        continue(attempt + 1)
+    }
+}
+
+// Bind the generated GetItem inside a fresh capture so unrelated calls
+// cannot supply a Date. The elapsed time includes retries and backoff.
+priv fn read_server_time(table: str, key: Map<str, AttributeValue>) -> u64
+    needs { aws.Call, std.sys.Clock } fails { aws.Error } {
+    let names: Map<str, str> = []
+    if key.len() == 0 { fail aws.Error { kind: .Config, code: "NoKey", message: "clock probe requires a key" } }
+    names.insert("#k", key.keys_view()[0].clone())
+    let started = std.sys.Clock.now()
+    let events = provide { aws.Capture, DynamoDb.Live } {
+        let _ = DynamoDb.get_item(GetItemInput {
+            table_name: table.clone(), key: key.clone(),
+            projection_expression: .Some("#k"), expression_attribute_names: .Some(names),
+        })?
+        aws.Captured.drain()
+    }
+    if std.sys.Clock.now().saturating_sub(started) > 60_000_000_000 { fail invalid_answer("stale DynamoDB clock sample") }
+    if events.len() != 1 { fail invalid_answer("missing DynamoDB response") }
+    let meta = events[0].response ?? fail invalid_answer("missing DynamoDB response metadata")
+    let at = meta.server_time ?? fail invalid_answer("invalid DynamoDB response date")
+    if at.ns <= 0 { fail invalid_answer("DynamoDB response predates Unix epoch") }
+    (at.ns / 1_000_000).to_u64()
+}
+
+/// Higher-level DynamoDB operations on the generated client.
+pub shareable service Transactions {
+    /// Uses one token across at most seven definite transient refusals.
+    fn write(input: TransactWriteItemsInput) -> TransactWriteItemsOutput fails { aws.Error, Canceled }
+    /// Get a fresh server time in Unix milliseconds, with whole-second precision.
+    fn server_time_ms(table_name: str, key: Map<str, AttributeValue>) -> u64 fails { aws.Error }
+}
+
+pub layer TransactionsLive: Transactions needs { aws.Call, std.sys.Clock, std.sys.Random } {
+    fn write(input: TransactWriteItemsInput) -> TransactWriteItemsOutput fails { aws.Error, Canceled } {
+        provide { DynamoDb.Live } { write_transaction(input)? }
+    }
+    fn server_time_ms(table_name: str, key: Map<str, AttributeValue>) -> u64 fails { aws.Error } {
+        read_server_time(table_name, key)?
+    }
+}

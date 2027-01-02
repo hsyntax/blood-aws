@@ -82,7 +82,7 @@ def main():
         raise SystemExit("Unexpected test session. Refusing to proceed.")
     print(f"Verified {PROFILE} in {REGION}", flush=True)
     if args.action == "integration":
-        command = [sys.executable, str(ROOT.parents[1] / "tests/integration.py"), "--region", REGION,
+        command = [sys.executable, str(ROOT.parents[1] / "tests/conformance/integration.py"), "--region", REGION,
                    "--account-id", account, "--namespace", settings["namespace"], "--create-disposable-resources"]
         os.execve(sys.executable, command, env)
 

@@ -1,0 +1,169 @@
+namespace aws.dynamodb
+
+priv fn invalid_answer(message: str) -> aws.Error {
+    aws.Error { kind: .Serialization, code: aws.error.MALFORMED_RESPONSE, message: message.clone() }
+}
+
+// The service can reorder map keys and set members. Never trust a partial
+// response to supply new values, duplicate work or change request options.
+priv fn same_fields(a: Map<str, AttributeValue>, b: Map<str, AttributeValue>) -> bool {
+    if a.len() != b.len() { return false }
+    for k in a.keys_view() {
+        let .Some(x) = a.get_view(k) else { return false }
+        let .Some(y) = b.get_view(k) else { return false }
+        if !same_value(x, y) { return false }
+    }
+    true
+}
+
+priv fn same_set(move a: Vec<str>, move b: Vec<str>) -> bool {
+    if a.len() != b.len() { return false }
+    a.sort()
+    b.sort()
+    for i in 1..a.len() { if a[i] == a[i - 1] { return false } }
+    a == b
+}
+
+priv fn binary_members(blobs: Vec<aws.Blob>) -> Vec<str> {
+    let members: Vec<str> = []
+    for blob in blobs { members.push(std.enc.hex_str(blob.bytes)) }
+    members
+}
+
+priv fn same_value(a: AttributeValue, b: AttributeValue) -> bool {
+    match a {
+        .S(v) => b is .S(x) && v == x,
+        .N(v) => b is .N(x) && v == x,
+        .B(v) => b is .B(x) && v == x,
+        .NULL(v) => b is .NULL(x) && v == x,
+        .BOOL(v) => b is .BOOL(x) && v == x,
+        .SS(v) => b is .SS(x) && same_set(v.clone(), x.clone()),
+        .NS(v) => b is .NS(x) && same_set(v.clone(), x.clone()),
+        .BS(v) => b is .BS(x) && same_set(binary_members(v), binary_members(x)),
+        .M(v) => b is .M(x) && same_fields(v, x),
+        .L(v) => {
+            let .L(x) = b else { return false }
+            if v.len() != x.len() { return false }
+            for i in 0..v.len() { if !same_value(v[i], x[i]) { return false } }
+            true
+        },
+        .Unknown(_) => false,
+    }
+}
+
+priv fn same_write(a: WriteRequest, b: WriteRequest) -> bool {
+    if a.put_request is .Some(put) && a.delete_request is .None {
+        return b.delete_request is .None && b.put_request is .Some(other) && same_fields(put.item, other.item)
+    }
+    a.put_request is .None && b.put_request is .None &&
+        a.delete_request is .Some(del) && b.delete_request is .Some(other) && same_fields(del.key, other.key)
+}
+
+priv fn pending_reads(sent: Map<str, KeysAndAttributes>, pending: Map<str, KeysAndAttributes>)
+    -> Map<str, KeysAndAttributes> fails { aws.Error } {
+    let out: Map<str, KeysAndAttributes> = []
+    for table in pending.keys_view() {
+        let .Some(group) = sent.get_cloned(table) else { fail invalid_answer("unrequested BatchGetItem table") }
+        let .Some(partial) = pending.get_view(table) else { fail invalid_answer("missing partial read") }
+        if partial.keys.is_empty() { fail invalid_answer("empty unprocessed key group") }
+        let keys: Vec<Map<str, AttributeValue>> = []
+        for key in partial.keys {
+            let found = false
+            for prior in keys { if same_fields(prior, key) { fail invalid_answer("duplicate unprocessed key") } }
+            for asked in group.keys {
+                if same_fields(asked, key) {
+                    keys.push(asked.clone())
+                    found = true
+                    break
+                }
+            }
+            if !found { fail invalid_answer("unrequested unprocessed key") }
+        }
+        group.keys = move keys
+        out.insert(table.clone(), move group)
+    }
+    out
+}
+
+priv fn pending_writes(sent: Map<str, Vec<WriteRequest>>, pending: Map<str, Vec<WriteRequest>>)
+    -> Map<str, Vec<WriteRequest>> fails { aws.Error } {
+    let out: Map<str, Vec<WriteRequest>> = []
+    for table in pending.keys_view() {
+        let .Some(group) = sent.get_view(table) else { fail invalid_answer("unrequested BatchWriteItem table") }
+        let .Some(writes) = pending.get_view(table) else { fail invalid_answer("missing partial write") }
+        if writes.is_empty() { fail invalid_answer("empty unprocessed write group") }
+        let items: Vec<WriteRequest> = []
+        for write in writes.view_of() {
+            let found = false
+            for prior in items { if same_write(prior, write) { fail invalid_answer("duplicate unprocessed write") } }
+            for asked in group.view_of() {
+                if same_write(asked, write) {
+                    items.push(asked.clone())
+                    found = true
+                    break
+                }
+            }
+            if !found { fail invalid_answer("unrequested unprocessed write") }
+        }
+        out.insert(table.clone(), move items)
+    }
+    out
+}
+
+priv fn append_groups<T: std.Clone>(mut groups: Map<str, Vec<T>>, page: Map<str, Vec<T>>) {
+    for name in page.keys_view() {
+        let rows = groups.remove(name) ?? []
+        if page.get_view(name) is .Some(items) {
+            for item in items.view_of() { rows.push(item.clone()) }
+        }
+        groups.insert(name.clone(), move rows)
+    }
+}
+
+/// Reissue only explicitly unprocessed keys, keeping projections and consistency.
+/// Check unprocessed_keys on return for pending work after exhaustion or cancellation.
+pub fn batch_get_all(input: BatchGetItemInput, policy: aws.RetryPolicy) -> BatchGetItemOutput
+    needs { DynamoDb, std.sys.Clock, std.sys.Random } fails { aws.Error } {
+    if policy.max_attempts == 0 { fail aws.Error { kind: .Config, code: "NoAttempts", message: "zero batch attempts" } }
+    let request = input.clone()
+    let rows: Map<str, Vec<Map<str, AttributeValue>>> = []
+    let capacity: Vec<ConsumedCapacity> = []
+    loop (attempt: u32 = 0) {
+        let page = DynamoDb.batch_get_item(request)?
+        for item in page.consumed_capacity ?? [] { capacity.push(item.clone()) }
+        if page.responses is .Some(items) { append_groups(mut rows, items) }
+        let pending = page.unprocessed_keys ?? []
+        request.request_items = pending_reads(request.request_items, pending)?
+        if pending.len() == 0 || !wait_to_retry(policy, attempt) { break }
+        continue(attempt + 1)
+    }
+    BatchGetItemOutput {
+        responses: .Some(move rows),
+        unprocessed_keys: if request.request_items.len() == 0 { .None } else { .Some(request.request_items) },
+        consumed_capacity: if capacity.is_empty() { .None } else { .Some(move capacity) },
+    }
+}
+
+/// Retry only explicitly unprocessed writes. Never replay a lost response.
+/// Inspect unprocessed_items on return after exhaustion or cancellation.
+pub fn batch_write_all(input: BatchWriteItemInput, policy: aws.RetryPolicy) -> BatchWriteItemOutput
+    needs { DynamoDb, std.sys.Clock, std.sys.Random } fails { aws.Error } {
+    if policy.max_attempts == 0 { fail aws.Error { kind: .Config, code: "NoAttempts", message: "zero batch attempts" } }
+    let request = input.clone()
+    let metrics: Map<str, Vec<ItemCollectionMetrics>> = []
+    let capacity: Vec<ConsumedCapacity> = []
+    loop (attempt: u32 = 0) {
+        let page = DynamoDb.batch_write_item(request)?
+        for item in page.consumed_capacity ?? [] { capacity.push(item.clone()) }
+        if page.item_collection_metrics is .Some(items) { append_groups(mut metrics, items) }
+        let pending = page.unprocessed_items ?? []
+        request.request_items = pending_writes(request.request_items, pending)?
+        if pending.len() == 0 || !wait_to_retry(policy, attempt) { break }
+        continue(attempt + 1)
+    }
+    BatchWriteItemOutput {
+        unprocessed_items: if request.request_items.len() == 0 { .None } else { .Some(request.request_items) },
+        item_collection_metrics: if metrics.len() == 0 { .None } else { .Some(move metrics) },
+        consumed_capacity: if capacity.is_empty() { .None } else { .Some(move capacity) },
+    }
+}

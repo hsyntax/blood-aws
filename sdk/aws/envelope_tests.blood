@@ -1,0 +1,34 @@
+namespace aws
+
+@derive(std.Json)
+priv struct EnvelopePage {
+    @std.Json(rename: "Count", omit_empty: true)
+    count: Option<i32> = .None
+}
+
+test "JSON error discriminators in HTTP 200 are not empty pages or raw payload failures" {
+    let api = Api { sdk_id: "Demo", endpoint_prefix: "demo", signing_name: "demo", protocol: "awsJson1_0" }
+    for text in [
+        "{\"__type\":\"AccessDeniedException\",\"message\":\"denied\"}",
+        "{\"__type\":\"service#MissingKey\",\"Message\":\"gone\"}",
+        "{\"\\u005f_type\":\"AccessDeniedException\"}",
+    ] {
+        let reply = HttpResponse { status: 200, body: std.bytes.of_str(text),
+            headers: [Header { name: "x-amzn-RequestId", value: "r1" }] }
+        provide { Answering(reply), Shelves.Live } {
+            let page = try aws.internal.call_json_empty<EnvelopePage>(api, "Scan", "")
+            assert page is .Err(Error { code: "MalformedResponse", status: 200, request_id: "r1", .. })
+            assert (try Shelves.describe()) is .Err(Error { code: "MalformedResponse", .. })
+            let blob = aws.internal.rest_output<DownloadOutput>(reply)?
+            assert blob.body.bytes == reply.body
+        }
+    }
+}
+
+test "property: nested error shapes and optional JSON fields remain data" (seed: u64) {
+    let tape = std.tape.fresh(seed)
+    let id = tape.pick(10000)
+    let body = "{\"Description\":\"$id\",\"future\":{\"__type\":\"ServerException\",\"message\":\"no\"}}"
+    let thing = aws.internal.rest_output<ThingOutput>(HttpResponse { status: 200, body: std.bytes.of_str(body) })?
+    assert thing.description == .Some("$id")
+}

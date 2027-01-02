@@ -1,4 +1,4 @@
-[Verification](verification.md)
+[Verification](verification/README.md)
 
 # Disposable AWS integration checks
 
@@ -6,7 +6,7 @@
 account, a short-lived role and an isolated namespace. Budget for S3 requests
 and storage and on-demand DynamoDB reads, writes and storage. Resources left
 behind after a failure can keep accruing charges. For read-only checks across
-S3, DynamoDB, EC2, Lambda and STS, use [the smoke test](verification.md#opt-in-real-aws-checks).
+EC2, Lambda and STS, use [the inventory checks](verification/README.md#live-aws).
 
 ## Run
 
@@ -14,10 +14,10 @@ For a deployment with a restricted role and a reserved storage namespace,
 use the [Terraform setup and role launcher](../infra/warptech/README.md).
 The generic instructions below assume a dedicated test account.
 
-1. Follow the [verification setup](verification.md) for Blood and libcurl.
+1. Follow the [verification setup](verification/README.md) for Blood and libcurl.
    Use Python 3 on Linux and an AWS CLI v2 release that supports
    [Tags in CreateBucketConfiguration](https://docs.aws.amazon.com/cli/latest/reference/s3api/create-bucket.html).
-2. Build both probes with `make integration-build`. This step needs no credentials.
+2. Build the curl probe with `make integration-build`. This step needs no credentials.
 3. In the test environment, export `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`
    and `AWS_SESSION_TOKEN` for the same temporary session. Leave at least
    15 minutes on the session for provisioning and cleanup. The launcher
@@ -28,13 +28,11 @@ The generic instructions below assume a dedicated test account.
    and report success there](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateBucket.html).
 
 ```sh
-python3 tests/integration.py --region us-west-2 --account-id 123456789012 \
+python3 tests/conformance/integration.py --region us-west-2 --account-id 123456789012 \
   --create-disposable-resources
 ```
 
-This runs curl. Only add `--experimental-native` to opt into Blood's
-pre-alpha, unaudited TLS and cryptography with disposable test credentials.
-A failure never switches backends. Each invocation creates fresh resources.
+Each invocation creates fresh resources.
 No Make or CI target runs the launcher.
 
 ## Scope and permissions
@@ -58,9 +56,10 @@ The CLI manages the resources. The Blood SDK performs these checks.
 - S3 conditionally writes one 32-byte object, pins a range read to the
   upload ETag and verifies the returned bytes and range. A prefix-scoped
   ListObjectsV2 call checks the key, size, ETag, modification timestamp,
-  key count and truncation flag against the upload. Cleanup reads the full body, checks ownership and deletes only the matching unversioned
-  object. It sends `If-Match` and the expected owner through the signed Blood
-  transport because the generated delete input lacks `If-Match`. A final GET
+  key count and truncation flag against the upload. Cleanup reads the full
+  body, checks ownership and deletes only the matching unversioned object.
+  The generated DeleteObject request binds `If-Match` and the expected
+  bucket owner to the verified object. A final GET
   must report `NoSuchKey`, which requires `s3:ListBucket` to distinguish
   absence from access denial.
 - DynamoDB conditionally inserts a row with a string partition key and a
@@ -97,8 +96,14 @@ resources by prefix alone.
 
 ## Offline coverage
 
-`make test` runs [launcher simulations](../tests/test_integration.py) and
-[Blood mock probes](../examples/mock/disposable_tests.blood). The Python
-tests intercept every child and inject cancellation or a timeout at each
-command in a successful run. `make models` also explores the Blood cleanup
-model. These checks do not establish live IAM, endpoint or service behavior.
+`make conformance-check` runs [launcher simulations](../tests/conformance/test_integration.py).
+These intercept child processes and inject cancellation or a timeout at
+each command in a successful run. Use `make conformance-build` to compile
+the [probes](../sdk/live/) and the Go oracle before a live run.
+
+`blood test sdk/live` runs the generated clients with scripted HTTP replies.
+The [cleanup model](../sdk/live/disposable_tests.blood) exercises 13 complete
+histories, including a partial GET, repeated ETags, replacement, a lost
+response and a successful delete followed by a failed confirmation.
+The model checks the sequence of HTTP methods and the conditional header
+on every attempted delete.

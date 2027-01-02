@@ -1,0 +1,243 @@
+/// The awsJson1.0 and awsJson1.1 protocols: `POST /` with the operation named in `X-Amz-Target`
+/// and one JSON document each way. Generated code calls the `call_json*` functions; nothing here
+/// is meant to be called by hand.
+namespace aws.internal
+
+priv fn json_request(api: aws.Api, operation: str, host_prefix: str, move body: Vec<u8>) -> aws.Request {
+    let version = if api.protocol == "awsJson1_0" { "1.0" } else { "1.1" }
+    aws.Request {
+        api: api.clone(),
+        operation: operation.clone(),
+        method: "POST",
+        path: "/",
+        headers: [
+            aws.Header { name: "content-type", value: "application/x-amz-json-${version}" },
+            aws.Header { name: "x-amz-target", value: "${api.target_prefix}.${operation}" },
+        ],
+        body,
+        host_prefix: host_prefix.clone(),
+    }
+}
+
+pub fn request_id(resp: aws.HttpResponse) -> str {
+    resp.header("x-amzn-requestid") ?? (resp.header("x-amz-request-id") ?? "")
+}
+
+// Only inspect document outputs. A Lambda Invoke payload can itself be
+// arbitrary JSON, including a user-defined object that looks like an error.
+priv fn check_json_envelope(resp: aws.HttpResponse) fails { aws.Error } {
+    if !((resp.header("x-amzn-errortype") ?? "").trim().is_empty()) {
+        fail invalid_reply(resp, "JSON")
+    }
+    let bytes = resp.body.view_of()
+    if std.bytes.find(bytes, 0, bytes.len(), "__type") == bytes.len() &&
+        std.bytes.find(bytes, 0, bytes.len(), "\\u") == bytes.len() { return }
+    let c = std.json.Cursor.new(bytes)
+    let code = bare_code(body_str(c, "__type"))
+    if !code.is_empty() && (code.ends_with("Exception") || code.ends_with("Error") ||
+        code.ends_with("Fault") || !body_str(c, "message").is_empty() || !body_str(c, "Message").is_empty()) {
+        fail invalid_reply(resp, "JSON")
+    }
+}
+
+priv fn decode_body<O: std.Json>(resp: aws.HttpResponse) -> O fails { aws.Error } {
+    check_json_envelope(resp)?
+    try {
+        // An empty body stands for an empty structure.
+        if resp.body.is_empty() { std.json.decode<O>("{}")? } else { std.json.decode_bytes<O>(resp.body)? }
+    } catch {
+        std.json.Bad { at, expected, .. } => fail aws.Error {
+            kind: .Serialization,
+            code: aws.error.MALFORMED_RESPONSE,
+            message: "the response body is not the JSON the model describes: expected ${expected} at byte ${at}",
+            status: resp.status,
+            request_id: request_id(resp),
+        },
+    }
+}
+
+/// The JSON object `input` is sent as. `token` is the key of its idempotency token, empty
+/// for an operation that has none: when the caller left that member unset, it is added with
+/// a fresh token from `aws.Call.token`.
+priv fn json_body<I: std.Json>(input: I, token: str) -> Vec<u8> needs { aws.Call } fails { aws.Error } {
+    let text = json_text<I>(input)?
+    let body = std.bytes.of_str(text)
+    if token.is_empty() || !text.ends_with("}") { return body }
+    let given = try { std.json.Cursor.new(body).opt_field(token)? is .Some(_) } catch {
+        // What `std.json.encode` wrote is JSON, and an unset member is not in it.
+        std.json.Bad { .. } => false,
+    }
+    if given { return body }
+    let member = "${std.json.encode(token)}:${std.json.encode(aws.Call.token()?)}"
+    let members = text[0..text.len() - 1]
+    std.bytes.of_str(if members == "{" { "{${member}}" } else { "${members},${member}}" })
+}
+
+/// An operation with an input and an output structure. `host_prefix` goes in front of the
+/// endpoint's host name; most operations have none. `token` is the key of the input's
+/// idempotency token; most operations have none either.
+pub fn call_json<I: std.Json, O: std.Json>(api: aws.Api, operation: str, host_prefix: str, token: str, input: I, validate: Option<fn(O) -> bool> = .None) -> O needs { aws.Call } fails { aws.Error } {
+    let body = json_body<I>(input, token)?
+    let req = json_request(api, operation, host_prefix, move body)
+    let sensitive = matches_protected_service(api.sdk_id)
+    defer { if sensitive { req.body.zeroize() } }
+    let check = json_contract(req)?
+    let resp = aws.Call.send(req)?
+    defer { if sensitive { resp.body.zeroize() } }
+    check_json_reply(check, operation, resp)?
+    checked_output<O>(decode_body<O>(resp)?, resp, operation, validate)?
+}
+
+/// An operation with no output.
+pub fn call_json_unit<I: std.Json>(api: aws.Api, operation: str, host_prefix: str, token: str, input: I) needs { aws.Call } fails { aws.Error } {
+    let body = json_body<I>(input, token)?
+    let _ = aws.Call.send(json_request(api, operation, host_prefix, move body))?
+}
+
+/// An operation with no input.
+pub fn call_json_empty<O: std.Json>(api: aws.Api, operation: str, host_prefix: str, validate: Option<fn(O) -> bool> = .None) -> O needs { aws.Call } fails { aws.Error } {
+    let body = std.bytes.of_str("{}")
+    let resp = aws.Call.send(json_request(api, operation, host_prefix, move body))?
+    checked_output<O>(decode_body<O>(resp)?, resp, operation, validate)?
+}
+
+/// An operation with neither input nor output.
+pub fn call_json_bare(api: aws.Api, operation: str, host_prefix: str) needs { aws.Call } fails { aws.Error } {
+    let body = std.bytes.of_str("{}")
+    let _ = aws.Call.send(json_request(api, operation, host_prefix, move body))?
+}
+
+/// `com.amazonaws.sqs#QueueDoesNotExist:http://internal/...` names `QueueDoesNotExist`.
+priv fn bare_code(raw: str) -> str {
+    let code = raw.trim()
+    if (try code.find("#")).ok() is .Some(hash) { code = code[hash + 1..].clone() }
+    if (try code.find(":")).ok() is .Some(colon) { code = code[0..colon].clone() }
+    code
+}
+
+priv fn throttled(status: u16, code: str) -> bool {
+    status == 429 || code == "Throttling" || code == "ThrottlingException" || code == "ThrottledException" || code == "RequestThrottledException" || code == "RequestThrottled" || code == "TooManyRequestsException" || code == "ProvisionedThroughputExceededException" || code == "RequestLimitExceeded" || code == "BandwidthLimitExceeded" || code == "LimitExceededException" || code == "SlowDown" || code == "PriorRequestNotComplete" || code == "TransactionInProgressException" || code == "EC2ThrottledException"
+}
+
+priv fn transient(status: u16, code: str) -> bool {
+    status == 408 || status == 500 || status == 502 || status == 503 || status == 504 || code == "RequestTimeout" || code == "RequestTimeoutException" || code == "InternalFailure" || code == "InternalError" || code == "ServiceUnavailable"
+}
+
+priv fn body_str(c: std.json.Cursor, key: str) -> str {
+    (c.opt_str(key) ?? .None) ?? ""
+}
+
+/// The error an awsJson or restJson response carries: the code from `x-amzn-errortype` or the
+/// body's `__type`, the message from the body.
+priv fn json_error(move resp: aws.HttpResponse) -> aws.Error {
+    let c = std.json.Cursor.new(resp.body)
+    let raw = resp.header("x-amzn-errortype") ?? ""
+    if raw.is_empty() { raw = body_str(c, "__type") }
+    if raw.is_empty() { raw = body_str(c, "code") }
+    if raw.is_empty() { raw = body_str(c, "Code") }
+    let code = bare_code(raw)
+    // An answer that names no error, as a load balancer's page does, is named after its status.
+    if code.is_empty() { code = status_code_name(resp.status) }
+    let message = body_str(c, "message")
+    if message.is_empty() { message = body_str(c, "Message") }
+    if message.is_empty() { message = body_str(c, "errorMessage") }
+    service_error(code, message, request_id(resp), move resp)
+}
+
+/// Turns an error response into the failure of its call. The response is taken: what the
+/// error keeps of it is moved, not copied.
+pub fn error_of(protocol: str, move resp: aws.HttpResponse) -> aws.Error {
+    if protocol == "restXml" || protocol == "awsQuery" || protocol == "ec2Query" { return xml_error(move resp) }
+    if protocol == "rpcv2Cbor" { return cbor_error(move resp) }
+    json_error(move resp)
+}
+
+/// Whether `code` is one of `codes`, which a space parts: how `aws.Api.retryable` and
+/// `aws.Api.throttling` list the codes the model marks.
+pub fn marked(codes: str, code: str) -> bool {
+    if codes.is_empty() || code.is_empty() { return false }
+    for one in codes.split(" ") {
+        if one == code { return true }
+    }
+    false
+}
+
+// Identity Center OIDC may send OAuth names instead of modeled exception
+// names. An exchange error can echo the refresh token or client secret in
+// any field, so only modeled codes and the status can leave this boundary.
+priv fn identity_error(oidc: bool, move resp: aws.HttpResponse) -> aws.Error {
+    let raw = if oidc { body_str(std.json.Cursor.new(resp.body), "error") } else { "" }
+    let error = json_error(move resp)
+    let code = match raw {
+        "access_denied" => "AccessDeniedException",
+        "authorization_pending" => "AuthorizationPendingException",
+        "expired_token" => "ExpiredTokenException",
+        "server_error" => "InternalServerException",
+        "invalid_client" => "InvalidClientException",
+        "invalid_client_metadata" => "InvalidClientMetadataException",
+        "invalid_grant" => "InvalidGrantException",
+        "invalid_redirect_uri" => "InvalidRedirectUriException",
+        "invalid_request" => "InvalidRequestException",
+        "invalid_request_region" => "InvalidRequestRegionException",
+        "invalid_scope" => "InvalidScopeException",
+        "slow_down" => "SlowDownException",
+        "unauthorized_client" => "UnauthorizedClientException",
+        "unsupported_grant_type" => "UnsupportedGrantTypeException",
+        _ => match error.code {
+            "AccessDeniedException" | "AuthorizationPendingException" | "ExpiredTokenException" |
+            "InternalServerException" | "InvalidClientException" | "InvalidClientMetadataException" |
+            "InvalidGrantException" | "InvalidRedirectUriException" | "InvalidRequestException" |
+            "InvalidRequestRegionException" | "InvalidScopeException" | "SlowDownException" |
+            "UnauthorizedClientException" | "UnsupportedGrantTypeException" | "ResourceNotFoundException" |
+            "TooManyRequestsException" | "UnauthorizedException" => error.code.clone(),
+            _ => "Unknown",
+        },
+    }
+    aws.Error {
+        kind: .Service, status: error.status, code, message: "Identity Center request failed",
+        retryable: error.retryable, retry_after_ms: error.retry_after_ms,
+    }
+}
+
+priv fn matches_protected_service(id: str) -> bool {
+    match id {
+        "STS" | "SSM" | "Secrets Manager" | "KMS" | "SES" => true,
+        _ => false,
+    }
+}
+
+// An untrusted message, header, code or body can contain submitted values.
+// Preserve only modeled names and common AWS errors, including on a proxy
+// response. The status and retry classification never require raw text.
+priv fn protected_error(api: aws.Api, move resp: aws.HttpResponse) -> aws.Error {
+    let e = error_of(api.protocol, move resp)
+    let common = "AccessDenied AccessDeniedException InvalidClientTokenId InvalidSignatureException ExpiredToken ExpiredTokenException InvalidAction MissingAuthenticationToken MissingAuthenticationTokenException OptInRequired RequestExpired RequestLimitExceeded RequestTimeout RequestTimeoutException ServiceUnavailable Throttling ThrottlingException TooManyRequestsException InternalError InternalFailure InternalServerError UnrecognizedClientException ValidationError ValidationException"
+    let code = if marked(api.protected_errors, e.code) || marked(common, e.code) { e.code.clone() } else { "Unknown" }
+    e.body.zeroize()
+    std.text.zeroize(mut e.message)
+    aws.Error {
+        kind: .Service, status: e.status, code, message: "AWS request failed",
+        retryable: e.retryable, retry_after_ms: e.retry_after_ms,
+    }
+}
+
+/// The failure of a call of `api` that was answered with an error. An error the model marks
+/// as one another try can get past is retryable even when no status and no code known here
+/// says so, as it is for the AWS SDKs.
+pub fn error_for(api: aws.Api, move resp: aws.HttpResponse) -> aws.Error {
+    let e = if api.protocol == "restJson1" && (api.sdk_id == "SSO OIDC" || api.sdk_id == "SSO") {
+        identity_error(api.sdk_id == "SSO OIDC", move resp)
+    } else if !api.protected_errors.is_empty() || matches_protected_service(api.sdk_id) {
+        protected_error(api, move resp)
+    } else {
+        error_of(api.protocol, move resp)
+    }
+    if !e.retryable && marked(api.retryable, e.code) { e.retryable = true }
+    e
+}
+
+/// Whether `e`, the failure of a call of `api`, says the service is sent too much: by its
+/// status, by a code known here, or by the mark of the model.
+pub fn throttling(api: aws.Api, e: aws.Error) -> bool {
+    throttled(e.status, e.code) || (e.kind == .Service && marked(api.throttling, e.code))
+}

@@ -1,0 +1,203 @@
+/// Unions. The generator writes a union of the model as an `enum`: one variant for each
+/// member, with the member's value, and `Unknown` with an `aws.UnknownMember`: the name of a
+/// member the service sent that this client does not know. An empty name is a union of which
+/// no member was set, and what `std.Default` gives. The generator writes the `impl` of each
+/// body format out with the functions here; nothing here is meant to be called by hand.
+///
+/// A union has exactly one member set (Smithy). An answer that sets more than one, a member
+/// this client does not know beside one it knows included, is refused in every format, as
+/// `MalformedResponse`, like any other value that is not what the model describes: no
+/// member of it would be the right one to keep. A member that is `null` is not set.
+///
+/// An `Unknown` cannot be sent, and the functions that write a body cannot fail. So each
+/// format leaves a mark where the value would have been, and the call that sends the body
+/// fails with what the mark says before anything goes out.
+namespace aws.internal
+
+/// The most bytes of a member's name that a refusal shows.
+priv const SHOWN_NAME_MAX: u64 = 64
+
+/// A member's name as a message may show it. The name of an `Unknown` was chosen by the
+/// service that sent it, and the message it goes into ends up in logs: so a control
+/// character becomes `?`, and a long name is cut and ends in `...`.
+priv fn shown_name(name: str) -> str {
+    let end = if name.len() > SHOWN_NAME_MAX { std.text.floor_char_boundary(name, SHOWN_NAME_MAX) } else { name.len() }
+    let shown = ""
+    for c in std.text.chars(name[0..end]) {
+        // C0, DEL, C1, and the two line separators a terminal or a log reader may honour.
+        let control = c < 0x20 || (c >= 0x7f && c < 0xa0) || c == 0x2028 || c == 0x2029
+        if control { shown.push("?") } else { std.text.push_char(mut shown, c) }
+    }
+    if end < name.len() { shown.push("...") }
+    shown
+}
+
+/// Why a value of the union `union` that is `Unknown` with the name `name` cannot be sent.
+priv fn union_refusal(union: str, name: str) -> str {
+    if name.is_empty() { return "a value of the union `${union}` has no member set: there is nothing to send" }
+    "the member `${shown_name(name)}` of the union `${union}` is one this client does not know: it cannot be sent"
+}
+
+/// The failure of a call whose input holds a union that cannot be sent.
+pub fn unsendable(reason: str) -> aws.Error {
+    aws.Error { kind: .Config, code: aws.error.INVALID_REQUEST, message: reason.clone() }
+}
+
+/// The failure to send an event that is `Unknown` with the name `name`.
+pub fn unknown_event(union: str, name: str) -> aws.Error {
+    unsendable(union_refusal(union, name))
+}
+
+/// The object a union is in JSON: one member, the one that is set.
+pub fn json_one<T: std.Json>(mut out: [u8], mut at: u64, key: str, value: T) {
+    let more = false
+    std.json.put(mut out, mut at, "{")
+    json_member<T>(mut out, mut at, mut more, key, value)
+    std.json.put(mut out, mut at, "}")
+}
+
+/// `json_one` for a member that is a float, or a list or a map of floats.
+pub fn json_float_one<T: aws.JsonFloat>(mut out: [u8], mut at: u64, key: str, value: T) {
+    let more = false
+    std.json.put(mut out, mut at, "{")
+    json_float_member<T>(mut out, mut at, mut more, key, value)
+    std.json.put(mut out, mut at, "}")
+}
+
+/// In JSON the mark is the reason between two NUL bytes: no JSON holds a NUL as it is, so
+/// `json_refused` cannot take anything else for one. The reason itself holds none: a NUL in
+/// the name is a control character, which `union_refusal` does not let through.
+pub fn json_unknown(mut out: [u8], mut at: u64, union: str, name: str) {
+    std.json.put(mut out, mut at, "\0${union_refusal(union, name)}\0")
+}
+
+/// The reason in the first mark `json_unknown` left in `text`; empty when it left none.
+pub fn json_refused(text: str) -> str {
+    let .Some(from) = (try text.find("\0")).ok() else { return "" }
+    let rest: view str = text[from + 1..]
+    let to = (try rest.find("\0")).ok() ?? rest.len()
+    rest[0..to].clone()
+}
+
+/// `value` as JSON; fails for one that holds a union that cannot be sent.
+pub fn json_text<T: std.Json>(value: T) -> str fails { aws.Error } {
+    let text = std.json.encode(value)
+    let reason = json_refused(text)
+    if !reason.is_empty() { fail unsendable(reason) }
+    text
+}
+
+/// `json_key` for the object a union is: a member that is `null` is not set, and `__type`
+/// is no member, so both are passed over. It refuses the second member that is set:
+/// `members` counts the ones the object gave before, from 0, and the failure is at the key
+/// of the one too many. What the reader of a union the generator writes asks for each member.
+pub fn json_union_member(bytes: [u8], mut at: u64, mut first: bool, mut members: u64, depth: u64) -> Option<str> fails { std.json.Bad } {
+    let found: u64 = 0
+    loop {
+        let .Some(key) = json_key_at(bytes, mut at, mut first, mut found)? else { return .None }
+        let probe = at
+        if key != "__type" && !(std.json.lex(bytes, mut probe) is .Null) {
+            if members > 0 { fail std.json.Bad { at: found, field: .Some(key), expected: "one member of a union, and no second one", found: .Str } }
+            members += 1
+            return .Some(key)
+        }
+        json_skip(bytes, mut at, depth)?
+    }
+}
+
+/// The first byte of a CBOR body that holds a union that cannot be sent. No item starts
+/// with it: it is one of the heads CBOR keeps unassigned.
+priv const CBOR_REFUSED: u8 = 0xfc
+
+/// In CBOR every byte can be part of a value, so the mark is the body itself: what was
+/// written so far is dropped and the body starts with `CBOR_REFUSED`, the length of the
+/// reason in two bytes, and the reason. What is written after it does not matter.
+pub fn cbor_unknown(mut out: Vec<u8>, union: str, name: str) {
+    if !out.is_empty() && out[0] == CBOR_REFUSED { return }
+    let reason = std.bytes.of_str(union_refusal(union, name))
+    let size = if reason.len() > 0xffff { 0xffff } else { reason.len() }
+    out.clear()
+    out.push(CBOR_REFUSED)
+    out.push((size >> 8).to_u8())
+    out.push((size & 0xff).to_u8())
+    for i in 0..size {
+        out.push(reason[i])
+    }
+}
+
+/// The map a union is: one pair, the member that is set.
+pub fn put_cbor_one<T: aws.Cbor>(mut out: Vec<u8>, name: str, value: T) {
+    aws.cbor.put_map(mut out, 1)
+    put_cbor<T>(mut out, name, value)
+}
+
+/// The reason at the start of a body `cbor_unknown` marked; empty for any other body.
+pub fn cbor_refused(body: [u8]) -> str {
+    if body.len() < 3 || body[0] != CBOR_REFUSED { return "" }
+    let size = (body[1].to_u64() << 8) | body[2].to_u64()
+    if body.len() < 3 + size { return "a union that cannot be sent" }
+    std.text.from_utf8_lossy(body[3..3 + size])
+}
+
+/// The name of the first pair of the map a union is whose value is not `null`: the member
+/// that is set, for a union none of whose known members is. Empty for a map without one.
+pub fn cbor_union_key(v: aws.cbor.Value) -> str fails { aws.Error } {
+    match v {
+        aws.cbor.Value.Map { entries } => {
+            for entry in entries {
+                if entry.key != "__type" && !cbor_is_null(entry.value) { return entry.key.clone() }
+            }
+            ""
+        },
+        _ => fail not_cbor(v, "a map"),
+    }
+}
+
+/// Refuses the map a union is when more than one of its pairs has a value that is not
+/// `null`: a union has one member set. A value that is no map is left to what reads the
+/// member, which says what it is instead.
+pub fn cbor_union_one(v: aws.cbor.Value) fails { aws.Error } {
+    let aws.cbor.Value.Map { entries } = v else { return }
+    let set = ""
+    let any = false
+    for entry in entries {
+        if entry.key == "__type" || cbor_is_null(entry.value) { continue }
+        if any { fail two_members(set, entry.key) }
+        any = true
+        set = entry.key.clone()
+    }
+}
+
+/// The failure to read a union of which the members `first` and `second` are both set.
+priv fn two_members(first: str, second: str) -> aws.Error {
+    aws.Error {
+        kind: .Serialization,
+        code: aws.error.MALFORMED_RESPONSE,
+        message: "expected one member of a union, found two: `${shown_name(first)}` and `${shown_name(second)}`",
+    }
+}
+
+/// Refuses the element a union is when it has children of more than one name: a union has
+/// one member set. Children of one name are one member, as a list or a map is that the
+/// model lays out flat.
+pub fn xml_union_one(node: aws.xml.Node) fails { aws.Error } {
+    if node.children.len() < 2 { return }
+    for child in node.children {
+        if child.name != node.children[0].name { fail two_members(node.children[0].name, child.name) }
+    }
+}
+
+/// In XML and in a form the writer itself keeps the reason.
+pub fn xml_unknown(mut w: aws.xml.Writer, union: str, name: str) {
+    w.refuse(union_refusal(union, name))
+}
+
+pub fn form_unknown(mut w: aws.query.Writer, union: str, name: str) {
+    w.refuse(union_refusal(union, name))
+}
+
+/// The name of the first child of the element a union is: the member that is set, for a
+/// union none of whose known members is. Empty for an element without children.
+pub fn xml_union_child(node: aws.xml.Node) -> str {
+    if node.children.is_empty() { "" } else { node.children[0].name.clone() }
+}

@@ -1,0 +1,3 @@
+sdk/aws/*/*.blood linguist-generated
+sdk/aws/s3transfer/*.blood -linguist-generated
+sdk/codegen/index.blood linguist-generated

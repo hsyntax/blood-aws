@@ -1,0 +1,67 @@
+// Adapted from smithy-lang/smithy at 3109c8e7815d26375dc8f123afc6edff31f8defc.
+// Copyright 2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// Apache-2.0. See rest.md for the source of these reduced models.
+namespace aws.codegen
+
+// Keep a supported operation in this service to distinguish refusing a whole
+// model from dropping an operation while generating the rest.
+priv const AUDIT_XML: str = r#"{
+    "smithy": "2.0",
+    "shapes": {
+        "example#RestXml": {
+            "type": "service", "version": "2020-01-01",
+            "operations": [{"target":"example#Ping"},{"target":"example#XmlAttributes"},{"target":"example#XmlLists"}],
+            "traits": {
+                "aws.api#service": {"sdkId":"RestXml","endpointPrefix":"restxml"},
+                "aws.auth#sigv4": {"name":"restxml"}, "aws.protocols#restXml": {}
+            }
+        },
+        "example#StringList":{"type":"list","member":{"target":"smithy.api#String"}},
+        "example#NestedStringList":{"type":"list","member":{"target":"example#StringList"}},
+        "example#XmlLists": {
+            "type":"operation", "input":{"target":"example#XmlListsRequest"}, "output":{"target":"example#XmlListsResponse"},
+            "traits":{"smithy.api#http":{"method":"PUT","uri":"/XmlLists","code":200}}
+        },
+        "example#XmlListsRequest": {
+            "type":"structure", "members":{"nestedStringList":{"target":"example#NestedStringList"}}
+        },
+        "example#XmlListsResponse": {
+            "type":"structure", "members":{"nestedStringList":{"target":"example#NestedStringList"}}
+        },
+        "example#Ping": {
+            "type":"operation", "input":{"target":"smithy.api#Unit"}, "output":{"target":"smithy.api#Unit"},
+            "traits":{"smithy.api#http":{"method":"GET","uri":"/ping","code":200}}
+        },
+        "example#XmlAttributes": {
+            "type":"operation", "input":{"target":"example#XmlAttributesRequest"}, "output":{"target":"example#XmlAttributesResponse"},
+            "traits":{"smithy.api#http":{"method":"PUT","uri":"/XmlAttributes","code":200}}
+        },
+        "example#XmlAttributesRequest": {
+            "type":"structure",
+            "members":{
+                "foo":{"target":"smithy.api#String"},
+                "attr":{"target":"smithy.api#String","traits":{"smithy.api#xmlName":"test","smithy.api#xmlAttribute":{}}}
+            }
+        },
+        "example#XmlAttributesResponse": {
+            "type":"structure",
+            "members":{
+                "foo":{"target":"smithy.api#String"},
+                "attr":{"target":"smithy.api#String","traits":{"smithy.api#xmlName":"test","smithy.api#xmlAttribute":{}}}
+            }
+        }
+    }
+}"#
+
+test "Smithy REST XmlAttributes binds the attribute to both synthesized roots" {
+    let output = generated_text(AUDIT_XML, "audit.json")
+    assert output.contains("fn ping(")
+    assert output.contains("fn xml_attributes(input: XmlAttributesRequest) -> XmlAttributesResponse")
+    assert output.split(r#"@aws.Http(body: "test", attribute: true)"#).len() == 3
+}
+
+test "Smithy REST XmlLists generates nested vectors in both directions" {
+    let output = generated_text(AUDIT_XML, "audit.json")
+    assert output.contains("fn xml_lists(input: XmlListsRequest) -> XmlListsResponse")
+    assert output.split("pub nested_string_list: Option<Vec<Vec<str>>>").len() == 3
+}

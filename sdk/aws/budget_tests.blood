@@ -1,0 +1,96 @@
+namespace aws
+
+test "default retries sign each safe attempt and charge the same deadline" {
+    let unavailable = HttpResponse { status: 503, headers: [Header { name: "Retry-After", value: "1" }] }
+    provide { std.sys.Clock.Test, RtDice(0), Taped([.Ok(unavailable), rt_timeout(), rt_ok()]), Call.Live(eu()) } {
+        let _ = Call.send(rt_call("Demo"))?
+        let sent = TapeCtl.sent()
+        assert sent.len() == 3 && TapeCtl.signed() == 3
+        assert sent[0].timeout_ms == 30000 && sent[1].timeout_ms == 29000 && sent[2].timeout_ms == 29000
+    }
+}
+
+test "protected errors retain only the parsed backoff hint after dropping raw headers" {
+    let unavailable = HttpResponse { status: 503, headers: [
+        Header { name: "Retry-After", value: "2" },
+        Header { name: "x-amzn-requestid", value: "private" },
+    ] }
+    let err = aws.internal.error_for(rt_call("KMS").api, unavailable.clone())
+    assert err.headers.is_empty() && err.request_id.is_empty() && err.retry_after_ms == 2000
+    let huge = HttpResponse { status: 503, headers: [
+        Header { name: "x-amz-retry-after", value: "18446744073709551615" },
+    ] }
+    assert aws.internal.error_for(rt_call("KMS").api, move huge).retry_after_ms == 86_400_000
+    provide { std.sys.Clock.Test, RtDice(0), Taped([.Ok(unavailable), rt_ok()]), Call.Live(eu()) } {
+        assert rt_try("KMS") == "ok"
+        assert TapeCtl.sent()[1].timeout_ms == 28000
+    }
+}
+
+test "explicit retry policy owns attempts and does not multiply the live budget" {
+    for mode in ["standard", "adaptive", "simple"] {
+        let policy = RetryPolicy { max_attempts: 2, timeout_ms: 900, base_delay_ms: 0 }
+        provide { std.sys.Clock.Test, RtDice(0), Taped([rt_timeout()]), Call.Live(eu()) } {
+            let req = rt_call("Demo")
+            let result = match mode {
+                "adaptive" => provide { Call.Retry.Adaptive(policy) } { try Call.send(req) },
+                "standard" => provide { Call.Retry(policy) } { try Call.send(req) },
+                _ => provide { Call.Retry.Simple(policy) } { try Call.send(req) },
+            }
+            assert result.is_err()
+            let sent = TapeCtl.sent()
+            assert sent.len() == 2 && sent[0].timeout_ms == 900 && sent[1].timeout_ms == 900
+        }
+    }
+}
+
+test "per-call response limits apply to every attempt and leave the next call alone" {
+    let req = rt_call("S3")
+    req.api.replayable = "GetObject"
+    req.operation = "GetObject"
+    provide { std.sys.Clock.Test, RtDice(0), Taped([rt_timeout(), rt_ok()]), Call.Live(eu()) } {
+        provide { Call.ResponseLimit(42) } { let _ = Call.send(req)? }
+        let _ = Call.send(req)?
+        let sent = TapeCtl.sent()
+        assert sent.len() == 3 && sent[0].max_response_bytes == 42 && sent[1].max_response_bytes == 42
+        assert sent[2].max_response_bytes == 67108864
+    }
+}
+
+priv layer SlowSigner: Signer needs { Signer, std.sys.Clock } {
+    fn sign(req: HttpRequest, signing_region: str, signing_name: str) -> HttpRequest fails { Error } {
+        std.sys.Clock.sleep(std.time.millis(5))
+        Signer.sign(req, signing_region, signing_name)?
+    }
+}
+
+test "slow credentials cannot trigger a dispatch after the deadline" {
+    let cfg = eu()
+    cfg.retry_policy.timeout_ms = 5
+    provide { std.sys.Clock.Test, RtDice(0), Taped([rt_ok()]), SlowSigner, Call.Live(cfg) } {
+        assert rt_try("Demo") == aws.error.TIMEOUT
+        assert TapeCtl.sent().is_empty()
+    }
+}
+
+test "property: deadlines prevent replay when backoff would consume the remaining budget" (seed: u64) {
+    let tape = std.tape.fresh(seed)
+    let cfg = eu()
+    let budget = 1 + tape.pick(100)
+    let delay = tape.pick(101)
+    cfg.retry_policy.timeout_ms = budget
+    cfg.retry_policy.base_delay_ms = 0
+    let status: u16 = if tape.pick(2) == 0 { 408 } else { 503 }
+    let failed = HttpResponse { status, headers: [Header { name: "x-amz-retry-after", value: "$delay" }] }
+    provide { std.sys.Clock.Test, RtDice(0), Taped([.Ok(failed), rt_ok()]), Call.Live(cfg) } {
+        let result = rt_try("Demo")
+        let sent = TapeCtl.sent()
+        assert sent[0].timeout_ms == budget
+        if delay < budget {
+            assert result == "ok" && sent.len() == 2
+            assert sent[1].timeout_ms == budget - delay
+        } else {
+            assert result == aws.error.TIMEOUT && sent.len() == 1
+        }
+    }
+}

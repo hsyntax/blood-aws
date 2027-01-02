@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [sdk, generator-and-loopback, conformance, install]
+        suite: [sdk, conformance]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -37,30 +37,20 @@ jobs:
         if: matrix.suite == 'sdk'
         run: |
           python3 tests/test_verified_revision.py
-          make test check
-      - name: Verify generated clients and replay cases
-        if: matrix.suite == 'generator-and-loopback'
-        run: make check-generated
-      - name: Verify curl and native signatures and role exchanges on loopback
-        if: matrix.suite == 'generator-and-loopback'
-        run: make loopback
+          make verify
       - name: Set up Go and cache modules and build outputs
         if: matrix.suite == 'conformance'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: aws/interop/go.mod
+          go-version-file: tests/interop/go.mod
           cache: true
           cache-dependency-path: |
-            aws/interop/go.mod
-            aws/interop/go.sum
+            tests/interop/go.mod
+            tests/interop/go.sum
       - name: Compile live probes and test the reference client offline
         if: matrix.suite == 'conformance'
         run: |
-          make conformance-build
-          cd aws/interop && go test -mod=readonly ./cmd/live
-      - name: Install fresh consumers from the checkout
-        if: matrix.suite == 'install'
-        run: make install-test
+          make conformance-check conformance-build interop
 
   # Branch protection requires this exact check. A skipped or cancelled matrix
   # must not turn into a successful required check.

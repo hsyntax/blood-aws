@@ -1,0 +1,78 @@
+namespace aws.codegen
+
+@derive(Copy)
+priv struct XmlListModel {}
+
+@derive(Eq, Hash)
+priv struct XmlListCase { edits: Vec<str> = [] }
+
+impl verify.Named<str> for XmlListModel {
+    fn action_name(_m: Self, action: str) -> str { action.clone() }
+}
+
+impl verify.Model<XmlListCase, str> for XmlListModel {
+    fn init(_m: Self, mut out: Vec<XmlListCase>) { out.push(XmlListCase {}) }
+    fn actions(_m: Self, state: XmlListCase, mut out: Vec<str>) {
+        let choices: Vec<str> = match state.edits.len() {
+            0 => ["member", "renamed", "flattened"],
+            1 => ["two", "three"],
+            2 => ["string", "structure", "sparse", "document", "map", "renamed inner"],
+            _ => [],
+        }
+        for c in choices { out.push(c.clone()) }
+    }
+    fn step(_m: Self, state: XmlListCase, action: str) -> Option<XmlListCase> {
+        let next = state.clone()
+        next.edits.push(action.clone())
+        .Some(move next)
+    }
+}
+
+test "model: XML list nesting preserves outer bindings and validates inner collections" {
+    let graph = verify.spec<XmlListModel, XmlListCase, str>(XmlListModel {}).explore(.{ name: "XML list nesting" })
+    let accepted = 0u64
+    let refused = 0u64
+    for i in 0..graph.states_len() {
+        let state = graph.get_cloned(i) ?? continue
+        let edits = state.edits
+        if edits.len() != 3 { continue }
+        let target = match edits[2] {
+            "structure" => "com.example#Label",
+            "document" => "smithy.api#Document",
+            "map" => "com.example#Texts",
+            _ => "smithy.api#String",
+        }
+        let outer = if edits[0] == "renamed" { r##","traits":{"smithy.api#xmlName":"row"}"## } else { "" }
+        let flat = if edits[0] == "flattened" { r##","traits":{"smithy.api#xmlFlattened":{}}"## } else { "" }
+        let inner = if edits[2] == "renamed inner" { r##","traits":{"smithy.api#xmlName":"value"}"## } else { "" }
+        let sparse = if edits[2] == "sparse" { r##","traits":{"smithy.api#sparse":{}}"## } else { "" }
+        let middle = if edits[1] == "three" { "com.example#Middle" } else { "com.example#Inner" }
+        let doc = xml_with(r#""com.example#Words": {"type": "list", "member": {"target": "smithy.api#String"}}"#,
+            r#""com.example#Words":{"type":"list","member":{"target":"MIDDLE"OUTER}},
+               "com.example#Middle":{"type":"list","member":{"target":"com.example#Inner"}},
+               "com.example#Inner":{"type":"list","member":{"target":"TARGET"INNER}SPARSE}"#
+            .replace("MIDDLE", middle).replace("OUTER", outer).replace("TARGET", target)
+            .replace("INNER", inner).replace("SPARSE", sparse))
+            .replace(r#""Aliases": {"target": "com.example#Words"}"#, r#""Aliases":{"target":"com.example#Words"FLAT}"#.replace("FLAT", flat))
+        let reason = match edits[2] {
+            "sparse" => "sparse list",
+            "document" => "holds documents",
+            "map" => "nests lists or maps directly",
+            "renamed inner" => "renames the items",
+            _ => "",
+        }
+        if !reason.is_empty() {
+            assert plan_error(doc).contains(reason)
+            refused += 1
+            continue
+        }
+        let p = plan(load_model(doc)?, "lists.json")?
+        let f = the_field(p, "RuleSet", "Aliases")
+        let row = if edits[2] == "string" { "Vec<str>" } else { "Vec<Label>" }
+        assert f.ty == (if edits[1] == "three" { "Vec<Vec<${row}>>" } else { "Vec<${row}>" })
+        assert f.xml_flattened == (edits[0] == "flattened")
+        assert f.xml_list == (if f.xml_flattened { "" } else if edits[0] == "renamed" { "row" } else { "member" })
+        accepted += 1
+    }
+    assert accepted == 12 && refused == 24
+}

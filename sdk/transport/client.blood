@@ -1,0 +1,186 @@
+namespace aws.curl
+
+pub shareable extern service Raw {
+    priv fn version_num() -> u64 = "blood_aws_curl_version";
+    priv fn open() -> u64 = "blood_aws_open";
+    priv fn close(handle: u64) = "blood_aws_close";
+    priv fn body(handle: u64, mut out: [u8]) = "blood_aws_body";
+    priv fn perform(handle: u64, url: std.ffi.CStr, method: std.ffi.CStr,
+        scope: std.ffi.CStr, key: std.ffi.CStr, secret: [u8], fields: [u8], payload: [u8],
+        ca_bundle: std.ffi.CStr, connect_ms: u64, timeout_ms: u64, limit: u64, mut headers: [u8],
+        mut header_len: u64, mut body_len: u64, mut status: u64) -> u64 = "blood_aws_perform";
+}
+
+priv fn new_pool() -> Mutex<Vec<u64>> { Mutex.new(Vec.new<u64>()) }
+
+priv fn shutdown(move pool: Mutex<Vec<u64>>) needs { Raw } {
+    let handles = Mutex.into_inner(move pool)
+    for handle in handles { Raw.close(handle) }
+}
+
+priv fn take_idle(pool: Mutex<Vec<u64>>) -> u64 {
+    Mutex.with(pool) { mut handles => handles.pop() ?? 0 }
+}
+
+// Only idle handles count towards the cap. A rejected handle is still
+// owned by the caller and must be closed outside the critical section.
+priv fn retain_idle(pool: Mutex<Vec<u64>>, handle: u64) -> bool {
+    Mutex.with(pool) { mut idle =>
+        if idle.len() >= 8 { return false }
+        idle.push(handle)
+        true
+    }
+}
+
+priv fn recycle(pool: Mutex<Vec<u64>>, handle: u64) needs { Raw } {
+    if !retain_idle(pool, handle) { Raw.close(handle) }
+}
+
+priv fn invalid(detail: str) -> aws.Error {
+    aws.Error { kind: .Config, code: "InvalidRequest", message: detail.clone() }
+}
+
+priv fn cstr(s: str) -> std.ffi.CStr needs { std.mem.Arena } fails { aws.Error } {
+    std.ffi.CStr.from_str(s) ?? fail invalid("NUL in libcurl parameter")
+}
+
+priv fn validate(req: aws.HttpRequest) fails { aws.Error } {
+    if req.http2 { fail invalid("HTTP/2 required by operation") }
+    if !req.url.starts_with("https://") || req.url.contains("\u{0}") || req.url.contains("\r") || req.url.contains("\n") {
+        fail invalid("HTTPS URL required")
+    }
+    let end = std.text.find_from(req.url, "/", 8) ?? req.url.len()
+    if req.url[8..end].clone().contains("@") || req.url.contains("#") {
+        fail invalid("user information and fragments are not allowed in HTTPS URLs")
+    }
+    match req.method {
+        "GET" | "HEAD" | "POST" | "PUT" | "DELETE" | "PATCH" | "OPTIONS" => (),
+        _ => fail invalid("unsupported HTTP method"),
+    }
+    for h in req.headers {
+        if h.name.is_empty() { fail invalid("empty header name") }
+        for c in h.name.chars() {
+            if c <= 32 || c >= 127 || c == 58 || c == 59 { fail invalid("invalid HTTP header name") }
+        }
+        for c in h.value.chars() {
+            if (c < 32 && c != 9) || c == 127 { fail invalid("invalid HTTP header value") }
+        }
+    }
+}
+
+priv fn parse_headers(raw: str) -> Vec<aws.Header> fails { aws.Error } {
+    let headers: Vec<aws.Header> = []
+    for line in raw.lines() {
+        if line.starts_with("HTTP/") { headers.clear() }
+        else if !line.trim().is_empty() {
+            let i = line.find(":") ?? fail aws.Error { kind: .Transport, code: "MalformedHeaders", message: "malformed response header" }
+            headers.push(aws.Header { name: line[0..i].clone(), value: line[(i + 1)..line.len()].trim() })
+        }
+    }
+    headers
+}
+
+/// Bound each HTTP attempt. Zero timeouts are rejected because libcurl
+/// interprets them as unlimited. The request budget includes connection setup.
+pub struct Options {
+    pub connect_timeout_ms: u64 = 10_000
+    pub request_timeout_ms: u64 = 30_000
+    /// Absolute ceiling for an individual request's limit. In the absence
+    /// of a request limit, the transport uses 16 MiB or this cap if lower.
+    pub max_response_bytes: u64 = 2_147_483_647
+    /// Empty selects the platform default. Hostname verification is always on.
+    pub ca_bundle: str = ""
+}
+
+priv fn response_limit(options: Options, req: aws.HttpRequest) -> u64 {
+    let requested = if req.max_response_bytes == 0 { 16_777_216 } else { req.max_response_bytes }
+    std.num.min(requested, options.max_response_bytes)
+}
+
+priv fn exchange(pool: Mutex<Vec<u64>>, req: aws.HttpRequest, options: Options, creds: aws.Credentials, spent: u64)
+    -> aws.HttpResponse needs { Raw } fails { aws.Error } {
+    if options.connect_timeout_ms == 0 || options.connect_timeout_ms > 2_147_483_647
+        || options.max_response_bytes == 0 || options.max_response_bytes > 2_147_483_647 {
+        fail invalid("timeouts and response limit must be positive 32-bit integers")
+    }
+    let left = timeout(options, req, spent)?
+    let idle = take_idle(pool)
+    let handle = if idle == 0 { Raw.open() } else { idle }
+    if handle == 0 { fail aws.Error { kind: .Transport, code: "CurlInit", message: "libcurl initialization failed" } }
+    defer recycle(pool, handle)
+    // The secret only crosses the FFI boundary in a temporary NUL-terminated
+    // buffer that can be cleared explicitly after libcurl is done.
+    let secret = std.bytes.Bytes.new()
+    defer secret.zeroize()
+    secret.push_str(creds.secret_access_key)
+    secret.push_byte(0)
+    let fields = std.bytes.Bytes.new()
+    defer fields.zeroize()
+    for h in req.headers {
+        fields.push_str(h.name)
+        if h.value.is_empty() { fields.push_str(";") }
+        else { fields.push_str(": "); fields.push_str(h.value) }
+        fields.push_byte(0)
+    }
+    if !creds.session_token.is_empty() {
+        fields.push_str("x-amz-security-token: ")
+        fields.push_str(creds.session_token)
+        fields.push_byte(0)
+    }
+    if req.header("content-type").is_none() {
+        fields.push_str("Content-Type:")
+        fields.push_byte(0)
+    }
+    let heads = std.bytes.Bytes.zeroed(65536)
+    let header_len = 0u64
+    let body_len = 0u64
+    let status = 0u64
+    let scope = if unsigned(req) { "" } else { "aws:amz:${req.signing_region}:${req.signing_name}" }
+    if std.tasks.scope_cancelled() {
+        fail aws.Error { kind: .Transport, code: aws.error.CANCELLED, message: "AWS call cancelled" }
+    }
+    let rc = provide { std.mem.Arena } {
+        Raw.perform(handle, cstr(req.url)?, cstr(req.method)?,
+            cstr(scope)?, cstr(creds.access_key_id)?, secret.view_of(),
+            fields.view_of(), req.body.view_of(), cstr(options.ca_bundle)?,
+            options.connect_timeout_ms, left, response_limit(options, req),
+            mut heads.slice_mut(0, 65536), mut header_len, mut body_len, mut status)
+    }
+    if rc != 0 {
+        let (code, retryable) = match rc {
+            23 => (aws.error.RESPONSE_TOO_LARGE, false),
+            28 => (aws.error.TIMEOUT, true),
+            6 | 7 | 16 | 18 | 52 | 55 | 56 | 92 => (aws.error.CONNECTION_ERROR, true),
+            _ => ("CurlError", false),
+        }
+        fail aws.Error { kind: .Transport, code, message: "libcurl error $rc", retryable }
+    }
+    let body = std.bytes.Bytes.zeroed(body_len)
+    Raw.body(handle, mut body.slice_mut(0, body_len))
+    heads.resize(header_len, 0)
+    let raw = heads.to_str() ?? fail aws.Error { kind: .Transport, code: "MalformedHeaders", message: "invalid HTTP header encoding" }
+    aws.HttpResponse { status: status.to_u16(), headers: parse_headers(raw)?, body: std.bytes.Bytes.into_vec(move body) }
+}
+
+/// Buffered HTTPS for unsigned or previously signed requests.
+/// A layer keeps up to eight idle handles without holding a lock during I/O.
+pub layer Configured(options: Options): aws.Transport needs { Raw } {
+    let pool: Mutex<Vec<u64>> = new_pool()
+    defer shutdown(move pool)
+
+    fn send(req: aws.HttpRequest) -> aws.HttpResponse fails { aws.Error } {
+        validate(req)?
+        exchange(pool, req, options, unsigned_credentials(req)?, 0)?
+    }
+}
+
+/// The pooled HTTPS transport with default timeouts and a 16 MiB response limit.
+pub layer Live: aws.Transport needs { Raw } {
+    let pool: Mutex<Vec<u64>> = new_pool()
+    defer shutdown(move pool)
+
+    fn send(req: aws.HttpRequest) -> aws.HttpResponse fails { aws.Error } {
+        validate(req)?
+        exchange(pool, req, Options {}, unsigned_credentials(req)?, 0)?
+    }
+}

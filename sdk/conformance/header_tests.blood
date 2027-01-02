@@ -1,0 +1,53 @@
+namespace aws.conformance
+
+// The S3 fixtures use singleton request fields. Never let a first-value
+// lookup hide a second field, even when its spelling or case differs.
+// Keep diagnostics free of credentials and object metadata.
+priv fn singleton_diff(expected: Vec<aws.Header>, actual: Vec<aws.Header>) -> str {
+    let names: Set<str> = []
+    for h in actual {
+        let name = std.text.ascii_lower_str(h.name)
+        if !names.insert(name.clone()) { return "duplicate $name" }
+    }
+    let signature_changed = false
+    for h in expected {
+        let name = std.text.ascii_lower_str(h.name)
+        if !names.remove(name.clone()) { return "missing or repeated $name" }
+        if aws.find_header(actual, name) != .Some(h.value.clone()) {
+            // Report the underlying field change before its effect on SigV4.
+            if name != "authorization" { return "different $name" }
+            signature_changed = true
+        }
+    }
+    for name in names.items_view() { return "unexpected $name" }
+    if signature_changed { "different authorization" } else { "" }
+}
+
+test "property: S3 headers ignore name case and order but preserve values and multiplicity" (seed: u64) {
+    let tape = std.tape.fresh(seed)
+    let expected: Vec<aws.Header> = []
+    let actual: Vec<aws.Header> = []
+    let n = 1 + tape.pick(12)
+    let values = ["", "A", "a", "a b", "a  b", "a,b", "a=b", "1=", "\"v1\""]
+    for i in 0..n {
+        let name = "x-amz-meta-field-$i"
+        let value = values[tape.pick(values.len())].clone()
+        expected.push(aws.Header { name: name.clone(), value: value.clone() })
+        let spelling = if tape.pick(2) == 0 { name } else { std.text.ascii_upper_str(name) }
+        actual.push(aws.Header { name: spelling, value })
+    }
+    actual.reverse()
+    assert singleton_diff(expected, actual).is_empty()
+    let at = tape.pick(n)
+    let duplicate = actual[at].clone()
+    duplicate.name = std.text.ascii_upper_str(duplicate.name)
+    actual.push(duplicate)
+    assert !singleton_diff(expected, actual).is_empty()
+    let _ = actual.pop()?
+    let wrong = actual.clone()
+    wrong[at].value.push("!")
+    assert !singleton_diff(expected, wrong).is_empty()
+    let _ = actual.pop()?
+    assert !singleton_diff(expected, actual).is_empty()
+    assert !singleton_diff(actual, expected).is_empty()
+}
